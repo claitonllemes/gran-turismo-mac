@@ -1,0 +1,395 @@
+//! Memory card no formato do PCSX2, o mesmo do `gt4-run`: a imagem crua de
+//! 8 MiB com o ECC, 16.384 páginas de 528 bytes (512 de dados e 16 de ECC).
+//! Aqui só se lê o sistema de arquivos para listar os saves; quem grava é o
+//! jogo.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Serialize;
+
+pub const PAGE: usize = 528;
+pub const DATA: usize = 512;
+pub const PAGES: usize = 0x4000;
+pub const CARD_BYTES: usize = PAGE * PAGES;
+const MAGIC: &[u8] = b"Sony PS2 Memory Card Format ";
+/// Bit de "existe" e de diretório no modo de uma entrada.
+const EXISTS: u16 = 0x8000;
+const DIRECTORY: u16 = 0x0020;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Save {
+    /// Nome do diretório, como `BASCUS-97328GT4`.
+    pub name: String,
+    /// Data da última gravação em ISO 8601; o PS2 grava na hora do Japão.
+    pub modified: String,
+    pub kib: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Card {
+    pub formatted: bool,
+    pub saves: Vec<Save>,
+    pub free_kib: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Backup {
+    pub path: PathBuf,
+    pub name: String,
+    pub saves: usize,
+}
+
+/// Confere o tamanho e lê o card. `Err` com a mensagem para o jogador.
+pub fn read(data: &[u8]) -> Result<Card, String> {
+    if data.len() != CARD_BYTES {
+        return Err(if data.len() == PAGES * DATA {
+            "card de 8 MiB sem ECC: o gt4-run usa o formato do PCSX2, com ECC (8.650.752 bytes)"
+                .into()
+        } else {
+            format!(
+                "não é um memory card do PCSX2: tem {} bytes, e não {CARD_BYTES}",
+                data.len()
+            )
+        });
+    }
+    let fs = Fs { data };
+    let page0 = fs.page(0);
+    if !page0.starts_with(MAGIC) {
+        return Ok(Card {
+            formatted: false,
+            saves: Vec::new(),
+            free_kib: 0,
+        });
+    }
+    fs.card()
+        .ok_or_else(|| "o sistema de arquivos do card está corrompido".into())
+}
+
+pub fn read_file(path: &Path) -> Result<Card, String> {
+    read(&fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)
+}
+
+/// Copia o card para `backups/memcard-AAAAMMDD-HHMMSS.ps2`.
+pub fn backup(card: &Path, root: &Path) -> Result<PathBuf, String> {
+    if !card.is_file() {
+        return Err("ainda não há memory card: o jogo cria um ao salvar".into());
+    }
+    let dir = root.join("backups");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut target = dir.join(format!("memcard-{}.ps2", timestamp()));
+    let mut n = 2;
+    while target.exists() {
+        target = dir.join(format!("memcard-{}-{n}.ps2", timestamp()));
+        n += 1;
+    }
+    copy(card, &target)?;
+    Ok(target)
+}
+
+pub fn backups(root: &Path) -> Vec<Backup> {
+    let mut list: Vec<Backup> = fs::read_dir(root.join("backups"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "ps2"))
+        .map(|path| Backup {
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            saves: read_file(&path).map_or(0, |card| card.saves.len()),
+            path,
+        })
+        .collect();
+    list.sort_by(|a, b| b.name.cmp(&a.name));
+    list
+}
+
+/// Troca o card do jogo por `source`, depois de um backup do atual.
+pub fn import(source: &Path, card: &Path, root: &Path) -> Result<Option<PathBuf>, String> {
+    read_file(source)?;
+    let saved = if card.is_file() {
+        Some(backup(card, root)?)
+    } else {
+        None
+    };
+    copy(source, card)?;
+    Ok(saved)
+}
+
+pub fn export(card: &Path, target: &Path) -> Result<(), String> {
+    if !card.is_file() {
+        return Err("ainda não há memory card: o jogo cria um ao salvar".into());
+    }
+    copy(card, target)
+}
+
+/// Grava ao lado e renomeia: o card nunca fica pela metade.
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let partial = to.with_extension("ps2.partial");
+    fs::copy(from, &partial)
+        .and_then(|_| fs::rename(&partial, to))
+        .map_err(|error| format!("{} → {}: {error}", from.display(), to.display()))
+}
+
+fn timestamp() -> String {
+    Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "sem-data".into())
+}
+
+struct Fs<'a> {
+    data: &'a [u8],
+}
+
+impl Fs<'_> {
+    fn page(&self, page: usize) -> &[u8] {
+        &self.data[page * PAGE..page * PAGE + DATA]
+    }
+
+    fn u16(bytes: &[u8], at: usize) -> u16 {
+        u16::from_le_bytes([bytes[at], bytes[at + 1]])
+    }
+
+    fn u32(bytes: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
+    fn card(&self) -> Option<Card> {
+        let sb = self.page(0);
+        let pages_per_cluster = Self::u16(sb, 0x2A) as usize;
+        if Self::u16(sb, 0x28) as usize != DATA || pages_per_cluster == 0 {
+            return None;
+        }
+        let geometry = Geometry {
+            pages_per_cluster,
+            alloc_offset: Self::u32(sb, 0x34),
+            alloc_end: Self::u32(sb, 0x38),
+            ifc: Self::u32(sb, 0x50),
+        };
+        let root_cluster = Self::u32(sb, 0x3C);
+        let root = self.entry(&geometry, root_cluster, 0)?;
+        let count = Self::u32(&root, 4) as usize;
+        let mut saves = Vec::new();
+        // As duas primeiras entradas são "." e "..".
+        for index in 2..count {
+            let entry = self.entry(&geometry, root_cluster, index)?;
+            let mode = Self::u16(&entry, 0);
+            if mode & EXISTS == 0 || mode & DIRECTORY == 0 {
+                continue;
+            }
+            let name_end = entry[0x40..0x60].iter().position(|&b| b == 0).unwrap_or(32);
+            let first = Self::u32(&entry, 0x10);
+            let files = Self::u32(&entry, 4) as usize;
+            let mut kib = self.chain(&geometry, first)?.len() as u32 * geometry.kib_per_cluster();
+            for file_index in 2..files {
+                let file = self.entry(&geometry, first, file_index)?;
+                if Self::u16(&file, 0) & EXISTS != 0 {
+                    kib += Self::u32(&file, 4).div_ceil(geometry.cluster_bytes() as u32)
+                        * geometry.kib_per_cluster();
+                }
+            }
+            saves.push(Save {
+                name: String::from_utf8_lossy(&entry[0x40..0x40 + name_end]).into_owned(),
+                modified: date(&entry[0x18..0x20]),
+                kib,
+            });
+        }
+        let free = (0..geometry.alloc_end)
+            .filter(|&cluster| {
+                self.fat(&geometry, cluster)
+                    .is_some_and(|e| e & 0x8000_0000 == 0)
+            })
+            .count() as u32;
+        Some(Card {
+            formatted: true,
+            saves,
+            free_kib: free * geometry.kib_per_cluster(),
+        })
+    }
+
+    /// Dados de um cluster absoluto.
+    fn cluster(&self, geometry: &Geometry, cluster: u32) -> Option<Vec<u8>> {
+        let first = cluster as usize * geometry.pages_per_cluster;
+        if first + geometry.pages_per_cluster > PAGES {
+            return None;
+        }
+        Some(
+            (first..first + geometry.pages_per_cluster)
+                .flat_map(|page| self.page(page).iter().copied())
+                .collect(),
+        )
+    }
+
+    /// Entrada da FAT de um cluster relativo ao começo da área alocável.
+    fn fat(&self, geometry: &Geometry, cluster: u32) -> Option<u32> {
+        let per = geometry.cluster_bytes() as u32 / 4;
+        let indirect = self.cluster(geometry, geometry.ifc)?;
+        let fat_index = (cluster / per) as usize;
+        if fat_index >= per as usize {
+            return None;
+        }
+        let fat_cluster = Self::u32(&indirect, fat_index * 4);
+        let fat = self.cluster(geometry, fat_cluster)?;
+        Some(Self::u32(&fat, (cluster % per) as usize * 4))
+    }
+
+    /// Clusters relativos da cadeia que começa em `first`.
+    fn chain(&self, geometry: &Geometry, first: u32) -> Option<Vec<u32>> {
+        let mut chain = vec![first];
+        let mut current = first;
+        loop {
+            let entry = self.fat(geometry, current)?;
+            if entry & 0x8000_0000 == 0 {
+                return None;
+            }
+            let next = entry & 0x7FFF_FFFF;
+            if next == 0x7FFF_FFFF {
+                return Some(chain);
+            }
+            if chain.len() > geometry.alloc_end as usize {
+                return None;
+            }
+            chain.push(next);
+            current = next;
+        }
+    }
+
+    /// A entrada `index` (512 bytes) do diretório que começa no cluster
+    /// relativo `first`.
+    fn entry(&self, geometry: &Geometry, first: u32, index: usize) -> Option<Vec<u8>> {
+        let per_cluster = geometry.cluster_bytes() / DATA;
+        let chain = self.chain(geometry, first)?;
+        let cluster = *chain.get(index / per_cluster)?;
+        let data = self.cluster(geometry, geometry.alloc_offset + cluster)?;
+        let at = index % per_cluster * DATA;
+        Some(data[at..at + DATA].to_vec())
+    }
+}
+
+struct Geometry {
+    pages_per_cluster: usize,
+    alloc_offset: u32,
+    alloc_end: u32,
+    ifc: u32,
+}
+
+impl Geometry {
+    fn cluster_bytes(&self) -> usize {
+        self.pages_per_cluster * DATA
+    }
+
+    fn kib_per_cluster(&self) -> u32 {
+        (self.cluster_bytes() / 1024).max(1) as u32
+    }
+}
+
+/// `sod` do PS2: [_, segundo, minuto, hora, dia, mês, ano (u16)], em JST.
+fn date(sod: &[u8]) -> String {
+    let year = u16::from_le_bytes([sod[6], sod[7]]);
+    format!(
+        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}+09:00",
+        sod[5], sod[4], sod[3], sod[2], sod[1]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Um card formatado como o PS2 faz, com um diretório de save.
+    fn card(saves: &[&str]) -> Vec<u8> {
+        let mut data = vec![0xFF; CARD_BYTES];
+        let mut write = |cluster: usize, offset: usize, bytes: &[u8]| {
+            // cluster de 2 páginas; offset dentro dos 1024 bytes de dados
+            let page = cluster * 2 + offset / DATA;
+            let at = page * PAGE + offset % DATA;
+            data[at..at + bytes.len()].copy_from_slice(bytes);
+        };
+        let mut sb = vec![0u8; 0x154];
+        sb[..MAGIC.len()].copy_from_slice(MAGIC);
+        sb[0x28..0x2A].copy_from_slice(&512u16.to_le_bytes());
+        sb[0x2A..0x2C].copy_from_slice(&2u16.to_le_bytes());
+        sb[0x2C..0x2E].copy_from_slice(&16u16.to_le_bytes());
+        sb[0x34..0x38].copy_from_slice(&41u32.to_le_bytes());
+        sb[0x38..0x3C].copy_from_slice(&100u32.to_le_bytes());
+        sb[0x3C..0x40].copy_from_slice(&0u32.to_le_bytes());
+        sb[0x50..0x54].copy_from_slice(&8u32.to_le_bytes());
+        write(0, 0, &sb);
+        // FAT indireta no cluster 8 aponta para a FAT no 9.
+        write(8, 0, &9u32.to_le_bytes());
+        let mut fat = vec![0x7FFF_FFFFu32; 256];
+        // raiz: clusters 0 e 1 (4 entradas: ".", "..", saves); cada save usa 1 cluster
+        fat[0] = 0x8000_0001;
+        fat[1] = 0xFFFF_FFFF;
+        for (i, _) in saves.iter().enumerate() {
+            fat[2 + i] = 0xFFFF_FFFF;
+        }
+        let fat: Vec<u8> = fat.iter().flat_map(|e| e.to_le_bytes()).collect();
+        write(9, 0, &fat);
+        let entry = |mode: u16, length: u32, cluster: u32, name: &str| {
+            let mut e = vec![0u8; DATA];
+            e[0..2].copy_from_slice(&mode.to_le_bytes());
+            e[4..8].copy_from_slice(&length.to_le_bytes());
+            e[0x10..0x14].copy_from_slice(&cluster.to_le_bytes());
+            e[0x18..0x20].copy_from_slice(&[0, 30, 15, 21, 3, 11, 0xEA, 0x07]);
+            e[0x40..0x40 + name.len()].copy_from_slice(name.as_bytes());
+            e
+        };
+        let mut root = vec![
+            entry(0x8427, 2 + saves.len() as u32, 0, "."),
+            entry(0xA426, 0, 0, ".."),
+        ];
+        for (i, name) in saves.iter().enumerate() {
+            root.push(entry(0x8427, 2, 2 + i as u32, name));
+        }
+        for (i, e) in root.iter().enumerate() {
+            write(41 + i / 2, i % 2 * DATA, e);
+        }
+        for i in 0..saves.len() {
+            write(41 + 2 + i, 0, &entry(0x8427, 2, 2 + i as u32, "."));
+        }
+        data
+    }
+
+    #[test]
+    fn lists_saves() {
+        let card = read(&card(&["BASCUS-97328GT4", "BESLES-12345"])).unwrap();
+        assert!(card.formatted);
+        assert_eq!(
+            card.saves
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["BASCUS-97328GT4", "BESLES-12345"]
+        );
+        assert_eq!(card.saves[0].modified, "2026-11-03T21:15:30+09:00");
+        assert_eq!(card.saves[0].kib, 1);
+        // 100 clusters alocáveis, 2 da raiz e 1 por save
+        assert_eq!(card.free_kib, 96);
+    }
+
+    #[test]
+    fn blank_and_wrong_size() {
+        let blank = read(&vec![0xFF; CARD_BYTES]).unwrap();
+        assert!(!blank.formatted);
+        assert!(
+            read(&vec![0; PAGES * DATA])
+                .unwrap_err()
+                .contains("sem ECC")
+        );
+        assert!(read(&[0; 10]).unwrap_err().contains("10 bytes"));
+    }
+
+    /// `GT4_CARD=<card.ps2> cargo test -- --ignored`: lê um card de verdade.
+    #[test]
+    #[ignore]
+    fn real_card() {
+        let path = std::env::var("GT4_CARD").expect("GT4_CARD");
+        println!("{:#?}", read_file(Path::new(&path)).unwrap());
+    }
+}
