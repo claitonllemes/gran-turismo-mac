@@ -25,6 +25,11 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/icon.png"]
+    "icon": ["icons/icon.png"],
+    "category": "public.app-category.racing-games",
+    "copyright": "MIT. Gran Turismo e PlayStation são marcas da Sony Interactive Entertainment.",
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
   }
 }

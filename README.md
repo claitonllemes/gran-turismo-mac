@@ -8,13 +8,36 @@ Gran Turismo 4 nativo no macOS (Apple Silicon) por recompilação estática: o c
 
 Este repositório não contém nenhum código ou dado do jogo. Você usa uma imagem ISO do **seu** disco de Gran Turismo 4. O C++ gerado e os builds são traduções do jogo, pertencem aos donos dele e ficam só na sua máquina: nunca publique.
 
-## Requisitos
+## Para jogar
 
-- Mac com Apple Silicon
-- Xcode Command Line Tools: `xcode-select --install`
-- Homebrew: `brew install cmake ninja sdl2`
+- Mac com Apple Silicon e macOS 14 ou mais novo
+- Xcode Command Line Tools: `xcode-select --install` (o app oferece instalar)
+- `Gran Turismo 4.app`, do DMG
+
+O app traz o recompilador, o runtime, o SDL2 e o resto do motor prontos: a preparação traduz o jogo e o compila com o `clang` das Command Line Tools, sem Homebrew nem Rust.
+
+O app é assinado ad hoc, não pela Apple. Na primeira vez o macOS recusa abrir: em **Ajustes do Sistema > Privacidade e Segurança**, clique em **Abrir Mesmo Assim**. Ou, no Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
+```
+
+## Para desenvolver
+
+- Xcode Command Line Tools
+- Homebrew: `brew install cmake ninja`
 - Rust: `curl https://sh.rustup.rs -sSf | sh`
 - Bun, para o launcher: `curl -fsSL https://bun.sh/install | bash`
+
+O CMake baixa e compila o SDL2, o Ninja e o wgpu-native nas versões fixadas no `CMakeLists.txt`.
+
+## App e DMG
+
+```bash
+package/build.sh
+```
+
+Compila o kit do motor, gera o `Gran Turismo 4.app` com o kit em `Contents/Resources/kit`, assina ad hoc e monta o `Gran Turismo 4 <versão>.dmg`, tudo em `build/package/`.
 
 ## Launcher
 
@@ -24,13 +47,13 @@ cd launcher && bun install && bun tauri dev
 
 O launcher (Tauri 2, Rust + TypeScript) faz tudo sem linha de comando:
 
-- **Início:** escolhe o ISO, mostra o código e a região do disco, confere as ferramentas (Command Line Tools, CMake, Ninja, SDL2) e diz se o jogo está pronto ou por que precisa preparar de novo. **Jogar** abre o `gt4-run` e esconde o launcher até o jogo fechar.
+- **Início:** escolhe o ISO, mostra o código e a região do disco, confere as ferramentas (Command Line Tools; no `tauri dev`, também CMake e Ninja) e diz se o jogo está pronto ou por que precisa preparar de novo. **Jogar** abre o `gt4-run` e esconde o launcher até o jogo fechar.
 - **Preparar:** roda o `prep` como biblioteca, com o progresso de cada etapa e o log.
 - **Ajustes:** resolução interna 1x/2x/3x, widescreen e tela cheia.
 - **Controles:** cada botão do PS2 numa tecla e num botão do controle.
 - **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
 
-As configurações ficam em `~/Library/Application Support/GT4/launcher.json`. O `prep` grava um `prep.stamp` no fim da preparação; quando o recompilador, o runtime, o runner ou o ISO mudam, o launcher pede para preparar de novo.
+As configurações ficam em `~/Library/Application Support/GT4/launcher.json`. O `prep` grava um `prep.stamp` no fim da preparação; quando o recompilador, o runtime, o runner ou o ISO mudam (um app novo, por exemplo), o launcher pede para preparar de novo.
 
 ## Preparar e jogar pela linha de comando
 
@@ -39,6 +62,8 @@ cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 ```
 
 O `prep` lê o disco, descompacta o `CORE.GT4`, traduz o código para C++, roda o jogo sem janela para achar funções e microprogramas da VU1 que a tradução estática não viu, e compila o `gt4-run`. Tudo fica em `~/Library/Application Support/GT4/` (`--out` muda a pasta). No fim ele mostra o comando para jogar.
+
+O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas estáticas do runtime, do runner, do SDL2 e do wgpu-native, e os cabeçalhos do runtime. A partir do repositório, o `prep` compila o kit com CMake em `engine/` e o instala em `kit/` na pasta de saída; `--kit <pasta>` usa um kit pronto, como o do app. O jogo é compilado por um `build.ninja` que o `prep` escreve em `build/`. `prep kit <pasta>` só compila o kit, em `<pasta>/kit`.
 
 A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
 
@@ -49,6 +74,8 @@ A exploração aperta start e depois X a cada 300 quadros. Com um memory card qu
 ## Créditos
 
 O recompilador e o runtime vêm do [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) de Samir Nuri (MIT). As tabelas VLC do decodificador MPEG vêm do [Play!](https://github.com/jpd002/Play-) (BSD 2-clause).
+
+O app inclui o [SDL2](https://www.libsdl.org) (zlib), o [Ninja](https://ninja-build.org) (Apache 2.0) e o [wgpu-native](https://github.com/gfx-rs/wgpu-native) (MIT); as licenças vão em `Contents/Resources/kit/licenses`.
 
 Gran Turismo e PlayStation são marcas da Sony Interactive Entertainment. Este projeto não é afiliado nem endossado pela Sony ou pela Polyphony Digital.
 
