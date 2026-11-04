@@ -80,3 +80,20 @@ target_link_libraries(ps2runtime PUBLIC
     "${wgpu_native_SOURCE_DIR}/lib/libwgpu_native.a"
     "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation"
     "-framework IOKit" "-framework IOSurface" objc)
+
+# Jogo e runner: só com o C++ gerado do GT4 (fica fora do git)
+set(GT4_GENERATED "" CACHE PATH "Pasta com o C++ gerado pelo eerecomp e pelo vurecomp")
+if(GT4_GENERATED)
+    file(GLOB GT4_UNITS CONFIGURE_DEPENDS "${GT4_GENERATED}/*.cpp")
+    add_library(gt4game STATIC ${GT4_UNITS})
+    target_include_directories(gt4game PRIVATE "${GT4_GENERATED}")
+    target_link_libraries(gt4game PUBLIC ps2runtime)
+    target_compile_options(gt4game PRIVATE -Wno-unused-label -Wno-unused-variable)
+
+    # gt4-run: janela SDL2 com uma CAMetalLayer, som e controle
+    find_package(SDL2 REQUIRED)
+    add_executable(gt4-run runner/main.cpp runner/window.cpp)
+    target_compile_options(gt4-run PRIVATE -Wall -Wextra)
+    target_link_libraries(gt4-run PRIVATE gt4game ps2runtime SDL2::SDL2
+        "-framework Metal" "-framework QuartzCore")
+endif()
