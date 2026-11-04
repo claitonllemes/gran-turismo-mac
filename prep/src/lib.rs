@@ -3,8 +3,11 @@
 
 pub mod cnf;
 pub mod core_gt4;
+pub mod events;
+pub mod explore;
 pub mod iso;
 pub mod pattern;
+pub mod pipeline;
 
 use std::fmt;
 
@@ -15,6 +18,11 @@ pub enum Error {
     NotIso,
     /// O arquivo está no formato esperado, mas com conteúdo inválido.
     Invalid(String),
+    /// Uma ferramenta externa (CMake, Ninja, recompiladores) falhou.
+    Tool {
+        tool: String,
+        message: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -27,6 +35,7 @@ impl fmt::Display for Error {
                 "não é uma imagem ISO 9660: falta o descritor de volume primário no setor 16",
             ),
             Error::Invalid(message) => f.write_str(message),
+            Error::Tool { tool, message } => write!(f, "{tool}: {message}"),
         }
     }
 }

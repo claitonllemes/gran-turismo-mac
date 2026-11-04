@@ -1,14 +1,29 @@
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use prep::cnf::SystemCnf;
 use prep::core_gt4::Core;
+use prep::events::{Event, Step};
 use prep::iso::Image;
+use prep::pipeline::{self, Config};
 use prep::{Error, pattern};
 
 const USAGE: &str = "\
 uso: prep <comando> ...
 
+  gt4 <iso> [opções]                  prepara o jogo: traduz, explora e compila o
+                                      gt4-run em ~/Library/Application Support/GT4
+      --out <pasta>                   outra pasta de saída
+      --memcard <card.ps2>            memory card com save do GT4 para a exploração
+                                      (padrão: memcard.ps2 na pasta de saída)
+      --frames <n>                    quadros por rodada de exploração (padrão 7200)
+      --rounds <n>                    rodadas de exploração, no máximo (padrão 8)
+      --press <quadro:botão>          roteiro de botões, repetível; o padrão aperta
+                                      start no quadro 300 e X a cada 300 quadros
+      --no-explore                    traduz e compila sem rodar o jogo
+      --source <pasta>                repositório (padrão: o deste prep)
+      --json                          progresso em JSON, um evento por linha
   info <iso>                          camadas do disco, programa BOOT2 e região
   list <iso>                          arquivos: camada, setor, tamanho, caminho
   extract <iso> <pasta> [arquivos...] [--limit MiB]
@@ -24,6 +39,7 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["gt4", rest @ ..] => return gt4(rest),
         ["info", iso] => info(iso),
         ["list", iso] => list(iso),
         ["extract", iso, destination, rest @ ..] => extract(iso, destination, rest),
@@ -128,4 +144,159 @@ fn core(source: &str, output: &str) -> Result<(), Error> {
     }
     println!("entrada 0x{:08x} -> {output}", core.entry);
     Ok(())
+}
+
+fn gt4(args: &[&str]) -> ExitCode {
+    let mut json = false;
+    let config = parse_gt4(args, &mut json);
+    let mut decile = None;
+    let mut emit = |event: Event| {
+        if json {
+            println!("{}", event.to_json());
+        } else {
+            print_event(&event, &mut decile);
+        }
+        let _ = std::io::stdout().flush();
+    };
+    let result = config.and_then(|config| pipeline::run(&config, &mut emit));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Error::Invalid(message)) if message.starts_with("uso") => {
+            eprintln!("prep: {message}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            if json {
+                emit(Event::Error {
+                    message: error.to_string(),
+                });
+            } else {
+                eprintln!("prep: {error}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
+    let usage = |message: &str| Error::Invalid(format!("uso: {message}"));
+    let mut iso = None;
+    let mut root = pipeline::default_root();
+    let mut source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut memcard = None;
+    let mut frames = None;
+    let mut rounds = None;
+    let mut presses = Vec::new();
+    let mut explore = true;
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        let mut value = |name: &str| {
+            args.next()
+                .map(|value| value.to_string())
+                .ok_or_else(|| usage(&format!("{name} precisa de um valor")))
+        };
+        let number = |name: &str, text: String| {
+            text.parse::<u32>()
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or_else(|| usage(&format!("{name} precisa de um número positivo")))
+        };
+        match arg {
+            "--out" => root = Some(PathBuf::from(value(arg)?)),
+            "--memcard" => memcard = Some(PathBuf::from(value(arg)?)),
+            "--frames" => frames = Some(number(arg, value(arg)?)?),
+            "--rounds" => rounds = Some(number(arg, value(arg)?)?),
+            "--press" => presses.push(value(arg)?),
+            "--source" => source = PathBuf::from(value(arg)?),
+            "--no-explore" => explore = false,
+            "--json" => *json = true,
+            _ if arg.starts_with("--") => return Err(usage(&format!("opção desconhecida {arg}"))),
+            _ if iso.is_none() => iso = Some(PathBuf::from(arg)),
+            _ => return Err(usage(&format!("argumento a mais: {arg}"))),
+        }
+    }
+    let iso = iso.ok_or_else(|| usage("prep gt4 <iso>"))?;
+    let root = root.ok_or_else(|| usage("sem $HOME, passe --out"))?;
+    let mut config = Config::new(iso, root, source);
+    config.memcard = memcard;
+    config.frames = frames.unwrap_or(config.frames);
+    config.rounds = rounds.unwrap_or(config.rounds);
+    config.presses = presses;
+    config.explore = explore;
+    Ok(config)
+}
+
+/// `decile`: último décimo de compilação mostrado, para não imprimir cada arquivo.
+fn print_event(event: &Event, decile: &mut Option<(String, u32)>) {
+    match event {
+        Event::Step { step } => {
+            println!(
+                "== [{}/{}] {}",
+                step.number(),
+                Step::ALL.len(),
+                step.label()
+            )
+        }
+        Event::Info { message } => println!("{message}"),
+        Event::Warning { message } => println!("aviso: {message}"),
+        Event::Compile {
+            target,
+            done,
+            total,
+        } => {
+            let current = Some((target.clone(), done * 10 / total.max(&1)));
+            if *done > 0 && *decile != current {
+                *decile = current;
+                println!("{target}: {done}/{total}");
+            }
+        }
+        Event::RoundStart {
+            round,
+            rounds,
+            frames,
+        } => {
+            println!("rodada {round}/{rounds}: {frames} quadros...")
+        }
+        Event::RoundEnd {
+            round,
+            reason,
+            frames,
+            added,
+            vu_programs,
+        } => {
+            let frames = frames.map_or(String::new(), |n| format!(" após {n} quadros"));
+            println!(
+                "rodada {round}: {reason}{frames}; {added} funções novas, {vu_programs} microprogramas da VU1"
+            );
+        }
+        Event::Done {
+            runner,
+            elf,
+            disc,
+            memcard,
+        } => {
+            println!("\nPronto. Para jogar:");
+            println!(
+                "  {} {} --disc {} --memcard {} --window",
+                shell(runner),
+                shell(elf),
+                shell(disc),
+                shell(memcard)
+            );
+        }
+        Event::Error { message } => eprintln!("prep: {message}"),
+    }
+}
+
+/// Aspas simples para colar no terminal.
+fn shell(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c))
+    {
+        text.into_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
