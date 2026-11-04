@@ -436,12 +436,16 @@ td {
   border-top: 1px solid var(--line);
 }
 
+table.controls td {
+  white-space: nowrap;
+}
+
 table.controls td:first-child {
   width: 30%;
 }
 
 button.key {
-  min-width: 140px;
+  min-width: 120px;
   text-align: left;
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 12px;
@@ -458,7 +462,7 @@ button.clear {
 }
 
 table.controls select {
-  min-width: 190px;
+  min-width: 170px;
 }
 
 .badge {

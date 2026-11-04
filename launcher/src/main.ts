@@ -173,12 +173,12 @@ function home(s: Status): HTMLElement[] {
 }
 
 function exitNote(exit: GameExit): HTMLElement {
-  const minutes = Math.round(exit.seconds / 60);
+  const played = duration(exit.seconds);
   const normal = exit.reason === "window closed" && exit.code === 0;
-  if (normal) return note("info", `Sessão anterior: ${minutes} min de jogo.`);
+  if (normal) return note("info", `Sessão anterior: ${played} de jogo.`);
   return note(
     "warn",
-    `O jogo parou depois de ${minutes} min: ${exit.reason ?? `código ${exit.code ?? "?"}`}.`,
+    `O jogo parou depois de ${played}: ${exit.reason ?? `código ${exit.code ?? "?"}`}.`,
     h("details", null, h("summary", null, "Últimas linhas do log"), h("pre", null, exit.tail), h("p", { class: "muted path" }, exit.log)),
   );
 }
