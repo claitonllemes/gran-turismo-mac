@@ -12,7 +12,6 @@ generated/
 build/
 target/
 node_modules/
-third_party/
 
 # macOS
 .DS_Store
