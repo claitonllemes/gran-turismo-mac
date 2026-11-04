@@ -20,7 +20,7 @@ const SCREENS: [Screen, string][] = [
 const STEPS: [id: string, label: string][] = [
   ["disc", "Ler o disco"],
   ["core", "Descompactar o CORE.GT4"],
-  ["tools", "Compilar os recompiladores"],
+  ["tools", "Kit do motor (recompiladores e runtime)"],
   ["translate", "Traduzir o código do EE para C++"],
   ["explore", "Explorar o jogo sem janela"],
   ["vu", "Traduzir os microprogramas da VU1"],
@@ -169,6 +169,14 @@ function home(s: Status): HTMLElement[] {
       ),
     );
   }
+  out.push(
+    h(
+      "p",
+      { class: "muted small" },
+      s.engine.kind === "app" ? "Motor do app" : "Motor do repositório: ",
+      s.engine.kind === "app" ? null : h("span", { class: "path" }, s.engine.path),
+    ),
+  );
   return out;
 }
 
@@ -193,9 +201,8 @@ function toolsCard(s: Status): HTMLElement {
       "ul",
       { class: "tools" },
       item(t.clt, "Xcode Command Line Tools (clang)"),
-      item(t.cmake, "CMake"),
-      item(t.ninja, "Ninja"),
-      item(t.sdl2, "SDL2"),
+      t.cmake === null ? null : item(t.cmake, "CMake"),
+      t.ninja === null ? null : item(t.ninja, "Ninja"),
     ),
     !t.clt
       ? h(

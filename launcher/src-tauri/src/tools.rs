@@ -1,5 +1,6 @@
-//! O que a preparação precisa no Mac: Xcode Command Line Tools (clang),
-//! CMake, Ninja e o SDL2 do Homebrew.
+//! O que a preparação precisa no Mac: as Xcode Command Line Tools (clang).
+//! Sem o kit do app, no modo repositório, também o CMake e o Ninja do
+//! Homebrew para compilar o kit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,21 +13,21 @@ const BREW: [&str; 2] = ["/opt/homebrew", "/usr/local"];
 #[derive(Clone, Debug, Serialize)]
 pub struct Tools {
     pub clt: bool,
-    pub cmake: bool,
-    pub ninja: bool,
-    pub sdl2: bool,
+    /// `None` quando não é preciso (com o kit do app).
+    pub cmake: Option<bool>,
+    pub ninja: Option<bool>,
     /// Comando do Homebrew para o que falta, ou vazio.
     pub brew_command: String,
 }
 
 impl Tools {
     pub fn ready(&self) -> bool {
-        self.clt && self.cmake && self.ninja && self.sdl2
+        self.clt && self.cmake != Some(false) && self.ninja != Some(false)
     }
 }
 
-/// Um app aberto pelo Finder herda só `/usr/bin:/bin:/usr/sbin:/sbin`; o
-/// `prep` chama `cmake` e `ninja` pelo nome.
+/// Um app aberto pelo Finder herda só `/usr/bin:/bin:/usr/sbin:/sbin`; no
+/// modo repositório o `prep` chama `cmake` e `ninja` pelo nome.
 pub fn fix_path() {
     let current = std::env::var("PATH").unwrap_or_default();
     let mut parts: Vec<String> = current.split(':').map(String::from).collect();
@@ -40,23 +41,20 @@ pub fn fix_path() {
     unsafe { std::env::set_var("PATH", parts.join(":")) };
 }
 
-pub fn check() -> Tools {
+/// `source`: modo repositório, que compila o kit com CMake e Ninja.
+pub fn check(source: bool) -> Tools {
     let clt = has_clang();
-    let cmake = which("cmake").is_some();
-    let ninja = which("ninja").is_some();
-    let sdl2 = BREW
+    let cmake = source.then(|| which("cmake").is_some());
+    let ninja = source.then(|| which("ninja").is_some());
+    let missing: Vec<&str> = [("cmake", cmake), ("ninja", ninja)]
         .iter()
-        .any(|prefix| Path::new(prefix).join("lib/cmake/SDL2").is_dir());
-    let missing: Vec<&str> = [("cmake", cmake), ("ninja", ninja), ("sdl2", sdl2)]
-        .iter()
-        .filter(|(_, ok)| !ok)
+        .filter(|(_, ok)| *ok == Some(false))
         .map(|(name, _)| *name)
         .collect();
     Tools {
         clt,
         cmake,
         ninja,
-        sdl2,
         brew_command: if missing.is_empty() {
             String::new()
         } else {

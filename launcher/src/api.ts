@@ -6,10 +6,16 @@ export type Busy = "idle" | "preparing" | "playing";
 
 export interface Tools {
   clt: boolean;
-  cmake: boolean;
-  ninja: boolean;
-  sdl2: boolean;
+  /** `null` quando não é preciso: com o kit do app, só as Command Line Tools. */
+  cmake: boolean | null;
+  ninja: boolean | null;
   brew_command: string;
+}
+
+/** De onde vem o motor: o kit dentro do app ou o repositório (`tauri dev`). */
+export interface Engine {
+  kind: "app" | "source";
+  path: string;
 }
 
 export interface Controls {
@@ -34,7 +40,7 @@ export interface Disc {
 
 export interface Status {
   root: string;
-  source: string;
+  engine: Engine;
   tools: Tools;
   tools_ready: boolean;
   settings: Settings;

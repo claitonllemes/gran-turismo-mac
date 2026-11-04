@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use prep::cnf::{Region, SystemCnf};
 use prep::iso::Image;
+use prep::kit::Engine;
 use prep::pipeline::{self, Config, Layout};
 use prep::stamp;
 use serde::Serialize;
@@ -32,8 +33,8 @@ enum Busy {
 struct App {
     /// `~/Library/Application Support/GT4`.
     root: PathBuf,
-    /// Repositório com o `CMakeLists.txt`, o recompilador e o runtime.
-    source: PathBuf,
+    /// O kit dentro do app ou, no `tauri dev`, o repositório.
+    engine: Engine,
     busy: Mutex<Busy>,
     settings: Mutex<Settings>,
 }
@@ -43,6 +44,10 @@ impl App {
         Layout {
             root: self.root.clone(),
         }
+    }
+
+    fn tools(&self) -> tools::Tools {
+        tools::check(matches!(self.engine, Engine::Source(_)))
     }
 
     fn busy(&self) -> Busy {
@@ -85,9 +90,16 @@ struct CardState {
 }
 
 #[derive(Serialize)]
+struct EngineInfo {
+    /// `app` ou `source`.
+    kind: &'static str,
+    path: PathBuf,
+}
+
+#[derive(Serialize)]
 struct Status {
     root: PathBuf,
-    source: PathBuf,
+    engine: EngineInfo,
     tools: tools::Tools,
     tools_ready: bool,
     settings: Settings,
@@ -120,7 +132,7 @@ fn inspect(path: &Path) -> Result<Disc, String> {
 
 #[tauri::command]
 fn status(app: State<App>) -> Status {
-    let tools = tools::check();
+    let tools = app.tools();
     let settings = app.settings.lock().unwrap().clone();
     let (disc, disc_error) = match &settings.iso {
         None => (None, None),
@@ -131,7 +143,7 @@ fn status(app: State<App>) -> Status {
     };
     let freshness = disc
         .as_ref()
-        .map(|disc| stamp::check(&app.root, &app.source, &disc.path));
+        .map(|disc| stamp::check(&app.root, &app.engine, &disc.path));
     let (ready, reason) = match freshness {
         None => (false, None),
         Some(Ok(freshness)) => (freshness.reason().is_none(), freshness.reason()),
@@ -139,7 +151,16 @@ fn status(app: State<App>) -> Status {
     };
     Status {
         root: app.root.clone(),
-        source: app.source.clone(),
+        engine: match &app.engine {
+            Engine::Kit(path) => EngineInfo {
+                kind: "app",
+                path: path.clone(),
+            },
+            Engine::Source(path) => EngineInfo {
+                kind: "source",
+                path: path.clone(),
+            },
+        },
         tools_ready: tools.ready(),
         tools,
         settings,
@@ -195,12 +216,12 @@ fn prepare(handle: AppHandle, app: State<App>) -> Result<(), String> {
         .iso
         .clone()
         .ok_or("escolha o ISO primeiro")?;
-    let tools = tools::check();
+    let tools = app.tools();
     if !tools.ready() {
         return Err("faltam ferramentas para preparar; veja a tela Início".into());
     }
     app.claim(Busy::Preparing)?;
-    let config = Config::new(iso, app.root.clone(), app.source.clone());
+    let config = Config::new(iso, app.root.clone(), app.engine.clone());
     std::thread::spawn(move || {
         let started = Instant::now();
         let mut emit = |event: prep::events::Event| {
@@ -228,7 +249,7 @@ fn prepare(handle: AppHandle, app: State<App>) -> Result<(), String> {
 fn play(handle: AppHandle, app: State<App>) -> Result<(), String> {
     let settings = app.settings.lock().unwrap().clone();
     let iso = settings.iso.clone().ok_or("escolha o ISO primeiro")?;
-    let freshness = stamp::check(&app.root, &app.source, &iso).map_err(|e| e.to_string())?;
+    let freshness = stamp::check(&app.root, &app.engine, &iso).map_err(|e| e.to_string())?;
     if let Some(reason) = freshness.reason() {
         return Err(format!("prepare o jogo antes: {reason}"));
     }
@@ -357,23 +378,33 @@ fn card_export(app: State<App>, path: PathBuf) -> Result<(), String> {
     memcard::export(&app.layout().memcard(), &path)
 }
 
-/// O repositório: `GT4_SOURCE` ou a pasta acima de `launcher/`.
-fn source() -> PathBuf {
+/// O kit em `Contents/Resources/kit`, dentro do app; sem ele (`tauri dev`),
+/// o repositório: `GT4_SOURCE` ou a pasta acima de `launcher/`.
+fn engine() -> Engine {
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/kit")));
+    if let Some(kit) = bundled.filter(|kit| kit.join("id").is_file()) {
+        return Engine::Kit(kit);
+    }
     let path = std::env::var_os("GT4_SOURCE")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    fs::canonicalize(&path).unwrap_or(path)
+    Engine::Source(fs::canonicalize(&path).unwrap_or(path))
 }
 
 fn main() {
-    tools::fix_path();
+    let engine = engine();
+    if matches!(engine, Engine::Source(_)) {
+        tools::fix_path();
+    }
     let root = pipeline::default_root().expect("sem $HOME");
     let settings = Settings::load(&root).sanitize();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App {
             root,
-            source: source(),
+            engine,
             busy: Mutex::new(Busy::Idle),
             settings: Mutex::new(settings),
         })
