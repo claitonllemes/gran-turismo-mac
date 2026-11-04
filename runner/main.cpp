@@ -17,7 +17,7 @@ int usage() {
                  "usage: gt4-run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
-                 "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
+                 "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n");
     return 2;
 }
@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     bool window = false, fullscreen = false;
-    std::string load_path;
+    std::string load_path, controls;
     std::uint64_t run_frames = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
@@ -63,6 +63,7 @@ int main(int argc, char **argv) {
             ps2::g_options.axis_presses.push_back(press);
         }
         else if (a == "--window") window = true;
+        else if (a == "--controls" && i + 1 < argc) controls = argv[++i];
         else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -76,7 +77,7 @@ int main(int argc, char **argv) {
         else return usage();
     }
 
-    if (window && !open_window(fullscreen)) return 1;
+    if (window && !open_window(fullscreen, controls)) return 1;
     register_generated_code();
     register_generated_vu();
     const auto emulate = [&]() -> int {

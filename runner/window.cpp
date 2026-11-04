@@ -13,7 +13,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -29,7 +32,14 @@ struct KeyBinding {
     std::uint16_t button;
 };
 
-constexpr KeyBinding kKeys[] = {
+// a controller input is a button, or a trigger axis when button is SDL_CONTROLLER_BUTTON_INVALID
+struct PadBinding {
+    SDL_GameControllerButton button;
+    SDL_GameControllerAxis axis;
+    std::uint16_t mask;
+};
+
+std::vector<KeyBinding> g_keys = {
     {SDL_SCANCODE_UP, kUp},         {SDL_SCANCODE_DOWN, kDown},     {SDL_SCANCODE_LEFT, kLeft},
     {SDL_SCANCODE_RIGHT, kRight},   {SDL_SCANCODE_Z, kCross},       {SDL_SCANCODE_X, kCircle},
     {SDL_SCANCODE_A, kSquare},      {SDL_SCANCODE_S, kTriangle},    {SDL_SCANCODE_Q, kL1},
@@ -37,20 +47,88 @@ constexpr KeyBinding kKeys[] = {
     {SDL_SCANCODE_RETURN, kStart},  {SDL_SCANCODE_BACKSPACE, kSelect},
 };
 
-struct PadBinding {
-    SDL_GameControllerButton button;
-    std::uint16_t mask;
+constexpr SDL_GameControllerAxis kNoAxis = SDL_CONTROLLER_AXIS_INVALID;
+constexpr SDL_GameControllerButton kNoButton = SDL_CONTROLLER_BUTTON_INVALID;
+
+std::vector<PadBinding> g_pad_buttons = {
+    {SDL_CONTROLLER_BUTTON_A, kNoAxis, kCross},          {SDL_CONTROLLER_BUTTON_B, kNoAxis, kCircle},
+    {SDL_CONTROLLER_BUTTON_X, kNoAxis, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kNoAxis, kTriangle},
+    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kNoAxis, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kNoAxis, kR1},
+    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2},   {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2},
+    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kNoAxis, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kNoAxis, kR3},
+    {SDL_CONTROLLER_BUTTON_BACK, kNoAxis, kSelect},      {SDL_CONTROLLER_BUTTON_START, kNoAxis, kStart},
+    {SDL_CONTROLLER_BUTTON_DPAD_UP, kNoAxis, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kNoAxis, kDown},
+    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kNoAxis, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kNoAxis, kRight},
 };
 
-constexpr PadBinding kPadButtons[] = {
-    {SDL_CONTROLLER_BUTTON_A, kCross},          {SDL_CONTROLLER_BUTTON_B, kCircle},
-    {SDL_CONTROLLER_BUTTON_X, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kTriangle},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kR1},
-    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kR3},
-    {SDL_CONTROLLER_BUTTON_BACK, kSelect},      {SDL_CONTROLLER_BUTTON_START, kStart},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kDown},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kRight},
+constexpr struct {
+    const char *name;
+    std::uint16_t mask;
+} kButtonNames[] = {
+    {"select", kSelect}, {"l3", kL3},     {"r3", kR3},       {"start", kStart},       {"up", kUp},         {"right", kRight},
+    {"down", kDown},     {"left", kLeft}, {"l2", kL2},       {"r2", kR2},             {"l1", kL1},         {"r1", kR1},
+    {"triangle", kTriangle}, {"circle", kCircle}, {"cross", kCross}, {"square", kSquare},
 };
+
+std::string trim(const std::string &text) {
+    const auto first = text.find_first_not_of(" \t\r");
+    if (first == std::string::npos) return {};
+    return text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
+}
+
+// One binding per line: "key <button> <SDL scancode name>" or "pad <button> <SDL controller button or axis name>".
+// The file replaces every default binding; a button without a line is unbound.
+bool load_controls(const std::string &path) {
+    std::ifstream in(path);
+    if (!in) {
+        std::fprintf(stderr, "[controls] cannot read %s\n", path.c_str());
+        return false;
+    }
+    std::vector<KeyBinding> keys;
+    std::vector<PadBinding> pads;
+    std::string line;
+    for (int number = 1; std::getline(in, line); ++number) {
+        line = trim(line.substr(0, line.find('#')));
+        if (line.empty()) continue;
+        const auto first = line.find(' ');
+        const auto second = first == std::string::npos ? std::string::npos : line.find(' ', first + 1);
+        if (second == std::string::npos) {
+            std::fprintf(stderr, "[controls] %s:%d: expected \"key|pad <button> <name>\"\n", path.c_str(), number);
+            return false;
+        }
+        const std::string kind = line.substr(0, first), button = line.substr(first + 1, second - first - 1), name = trim(line.substr(second + 1));
+        std::uint16_t mask = 0;
+        for (const auto &b : kButtonNames)
+            if (button == b.name) mask = b.mask;
+        if (!mask) {
+            std::fprintf(stderr, "[controls] %s:%d: unknown PS2 button \"%s\"\n", path.c_str(), number, button.c_str());
+            return false;
+        }
+        if (kind == "key") {
+            const SDL_Scancode key = SDL_GetScancodeFromName(name.c_str());
+            if (key == SDL_SCANCODE_UNKNOWN) {
+                std::fprintf(stderr, "[controls] %s:%d: unknown key \"%s\"\n", path.c_str(), number, name.c_str());
+                return false;
+            }
+            keys.push_back({key, mask});
+        } else if (kind == "pad") {
+            const SDL_GameControllerButton pad = SDL_GameControllerGetButtonFromString(name.c_str());
+            const SDL_GameControllerAxis axis = pad == kNoButton ? SDL_GameControllerGetAxisFromString(name.c_str()) : kNoAxis;
+            if (pad == kNoButton && axis != SDL_CONTROLLER_AXIS_TRIGGERLEFT && axis != SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                std::fprintf(stderr, "[controls] %s:%d: unknown controller button \"%s\"\n", path.c_str(), number, name.c_str());
+                return false;
+            }
+            pads.push_back({pad, axis, mask});
+        } else {
+            std::fprintf(stderr, "[controls] %s:%d: unknown kind \"%s\"\n", path.c_str(), number, kind.c_str());
+            return false;
+        }
+    }
+    g_keys = std::move(keys);
+    g_pad_buttons = std::move(pads);
+    std::fprintf(stderr, "[controls] %zu keys, %zu controller inputs from %s\n", g_keys.size(), g_pad_buttons.size(), path.c_str());
+    return true;
+}
 
 SDL_Window *g_window = nullptr;
 SDL_AudioDeviceID g_audio = 0;
@@ -119,25 +197,30 @@ void poll_port(int port) {
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
     if (port == 0) {
+        // the keys on the D-pad also push the left stick all the way, since GT4 steers with it
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        for (const KeyBinding &b : kKeys)
-            if (keys[b.key]) pressed |= b.button;
-        if (keys[SDL_SCANCODE_LEFT]) lx = 0x00;
-        if (keys[SDL_SCANCODE_RIGHT]) lx = 0xFF;
-        if (keys[SDL_SCANCODE_UP]) ly = 0x00;
-        if (keys[SDL_SCANCODE_DOWN]) ly = 0xFF;
+        std::uint16_t typed = 0;
+        for (const KeyBinding &b : g_keys)
+            if (keys[b.key]) typed |= b.button;
+        if (typed & kLeft) lx = 0x00;
+        if (typed & kRight) lx = 0xFF;
+        if (typed & kUp) ly = 0x00;
+        if (typed & kDown) ly = 0xFF;
+        pressed |= typed;
     }
     if (pad) {
-        for (const PadBinding &b : kPadButtons)
-            if (SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
-        const auto trigger = [&](SDL_GameControllerAxis a, std::uint16_t bit, std::uint8_t &pressure) {
-            const int v = SDL_GameControllerGetAxis(pad, a);
-            if (v <= 2000 || (pressed & bit)) return;
-            pressed |= bit;
-            pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
-        };
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
+        for (const PadBinding &b : g_pad_buttons)
+            if (b.button != kNoButton && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+        // a trigger gives L2/R2 pressure unless a button already holds them fully pressed
+        for (const PadBinding &b : g_pad_buttons) {
+            if (b.button != kNoButton || (pressed & b.mask)) continue;
+            const int v = SDL_GameControllerGetAxis(pad, b.axis);
+            if (v <= 2000) continue;
+            pressed |= b.mask;
+            const auto pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
+            if (b.mask == kL2) l2 = pressure;
+            if (b.mask == kR2) r2 = pressure;
+        }
         if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
@@ -281,11 +364,12 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
 
 }
 
-bool open_window(bool fullscreen) {
+bool open_window(bool fullscreen, const std::string &controls) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+    if (!controls.empty() && !load_controls(controls)) return false;
     const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
     g_window = SDL_CreateWindow("Gran Turismo 4",SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
     if (!g_window) {
