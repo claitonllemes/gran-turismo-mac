@@ -1,12 +1,13 @@
-//! Gera o Gran Turismo 4.app e o DMG em build/package/, sem Tauri nem Bun:
-//! compila o launcher GPUI e monta o bundle (Info.plist, ícone, kit).
+//! Builds Gran Turismo 4.app and the DMG in build/package/, without Tauri or
+//! Bun: compiles the GPUI launcher and assembles the bundle (Info.plist, icon,
+//! kit) itself.
 //!
-//! O app leva o kit do motor em Contents/Resources/kit: recompiladores, Ninja,
-//! runtime, runner, SDL2 e wgpu-native. No Mac do jogador a preparação só
-//! precisa das Xcode Command Line Tools. A versão vem do `Cargo.toml` do
-//! launcher e o número do build, da contagem de commits.
+//! The app carries the engine kit in Contents/Resources/kit: recompilers,
+//! Ninja, runtime, runner, SDL2 and wgpu-native. On the player's Mac, preparing
+//! the game only needs the Xcode Command Line Tools. The version comes from the
+//! launcher's `Cargo.toml` and the build number from the commit count.
 //!
-//! Uso: `cargo run --release --manifest-path package/Cargo.toml`
+//! Usage: `cargo run --release --manifest-path package/Cargo.toml`
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -36,7 +37,7 @@ fn run() -> Result<()> {
     let repo = fs::canonicalize(&repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     let out = repo.join("build/package");
 
-    println!("== kit do motor");
+    println!("== engine kit");
     exec(
         Command::new("cargo")
             .args(["run", "--release", "--quiet", "--manifest-path"])
@@ -45,8 +46,8 @@ fn run() -> Result<()> {
             .arg(&out)
             .current_dir(&repo),
     )?;
-    // O ld assina os binários só para o ld ("linker-signed"); o app leva
-    // assinaturas ad hoc de verdade, que o selo do pacote confere.
+    // ld only gives the binaries a "linker-signed" signature; the app needs
+    // real ad hoc signatures, which the bundle seal checks.
     let mut binaries: Vec<PathBuf> = fs::read_dir(out.join("kit/bin"))
         .map_err(|e| format!("kit/bin: {e}"))?
         .map(|entry| entry.map(|e| e.path()))
@@ -61,7 +62,7 @@ fn run() -> Result<()> {
         Command::new("cargo")
             .args(["build", "--release", "--manifest-path"])
             .arg(launcher.join("Cargo.toml"))
-            // O mesmo mínimo do LSMinimumSystemVersion.
+            // The same minimum as LSMinimumSystemVersion.
             .env("MACOSX_DEPLOYMENT_TARGET", MINIMUM_SYSTEM)
             .current_dir(&repo),
     )?;
@@ -83,8 +84,8 @@ fn run() -> Result<()> {
     fs::write(&plist, info_plist(&version, &build)).map_err(|e| format!("{}: {e}", plist.display()))?;
     icns(&launcher.join("icon.png"), &resources.join("icon.icns"), &out)?;
     exec(Command::new("ditto").arg(out.join("kit")).arg(resources.join("kit")))?;
-    // Os binários do kit já vêm assinados; aqui assina o launcher e sela o
-    // bundle (Info.plist e Resources).
+    // The kit binaries are already signed; this signs the launcher and seals
+    // the bundle (Info.plist and Resources).
     exec(
         Command::new("codesign")
             .args(["--force", "--options", "runtime", "--identifier", IDENTIFIER, "--sign", "-"])
@@ -113,12 +114,13 @@ fn run() -> Result<()> {
 
     let size = fs::metadata(&dmg).map_err(|e| format!("{}: {e}", dmg.display()))?.len();
     println!();
-    println!("Pronto: {}", app.display());
-    println!("        {} ({})", dmg.display(), human(size));
+    println!("Done: {}", app.display());
+    println!("      {} ({})", dmg.display(), human(size));
     Ok(())
 }
 
-/// A versão do app: `version` da seção `[package]` do `Cargo.toml` do launcher.
+/// The app version: `version` in the `[package]` section of the launcher's
+/// `Cargo.toml`.
 fn cargo_version(path: &Path) -> Result<String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut section = "";
@@ -138,11 +140,12 @@ fn cargo_version(path: &Path) -> Result<String> {
             }
         }
     }
-    Err(format!("{}: sem version em [package]", path.display()))
+    Err(format!("{}: no version in [package]", path.display()))
 }
 
 fn info_plist(version: &str, build: &str) -> String {
     let entries = [
+        // The launcher UI is in Portuguese, so system dialogs follow it.
         ("CFBundleDevelopmentRegion", "pt-BR"),
         ("CFBundleDisplayName", APP_NAME),
         ("CFBundleExecutable", EXECUTABLE),
@@ -174,15 +177,15 @@ fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// O `.icns` a partir do PNG, com `sips` e `iconutil`. Os tamanhos maiores que
-/// o PNG ficam de fora: o macOS reduz o maior que houver.
+/// The `.icns` from the PNG, with `sips` and `iconutil`. Sizes larger than the
+/// PNG are left out: macOS scales down the largest one present.
 fn icns(png: &Path, icns: &Path, work: &Path) -> Result<()> {
     let side = output(Command::new("sips").args(["-g", "pixelWidth"]).arg(png))?;
     let side: u32 = side
         .lines()
         .find_map(|line| line.trim().strip_prefix("pixelWidth: "))
         .and_then(|width| width.parse().ok())
-        .ok_or_else(|| format!("{}: sem pixelWidth", png.display()))?;
+        .ok_or_else(|| format!("{}: no pixelWidth", png.display()))?;
     let iconset = work.join("icon.iconset");
     remove(&iconset)?;
     fs::create_dir_all(&iconset).map_err(|e| format!("{}: {e}", iconset.display()))?;
@@ -215,7 +218,7 @@ fn remove(path: &Path) -> Result<()> {
     .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Tamanho no estilo do `du -h`: 123M, 4,5K.
+/// Size in the style of `du -h`: 123M, 4.5K.
 fn human(bytes: u64) -> String {
     let mut value = bytes as f64;
     for unit in ["B", "K", "M", "G"] {
@@ -240,14 +243,14 @@ fn exec(command: &mut Command) -> Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{} terminou com {status}", name(command)))
+        Err(format!("{} exited with {status}", name(command)))
     }
 }
 
 fn output(command: &mut Command) -> Result<String> {
     let result = command.output().map_err(|e| format!("{}: {e}", name(command)))?;
     if !result.status.success() {
-        return Err(format!("{} terminou com {}", name(command), result.status));
+        return Err(format!("{} exited with {}", name(command), result.status));
     }
     Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
 }

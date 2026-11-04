@@ -27,7 +27,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 - Xcode Command Line Tools
 - Homebrew: `brew install cmake ninja`
 - Rust: `curl https://sh.rustup.rs -sSf | sh`
-- Bun, para o launcher: `curl -fsSL https://bun.sh/install | bash`
+- Bun, só para o launcher Tauri antigo: `curl -fsSL https://bun.sh/install | bash`
 
 O CMake baixa e compila o SDL2, o Ninja e o wgpu-native nas versões fixadas no `CMakeLists.txt`.
 
@@ -37,7 +37,7 @@ O CMake baixa e compila o SDL2, o Ninja e o wgpu-native nas versões fixadas no 
 cargo run --release --manifest-path package/Cargo.toml
 ```
 
-Compila o kit do motor, gera o `Gran Turismo 4.app` com o kit em `Contents/Resources/kit`, assina ad hoc e monta o `Gran Turismo 4 <versão>.dmg`, tudo em `build/package/`.
+Compila o kit do motor e o launcher GPUI, monta o `Gran Turismo 4.app` (Info.plist, ícone e o kit em `Contents/Resources/kit`), assina ad hoc e monta o `Gran Turismo 4 <versão>.dmg`, tudo em `build/package/`, sem Tauri nem Bun. A versão vem do `Cargo.toml` do `launcher-gpui/`.
 
 ## Launcher
 
@@ -53,7 +53,7 @@ O launcher (Tauri 2, Rust + TypeScript) faz tudo sem linha de comando:
 - **Controles:** cada botão do PS2 numa tecla e num botão do controle.
 - **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
 
-O launcher novo, em Rust puro com GPUI (epic #35), está em `launcher-gpui/` e já tem as 5 telas; ainda falta empacotá-lo no `.app` e validar a paridade com o launcher Tauri antes de trocar um pelo outro:
+O launcher novo, em Rust puro com GPUI (epic #35), está em `launcher-gpui/` e já tem as 5 telas e é o launcher do `.app`; falta validar a paridade com o launcher Tauri antes de remover o antigo:
 
 ```bash
 cd launcher-gpui && cargo run
