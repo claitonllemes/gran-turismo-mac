@@ -3,6 +3,8 @@
 
 pub mod card;
 pub mod controls;
+mod controls_keys;
+mod controls_pad;
 pub mod home;
 pub mod prepare;
 pub mod settings;
