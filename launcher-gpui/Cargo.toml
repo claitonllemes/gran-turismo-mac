@@ -1,0 +1,25 @@
+[package]
+name = "gt4-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Launcher do Gran Turismo 4 para macOS, em GPUI"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "gt4-launcher"
+path = "src/main.rs"
+
+[dependencies]
+prep = { path = "../prep" }
+# O gpui-component 0.9 usa o gpui-pre, um snapshot do GPUI do Zed publicado
+# no crates.io; o `gpui` 0.2.x de lá é de 2025 e não serve para ele.
+gpui = { package = "gpui-pre", version = "=0.3.11" }
+# `runtime_shaders`: sem o compilador `metal` (só as Command Line Tools), os
+# shaders compilam quando a janela abre. `font-kit`: sem ele não sai texto.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", features = ["font-kit", "runtime_shaders"] }
+gpui-component = "=0.9.0"
+rfd = "0.17.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+env_logger = "0.11"
