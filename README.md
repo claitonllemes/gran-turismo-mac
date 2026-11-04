@@ -67,6 +67,8 @@ O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas está
 
 A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
 
+To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.
+
 ## Ganchos nativos
 
 Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE já é C++ compilado, e escrever instruções na memória durante o jogo não teria efeito. `gt4/hooks/<código do disco>.txt` lista `endereço instrução nome`, e o `eerecomp --hooks` faz o código traduzido chamar `gt4::<nome>(c)` antes da instrução daquele endereço. O gancho vê os registradores do EE e a memória; devolve `false` para seguir com o jogo ou `true` para sair da função com `c.pc` já posto. Um gancho cuja instrução não bate com o disco (outra versão do jogo) fica de fora com um aviso. Como `gt4/` entra no carimbo, mudar um gancho pede preparar de novo.

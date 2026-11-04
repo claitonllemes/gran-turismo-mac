@@ -376,6 +376,9 @@ void show_speed() {
         std::snprintf(title + used, sizeof title - used, "  vu1 interpreted %.0f/s", static_cast<double>(interpreted - interpreted_start) / seconds);
     }
     SDL_SetWindowTitle(g_window, title);
+    // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run
+    static const bool log = std::getenv("PS2_SPEED_LOG") != nullptr;
+    if (log) std::fprintf(stderr, "[speed] frame %llu %s\n", static_cast<unsigned long long>(ps2::frame_count()), title + std::strlen("Gran Turismo 4  "));
     start = now;
     frames = 0;
     emu_start = emu;
