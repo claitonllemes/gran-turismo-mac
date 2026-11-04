@@ -14,11 +14,12 @@ Este repositório não contém nenhum código ou dado do jogo. Você usa uma ima
 - Xcode Command Line Tools: `xcode-select --install`
 - Homebrew: `brew install cmake ninja sdl2`
 - Rust: `curl https://sh.rustup.rs -sSf | sh`
+- Bun, para o launcher: `curl -fsSL https://bun.sh/install | bash`
 
 ## Launcher
 
 ```bash
-cd launcher && npm install && npx tauri dev
+cd launcher && bun install && bun tauri dev
 ```
 
 O launcher (Tauri 2, Rust + TypeScript) faz tudo sem linha de comando:
