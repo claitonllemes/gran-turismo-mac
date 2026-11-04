@@ -109,6 +109,8 @@ struct WindowTarget {
 bool attach_window(const WindowTarget &target);
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present_frame();
+// A picture drawn over the game inside the picture area (straight RGBA bytes, any size up to 1280x720); null clears it. Any thread.
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
 void init_graphics();
 void start_render_thread();
 void start_vu_thread();

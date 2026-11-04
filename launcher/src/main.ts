@@ -164,7 +164,7 @@ function home(s: Status): HTMLElement[] {
         h(
           "p",
           { class: "muted small" },
-          `${s.settings.scale}x · ${s.settings.widescreen ? "widescreen" : "4:3"} · ${s.settings.fullscreen ? "tela cheia" : "janela"} · F11 alterna a tela cheia no jogo`,
+          `${s.settings.scale}x · ${s.settings.widescreen ? "widescreen" : "4:3"} · ${s.settings.fullscreen ? "tela cheia" : "janela"} · Esc abre o menu no jogo, F11 alterna a tela cheia`,
         ),
       ),
     );
@@ -410,7 +410,7 @@ function settings(s: Status): HTMLElement[] {
     card(
       "Tela",
       toggle("Widescreen", "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 para o jogo desenhar em widescreen.", s.settings.widescreen, (st, v) => (st.widescreen = v)),
-      toggle("Tela cheia", "Abre o jogo em tela cheia. F11 alterna durante o jogo.", s.settings.fullscreen, (st, v) => (st.fullscreen = v)),
+      toggle("Tela cheia", "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu (Esc) também.", s.settings.fullscreen, (st, v) => (st.fullscreen = v)),
     ),
     h("p", { class: "muted small" }, "Os ajustes valem na próxima vez que você abrir o jogo."),
   ];

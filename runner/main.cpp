@@ -18,7 +18,8 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
-                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n");
+                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n"
+                 "              [--states dir] [--stamp prep.stamp]\n");
     return 2;
 }
 
@@ -28,7 +29,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     bool window = false, fullscreen = false;
-    std::string load_path, controls;
+    std::string load_path, controls, states_dir, stamp_file;
     std::uint64_t run_frames = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
@@ -64,6 +65,8 @@ int main(int argc, char **argv) {
         }
         else if (a == "--window") window = true;
         else if (a == "--controls" && i + 1 < argc) controls = argv[++i];
+        else if (a == "--states" && i + 1 < argc) states_dir = argv[++i];
+        else if (a == "--stamp" && i + 1 < argc) stamp_file = argv[++i];
         else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -77,7 +80,7 @@ int main(int argc, char **argv) {
         else return usage();
     }
 
-    if (window && !open_window(fullscreen, controls)) return 1;
+    if (window && !open_window(fullscreen, controls, states_dir, stamp_file)) return 1;
     register_generated_code();
     register_generated_vu();
     const auto emulate = [&]() -> int {

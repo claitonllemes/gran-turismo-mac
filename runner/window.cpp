@@ -1,5 +1,7 @@
 #include "window.hpp"
 
+#include "menu.hpp"
+
 #include "ps2/system.hpp"
 
 #include <SDL.h>
@@ -14,8 +16,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -135,6 +139,14 @@ SDL_AudioDeviceID g_audio = 0;
 // the keyboard drives the first controller port along with the first game controller, a second one is player 2
 SDL_GameController *g_pads[2] = {};
 std::uint64_t g_last = 0;
+bool g_threaded = false;
+std::atomic<int> g_volume{100};
+
+void toggle_fullscreen() {
+    const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
+    SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
+}
 
 // The GS presents straight to the window's CAMetalLayer through wgpu-native.
 bool attach_gpu() {
@@ -226,6 +238,15 @@ void poll_port(int port) {
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
         ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
     }
+    // The menu owns the input while it is open; what was held when it closed stays muted until it is let go.
+    static bool muted[2] = {};
+    if (menu::is_open()) muted[port] = true;
+    if (muted[port]) {
+        if (!menu::is_open() && !pressed) muted[port] = false;
+        pressed = 0;
+        l2 = r2 = 0xFF;
+        lx = ly = rx = ry = 0x80;
+    }
     rumble(port);
     static std::uint64_t last[2] = {~0ull, ~0ull};
     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
@@ -245,11 +266,10 @@ void poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) ps2::halt("window closed");
-        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
-            const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
-            SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-            SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
-        }
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) menu::toggle();
+        else if (e.type == SDL_KEYDOWN && menu::is_open()) menu::key(e.key.keysym.scancode);
+        if (e.type == SDL_CONTROLLERBUTTONDOWN) menu::pad(static_cast<SDL_GameControllerButton>(e.cbutton.button));
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             int w = 0, h = 0;
             SDL_Metal_GetDrawableSize(g_window, &w, &h);
@@ -263,6 +283,7 @@ void poll() {
                     pad = nullptr;
                 }
     }
+    menu::tick();
     poll_port(0);
     poll_port(1);
 }
@@ -279,8 +300,23 @@ struct PaceTimer {
     }
 };
 
+// The menu holds the emulation at a vblank and keeps showing the last picture with the menu over it.
+void hold_for_menu() {
+    while (menu::is_open() && !ps2::halted()) {
+        if (g_threaded) {
+            ps2::post_present();
+        } else {
+            poll();
+            ps2::present_frame();
+        }
+        SDL_Delay(16);
+    }
+    g_last = 0;
+}
+
 void pace() {
     const PaceTimer timer;
+    if (menu::is_open()) hold_for_menu();
     if (g_audio) {
         // The audio device clock paces emulation: wait while more than ~80 ms of sound is queued.
         while (SDL_GetQueuedAudioSize(g_audio) > 80 * kAudioBytesPerMs) SDL_Delay(1);
@@ -359,12 +395,25 @@ void on_vblank() {
 
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
     if (SDL_GetQueuedAudioSize(g_audio) > 500 * kAudioBytesPerMs) return;
-    SDL_QueueAudio(g_audio, samples, static_cast<Uint32>(frames * 4));
+    const int volume = g_volume.load(std::memory_order_relaxed);
+    if (volume >= 100) {
+        SDL_QueueAudio(g_audio, samples, static_cast<Uint32>(frames * 4));
+        return;
+    }
+    std::vector<std::int16_t> scaled(frames * 2);
+    for (std::size_t i = 0; i < scaled.size(); ++i) scaled[i] = static_cast<std::int16_t>(samples[i] * volume / 100);
+    SDL_QueueAudio(g_audio, scaled.data(), static_cast<Uint32>(frames * 4));
+}
+
+// "key=value" lines, the stamp is compared as a whole so only its text matters
+std::string read_text(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 }
 
-bool open_window(bool fullscreen, const std::string &controls) {
+bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
@@ -389,6 +438,16 @@ bool open_window(bool fullscreen, const std::string &controls) {
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
+    menu::Config config;
+    config.states_dir = states_dir;
+    config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
+    config.widescreen = ps2::g_options.widescreen;
+    menu::Actions actions;
+    actions.toggle_fullscreen = toggle_fullscreen;
+    actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
+    actions.set_volume = [](int percent) { g_volume.store(percent); };
+    actions.quit = [] { ps2::halt("window closed"); };
+    menu::init(config, std::move(actions));
     return true;
 }
 
@@ -400,6 +459,7 @@ int run_window(const std::function<int()> &emulate) {
     }
     std::fprintf(stderr, "[window] presenting through Metal\n");
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
+    g_threaded = threads;
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
         return emulate();

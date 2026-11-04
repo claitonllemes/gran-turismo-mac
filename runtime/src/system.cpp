@@ -2,6 +2,7 @@
 #include "gs/gif.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
+#include "gs/gpu/gpu.hpp"
 #include "gs/gs.hpp"
 #include "gs/queue.hpp"
 #include "hw.hpp"
@@ -498,6 +499,7 @@ bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::
 bool attach_window(const WindowTarget &t) { return gs::attach_window(t.layer, t.width, t.height); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
 bool present_frame() { return gs::present(); }
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) { gs::gpu::set_overlay(rgba, width, height); }
 void init_graphics() { gs::init(); }
 void start_render_thread() { gs::start_thread(); }
 void start_vu_thread() { gs::queue::vu().start(32u << 20); }

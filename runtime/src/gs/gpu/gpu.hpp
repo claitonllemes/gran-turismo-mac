@@ -40,6 +40,8 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 bool attach_surface(const SurfaceTarget &target);
 void resize_surface(std::uint32_t width, std::uint32_t height);
 bool has_surface();
+// A picture drawn over the game inside the picture area, straight RGBA bytes; null clears it. Any thread.
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
 bool present(const DisplaySource &src);
 double busy_ms();
 void stats();

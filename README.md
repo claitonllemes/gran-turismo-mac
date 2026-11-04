@@ -75,6 +75,16 @@ Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE 
 
 `--json` troca o texto por um evento JSON por linha (etapa, andamento da compilação, rodadas de exploração, pronto ou erro).
 
+## Menu no jogo
+
+**Esc** (ou o botão central do controle, o Guide) abre o menu sobre o jogo e pausa a emulação; Esc ou B voltam. Setas e Enter (direcional e A no controle) escolhem:
+
+- **Slot** (1 a 4), **Salvar estado** e **Carregar estado**: estados rápidos em `~/Library/Application Support/GT4/states/slotN.state`, com o `prep.stamp` de quem os gravou ao lado (`slotN.stamp`). Um estado de outra preparação aparece como "de outra preparação" e não carrega, porque o runtime e o código gerado podem ter mudado.
+- **Tela cheia** e **Volume** (de 0 a 100%, de 10 em 10).
+- **Voltar ao launcher**, que fecha o jogo.
+
+Com o menu aberto o PS2 não recebe nada do teclado nem do controle, e o que estava apertado ao fechar fica mudo até soltar, para o Enter de "Continuar" não virar um Start no jogo. O menu é desenhado pelo passe de blit: o runner monta uma imagem RGBA com fonte de bitmap (`ps2::set_overlay`) e o shader a mistura sobre o quadro. O launcher passa `--states <pasta> --stamp <prep.stamp>`; sem `--states` o salvar e o carregar ficam desligados.
+
 `gt4-run --controls <arquivo>` troca o mapeamento padrão de teclado e controle. Uma linha por entrada, com os nomes do SDL: `key cross Z`, `pad l2 lefttrigger`. Um botão sem linha fica sem mapeamento.
 
 ## Créditos

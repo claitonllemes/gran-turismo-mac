@@ -104,7 +104,7 @@ FetchContent_MakeAvailable(sdl2 ninja)
 
 # Runner: janela SDL2 com uma CAMetalLayer, som e controle. O prep liga o
 # gt4-run com ele, o runtime e o C++ gerado do jogo.
-add_library(gt4runner STATIC runner/main.cpp runner/window.cpp)
+add_library(gt4runner STATIC runner/main.cpp runner/window.cpp runner/menu.cpp)
 target_compile_options(gt4runner PRIVATE -Wall -Wextra)
 target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static)
 

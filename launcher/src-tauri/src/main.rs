@@ -269,6 +269,10 @@ fn play(handle: AppHandle, app: State<App>) -> Result<(), String> {
         .arg(layout.memcard())
         .arg("--controls")
         .arg(&controls)
+        .arg("--states")
+        .arg(app.root.join("states"))
+        .arg("--stamp")
+        .arg(app.root.join(stamp::FILE))
         .arg(if settings.fullscreen {
             "--fullscreen"
         } else {

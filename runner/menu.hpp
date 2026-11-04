@@ -1,0 +1,38 @@
+#pragma once
+
+#include <SDL.h>
+
+#include <functional>
+#include <string>
+
+// The in-game menu: pauses the emulation and draws over the game through ps2::set_overlay.
+// Everything except is_open() and the state completion runs on the thread that polls the window.
+namespace menu {
+
+struct Actions {
+    std::function<void()> toggle_fullscreen;
+    std::function<bool()> fullscreen;
+    std::function<void(int percent)> set_volume;
+    std::function<void()> quit;
+};
+
+struct Config {
+    // Where the quick states go; empty hides saving and loading.
+    std::string states_dir;
+    // The text of prep.stamp: a state only loads under the preparation that wrote it.
+    std::string stamp;
+    bool widescreen = false;
+    int volume = 100;
+};
+
+void init(const Config &config, Actions actions);
+
+// True while the menu is on screen, which is also while the emulation is held.
+bool is_open();
+void toggle();
+void key(SDL_Scancode key);
+void pad(SDL_GameControllerButton button);
+// Shows what a finished save or load reports and takes it off the screen after a moment.
+void tick();
+
+}

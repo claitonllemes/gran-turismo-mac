@@ -7,10 +7,13 @@ struct Blit {
     out_width: u32,
     out_height: u32,
     options: u32,
+    overlay_width: u32,
+    overlay_height: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
 @group(0) @binding(1) var<uniform> blit: Blit;
+@group(0) @binding(2) var<storage, read> overlay: array<u32>;
 
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -81,5 +84,11 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c = scene(in.uv);
     if ((blit.options & 1u) != 0u) { c = edge_aa(in.uv, c); }
+    if (blit.overlay_width != 0u) {
+        let ox = min(u32(in.uv.x * f32(blit.overlay_width)), blit.overlay_width - 1u);
+        let oy = min(u32(in.uv.y * f32(blit.overlay_height)), blit.overlay_height - 1u);
+        let o = unpack4x8unorm(overlay[oy * blit.overlay_width + ox]);
+        c = mix(c, o.rgb, o.a);
+    }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
