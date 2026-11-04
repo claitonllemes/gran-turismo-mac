@@ -34,7 +34,7 @@ O CMake baixa e compila o SDL2, o Ninja e o wgpu-native nas versões fixadas no 
 ## App e DMG
 
 ```bash
-package/build.sh
+cargo run --release --manifest-path package/Cargo.toml
 ```
 
 Compila o kit do motor, gera o `Gran Turismo 4.app` com o kit em `Contents/Resources/kit`, assina ad hoc e monta o `Gran Turismo 4 <versão>.dmg`, tudo em `build/package/`.
@@ -63,9 +63,15 @@ cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 
 O `prep` lê o disco, descompacta o `CORE.GT4`, traduz o código para C++, roda o jogo sem janela para achar funções e microprogramas da VU1 que a tradução estática não viu, e compila o `gt4-run`. Tudo fica em `~/Library/Application Support/GT4/` (`--out` muda a pasta). No fim ele mostra o comando para jogar.
 
-O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas estáticas do runtime, do runner, do SDL2 e do wgpu-native, e os cabeçalhos do runtime. A partir do repositório, o `prep` compila o kit com CMake em `engine/` e o instala em `kit/` na pasta de saída; `--kit <pasta>` usa um kit pronto, como o do app. O jogo é compilado por um `build.ninja` que o `prep` escreve em `build/`. `prep kit <pasta>` só compila o kit, em `<pasta>/kit`.
+O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas estáticas do runtime, do runner, dos ganchos do GT4, do SDL2 e do wgpu-native, os cabeçalhos do runtime e as listas de ganchos. A partir do repositório, o `prep` compila o kit com CMake em `engine/` e o instala em `kit/` na pasta de saída; `--kit <pasta>` usa um kit pronto, como o do app. O jogo é compilado por um `build.ninja` que o `prep` escreve em `build/`. `prep kit <pasta>` só compila o kit, em `<pasta>/kit`.
 
 A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
+
+## Ganchos nativos
+
+Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE já é C++ compilado, e escrever instruções na memória durante o jogo não teria efeito. `gt4/hooks/<código do disco>.txt` lista `endereço instrução nome`, e o `eerecomp --hooks` faz o código traduzido chamar `gt4::<nome>(c)` antes da instrução daquele endereço. O gancho vê os registradores do EE e a memória; devolve `false` para seguir com o jogo ou `true` para sair da função com `c.pc` já posto. Um gancho cuja instrução não bate com o disco (outra versão do jogo) fica de fora com um aviso. Como `gt4/` entra no carimbo, mudar um gancho pede preparar de novo.
+
+- **Widescreen** (`widescreen.cpp`): com o GT4 em 16:9 nas opções do jogo, o texto sai na proporção certa em vez de esticado. Em 4:3 nada muda.
 
 `--json` troca o texto por um evento JSON por linha (etapa, andamento da compilação, rodadas de exploração, pronto ou erro).
 

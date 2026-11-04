@@ -15,6 +15,7 @@ fn fake_kit(name: &str, id: &str) -> PathBuf {
         "bin/ninja",
         "lib/libps2runtime.a",
         "lib/libgt4runner.a",
+        "lib/libgt4hooks.a",
         "lib/libSDL2.a",
         "lib/libwgpu_native.a",
         "include/ps2/generated.hpp",

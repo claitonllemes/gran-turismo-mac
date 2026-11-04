@@ -409,7 +409,7 @@ function settings(s: Status): HTMLElement[] {
     ),
     card(
       "Tela",
-      toggle("Widescreen", "Janela em 16:9 e imagem esticada para 16:9.", s.settings.widescreen, (st, v) => (st.widescreen = v)),
+      toggle("Widescreen", "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 para o jogo desenhar em widescreen.", s.settings.widescreen, (st, v) => (st.widescreen = v)),
       toggle("Tela cheia", "Abre o jogo em tela cheia. F11 alterna durante o jogo.", s.settings.fullscreen, (st, v) => (st.fullscreen = v)),
     ),
     h("p", { class: "muted small" }, "Os ajustes valem na próxima vez que você abrir o jogo."),

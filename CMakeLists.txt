@@ -108,11 +108,19 @@ add_library(gt4runner STATIC runner/main.cpp runner/window.cpp)
 target_compile_options(gt4runner PRIVATE -Wall -Wextra)
 target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static)
 
+# Ganchos nativos do GT4: funções C++ que o código traduzido chama no lugar
+# de instruções do jogo (eerecomp --hooks gt4/hooks/<código do disco>.txt)
+add_library(gt4hooks STATIC gt4/widescreen.cpp)
+target_include_directories(gt4hooks PUBLIC .)
+target_compile_options(gt4hooks PRIVATE -Wall -Wextra)
+target_link_libraries(gt4hooks PRIVATE ps2runtime)
+
 # Kit do motor: o que o prep usa para traduzir e compilar o jogo, sem
 # CMake nem Homebrew. `cmake --install <build> --component kit --prefix <kit>`
 set(KIT COMPONENT kit)
 install(TARGETS eerecomp vurecomp ninja RUNTIME DESTINATION bin ${KIT})
-install(TARGETS ps2runtime gt4runner ARCHIVE DESTINATION lib ${KIT})
+install(TARGETS ps2runtime gt4runner gt4hooks ARCHIVE DESTINATION lib ${KIT})
+install(DIRECTORY gt4/hooks/ DESTINATION hooks ${KIT})
 install(FILES "$<TARGET_FILE:SDL2::SDL2-static>" "${wgpu_native_SOURCE_DIR}/lib/libwgpu_native.a"
     DESTINATION lib ${KIT})
 install(DIRECTORY runtime/include/ DESTINATION include ${KIT} FILES_MATCHING PATTERN "*.hpp")

@@ -187,6 +187,10 @@ private:
                 out_ << label(a) << ":\n";
             }
             if (options_.probes.count(a)) line(std::format("probe(c, {});", pc(a)));
+            if (const auto hook = options_.hooks.find(a); hook != options_.hooks.end()) {
+                flush();
+                line(std::format("if (gt4::{}(c)) [[unlikely]] return;", hook->second));
+            }
             const Insn i = at(a);
             const Flow fl = flow(i.op);
             if (fl == Flow::None) {
@@ -748,7 +752,13 @@ void generate(const Image &image, Program &program, const CodegenOptions &option
     fs::create_directories(options.output);
     const std::vector<UnitRow> rows = Generator(image, program, options).run();
     std::ostringstream header, table;
-    header << "#pragma once\n\n#include \"ps2/generated.hpp\"\n\nnamespace gen {\n";
+    header << "#pragma once\n\n#include \"ps2/generated.hpp\"\n\n";
+    if (!options.hooks.empty()) {
+        header << "namespace gt4 {\n";
+        for (const auto &[address, hook] : options.hooks) header << std::format("bool {}(ps2::Cpu &c); // {:08X}\n", hook, address);
+        header << "}\n\n";
+    }
+    header << "namespace gen {\n";
     for (const UnitRow &r : rows) {
         header << "void " << r.function << "(ps2::Cpu &c, std::uint32_t entry, std::uint32_t depth);\n";
         header << "extern const std::uint16_t " << r.table << "[];\n";

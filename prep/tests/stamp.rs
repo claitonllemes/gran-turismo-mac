@@ -9,7 +9,7 @@ fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&base);
     let source = base.join("repo");
-    for dir in ["cmake", "recomp", "runtime/src", "runner"] {
+    for dir in ["cmake", "recomp", "runtime/src", "runner", "gt4"] {
         fs::create_dir_all(source.join(dir)).unwrap();
     }
     fs::write(source.join("CMakeLists.txt"), "project(x)").unwrap();

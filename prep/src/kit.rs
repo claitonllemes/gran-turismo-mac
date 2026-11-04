@@ -4,7 +4,9 @@
 //!
 //! ```text
 //! bin/       eerecomp, vurecomp e ninja
-//! lib/       libps2runtime.a, libgt4runner.a, libSDL2.a e libwgpu_native.a
+//! lib/       libps2runtime.a, libgt4runner.a, libgt4hooks.a, libSDL2.a e
+//!            libwgpu_native.a
+//! hooks/     ganchos nativos de cada versão do jogo (`<código do disco>.txt`)
 //! include/   cabeçalhos do runtime, que o C++ gerado inclui
 //! licenses/  licenças do que vai no app
 //! id         hash das fontes do motor de onde o kit saiu (`stamp::sources_hash`)
@@ -21,22 +23,24 @@ use crate::stamp;
 use crate::{Result, invalid};
 
 /// Alvos do CMake que entram no kit.
-pub const TARGETS: [&str; 6] = [
+pub const TARGETS: [&str; 7] = [
     "eerecomp",
     "vurecomp",
     "ninja",
     "ps2runtime",
     "gt4runner",
+    "gt4hooks",
     "SDL2-static",
 ];
 
 /// Arquivos que um kit completo tem.
-const FILES: [&str; 9] = [
+const FILES: [&str; 10] = [
     "bin/eerecomp",
     "bin/vurecomp",
     "bin/ninja",
     "lib/libps2runtime.a",
     "lib/libgt4runner.a",
+    "lib/libgt4hooks.a",
     "lib/libSDL2.a",
     "lib/libwgpu_native.a",
     "include/ps2/generated.hpp",
@@ -85,6 +89,10 @@ impl Kit {
     pub fn ninja(&self) -> PathBuf {
         self.root.join("bin/ninja")
     }
+    /// Os ganchos nativos de uma versão do jogo; pode não existir.
+    pub fn hooks(&self, serial: &str) -> PathBuf {
+        self.root.join("hooks").join(format!("{serial}.txt"))
+    }
     pub fn id_file(&self) -> PathBuf {
         self.root.join("id")
     }
@@ -115,8 +123,9 @@ const CXXFLAGS: &str = "-O3 -DNDEBUG -std=gnu++20 -arch arm64 \
                         -Wno-unused-label -Wno-unused-variable";
 
 /// Bibliotecas do kit, relativas a ele.
-const LIBS: [&str; 4] = [
+const LIBS: [&str; 5] = [
     "lib/libgt4runner.a",
+    "lib/libgt4hooks.a",
     "lib/libps2runtime.a",
     "lib/libSDL2.a",
     "lib/libwgpu_native.a",

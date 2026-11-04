@@ -1,0 +1,7 @@
+# Ganchos nativos do Gran Turismo 4 americano (SCUS-97328), lidos pelo
+# eerecomp --hooks: endereço, instrução que o jogo tem nele e função em gt4/.
+# Um gancho cuja instrução não bate (outra versão do jogo) fica de fora.
+
+# Widescreen: texto na proporção certa em 16:9 (widescreen.cpp)
+00492A34 16020006 text_width   # bne s0, v0, depois de lwc1 f26, 0x24(s2)
+0044DBDC C44D001C text_scale   # lwc1 f13, 0x1c(v0), depois de lwc1 f12, 0x18(v0)

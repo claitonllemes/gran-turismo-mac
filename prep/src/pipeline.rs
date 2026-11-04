@@ -257,7 +257,7 @@ impl Pipeline<'_> {
         if !self.layout.entries().exists() {
             fs::write(self.layout.entries(), "")?;
         }
-        self.translate()?;
+        self.translate(&serial)?;
 
         self.step(Step::Explore);
         if self.config.explore {
@@ -308,16 +308,28 @@ impl Pipeline<'_> {
         });
     }
 
-    fn translate(&mut self) -> Result<()> {
-        let out = self.out.tool(
-            "eerecomp",
-            Command::new(self.kit.eerecomp())
-                .arg(self.layout.elf())
-                .arg("--entries")
-                .arg(self.layout.entries())
-                .arg("--out")
-                .arg(self.layout.generated()),
-        )?;
+    /// Traduz o ELF com as entradas conhecidas e, se o kit tiver, os ganchos
+    /// nativos desta versão do jogo.
+    fn translate(&mut self, serial: &str) -> Result<()> {
+        let mut command = Command::new(self.kit.eerecomp());
+        command
+            .arg(self.layout.elf())
+            .arg("--entries")
+            .arg(self.layout.entries())
+            .arg("--out")
+            .arg(self.layout.generated());
+        let hooks = self.kit.hooks(serial);
+        if hooks.is_file() {
+            command.arg("--hooks").arg(&hooks);
+        }
+        let out = self.out.tool("eerecomp", &mut command)?;
+        for line in out.lines() {
+            if let Some(rest) = line.strip_prefix("hooks ") {
+                self.info(format!("ganchos nativos: {rest}"));
+            } else if line.starts_with("hook ") {
+                self.warn(format!("gancho nativo {line}"));
+            }
+        }
         self.info(last_line(&out));
         Ok(())
     }
@@ -454,7 +466,7 @@ impl Pipeline<'_> {
                 ));
             }
             match explore::after_round(saving, saved, added.len()) {
-                explore::Next::Translate => self.translate()?,
+                explore::Next::Translate => self.translate(serial)?,
                 explore::Next::Explore => {}
                 explore::Next::Stop => return Ok(()),
                 explore::Next::NoSave => {

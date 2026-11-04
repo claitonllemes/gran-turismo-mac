@@ -23,7 +23,14 @@ use crate::kit::Engine;
 pub const FORMAT: u32 = 2;
 
 /// O que entra no `gt4-run`, relativo à raiz do repositório.
-pub const SOURCES: [&str; 5] = ["CMakeLists.txt", "cmake", "recomp", "runtime", "runner"];
+pub const SOURCES: [&str; 6] = [
+    "CMakeLists.txt",
+    "cmake",
+    "recomp",
+    "runtime",
+    "runner",
+    "gt4",
+];
 
 pub const FILE: &str = "prep.stamp";
 
