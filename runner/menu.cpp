@@ -178,7 +178,11 @@ void open() {
 }
 
 void save() {
-    if (!states_enabled()) return say("ESTADOS INDISPONIVEIS");
+    if (!states_enabled()) {
+        say("ESTADOS INDISPONIVEIS");
+        render();
+        return;
+    }
     std::error_code error;
     fs::create_directories(g_config.states_dir, error);
     g_operation_slot.store(g_slot);
@@ -190,7 +194,11 @@ void save() {
 }
 
 void load() {
-    if (slot_state(g_slot) != Slot::ready) return say(slot_state(g_slot) == Slot::other ? "ESTADO DE OUTRA PREPARACAO" : "SLOT VAZIO");
+    if (const Slot state = slot_state(g_slot); state != Slot::ready) {
+        say(state == Slot::other ? "ESTADO DE OUTRA PREPARACAO" : "SLOT VAZIO");
+        render();
+        return;
+    }
     g_operation_slot.store(g_slot);
     g_operation_final = slot_file(g_slot, ".state");
     g_open.store(false);
