@@ -1,0 +1,51 @@
+//! Preparação do Gran Turismo 4: lê o disco do jogador e gera o que o
+//! recompilador consome.
+
+pub mod cnf;
+pub mod core_gt4;
+pub mod iso;
+pub mod pattern;
+
+use std::fmt;
+
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    /// O arquivo não começa como uma imagem ISO 9660.
+    NotIso,
+    /// O arquivo está no formato esperado, mas com conteúdo inválido.
+    Invalid(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(error) => error.fmt(f),
+            Error::NotIso => f.write_str(
+                "não é uma imagem ISO 9660: falta o descritor de volume primário no setor 16",
+            ),
+            Error::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::Io(error)
+    }
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
+    Error::Invalid(message.into())
+}
