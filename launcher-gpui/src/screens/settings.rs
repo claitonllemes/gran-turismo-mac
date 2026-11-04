@@ -1,14 +1,23 @@
-//! A tela Ajustes (#39). Ainda não portada: só o aviso.
+//! A tela Ajustes: resolução interna, widescreen e tela cheia.
 //!
-//! O estado da tela fica em [`State`], guardado em `Launcher::settings_screen`.
+//! Cada mudança grava o `launcher.json` na hora; o jogo lê os ajustes quando
+//! abre. O estado da tela fica em [`State`], guardado em
+//! `Launcher::settings_screen`.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{
+    AnyElement, Context, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder,
+    px,
+};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::checkbox::Checkbox;
 
 use crate::app::Launcher;
+use crate::settings::Settings;
 use crate::theme::Palette;
-use crate::ui;
+use crate::ui::{any, card, small};
 
-/// O estado próprio da tela.
+/// O estado próprio da tela: por enquanto nenhum, os ajustes moram no
+/// `Backend`.
 #[derive(Default)]
 pub struct State {}
 
@@ -16,17 +25,155 @@ pub struct State {}
 pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}
 
 pub fn render(
-    _this: &mut Launcher,
+    this: &mut Launcher,
     p: &Palette,
     _window: &mut Window,
-    _cx: &mut Context<Launcher>,
+    cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
-    vec![ui::any(ui::card(
-        p,
-        "Ajustes",
-        vec![ui::any(ui::muted(
+    let settings = this.backend.settings.clone();
+    vec![
+        any(card(
             p,
-            "Esta tela ainda não foi portada para o GPUI (#39).",
-        ))],
-    ))]
+            "Resolução interna",
+            vec![
+                any(div()
+                    .flex()
+                    .flex_row()
+                    .child(segmented(p, settings.scale, cx))),
+                any(small(
+                    p,
+                    "1x é a resolução do PS2 e roda a 60 fps. 2x e 3x deixam a imagem \
+                     mais nítida e pesam mais na GPU.",
+                )
+                .mt(px(12.))),
+            ],
+        )),
+        any(card(
+            p,
+            "Tela",
+            vec![
+                toggle(
+                    p,
+                    "widescreen",
+                    "Widescreen",
+                    "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 \
+                     para o jogo desenhar em widescreen.",
+                    settings.widescreen,
+                    |s, on| s.widescreen = on,
+                    cx,
+                ),
+                toggle(
+                    p,
+                    "fullscreen",
+                    "Tela cheia",
+                    "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
+                     (Esc) também.",
+                    settings.fullscreen,
+                    |s, on| s.fullscreen = on,
+                    cx,
+                ),
+            ],
+        )),
+        any(small(
+            p,
+            "Os ajustes valem na próxima vez que você abrir o jogo.",
+        )),
+    ]
+}
+
+/// Muda uma cópia dos ajustes e grava; um erro vira a faixa vermelha.
+fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Settings)) {
+    let mut next = this.backend.settings.clone();
+    edit(&mut next);
+    let result = this.backend.save_settings(next);
+    this.attempt(result, cx);
+}
+
+/// As três escalas lado a lado, como o `.segmented` do launcher Tauri: uma
+/// borda em volta, uma linha entre elas e a escolhida em vermelho.
+fn segmented(p: &Palette, current: u32, cx: &mut Context<Launcher>) -> gpui::Div {
+    const SCALES: [u32; 3] = [1, 2, 3];
+    // O raio de dentro: 9 px da borda menos 1 px da linha.
+    let inner = px(8.);
+    div()
+        .flex()
+        .flex_row()
+        .border_1()
+        .border_color(p.line)
+        .rounded(px(9.))
+        .children(SCALES.into_iter().enumerate().map(|(i, scale)| {
+            let active = scale == current;
+            let size = resolution(scale);
+            let label = SharedString::from(format!("{scale}x"));
+            Button::new(SharedString::from(format!("scale-{scale}")))
+                .accessibility_label(format!("{label}, {size}"))
+                .toggled(active)
+                .map(|b| if active { b.primary() } else { b.ghost() })
+                .rounded(px(0.))
+                .h_auto()
+                .px(px(22.))
+                .py(px(8.))
+                .when(i == 0, |b| b.rounded_l(inner))
+                .when(i == SCALES.len() - 1, |b| b.rounded_r(inner))
+                .when(i > 0, |b| b.border_l_1().border_color(p.line))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(div().text_size(px(14.)).child(label))
+                        .child(div().text_size(px(11.)).opacity(0.75).child(size)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    change(this, cx, |s| s.scale = scale);
+                }))
+        }))
+}
+
+/// O tamanho da imagem numa escala: 640×448 do PS2 vezes a escala.
+fn resolution(scale: u32) -> String {
+    format!("{}×{}", 640 * scale, 448 * scale)
+}
+
+/// Uma caixa de marcar com o nome e a dica embaixo, como o `label.toggle` do
+/// launcher Tauri.
+fn toggle(
+    p: &Palette,
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    value: bool,
+    set: fn(&mut Settings, bool),
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let launcher = cx.weak_entity();
+    any(Checkbox::new(id)
+        .checked(value)
+        .accessibility_label(label)
+        .cursor_pointer()
+        .py(px(8.))
+        .gap(px(12.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(14.)).child(label))
+                .child(small(p, hint)),
+        )
+        .on_click(move |on, _, cx| {
+            let on = *on;
+            let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolution;
+
+    #[test]
+    fn scales_show_the_ps2_resolution_times_the_scale() {
+        let sizes: Vec<String> = [1, 2, 3].into_iter().map(resolution).collect();
+        assert_eq!(sizes, ["640×448", "1280×896", "1920×1344"]);
+    }
 }
