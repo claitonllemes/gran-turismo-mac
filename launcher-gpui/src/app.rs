@@ -7,6 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
+use crate::prepare::{Prep, StepState};
 use crate::state::{Backend, Busy, GameExit, Status};
 use crate::theme::{self, Palette, Tone};
 use crate::ui;
@@ -37,6 +38,8 @@ pub struct Launcher {
     pub last_exit: Option<GameExit>,
     /// Mostra o fim do log do jogo.
     pub show_tail: bool,
+    /// A preparação em andamento ou a última.
+    pub prep: Prep,
 }
 
 impl Launcher {
@@ -52,6 +55,7 @@ impl Launcher {
             error: None,
             last_exit: None,
             show_tail: false,
+            prep: Prep::default(),
         }
     }
 
@@ -92,6 +96,37 @@ impl Launcher {
         .detach();
     }
 
+    /// Começa a preparação e abre a tela Preparar. Cada evento do `prep`
+    /// chega pelo canal e redesenha a tela; não há polling.
+    pub fn start_prepare(&mut self, cx: &mut Context<Self>) {
+        let receiver = match self.backend.prepare() {
+            Ok(receiver) => receiver,
+            Err(error) => return self.attempt(Err(error), cx),
+        };
+        self.error = None;
+        self.prep = Prep::start();
+        self.screen = Screen::Prepare;
+        cx.spawn(async move |this, cx| {
+            while let Ok(message) = receiver.recv().await {
+                let finished = matches!(message, crate::prepare::Message::Finished(_));
+                let alive = this.update(cx, |this, cx| {
+                    this.prep.apply(message);
+                    if finished {
+                        this.backend.release();
+                        this.refresh(cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() || finished {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.refresh(cx);
+    }
+
     /// Abre o `gt4-run` e esconde o launcher até o jogo fechar.
     pub fn play(&mut self, cx: &mut Context<Self>) {
         let (child, log) = match self.backend.play() {
@@ -108,7 +143,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let exit = waiting.await;
             let _ = this.update(cx, |this, cx| {
-                this.backend.busy = Busy::Idle;
+                this.backend.release();
                 this.last_exit = Some(exit);
                 this.screen = Screen::Home;
                 cx.activate(true);
@@ -172,12 +207,48 @@ impl Launcher {
             .children(tabs)
     }
 
+    /// Até a #38: só a etapa atual e a última linha do log.
+    fn prepare_placeholder(&self, p: &Palette) -> Vec<AnyElement> {
+        let running = crate::prepare::STEPS
+            .iter()
+            .position(|&(step, _)| self.prep.step(step).state == StepState::Running);
+        let line = match (self.backend.busy, running, self.prep.finished) {
+            (Busy::Preparing, Some(index), _) => {
+                let (step, label) = crate::prepare::STEPS[index];
+                let detail = &self.prep.step(step).detail;
+                format!("Preparando: {}/7 {label}. {detail}", index + 1)
+            }
+            (Busy::Preparing, None, _) => "Preparando…".to_string(),
+            (_, _, Some(done)) if done.ok => format!(
+                "Pronto em {}. Volte ao Início para jogar.",
+                crate::state::duration(done.seconds)
+            ),
+            (_, _, Some(_)) => "A preparação falhou.".to_string(),
+            _ => "Use o botão Preparar do Início.".to_string(),
+        };
+        let mut items = vec![
+            ui::any(ui::muted(
+                p,
+                "A tela completa ainda não foi portada para o GPUI (#38).",
+            )),
+            ui::any(div().mt(px(8.)).child(line)),
+        ];
+        if let Some(last) = self.prep.log.back() {
+            items.push(ui::any(
+                ui::small(p, last.text.clone())
+                    .mt(px(6.))
+                    .font_family(ui::MONO),
+            ));
+        }
+        vec![ui::any(ui::card(p, "Preparar", items))]
+    }
+
     fn body(&mut self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.screen {
             Screen::Home => crate::home::render(self, p, cx),
+            Screen::Prepare => self.prepare_placeholder(p),
             other => {
                 let (name, issue) = match other {
-                    Screen::Prepare => ("Preparar", 38),
                     Screen::Settings => ("Ajustes", 39),
                     Screen::Controls => ("Controles", 40),
                     _ => ("Memory card", 41),

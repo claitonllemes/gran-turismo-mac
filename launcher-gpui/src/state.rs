@@ -6,14 +6,17 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Instant;
 
 use prep::cnf::{Region, SystemCnf};
 use prep::iso::Image;
 use prep::kit::Engine;
-use prep::pipeline::{self, Layout};
+use prep::pipeline::{self, Config, Layout};
 use prep::stamp;
 
-use crate::settings::Settings;
+use crate::memcard;
+use crate::prepare::{Finished, Message};
+use crate::settings::{Controls, Settings};
 use crate::tools::{self, Tools};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +45,16 @@ pub struct Status {
     pub ready: bool,
     /// Por que preparar (de novo).
     pub reason: Option<String>,
+}
+
+/// O memory card do slot 1.
+#[allow(dead_code, reason = "a tela Memory card ainda não foi portada (#41)")]
+#[derive(Clone, Debug)]
+pub struct CardState {
+    pub path: PathBuf,
+    pub exists: bool,
+    pub card: Option<memcard::Card>,
+    pub error: Option<String>,
 }
 
 /// Como o jogo terminou.
@@ -131,6 +144,62 @@ impl Backend {
         self.store(settings)
     }
 
+    /// Erro se a preparação ou o jogo estiverem rodando.
+    fn idle(&self) -> Result<(), String> {
+        match self.busy {
+            Busy::Idle => Ok(()),
+            Busy::Preparing => Err("a preparação ainda está rodando".into()),
+            Busy::Playing => Err("o jogo está aberto".into()),
+        }
+    }
+
+    /// Passa de livre para `next`.
+    fn claim(&mut self, next: Busy) -> Result<(), String> {
+        self.idle()?;
+        self.busy = next;
+        Ok(())
+    }
+
+    pub fn release(&mut self) {
+        self.busy = Busy::Idle;
+    }
+
+    /// Roda o pipeline do `prep` numa thread. Cada evento chega pelo canal
+    /// como [`Message::Event`] e, no fim, um [`Message::Finished`]; o canal
+    /// fecha depois dele.
+    pub fn prepare(&mut self) -> Result<smol::channel::Receiver<Message>, String> {
+        let iso = self.settings.iso.clone().ok_or("escolha o ISO primeiro")?;
+        if !self.tools().ready() {
+            return Err("faltam ferramentas para preparar; veja a tela Início".into());
+        }
+        self.claim(Busy::Preparing)?;
+        let config = Config::new(iso, self.root.clone(), self.engine.clone());
+        let (sender, receiver) = smol::channel::unbounded();
+        let spawned = std::thread::Builder::new()
+            .name("prep".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let mut emit = |event| {
+                    let _ = sender.send_blocking(Message::Event(event));
+                };
+                let result = pipeline::run(&config, &mut emit);
+                if let Err(error) = &result {
+                    emit(prep::events::Event::Error {
+                        message: error.to_string(),
+                    });
+                }
+                let _ = sender.send_blocking(Message::Finished(Finished {
+                    ok: result.is_ok(),
+                    seconds: started.elapsed().as_secs(),
+                }));
+            });
+        if let Err(error) = spawned {
+            self.release();
+            return Err(format!("não abriu a thread do prep: {error}"));
+        }
+        Ok(receiver)
+    }
+
     pub fn store(&mut self, settings: Settings) -> Result<(), String> {
         settings.save(&self.root).map_err(|e| e.to_string())?;
         self.settings = settings;
@@ -139,16 +208,11 @@ impl Backend {
 
     /// Abre o `gt4-run` com os ajustes e o log em `logs/gt4-run.log`.
     pub fn play(&mut self) -> Result<(Child, PathBuf), String> {
-        if self.busy != Busy::Idle {
-            return Err(match self.busy {
-                Busy::Preparing => "a preparação ainda está rodando".into(),
-                _ => "o jogo está aberto".into(),
-            });
-        }
+        // Antes de tudo: o jogo aberto ainda escreve no log.
+        self.idle()?;
         let settings = self.settings.clone();
         let iso = settings.iso.clone().ok_or("escolha o ISO primeiro")?;
-        let freshness =
-            stamp::check(&self.root, &self.engine, &iso).map_err(|e| e.to_string())?;
+        let freshness = stamp::check(&self.root, &self.engine, &iso).map_err(|e| e.to_string())?;
         if let Some(reason) = freshness.reason() {
             return Err(format!("prepare o jogo antes: {reason}"));
         }
@@ -184,11 +248,73 @@ impl Backend {
         if settings.widescreen {
             command.arg("--widescreen");
         }
-        let child = command
-            .spawn()
-            .map_err(|error| format!("não abriu o gt4-run: {error}"))?;
-        self.busy = Busy::Playing;
-        Ok((child, log_path))
+        self.claim(Busy::Playing)?;
+        match command.spawn() {
+            Ok(child) => Ok((child, log_path)),
+            Err(error) => {
+                self.release();
+                Err(format!("não abriu o gt4-run: {error}"))
+            }
+        }
+    }
+}
+
+/// O que as telas Ajustes, Controles e Memory card vão usar (#39 a #41).
+#[allow(
+    dead_code,
+    reason = "as telas que chamam isto ainda não foram portadas"
+)]
+impl Backend {
+    /// Grava os ajustes; o ISO muda só por [`Backend::choose_iso`], que
+    /// confere o disco.
+    pub fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
+        let mut settings = settings.sanitize();
+        settings.iso = self.settings.iso.clone();
+        self.store(settings)
+    }
+
+    pub fn default_controls() -> Controls {
+        Controls::default()
+    }
+
+    pub fn card_status(&self) -> CardState {
+        let path = self.layout().memcard();
+        let exists = path.is_file();
+        let (card, error) = if exists {
+            match memcard::read_file(&path) {
+                Ok(card) => (Some(card), None),
+                Err(error) => (None, Some(error)),
+            }
+        } else {
+            (None, None)
+        };
+        CardState {
+            path,
+            exists,
+            card,
+            error,
+        }
+    }
+
+    pub fn card_backups(&self) -> Vec<memcard::Backup> {
+        memcard::backups(&self.root)
+    }
+
+    pub fn card_backup(&self) -> Result<PathBuf, String> {
+        memcard::backup(&self.layout().memcard(), &self.root)
+    }
+
+    /// Troca o card do jogo por outro (um `.ps2` do PCSX2 ou um backup); o
+    /// atual vira backup antes.
+    pub fn card_import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
+        if self.busy == Busy::Playing {
+            return Err("feche o jogo antes de trocar o memory card".into());
+        }
+        memcard::import(path, &self.layout().memcard(), &self.root)
+    }
+
+    pub fn card_export(&self, path: &Path) -> Result<(), String> {
+        memcard::export(&self.layout().memcard(), path)
     }
 }
 
@@ -211,7 +337,7 @@ fn inspect(path: &Path) -> Result<Disc, String> {
 }
 
 /// Espera o jogo fechar; roda fora da thread da interface.
-pub fn wait(mut child: Child, log: PathBuf, started: std::time::Instant) -> GameExit {
+pub fn wait(mut child: Child, log: PathBuf, started: Instant) -> GameExit {
     let status = child.wait();
     let (reason, tail) = game_log(&log);
     GameExit {

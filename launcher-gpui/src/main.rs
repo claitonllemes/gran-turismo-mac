@@ -3,6 +3,9 @@
 
 mod app;
 mod home;
+#[allow(dead_code, reason = "a tela Memory card ainda não foi portada (#41)")]
+mod memcard;
+mod prepare;
 mod settings;
 mod state;
 mod theme;
@@ -10,8 +13,8 @@ mod tools;
 mod ui;
 
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
-    actions, prelude::*, px, size,
+    App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,
+    prelude::*, px, size,
 };
 use gpui_component::Root;
 

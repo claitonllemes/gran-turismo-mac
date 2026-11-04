@@ -1,0 +1,237 @@
+//! A preparação vista pela interface: o estado de cada etapa e o log,
+//! montados a partir dos `prep::events::Event` que chegam pelo canal.
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use prep::events::{Event, Step};
+
+/// As etapas do `prep`, na ordem de [`Step::ALL`], com o nome da tela.
+pub const STEPS: [(Step, &str); 7] = [
+    (Step::Disc, "Ler o disco"),
+    (Step::Core, "Descompactar o CORE.GT4"),
+    (Step::Tools, "Kit do motor (recompiladores e runtime)"),
+    (Step::Translate, "Traduzir o código do EE para C++"),
+    (Step::Explore, "Explorar o jogo sem janela"),
+    (Step::Vu, "Traduzir os microprogramas da VU1"),
+    (Step::Build, "Compilar o gt4-run"),
+];
+
+/// Quantas linhas o log guarda.
+const LOG_LINES: usize = 800;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepState {
+    #[default]
+    Pending,
+    Running,
+    Done,
+    Error,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepView {
+    pub state: StepState,
+    /// "gt4-run: 120 de 900", "rodada 2 de até 8, 7200 quadros".
+    pub detail: String,
+    /// De 0 a 1, quando a etapa sabe quanto falta.
+    pub progress: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogKind {
+    Info,
+    Warning,
+    Error,
+    Step,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogLine {
+    pub kind: LogKind,
+    pub text: String,
+}
+
+/// Como a preparação terminou.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub ok: bool,
+    pub seconds: u64,
+}
+
+/// O que chega da thread do `prep`.
+#[derive(Clone, Debug)]
+pub enum Message {
+    Event(Event),
+    Finished(Finished),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Prep {
+    pub steps: [StepView; 7],
+    pub log: VecDeque<LogLine>,
+    pub started: Option<Instant>,
+    pub finished: Option<Finished>,
+}
+
+impl Prep {
+    /// Uma preparação nova, começando agora.
+    pub fn start() -> Prep {
+        Prep {
+            started: Some(Instant::now()),
+            ..Prep::default()
+        }
+    }
+
+    pub fn step(&self, step: Step) -> &StepView {
+        &self.steps[step.number() - 1]
+    }
+
+    fn running(&mut self) -> Option<&mut StepView> {
+        self.steps
+            .iter_mut()
+            .find(|step| step.state == StepState::Running)
+    }
+
+    fn push(&mut self, kind: LogKind, text: String) {
+        self.log.push_back(LogLine { kind, text });
+        while self.log.len() > LOG_LINES {
+            self.log.pop_front();
+        }
+    }
+
+    pub fn apply(&mut self, message: Message) {
+        match message {
+            Message::Event(event) => self.on_event(event),
+            Message::Finished(finished) => self.finished = Some(finished),
+        }
+    }
+
+    pub fn on_event(&mut self, event: Event) {
+        if self.started.is_none() {
+            self.started = Some(Instant::now());
+        }
+        match event {
+            Event::Step { step } => {
+                if let Some(current) = self.running() {
+                    current.state = StepState::Done;
+                }
+                self.steps[step.number() - 1] = StepView {
+                    state: StepState::Running,
+                    ..StepView::default()
+                };
+                self.push(
+                    LogKind::Step,
+                    format!("[{}/{}] {}", step.number(), Step::ALL.len(), step.label()),
+                );
+            }
+            Event::Compile {
+                target,
+                done,
+                total,
+            } => {
+                if let Some(current) = self.running() {
+                    current.detail = format!("{target}: {done} de {total}");
+                    current.progress = (total > 0).then(|| done as f32 / total as f32);
+                }
+            }
+            Event::RoundStart {
+                round,
+                rounds,
+                frames,
+            } => {
+                if let Some(current) = self.running() {
+                    current.detail = format!("rodada {round} de até {rounds}, {frames} quadros");
+                    current.progress = None;
+                }
+                self.push(
+                    LogKind::Info,
+                    format!("rodada {round}/{rounds}: {frames} quadros…"),
+                );
+            }
+            Event::RoundEnd {
+                round,
+                reason,
+                frames,
+                added,
+                vu_programs,
+            } => {
+                let after = frames
+                    .map(|frames| format!(" após {frames} quadros"))
+                    .unwrap_or_default();
+                self.push(
+                    LogKind::Info,
+                    format!(
+                        "rodada {round}: {reason}{after}; {added} funções novas, \
+                         {vu_programs} microprogramas da VU1"
+                    ),
+                );
+            }
+            Event::Info { message } => self.push(LogKind::Info, message),
+            Event::Warning { message } => self.push(LogKind::Warning, format!("aviso: {message}")),
+            Event::Error { message } => {
+                if let Some(current) = self.running() {
+                    current.state = StepState::Error;
+                }
+                self.push(LogKind::Error, message);
+            }
+            Event::Done { .. } => {
+                for step in &mut self.steps {
+                    step.state = StepState::Done;
+                    step.progress = None;
+                }
+                self.push(LogKind::Info, "Pronto.".into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_follow_the_prep_order() {
+        let order: Vec<Step> = STEPS.iter().map(|&(step, _)| step).collect();
+        assert_eq!(order, Step::ALL);
+    }
+
+    #[test]
+    fn a_new_step_closes_the_running_one() {
+        let mut prep = Prep::start();
+        prep.on_event(Event::Step { step: Step::Disc });
+        prep.on_event(Event::Compile {
+            target: "kit".into(),
+            done: 1,
+            total: 4,
+        });
+        assert_eq!(prep.step(Step::Disc).progress, Some(0.25));
+        prep.on_event(Event::Step { step: Step::Core });
+        assert_eq!(prep.step(Step::Disc).state, StepState::Done);
+        assert_eq!(prep.step(Step::Core).state, StepState::Running);
+        assert_eq!(prep.log.back().unwrap().text, "[2/7] CORE.GT4");
+    }
+
+    #[test]
+    fn an_error_marks_the_running_step() {
+        let mut prep = Prep::start();
+        prep.on_event(Event::Step { step: Step::Build });
+        prep.on_event(Event::Error {
+            message: "ninja falhou".into(),
+        });
+        assert_eq!(prep.step(Step::Build).state, StepState::Error);
+        assert_eq!(prep.log.back().unwrap().kind, LogKind::Error);
+    }
+
+    #[test]
+    fn the_log_keeps_the_last_lines() {
+        let mut prep = Prep::start();
+        for i in 0..LOG_LINES + 10 {
+            prep.on_event(Event::Info {
+                message: i.to_string(),
+            });
+        }
+        assert_eq!(prep.log.len(), LOG_LINES);
+        assert_eq!(prep.log.front().unwrap().text, "10");
+    }
+}

@@ -2557,6 +2557,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "smol",
 ]
 
 [[package]]

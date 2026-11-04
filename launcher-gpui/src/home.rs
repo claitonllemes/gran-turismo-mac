@@ -8,7 +8,7 @@ use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
 use prep::kit::Engine;
 
-use crate::app::{Launcher, Screen};
+use crate::app::Launcher;
 use crate::state::{Busy, GameExit, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
@@ -25,35 +25,33 @@ pub fn render(this: &mut Launcher, p: &Palette, cx: &mut Context<Launcher>) -> V
     let disc = s.disc.clone();
     let mut items: Vec<AnyElement> = Vec::new();
     match &disc {
-        Some(disc) => items.push(any(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(14.))
-                .child(
-                    div()
-                        .flex_none()
-                        .font_family(ui::MONO)
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .bg(p.panel_2)
-                        .border_1()
-                        .border_color(p.line)
-                        .rounded(px(8.))
-                        .px(px(12.))
-                        .py(px(10.))
-                        .child(disc.serial.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(disc.region.clone())
-                        .child(muted(p, disc.path.display().to_string())),
-                ),
-        )),
+        Some(disc) => items.push(any(div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(ui::MONO)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .bg(p.panel_2)
+                    .border_1()
+                    .border_color(p.line)
+                    .rounded(px(8.))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .child(disc.serial.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(disc.region.clone())
+                    .child(muted(p, disc.path.display().to_string())),
+            ))),
         None => items.push(any(muted(
             p,
             "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
@@ -78,8 +76,8 @@ pub fn render(this: &mut Launcher, p: &Palette, cx: &mut Context<Launcher>) -> V
                 "Escolher ISO…"
             },
         )
-            .disabled(busy != Busy::Idle)
-            .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+        .disabled(busy != Busy::Idle)
+        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
     )));
     out.push(any(card(p, "Disco", items)));
 
@@ -109,24 +107,26 @@ pub fn render(this: &mut Launcher, p: &Palette, cx: &mut Context<Launcher>) -> V
             .reason
             .as_deref()
             .is_some_and(|reason| reason != "o jogo ainda não foi preparado");
-        items.push(any(
-            row()
-                .child(
-                    ui::big_button("play", "Jogar")
-                        .disabled(!s.ready || busy != Busy::Idle)
-                        .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
-                )
-                .when(!s.ready || busy == Busy::Preparing, |row| {
-                    row.child(
-                        ui::button(
-                            "prepare",
-                            if again { "Preparar de novo" } else { "Preparar" },
-                        )
-                            .disabled(busy != Busy::Idle || !s.tools.ready())
-                            .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
+        items.push(any(row()
+            .child(
+                ui::big_button("play", "Jogar")
+                    .disabled(!s.ready || busy != Busy::Idle)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
+            )
+            .when(!s.ready || busy == Busy::Preparing, |row| {
+                row.child(
+                    ui::button(
+                        "prepare",
+                        if again {
+                            "Preparar de novo"
+                        } else {
+                            "Preparar"
+                        },
                     )
-                }),
-        ));
+                    .disabled(busy != Busy::Idle || !s.tools.ready())
+                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(cx))),
+                )
+            })));
         items.push(any(small(
             p,
             format!(
@@ -179,39 +179,37 @@ fn exit_note(
         )
     });
     let open = this.show_tail;
-    any(
-        note(
-            p,
-            Tone::Warn,
-            format!("O jogo parou depois de {played}: {why}."),
-        )
-        .child(
-            div()
-                .id("tail")
-                .mt(px(6.))
-                .cursor_pointer()
-                .text_color(p.muted)
-                .child(if open {
-                    "▾ Últimas linhas do log"
-                } else {
-                    "▸ Últimas linhas do log"
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_tail = !this.show_tail;
-                    cx.notify();
-                })),
-        )
-        .when(open, |note| {
-            note.child(
-                div()
-                    .mt(px(6.))
-                    .font_family(ui::MONO)
-                    .text_size(px(12.))
-                    .child(exit.tail.clone()),
-            )
-            .child(small(p, exit.log.display().to_string()))
-        }),
+    any(note(
+        p,
+        Tone::Warn,
+        format!("O jogo parou depois de {played}: {why}."),
     )
+    .child(
+        div()
+            .id("tail")
+            .mt(px(6.))
+            .cursor_pointer()
+            .text_color(p.muted)
+            .child(if open {
+                "▾ Últimas linhas do log"
+            } else {
+                "▸ Últimas linhas do log"
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_tail = !this.show_tail;
+                cx.notify();
+            })),
+    )
+    .when(open, |note| {
+        note.child(
+            div()
+                .mt(px(6.))
+                .font_family(ui::MONO)
+                .text_size(px(12.))
+                .child(exit.tail.clone()),
+        )
+        .child(small(p, exit.log.display().to_string()))
+    }))
 }
 
 fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
@@ -223,63 +221,57 @@ fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div 
     };
     let mut items: Vec<AnyElement> = vec![
         any(div().child("A preparação compila o jogo no seu Mac e precisa destas ferramentas:")),
-        any(
-            div()
-                .flex()
-                .flex_col()
-                .my(px(8.))
-                .child(item(t.clt, "Xcode Command Line Tools (clang)"))
-                .children(t.cmake.map(|ok| item(ok, "CMake")))
-                .children(t.ninja.map(|ok| item(ok, "Ninja"))),
-        ),
+        any(div()
+            .flex()
+            .flex_col()
+            .my(px(8.))
+            .child(item(t.clt, "Xcode Command Line Tools (clang)"))
+            .children(t.cmake.map(|ok| item(ok, "CMake")))
+            .children(t.ninja.map(|ok| item(ok, "Ninja")))),
     ];
     if !t.clt {
-        items.push(any(
-            row()
-                .child(
-                    ui::button("install-clt", "Instalar as Command Line Tools")
-                        .primary()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let result = crate::tools::install_clt().map_err(|e| e.to_string());
-                            this.attempt(result, cx);
-                        })),
-                )
-                .child(small(
-                    p,
-                    "Abre o instalador do macOS. Depois clique em Verificar de novo.",
-                )),
-        ));
+        items.push(any(row()
+            .child(
+                ui::button("install-clt", "Instalar as Command Line Tools")
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let result = crate::tools::install_clt().map_err(|e| e.to_string());
+                        this.attempt(result, cx);
+                    })),
+            )
+            .child(small(
+                p,
+                "Abre o instalador do macOS. Depois clique em Verificar de novo.",
+            ))));
     }
     if !t.brew_command.is_empty() {
         let command = t.brew_command.clone();
-        items.push(any(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .my(px(8.))
-                .child("Com o Homebrew (brew.sh), rode no Terminal:")
-                .child(
-                    div()
-                        .id("brew")
-                        .font_family(ui::MONO)
-                        .text_size(px(12.))
-                        .bg(p.panel_2)
-                        .border_1()
-                        .border_color(p.line)
-                        .rounded(px(5.))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .cursor_pointer()
-                        .child(command.clone())
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
-                        }),
-                )
-                .child(small(p, "(clique para copiar)")),
-        ));
+        items.push(any(div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .my(px(8.))
+            .child("Com o Homebrew (brew.sh), rode no Terminal:")
+            .child(
+                div()
+                    .id("brew")
+                    .font_family(ui::MONO)
+                    .text_size(px(12.))
+                    .bg(p.panel_2)
+                    .border_1()
+                    .border_color(p.line)
+                    .rounded(px(5.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .cursor_pointer()
+                    .child(command.clone())
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
+                    }),
+            )
+            .child(small(p, "(clique para copiar)"))));
     }
     items.push(any(row().child(
         ui::button("check-tools", "Verificar de novo")
