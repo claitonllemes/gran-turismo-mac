@@ -123,10 +123,12 @@ impl Launcher {
         self.error = None;
         self.prep = Prep::start();
         self.screen = Screen::Prepare;
+        screens::prepare::on_start(self, cx);
         cx.spawn(async move |this, cx| {
             while let Ok(message) = receiver.recv().await {
                 let finished = matches!(message, crate::prepare::Message::Finished(_));
                 let alive = this.update(cx, |this, cx| {
+                    screens::prepare::before_message(this);
                     this.prep.apply(message);
                     if finished {
                         this.backend.release();
