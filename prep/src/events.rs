@@ -11,7 +11,7 @@ pub enum Step {
     Disc,
     /// Descompacta o CORE.GT4 no `core.elf`.
     Core,
-    /// Compila o `eerecomp` e o `vurecomp`.
+    /// Compila o kit do motor (repositório) ou confere o do app.
     Tools,
     /// Traduz o código do EE para C++.
     Translate,
@@ -50,7 +50,7 @@ impl Step {
         match self {
             Step::Disc => "disco",
             Step::Core => "CORE.GT4",
-            Step::Tools => "recompiladores",
+            Step::Tools => "kit do motor",
             Step::Translate => "código do EE para C++",
             Step::Explore => "exploração",
             Step::Vu => "microprogramas da VU1",

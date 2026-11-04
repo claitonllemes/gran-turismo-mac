@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use prep::kit::Engine;
 use prep::stamp::{self, Freshness, Stamp};
 
 /// Um repositório e uma pasta de saída de mentira, só com o que o carimbo lê.
@@ -27,7 +28,7 @@ fn prepare(source: &Path, root: &Path, iso: &Path) {
     fs::create_dir_all(root.join("build")).unwrap();
     fs::write(root.join("core.elf"), "elf").unwrap();
     fs::write(root.join("build/gt4-run"), "jogo").unwrap();
-    Stamp::current(source, iso, "SCUS-97328")
+    Stamp::current(&Engine::Source(source.to_path_buf()), iso, "SCUS-97328")
         .unwrap()
         .write(root)
         .unwrap();
@@ -50,12 +51,12 @@ fn stamp_round_trips() {
 fn ready_after_prepare() {
     let (source, root, iso) = fixture("stamp-ready");
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::NotPrepared
     );
     prepare(&source, &root, &iso);
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::Ready
     );
     assert_eq!(Freshness::Ready.reason(), None);
@@ -67,13 +68,13 @@ fn engine_change_needs_prepare() {
     prepare(&source, &root, &iso);
     fs::write(source.join("runtime/src/gs.cpp"), "// gs 2").unwrap();
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::SourcesChanged
     );
     prepare(&source, &root, &iso);
     fs::write(source.join("recomp/novo.cpp"), "").unwrap();
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::SourcesChanged
     );
 }
@@ -93,7 +94,7 @@ fn other_disc_needs_prepare() {
     let other = iso.with_file_name("outro.iso");
     fs::write(&other, "disco").unwrap();
     assert!(matches!(
-        stamp::check(&root, &source, &other).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &other).unwrap(),
         Freshness::OtherDisc { .. }
     ));
 }
@@ -104,22 +105,22 @@ fn missing_or_old_preparation() {
     prepare(&source, &root, &iso);
     fs::remove_file(root.join("build/gt4-run")).unwrap();
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::Incomplete
     );
 
     fs::write(root.join("build/gt4-run"), "jogo").unwrap();
     Stamp::remove(&root).unwrap();
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::NoStamp
     );
 
-    let mut old = Stamp::current(&source, &iso, "SCUS-97328").unwrap();
+    let mut old = Stamp::current(&Engine::Source(source.clone()), &iso, "SCUS-97328").unwrap();
     old.format = 0;
     old.write(&root).unwrap();
     assert_eq!(
-        stamp::check(&root, &source, &iso).unwrap(),
+        stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::PrepChanged
     );
 }

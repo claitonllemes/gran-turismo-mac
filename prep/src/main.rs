@@ -6,6 +6,7 @@ use prep::cnf::SystemCnf;
 use prep::core_gt4::Core;
 use prep::events::{Event, Step};
 use prep::iso::Image;
+use prep::kit::Engine;
 use prep::pipeline::{self, Config};
 use prep::{Error, pattern};
 
@@ -24,8 +25,13 @@ uso: prep <comando> ...
       --press <quadro:botão>          roteiro de botões, repetível; o padrão aperta
                                       start no quadro 300 e X a cada 300 quadros
       --no-explore                    traduz e compila sem rodar o jogo
-      --source <pasta>                repositório (padrão: o deste prep)
+      --source <pasta>                repositório (padrão: o deste prep); o prep
+                                      compila o kit do motor em <out>/kit
+      --kit <pasta>                   usa um kit do motor pronto, como o do app,
+                                      sem CMake nem repositório
       --json                          progresso em JSON, um evento por linha
+  kit <pasta> [--source <pasta>]      compila o kit do motor em <pasta>/kit (a
+                                      árvore do CMake fica em <pasta>/engine)
   info <iso>                          camadas do disco, programa BOOT2 e região
   list <iso>                          arquivos: camada, setor, tamanho, caminho
   extract <iso> <pasta> [arquivos...] [--limit MiB]
@@ -42,6 +48,8 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["gt4", rest @ ..] => return gt4(rest),
+        ["kit", dir] => kit(dir, &repository()),
+        ["kit", dir, "--source", source] => kit(dir, Path::new(source)),
         ["info", iso] => info(iso),
         ["list", iso] => list(iso),
         ["extract", iso, destination, rest @ ..] => extract(iso, destination, rest),
@@ -148,6 +156,19 @@ fn core(source: &str, output: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// O repositório deste `prep`.
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn kit(dir: &str, source: &Path) -> Result<(), Error> {
+    let mut decile = None;
+    let mut emit = |event: Event| print_event(&event, &mut decile);
+    let kit = pipeline::build_kit(source, Path::new(dir), &mut emit)?;
+    println!("kit do motor: {} ({})", kit.root.display(), kit.id()?);
+    Ok(())
+}
+
 fn gt4(args: &[&str]) -> ExitCode {
     let mut json = false;
     let config = parse_gt4(args, &mut json);
@@ -184,7 +205,7 @@ fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
     let usage = |message: &str| Error::Invalid(format!("uso: {message}"));
     let mut iso = None;
     let mut root = pipeline::default_root();
-    let mut source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut engine = Engine::Source(repository());
     let mut memcard = None;
     let mut frames = None;
     let mut rounds = None;
@@ -209,7 +230,8 @@ fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
             "--frames" => frames = Some(number(arg, value(arg)?)?),
             "--rounds" => rounds = Some(number(arg, value(arg)?)?),
             "--press" => presses.push(value(arg)?),
-            "--source" => source = PathBuf::from(value(arg)?),
+            "--source" => engine = Engine::Source(PathBuf::from(value(arg)?)),
+            "--kit" => engine = Engine::Kit(PathBuf::from(value(arg)?)),
             "--no-explore" => explore = false,
             "--json" => *json = true,
             _ if arg.starts_with("--") => return Err(usage(&format!("opção desconhecida {arg}"))),
@@ -219,7 +241,7 @@ fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
     }
     let iso = iso.ok_or_else(|| usage("prep gt4 <iso>"))?;
     let root = root.ok_or_else(|| usage("sem $HOME, passe --out"))?;
-    let mut config = Config::new(iso, root, source);
+    let mut config = Config::new(iso, root, engine);
     config.memcard = memcard;
     config.frames = frames.unwrap_or(config.frames);
     config.rounds = rounds.unwrap_or(config.rounds);

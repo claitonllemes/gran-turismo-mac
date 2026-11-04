@@ -6,6 +6,7 @@ pub mod core_gt4;
 pub mod events;
 pub mod explore;
 pub mod iso;
+pub mod kit;
 pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
@@ -19,7 +20,7 @@ pub enum Error {
     NotIso,
     /// O arquivo está no formato esperado, mas com conteúdo inválido.
     Invalid(String),
-    /// Uma ferramenta externa (CMake, Ninja, recompiladores) falhou.
+    /// Uma ferramenta externa (CMake, Ninja, clang++, recompiladores) falhou.
     Tool {
         tool: String,
         message: String,

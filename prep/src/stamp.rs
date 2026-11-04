@@ -5,7 +5,7 @@
 //! O arquivo tem uma chave por linha:
 //!
 //! ```text
-//! format=1
+//! format=2
 //! prep=0.1.0
 //! sources=9f2c4e1a7b3d5f60
 //! iso=/Users/eu/Jogos/Gran Turismo 4.iso
@@ -16,9 +16,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
+use crate::kit::Engine;
 
 /// Sobe quando o que o pipeline gera muda sem mudar as fontes do motor.
-pub const FORMAT: u32 = 1;
+/// 2: o jogo passou a ser compilado com o kit, não pelo CMake.
+pub const FORMAT: u32 = 2;
 
 /// O que entra no `gt4-run`, relativo à raiz do repositório.
 pub const SOURCES: [&str; 5] = ["CMakeLists.txt", "cmake", "recomp", "runtime", "runner"];
@@ -29,7 +31,8 @@ pub const FILE: &str = "prep.stamp";
 pub struct Stamp {
     pub format: u32,
     pub prep: String,
-    /// Hash das fontes do motor, em hexadecimal.
+    /// O motor: hash das fontes do repositório ou `id` do kit, que é o hash
+    /// das fontes de onde ele saiu.
     pub sources: String,
     /// Caminho canônico do ISO preparado.
     pub iso: PathBuf,
@@ -38,11 +41,11 @@ pub struct Stamp {
 
 impl Stamp {
     /// O carimbo que uma preparação feita agora gravaria.
-    pub fn current(source: &Path, iso: &Path, serial: &str) -> Result<Stamp> {
+    pub fn current(engine: &Engine, iso: &Path, serial: &str) -> Result<Stamp> {
         Ok(Stamp {
             format: FORMAT,
             prep: env!("CARGO_PKG_VERSION").to_string(),
-            sources: sources_hash(source)?,
+            sources: engine.id()?,
             iso: fs::canonicalize(iso)?,
             serial: serial.to_string(),
         })
@@ -145,8 +148,8 @@ impl Freshness {
     }
 }
 
-/// Compara a pasta de saída `root` com as fontes em `source` e o ISO.
-pub fn check(root: &Path, source: &Path, iso: &Path) -> Result<Freshness> {
+/// Compara a pasta de saída `root` com o motor e o ISO.
+pub fn check(root: &Path, engine: &Engine, iso: &Path) -> Result<Freshness> {
     let runner = root.join("build/gt4-run");
     let Some(stamp) = Stamp::read(root) else {
         return Ok(if runner.is_file() {
@@ -168,7 +171,7 @@ pub fn check(root: &Path, source: &Path, iso: &Path) -> Result<Freshness> {
     if stamp.format != FORMAT || stamp.prep != env!("CARGO_PKG_VERSION") {
         return Ok(Freshness::PrepChanged);
     }
-    if stamp.sources != sources_hash(source)? {
+    if stamp.sources != engine.id()? {
         return Ok(Freshness::SourcesChanged);
     }
     Ok(Freshness::Ready)

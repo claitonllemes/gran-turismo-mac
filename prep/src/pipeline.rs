@@ -11,7 +11,9 @@
 //!                outro com save; semeia as preparações seguintes
 //! generated/     C++ gerado pelo eerecomp e pelo vurecomp
 //! vu1/           microprogramas da VU1 gravados na exploração
-//! build/         árvore do CMake; o jogo fica em build/gt4-run
+//! engine/        árvore do CMake do motor (só com o repositório)
+//! kit/           kit do motor instalado dela (só com o repositório; veja `kit`)
+//! build/         build.ninja do jogo e o jogo em build/gt4-run
 //! explore/       última rodada: log, faltas, memory card e quadros
 //! logs/          saída do CMake, do Ninja e dos recompiladores
 //! prep.stamp     o que gerou o build, gravado no fim (veja `stamp`)
@@ -29,15 +31,16 @@ use crate::core_gt4::Core;
 use crate::events::{Event, Step};
 use crate::explore;
 use crate::iso::Image;
-use crate::stamp::Stamp;
+use crate::kit::{self, Engine, Kit};
+use crate::stamp::{self, Stamp};
 use crate::{Error, Result, invalid};
 
 pub struct Config {
     pub iso: PathBuf,
     /// Pasta de saída.
     pub root: PathBuf,
-    /// Raiz do repositório, com o `CMakeLists.txt`.
-    pub source: PathBuf,
+    /// O repositório ou o kit do app.
+    pub engine: Engine,
     /// Memory card para semear a exploração; sem ele, usa `root/memcard.ps2`
     /// ou `root/save.ps2` se tiverem save. Sem nenhum com save, a primeira
     /// rodada cria um num card vazio.
@@ -52,15 +55,11 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn new(
-        iso: impl Into<PathBuf>,
-        root: impl Into<PathBuf>,
-        source: impl Into<PathBuf>,
-    ) -> Config {
+    pub fn new(iso: impl Into<PathBuf>, root: impl Into<PathBuf>, engine: Engine) -> Config {
         Config {
             iso: iso.into(),
             root: root.into(),
-            source: source.into(),
+            engine,
             memcard: None,
             frames: 7200,
             rounds: 8,
@@ -103,6 +102,12 @@ impl Layout {
     pub fn vu1(&self) -> PathBuf {
         self.root.join("vu1")
     }
+    pub fn engine(&self) -> PathBuf {
+        self.root.join("engine")
+    }
+    pub fn kit(&self) -> PathBuf {
+        self.root.join("kit")
+    }
     pub fn build(&self) -> PathBuf {
         self.root.join("build")
     }
@@ -118,31 +123,86 @@ impl Layout {
 }
 
 pub fn run(config: &Config, emit: &mut dyn FnMut(Event)) -> Result<()> {
+    let layout = Layout {
+        root: config.root.clone(),
+    };
+    let kit = Kit::new(match &config.engine {
+        Engine::Source(_) => layout.kit(),
+        Engine::Kit(path) => path.clone(),
+    });
     Pipeline {
         config,
-        layout: Layout {
-            root: config.root.clone(),
+        out: Out {
+            logs: layout.logs(),
+            emit,
         },
-        emit,
-        configured: None,
+        layout,
+        kit,
     }
     .run()
+}
+
+/// Compila o kit do motor a partir do repositório `source`: a árvore do CMake
+/// fica em `root/engine` e o kit em `root/kit`. Só copia o que mudou, para o
+/// Ninja do jogo não recompilar à toa.
+pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Result<Kit> {
+    if !source.join("CMakeLists.txt").is_file() {
+        return Err(invalid(format!(
+            "{} não é o repositório do gran-turismo-mac (falta o CMakeLists.txt)",
+            source.display()
+        )));
+    }
+    let layout = Layout {
+        root: root.to_path_buf(),
+    };
+    fs::create_dir_all(layout.logs())?;
+    let mut out = Out {
+        logs: layout.logs(),
+        emit,
+    };
+    let engine = layout.engine();
+    out.tool(
+        "cmake",
+        Command::new("cmake")
+            .arg("-S")
+            .arg(source)
+            .arg("-B")
+            .arg(&engine)
+            .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"]),
+    )?;
+    out.ninja(Path::new("ninja"), &engine, &kit::TARGETS, "kit")?;
+    out.tool(
+        "cmake-install",
+        Command::new("cmake")
+            .arg("--install")
+            .arg(&engine)
+            .args(["--component", "kit", "--prefix"])
+            .arg(layout.kit()),
+    )?;
+    let kit = Kit::new(layout.kit());
+    write_if_changed(
+        &kit.id_file(),
+        format!("{}\n", stamp::sources_hash(source)?).as_bytes(),
+    )?;
+    kit.check()?;
+    Ok(kit)
 }
 
 struct Pipeline<'a> {
     config: &'a Config,
     layout: Layout,
-    emit: &'a mut dyn FnMut(Event),
-    /// Se a árvore do CMake já foi configurada, e se com o C++ gerado.
-    configured: Option<bool>,
+    out: Out<'a>,
+    kit: Kit,
 }
 
 impl Pipeline<'_> {
     fn run(mut self) -> Result<()> {
-        if !self.config.source.join("CMakeLists.txt").is_file() {
+        if let Engine::Source(source) = &self.config.engine
+            && !source.join("CMakeLists.txt").is_file()
+        {
             return Err(invalid(format!(
                 "{} não é o repositório do gran-turismo-mac (falta o CMakeLists.txt)",
-                self.config.source.display()
+                source.display()
             )));
         }
         for dir in [
@@ -179,8 +239,19 @@ impl Pipeline<'_> {
         drop(image);
 
         self.step(Step::Tools);
-        self.configure(false)?;
-        self.ninja(&["eerecomp", "vurecomp"])?;
+        match &self.config.engine {
+            Engine::Source(source) => {
+                self.kit = build_kit(source, &self.layout.root, self.out.emit)?;
+                self.info(format!(
+                    "kit do motor compilado em {}",
+                    self.kit.root.display()
+                ));
+            }
+            Engine::Kit(_) => {
+                self.kit.check()?;
+                self.info(format!("kit do motor: {}", self.kit.root.display()));
+            }
+        }
 
         self.step(Step::Translate);
         if !self.layout.entries().exists() {
@@ -198,9 +269,9 @@ impl Pipeline<'_> {
         self.step(Step::Vu);
         let recorded = count_programs(&self.layout.vu1());
         if recorded > 0 {
-            let out = self.tool(
+            let out = self.out.tool(
                 "vurecomp",
-                Command::new(self.layout.build().join("vurecomp"))
+                Command::new(self.kit.vurecomp())
                     .arg(self.layout.vu1())
                     .arg(self.layout.generated()),
             )?;
@@ -211,8 +282,8 @@ impl Pipeline<'_> {
 
         self.step(Step::Build);
         self.build_game()?;
-        Stamp::current(&self.config.source, &self.config.iso, &serial)?.write(&self.layout.root)?;
-        (self.emit)(Event::Done {
+        Stamp::current(&self.config.engine, &self.config.iso, &serial)?.write(&self.layout.root)?;
+        (self.out.emit)(Event::Done {
             runner: self.layout.runner(),
             elf: self.layout.elf(),
             disc: self.layout.disc(),
@@ -222,25 +293,25 @@ impl Pipeline<'_> {
     }
 
     fn step(&mut self, step: Step) {
-        (self.emit)(Event::Step { step });
+        (self.out.emit)(Event::Step { step });
     }
 
     fn info(&mut self, message: impl Into<String>) {
-        (self.emit)(Event::Info {
+        (self.out.emit)(Event::Info {
             message: message.into(),
         });
     }
 
     fn warn(&mut self, message: impl Into<String>) {
-        (self.emit)(Event::Warning {
+        (self.out.emit)(Event::Warning {
             message: message.into(),
         });
     }
 
     fn translate(&mut self) -> Result<()> {
-        let out = self.tool(
+        let out = self.out.tool(
             "eerecomp",
-            Command::new(self.layout.build().join("eerecomp"))
+            Command::new(self.kit.eerecomp())
                 .arg(self.layout.elf())
                 .arg("--entries")
                 .arg(self.layout.entries())
@@ -251,105 +322,28 @@ impl Pipeline<'_> {
         Ok(())
     }
 
-    /// Configura a árvore do CMake. O alvo `gt4-run` só existe com o C++
-    /// gerado, e o CMake não aceita uma biblioteca sem fontes.
-    fn configure(&mut self, game: bool) -> Result<()> {
-        let game = game || has_units(&self.layout.generated());
-        if self.configured.is_some_and(|done| done || !game) {
-            return Ok(());
-        }
-        let generated = if game {
-            self.layout.generated()
-        } else {
-            PathBuf::new()
-        };
-        let mut cmake = Command::new("cmake");
-        cmake
-            .arg("-S")
-            .arg(&self.config.source)
-            .arg("-B")
-            .arg(self.layout.build())
-            .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"])
-            .arg(format!("-DGT4_GENERATED={}", generated.display()));
-        self.tool("cmake", &mut cmake)?;
-        self.configured = Some(game);
-        Ok(())
-    }
-
+    /// Compila o C++ gerado e liga o `gt4-run` com o kit, pelo `build.ninja`
+    /// que o `prep` escreve em `build/`.
     fn build_game(&mut self) -> Result<()> {
-        self.configure(true)?;
-        self.ninja(&["gt4-run"])
-    }
-
-    /// Roda o Ninja e transforma as linhas `[n/total]` em eventos.
-    fn ninja(&mut self, targets: &[&str]) -> Result<()> {
-        let name = targets.join("+");
-        let log_path = self.layout.logs().join(format!("ninja-{name}.log"));
-        let mut log = fs::File::create(&log_path)?;
-        let mut child = Command::new("ninja")
-            .arg("-C")
-            .arg(self.layout.build())
-            .args(targets)
-            .env("NINJA_STATUS", "[%f/%t] ")
-            .stdout(Stdio::piped())
-            .stderr(log.try_clone()?)
-            .spawn()
-            .map_err(|error| missing_tool("ninja", error))?;
-        let stdout = child.stdout.take().unwrap();
-        let mut last = None;
-        let mut total_seen = 0;
-        for line in BufReader::new(stdout).lines() {
-            let line = line?;
-            writeln!(log, "{line}")?;
-            if let Some((done, total)) = explore::ninja_progress(&line) {
-                total_seen = total;
-                // Um evento por ponto percentual basta para uma barra.
-                let percent = done as u64 * 100 / total.max(1) as u64;
-                if last != Some(percent) {
-                    last = Some(percent);
-                    (self.emit)(Event::Compile {
-                        target: name.clone(),
-                        done,
-                        total,
-                    });
-                }
-            }
+        let build = self.layout.build();
+        // A pasta `build/` das versões anteriores era uma árvore do CMake.
+        if build.join("CMakeCache.txt").exists() {
+            fs::remove_dir_all(&build)?;
         }
-        let status = child.wait()?;
-        if !status.success() {
-            return Err(Error::Tool {
-                tool: "ninja".into(),
-                message: format!("{}\n{}", describe(status), tail(&log_path, 30)),
-            });
+        fs::create_dir_all(build.join("obj"))?;
+        let link = build.join("kit");
+        let target = fs::canonicalize(&self.kit.root)?;
+        if fs::read_link(&link).ok() != Some(target.clone()) {
+            remove(&link)?;
+            std::os::unix::fs::symlink(&target, &link)?;
         }
-        // O Ninja nem sempre chega a [total/total]: etapas como o re-glob do
-        // CMake contam no total sem linha própria.
-        if total_seen > 0 && last != Some(100) {
-            (self.emit)(Event::Compile {
-                target: name,
-                done: total_seen,
-                total: total_seen,
-            });
-        }
-        Ok(())
-    }
-
-    /// Roda uma ferramenta com a saída num log; devolve a saída padrão.
-    fn tool(&mut self, name: &str, command: &mut Command) -> Result<String> {
-        let log_path = self.layout.logs().join(format!("{name}.log"));
-        let output = command
-            .output()
-            .map_err(|error| missing_tool(name, error))?;
-        let mut log = fs::File::create(&log_path)?;
-        log.write_all(&output.stdout)?;
-        log.write_all(&output.stderr)?;
-        if !output.status.success() {
-            return Err(Error::Tool {
-                tool: name.into(),
-                message: format!("{}\n{}", describe(output.status), tail(&log_path, 30)),
-            });
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        let units = kit::units(&self.layout.generated())?;
+        write_if_changed(
+            &build.join("build.ninja"),
+            kit::build_ninja(&units).as_bytes(),
+        )?;
+        self.out
+            .ninja(&self.kit.ninja(), &build, &["gt4-run"], "gt4-run")
     }
 
     fn explore(&mut self, serial: &str) -> Result<()> {
@@ -377,7 +371,7 @@ impl Pipeline<'_> {
             } else {
                 (self.config.frames, presses.clone())
             };
-            (self.emit)(Event::RoundStart {
+            (self.out.emit)(Event::RoundStart {
                 round,
                 rounds,
                 frames,
@@ -446,7 +440,7 @@ impl Pipeline<'_> {
                 fs::rename(&partial, self.layout.save_card())?;
                 seed = Some(self.layout.save_card());
             }
-            (self.emit)(Event::RoundEnd {
+            (self.out.emit)(Event::RoundEnd {
                 round,
                 reason,
                 frames: outcome.frames,
@@ -516,6 +510,84 @@ impl Pipeline<'_> {
     }
 }
 
+/// Roda as ferramentas com a saída em `logs/` e o progresso em eventos.
+struct Out<'a> {
+    logs: PathBuf,
+    emit: &'a mut dyn FnMut(Event),
+}
+
+impl Out<'_> {
+    /// Roda o Ninja em `dir` e transforma as linhas `[n/total]` em eventos.
+    fn ninja(&mut self, program: &Path, dir: &Path, targets: &[&str], name: &str) -> Result<()> {
+        let log_path = self.logs.join(format!("ninja-{name}.log"));
+        let mut log = fs::File::create(&log_path)?;
+        let mut child = Command::new(program)
+            .arg("-C")
+            .arg(dir)
+            .args(targets)
+            .env("NINJA_STATUS", "[%f/%t] ")
+            .stdout(Stdio::piped())
+            .stderr(log.try_clone()?)
+            .spawn()
+            .map_err(|error| missing_tool("ninja", error))?;
+        let stdout = child.stdout.take().unwrap();
+        let mut last = None;
+        let mut total_seen = 0;
+        for line in BufReader::new(stdout).lines() {
+            let line = line?;
+            writeln!(log, "{line}")?;
+            if let Some((done, total)) = explore::ninja_progress(&line) {
+                total_seen = total;
+                // Um evento por ponto percentual basta para uma barra.
+                let percent = done as u64 * 100 / total.max(1) as u64;
+                if last != Some(percent) {
+                    last = Some(percent);
+                    (self.emit)(Event::Compile {
+                        target: name.into(),
+                        done,
+                        total,
+                    });
+                }
+            }
+        }
+        let status = child.wait()?;
+        if !status.success() {
+            return Err(Error::Tool {
+                tool: "ninja".into(),
+                message: format!("{}\n{}", describe(status), tail(&log_path, 30)),
+            });
+        }
+        // O Ninja nem sempre chega a [total/total]: etapas como o re-glob do
+        // CMake contam no total sem linha própria.
+        if total_seen > 0 && last != Some(100) {
+            (self.emit)(Event::Compile {
+                target: name.into(),
+                done: total_seen,
+                total: total_seen,
+            });
+        }
+        Ok(())
+    }
+
+    /// Roda uma ferramenta com a saída num log; devolve a saída padrão.
+    fn tool(&mut self, name: &str, command: &mut Command) -> Result<String> {
+        let log_path = self.logs.join(format!("{name}.log"));
+        let output = command
+            .output()
+            .map_err(|error| missing_tool(name, error))?;
+        let mut log = fs::File::create(&log_path)?;
+        log.write_all(&output.stdout)?;
+        log.write_all(&output.stderr)?;
+        if !output.status.success() {
+            return Err(Error::Tool {
+                tool: name.into(),
+                message: format!("{}\n{}", describe(output.status), tail(&log_path, 30)),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
 /// `disc.iso` aponta para o ISO do jogador, sem copiar 4 GB.
 fn link_disc(iso: &Path, link: &Path) -> Result<()> {
     let target = fs::canonicalize(iso)?;
@@ -528,7 +600,7 @@ fn link_disc(iso: &Path, link: &Path) -> Result<()> {
 }
 
 /// Não regrava o ELF igual, para o Ninja não ter o que refazer.
-fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
     if fs::read(path).is_ok_and(|current| current == data) {
         return Ok(());
     }
@@ -541,14 +613,6 @@ fn remove(path: &Path) -> Result<()> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
-}
-
-fn has_units(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|e| e.path().extension().is_some_and(|ext| ext == "cpp"))
-    })
 }
 
 fn count_programs(dir: &Path) -> usize {
@@ -585,8 +649,8 @@ fn describe(status: ExitStatus) -> String {
 
 fn missing_tool(name: &str, error: std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::NotFound {
-        let hint = if matches!(name, "cmake" | "ninja") {
-            "; instale com `brew install cmake ninja sdl2`"
+        let hint = if matches!(name, "cmake" | "cmake-install" | "ninja") {
+            "; instale com `brew install cmake ninja`"
         } else {
             ""
         };
