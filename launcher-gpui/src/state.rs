@@ -48,7 +48,6 @@ pub struct Status {
 }
 
 /// O memory card do slot 1.
-#[allow(dead_code, reason = "a tela Memory card ainda não foi portada (#41)")]
 #[derive(Clone, Debug)]
 pub struct CardState {
     pub path: PathBuf,
@@ -259,11 +258,7 @@ impl Backend {
     }
 }
 
-/// O que as telas Ajustes, Controles e Memory card vão usar (#39 a #41).
-#[allow(
-    dead_code,
-    reason = "as telas que chamam isto ainda não foram portadas"
-)]
+/// O que as telas Ajustes, Controles e Memory card usam.
 impl Backend {
     /// Grava os ajustes; o ISO muda só por [`Backend::choose_iso`], que
     /// confere o disco.

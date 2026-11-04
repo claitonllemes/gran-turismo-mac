@@ -1,8 +1,7 @@
 //! A tela Ajustes: resolução interna, widescreen e tela cheia.
 //!
 //! Cada mudança grava o `launcher.json` na hora; o jogo lê os ajustes quando
-//! abre. O estado da tela fica em [`State`], guardado em
-//! `Launcher::settings_screen`.
+//! abre. A tela não tem estado próprio: os ajustes moram no `Backend`.
 
 use gpui::{
     AnyElement, Context, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder,
@@ -15,11 +14,6 @@ use crate::app::Launcher;
 use crate::settings::Settings;
 use crate::theme::Palette;
 use crate::ui::{any, card, small};
-
-/// O estado próprio da tela: por enquanto nenhum, os ajustes moram no
-/// `Backend`.
-#[derive(Default)]
-pub struct State {}
 
 /// Chamado quando a aba abre.
 pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}

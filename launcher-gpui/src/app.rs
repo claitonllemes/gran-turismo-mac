@@ -43,7 +43,6 @@ pub struct Launcher {
     pub prep: Prep,
     /// O estado próprio de cada tela, em `screens/`.
     pub prepare_screen: screens::prepare::State,
-    pub settings_screen: screens::settings::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
 }
@@ -63,7 +62,6 @@ impl Launcher {
             show_tail: false,
             prep: Prep::default(),
             prepare_screen: Default::default(),
-            settings_screen: Default::default(),
             controls: Default::default(),
             card: Default::default(),
         }

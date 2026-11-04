@@ -2,7 +2,6 @@
 //! `prep`, ajusta e abre o `gt4-run`.
 
 mod app;
-#[allow(dead_code, reason = "a tela Memory card ainda não foi portada (#41)")]
 mod memcard;
 mod prepare;
 mod screens;
