@@ -1,0 +1,18 @@
+# Dados do jogo: nunca vão para o repositório
+*.iso
+*.chd
+*.cue
+*.bin
+*.img
+*.ps2
+games/
+generated/
+
+# Builds e dependências baixadas
+build/
+target/
+node_modules/
+third_party/
+
+# macOS
+.DS_Store
