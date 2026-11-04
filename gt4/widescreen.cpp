@@ -1,11 +1,14 @@
-// Widescreen do GT4: com o jogo em 16:9 (Opções, Tela), o texto sai esticado
-// na horizontal. Os dois ganchos estreitam o texto na mesma medida.
+// Widescreen do GT4. Com `gt4-run --widescreen`, o jogo entra no próprio modo
+// 16:9 (wide_mode), e o texto, que o GT4 deixa esticado em 16:9, sai na
+// proporção certa (text_width e text_scale).
 //
-// Os endereços e a correção vêm da pesquisa do Aero_ no patch "Widescreen
-// 16:9" do SCUS-97328 no PCSX2/pcsx2_patches; aqui viram C++ chamado pelo
-// código traduzido, sem escrever instruções na memória.
+// A correção do texto vem da pesquisa do Aero_ no patch "Widescreen 16:9" do
+// SCUS-97328 no PCSX2/pcsx2_patches; aqui vira C++ chamado pelo código
+// traduzido, sem escrever instruções na memória.
 
 #include "gt4/hooks.hpp"
+
+#include "ps2/system.hpp"
 
 namespace gt4 {
 
@@ -16,6 +19,25 @@ constexpr std::uint32_t kWideMode = 0x006184F0u;
 
 bool wide() { return ps2::ld8(kWideMode) != 0; }
 
+}
+
+// 0x00439108 copia para a estrutura da tela (a0) o modo de vídeo pedido:
+// a1 diferente de zero é 16:9 e a2 é progressivo. É por aqui que passam o
+// boot e a opção de tela do jogo, então pedir 16:9 aqui põe o jogo inteiro em
+// 16:9 sem mudar o save. Sem --widescreen vale a opção do jogo.
+bool wide_mode(ps2::Cpu &c) {
+    if (ps2::g_options.widescreen) ps2::set32(c.r[5], 1);
+    return false;
+}
+
+// 0x004390D0 responde se a estrutura da tela (a0) está em 16:9 (largura /
+// altura >= 1,5). O save traz a estrutura pronta e a copia sem passar por
+// 0x00439108, então com --widescreen a resposta é sempre sim.
+bool wide_query(ps2::Cpu &c) {
+    if (!ps2::g_options.widescreen) return false;
+    ps2::set32(c.r[2], 1);
+    c.pc = c.r[31].w[0];
+    return true;
 }
 
 // Desenho do texto: f26 acabou de receber a largura do caractere

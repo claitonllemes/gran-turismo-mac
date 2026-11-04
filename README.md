@@ -71,7 +71,7 @@ A exploração aperta start e depois X a cada 300 quadros. Com um memory card qu
 
 Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE já é C++ compilado, e escrever instruções na memória durante o jogo não teria efeito. `gt4/hooks/<código do disco>.txt` lista `endereço instrução nome`, e o `eerecomp --hooks` faz o código traduzido chamar `gt4::<nome>(c)` antes da instrução daquele endereço. O gancho vê os registradores do EE e a memória; devolve `false` para seguir com o jogo ou `true` para sair da função com `c.pc` já posto. Um gancho cuja instrução não bate com o disco (outra versão do jogo) fica de fora com um aviso. Como `gt4/` entra no carimbo, mudar um gancho pede preparar de novo.
 
-- **Widescreen** (`widescreen.cpp`): com o GT4 em 16:9 nas opções do jogo, o texto sai na proporção certa em vez de esticado. Em 4:3 nada muda.
+- **Widescreen** (`widescreen.cpp`): com `gt4-run --widescreen` (a opção Widescreen do launcher), o GT4 fica no próprio modo 16:9 mesmo com o save em 4:3, então o HUD e os menus usam o layout de 16:9; o texto, que o jogo deixa esticado em 16:9, sai na proporção certa. A câmera 3D da corrida ainda é 4:3. Sem `--widescreen` vale a opção de tela do jogo.
 
 `--json` troca o texto por um evento JSON por linha (etapa, andamento da compilação, rodadas de exploração, pronto ou erro).
 
