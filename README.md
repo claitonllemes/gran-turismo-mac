@@ -53,7 +53,7 @@ O launcher (Tauri 2, Rust + TypeScript) faz tudo sem linha de comando:
 - **Controles:** cada botão do PS2 numa tecla e num botão do controle.
 - **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
 
-O launcher novo, em Rust puro com GPUI (epic #35), está em `launcher-gpui/` e por enquanto só tem a tela Início; as outras abas ainda abrem vazias:
+O launcher novo, em Rust puro com GPUI (epic #35), está em `launcher-gpui/` e já tem as 5 telas; ainda falta empacotá-lo no `.app` e validar a paridade com o launcher Tauri antes de trocar um pelo outro:
 
 ```bash
 cd launcher-gpui && cargo run
