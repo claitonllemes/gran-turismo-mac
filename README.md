@@ -23,7 +23,7 @@ cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 
 O `prep` lê o disco, descompacta o `CORE.GT4`, traduz o código para C++, roda o jogo sem janela para achar funções e microprogramas da VU1 que a tradução estática não viu, e compila o `gt4-run`. Tudo fica em `~/Library/Application Support/GT4/` (`--out` muda a pasta). No fim ele mostra o comando para jogar.
 
-A exploração aperta start e depois X a cada 300 quadros. Com um memory card que já tem save do GT4 em `~/Library/Application Support/GT4/memcard.ps2` (ou `--memcard`), esse roteiro chega a uma corrida em Nürburgring. Com um card vazio, ele fica preso na tela de formatar. O `prep` usa uma cópia e não altera o seu card.
+A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
 
 `--json` troca o texto por um evento JSON por linha (etapa, andamento da compilação, rodadas de exploração, pronto ou erro). É para o launcher.
 

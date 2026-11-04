@@ -12,6 +12,65 @@ pub fn default_presses(frames: u32) -> Vec<String> {
     presses
 }
 
+/// Quadros da rodada que grava o save: ele termina por volta do quadro 2.250 e
+/// o runtime escreve o card uns 50 quadros depois.
+pub const SAVE_FRAMES: u32 = 3000;
+
+/// Roteiro que cria o save do GT4 num memory card vazio (um arquivo que ainda
+/// não existe). Os botões ficam 100 a 150 quadros depois de cada tela
+/// aparecer, e a ordem importa: um X a mais no teclado digita uma letra, e na
+/// tela de formatar o cursor começa em Cancel.
+pub fn save_presses() -> Vec<String> {
+    [
+        // Logo da Sony; com card vazio não pula nada, mas é o mesmo início do
+        // roteiro padrão.
+        "300:start",
+        // "No GT4 game data found ... create game data?": OK.
+        "600:cross",
+        // Teclado do nome, com o cursor em Enter: esquerda vai para o L,
+        // X digita "L", direita volta ao Enter, X confirma.
+        "900:left",
+        "1000:cross",
+        "1100:right",
+        "1200:cross",
+        // "Do you want to proceed with this name?": OK.
+        "1350:cross",
+        // "Game data will now be created.": OK.
+        "1500:cross",
+        // "... will now be created on the memory card in slot 1 ...": OK.
+        "1650:cross",
+        // "The memory card is currently unformatted. Format?": de Cancel
+        // para OK e confirma. Formata, grava e mostra "Save successful".
+        "1800:right",
+        "1900:cross",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// O que o laço de exploração faz depois de uma rodada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Traduz as funções novas e roda de novo.
+    Translate,
+    /// A rodada gravou o save: a próxima explora com ele.
+    Explore,
+    /// Nada de novo: a exploração acabou.
+    Stop,
+    /// A rodada do save não gravou o save nem achou funções novas.
+    NoSave,
+}
+
+/// `saving`: a rodada usou o roteiro do save; `saved`: o card saiu com save.
+pub fn after_round(saving: bool, saved: bool, added: usize) -> Next {
+    match (saving, saved, added) {
+        (_, _, 1..) => Next::Translate,
+        (true, true, 0) => Next::Explore,
+        (true, false, 0) => Next::NoSave,
+        (false, _, 0) => Next::Stop,
+    }
+}
+
 /// Endereços de um arquivo de entradas ou de faltas: um hexadecimal por
 /// palavra, `#` comenta até o fim da linha. Palavras inválidas são ignoradas.
 pub fn parse_addresses(text: &str) -> BTreeSet<u32> {

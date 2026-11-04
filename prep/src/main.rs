@@ -16,7 +16,9 @@ uso: prep <comando> ...
                                       gt4-run em ~/Library/Application Support/GT4
       --out <pasta>                   outra pasta de saída
       --memcard <card.ps2>            memory card com save do GT4 para a exploração
-                                      (padrão: memcard.ps2 na pasta de saída)
+                                      (padrão: memcard.ps2 ou save.ps2 na pasta de
+                                      saída); sem nenhum com save, a primeira rodada
+                                      cria um num card vazio e o guarda em save.ps2
       --frames <n>                    quadros por rodada de exploração (padrão 7200)
       --rounds <n>                    rodadas de exploração, no máximo (padrão 8)
       --press <quadro:botão>          roteiro de botões, repetível; o padrão aperta

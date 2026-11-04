@@ -1,7 +1,12 @@
 use prep::explore::{
-    Outcome, append_text, card_has_save, default_presses, new_entries, ninja_progress, outcome,
-    parse_addresses,
+    Next, Outcome, SAVE_FRAMES, after_round, append_text, card_has_save, default_presses,
+    new_entries, ninja_progress, outcome, parse_addresses, save_presses,
 };
+
+const BUTTONS: [&str; 16] = [
+    "select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1",
+    "triangle", "circle", "cross", "square",
+];
 
 #[test]
 fn default_script_presses_start_then_cross_every_300_frames() {
@@ -74,4 +79,42 @@ fn save_is_found_by_the_disc_serial() {
     assert!(card_has_save(&card, "SCUS-97328"));
     assert!(!card_has_save(&card, "SCES-51719"));
     assert!(!card_has_save(&card, ""));
+}
+
+#[test]
+fn save_script_types_a_name_and_formats_the_card() {
+    let presses = save_presses();
+    let parsed: Vec<(u32, &str)> = presses
+        .iter()
+        .map(|press| {
+            let (frame, button) = press.split_once(':').unwrap();
+            (frame.parse().unwrap(), button)
+        })
+        .collect();
+    // Um botão de cada vez, nomes que o gt4-run aceita, em ordem e com folga.
+    for (frame, button) in &parsed {
+        assert!(BUTTONS.contains(button), "{button}");
+        assert!(*frame < SAVE_FRAMES - 600, "{frame}");
+    }
+    for pair in parsed.windows(2) {
+        assert!(pair[1].0 >= pair[0].0 + 100, "{:?}", pair);
+    }
+    let buttons: Vec<&str> = parsed.iter().map(|(_, button)| *button).collect();
+    assert_eq!(
+        buttons,
+        [
+            "start", "cross", "left", "cross", "right", "cross", "cross", "cross", "cross",
+            "right", "cross"
+        ]
+    );
+}
+
+#[test]
+fn after_a_round() {
+    assert_eq!(after_round(false, false, 3), Next::Translate);
+    assert_eq!(after_round(true, true, 3), Next::Translate);
+    assert_eq!(after_round(true, false, 3), Next::Translate);
+    assert_eq!(after_round(true, true, 0), Next::Explore);
+    assert_eq!(after_round(true, false, 0), Next::NoSave);
+    assert_eq!(after_round(false, false, 0), Next::Stop);
 }

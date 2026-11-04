@@ -7,6 +7,8 @@
 //! core.elf       o CORE.GT4 descompactado, que é o que o recompilador lê
 //! entries.txt    funções que só a exploração achou (cresce a cada preparação)
 //! memcard.ps2    memory card do jogador (o prep só lê, para semear a exploração)
+//! save.ps2       memory card que o prep gera com um save novo quando não há
+//!                outro com save; semeia as preparações seguintes
 //! generated/     C++ gerado pelo eerecomp e pelo vurecomp
 //! vu1/           microprogramas da VU1 gravados na exploração
 //! build/         árvore do CMake; o jogo fica em build/gt4-run
@@ -35,7 +37,8 @@ pub struct Config {
     /// Raiz do repositório, com o `CMakeLists.txt`.
     pub source: PathBuf,
     /// Memory card para semear a exploração; sem ele, usa `root/memcard.ps2`
-    /// se existir.
+    /// ou `root/save.ps2` se tiverem save. Sem nenhum com save, a primeira
+    /// rodada cria um num card vazio.
     pub memcard: Option<PathBuf>,
     /// Quadros por rodada de exploração.
     pub frames: u32,
@@ -88,6 +91,9 @@ impl Layout {
     }
     pub fn memcard(&self) -> PathBuf {
         self.root.join("memcard.ps2")
+    }
+    pub fn save_card(&self) -> PathBuf {
+        self.root.join("save.ps2")
     }
     pub fn generated(&self) -> PathBuf {
         self.root.join("generated")
@@ -343,7 +349,7 @@ impl Pipeline<'_> {
     }
 
     fn explore(&mut self, serial: &str) -> Result<()> {
-        let seed = self.seed_card(serial)?;
+        let mut seed = self.seed_card(serial)?;
         let presses = if self.config.presses.is_empty() {
             explore::default_presses(self.config.frames)
         } else {
@@ -356,15 +362,25 @@ impl Pipeline<'_> {
             dir.join("shots"),
             dir.join("run.log"),
         );
-        for round in 1..=self.config.rounds {
+        // A rodada que grava o save não conta entre as de exploração.
+        let rounds = self.config.rounds + u32::from(seed.is_none());
+        for round in 1..=rounds {
             self.build_game()?;
+            let saving = seed.is_none();
+            let (frames, presses) = if saving {
+                self.info("rodada do save: formata um memory card vazio e cria o save do GT4");
+                (explore::SAVE_FRAMES, explore::save_presses())
+            } else {
+                (self.config.frames, presses.clone())
+            };
             (self.emit)(Event::RoundStart {
                 round,
-                rounds: self.config.rounds,
-                frames: self.config.frames,
+                rounds,
+                frames,
             });
 
-            // Cada rodada parte do mesmo estado: sem faltas, quadros nem save novos.
+            // Cada rodada parte do mesmo estado: sem faltas, quadros nem save
+            // novos. Sem semente, o card não existe e o jogo o vê vazio.
             remove(&misses)?;
             remove(&card)?;
             if shots.exists() {
@@ -386,10 +402,10 @@ impl Pipeline<'_> {
                 .arg("--memcard")
                 .arg(&card)
                 .arg("--frames")
-                .arg(self.config.frames.to_string())
+                .arg(frames.to_string())
                 .arg("--frames-dir")
                 .arg(&shots)
-                .args(["--frame-every", "300"])
+                .args(["--frame-every", if saving { "60" } else { "300" }])
                 .env("PS2_GPU_LOW_POWER", "1")
                 .env("PS2_VU_RECORD", self.layout.vu1())
                 .stdin(Stdio::null())
@@ -402,7 +418,7 @@ impl Pipeline<'_> {
                 .spawn()
                 .map_err(|error| missing_tool("gt4-run", error))?;
             // O jogo pode travar sem avançar quadros; o limite é folgado.
-            let limit = Duration::from_secs(120 + self.config.frames as u64 / 6);
+            let limit = Duration::from_secs(120 + frames as u64 / 6);
             let status = wait_with_timeout(child, limit)?;
 
             let outcome = explore::outcome(&fs::read_to_string(&log_path).unwrap_or_default());
@@ -417,6 +433,15 @@ impl Pipeline<'_> {
                 .append(true)
                 .open(self.layout.entries())?
                 .write_all(explore::append_text(&entries, &added).as_bytes())?;
+            let saved =
+                saving && fs::read(&card).is_ok_and(|data| explore::card_has_save(&data, serial));
+            if saved {
+                // Grava ao lado e renomeia: um card pela metade nunca vira semente.
+                let partial = self.layout.root.join("save.ps2.partial");
+                fs::copy(&card, &partial)?;
+                fs::rename(&partial, self.layout.save_card())?;
+                seed = Some(self.layout.save_card());
+            }
             (self.emit)(Event::RoundEnd {
                 round,
                 reason,
@@ -424,46 +449,66 @@ impl Pipeline<'_> {
                 added: added.len(),
                 vu_programs: count_programs(&self.layout.vu1()),
             });
-            if added.is_empty() {
-                return Ok(());
+            if saved {
+                self.info(format!(
+                    "save do {serial} criado: {}",
+                    self.layout.save_card().display()
+                ));
             }
-            self.translate()?;
+            match explore::after_round(saving, saved, added.len()) {
+                explore::Next::Translate => self.translate()?,
+                explore::Next::Explore => {}
+                explore::Next::Stop => return Ok(()),
+                explore::Next::NoSave => {
+                    self.warn(format!(
+                        "a rodada do save não criou o save do {serial} (quadros em {}): a \
+                         exploração não passa da tela de nome nem chega à corrida",
+                        shots.display()
+                    ));
+                    return Ok(());
+                }
+            }
         }
         self.warn(format!(
-            "a exploração ainda achava funções novas na rodada {}; rode o prep de novo para continuar",
-            self.config.rounds
+            "a exploração ainda achava funções novas na rodada {rounds}; rode o prep de novo \
+             para continuar"
         ));
         Ok(())
     }
 
-    /// O memory card que semeia a exploração. Sem um save do GT4, o roteiro
-    /// para na tela de formatar o memory card e não chega à corrida.
+    /// O memory card que semeia a exploração: o de `--memcard`, o
+    /// `memcard.ps2` do jogador ou o `save.ps2` que o prep gerou antes, o
+    /// primeiro que tiver save do GT4. Sem save, o roteiro padrão para na tela
+    /// de nome; aí `None` faz a primeira rodada criar um num card vazio. O
+    /// card do jogador só é lido: a exploração usa uma cópia.
     fn seed_card(&mut self, serial: &str) -> Result<Option<PathBuf>> {
-        let seed = match &self.config.memcard {
+        let mut candidates = Vec::new();
+        match &self.config.memcard {
             Some(path) if !path.is_file() => {
                 return Err(invalid(format!(
                     "memory card não encontrado: {}",
                     path.display()
                 )));
             }
-            Some(path) => Some(path.clone()),
-            None => Some(self.layout.memcard()).filter(|path| path.is_file()),
-        };
-        match &seed {
-            Some(path) if explore::card_has_save(&fs::read(path)?, serial) => {
-                self.info(format!("memory card com save: {}", path.display()));
-            }
-            Some(path) => self.warn(format!(
-                "{} não tem save do {serial}: a exploração deve parar na tela de nome",
-                path.display()
-            )),
-            None => self.warn(format!(
-                "sem memory card com save (--memcard ou {}): a exploração não passa da tela \
-                 de formatar o memory card nem chega à corrida",
-                self.layout.memcard().display()
-            )),
+            Some(path) => candidates.push(path.clone()),
+            None => candidates.push(self.layout.memcard()),
         }
-        Ok(seed)
+        candidates.push(self.layout.save_card());
+        for path in candidates {
+            if !path.is_file() {
+                continue;
+            }
+            if explore::card_has_save(&fs::read(&path)?, serial) {
+                self.info(format!("memory card com save: {}", path.display()));
+                return Ok(Some(path));
+            }
+            self.warn(format!("{} não tem save do {serial}", path.display()));
+        }
+        self.info(format!(
+            "sem memory card com save do {serial}: a primeira rodada cria um em {}",
+            self.layout.save_card().display()
+        ));
+        Ok(None)
     }
 }
 
