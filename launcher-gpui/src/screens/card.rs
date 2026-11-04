@@ -84,9 +84,34 @@ fn choose_import(cx: &mut Context<Launcher>) {
             return;
         };
         let path = file.path().to_path_buf();
+        // Sem card não há o que perder; com card, pergunta antes de trocar.
+        let Ok(exists) = this.update(cx, |this, _| this.backend.layout().memcard().is_file())
+        else {
+            return;
+        };
+        if exists {
+            let name = file.file_name();
+            let question =
+                format!("Trocar o memory card atual por {name}? O atual vira um backup antes.");
+            if !confirm("Importar memory card", question, "Importar").await {
+                return;
+            }
+        }
         let _ = this.update(cx, |this, cx| import(this, path, cx));
     })
     .detach();
+}
+
+/// Pergunta com os botões `ok` e Cancelar; `true` se escolheu `ok`.
+async fn confirm(title: &str, question: String, ok: &str) -> bool {
+    AsyncMessageDialog::new()
+        .set_level(MessageLevel::Warning)
+        .set_title(title)
+        .set_description(question)
+        .set_buttons(MessageButtons::OkCancelCustom(ok.into(), "Cancelar".into()))
+        .show()
+        .await
+        == MessageDialogResult::Custom(ok.into())
 }
 
 fn choose_export(cx: &mut Context<Launcher>) {
@@ -113,18 +138,10 @@ fn choose_export(cx: &mut Context<Launcher>) {
 /// Pergunta antes de trocar o card pelo backup.
 fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
     let (name, path) = (backup.name.clone(), backup.path.clone());
-    let dialog = AsyncMessageDialog::new()
-        .set_level(MessageLevel::Warning)
-        .set_title("Restaurar backup")
-        .set_description(format!(
-            "Trocar o memory card atual por {name}? O atual vira um backup antes."
-        ))
-        .set_buttons(MessageButtons::OkCancelCustom(
-            "Restaurar".into(),
-            "Cancelar".into(),
-        ));
     cx.spawn(async move |this, cx| {
-        if dialog.show().await != MessageDialogResult::Custom("Restaurar".into()) {
+        let question =
+            format!("Trocar o memory card atual por {name}? O atual vira um backup antes.");
+        if !confirm("Restaurar backup", question, "Restaurar").await {
             return;
         }
         let _ = this.update(cx, |this, cx| {
