@@ -7,7 +7,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::prepare::{Prep, StepState};
+use crate::prepare::Prep;
+use crate::screens;
 use crate::state::{Backend, Busy, GameExit, Status};
 use crate::theme::{self, Palette, Tone};
 use crate::ui;
@@ -40,6 +41,11 @@ pub struct Launcher {
     pub show_tail: bool,
     /// A preparação em andamento ou a última.
     pub prep: Prep,
+    /// O estado próprio de cada tela, em `screens/`.
+    pub prepare_screen: screens::prepare::State,
+    pub settings_screen: screens::settings::State,
+    pub controls: screens::controls::State,
+    pub card: screens::card::State,
 }
 
 impl Launcher {
@@ -56,6 +62,10 @@ impl Launcher {
             last_exit: None,
             show_tail: false,
             prep: Prep::default(),
+            prepare_screen: Default::default(),
+            settings_screen: Default::default(),
+            controls: Default::default(),
+            card: Default::default(),
         }
     }
 
@@ -66,6 +76,13 @@ impl Launcher {
 
     pub fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = screen;
+        match screen {
+            Screen::Home => {}
+            Screen::Prepare => screens::prepare::on_enter(self, cx),
+            Screen::Settings => screens::settings::on_enter(self, cx),
+            Screen::Controls => screens::controls::on_enter(self, cx),
+            Screen::Card => screens::card::on_enter(self, cx),
+        }
         cx.notify();
     }
 
@@ -147,6 +164,7 @@ impl Launcher {
                 this.last_exit = Some(exit);
                 this.screen = Screen::Home;
                 cx.activate(true);
+                screens::card::on_game_exit(this, cx);
                 this.refresh(cx);
             });
         })
@@ -207,73 +225,30 @@ impl Launcher {
             .children(tabs)
     }
 
-    /// Até a #38: só a etapa atual e a última linha do log.
-    fn prepare_placeholder(&self, p: &Palette) -> Vec<AnyElement> {
-        let running = crate::prepare::STEPS
-            .iter()
-            .position(|&(step, _)| self.prep.step(step).state == StepState::Running);
-        let line = match (self.backend.busy, running, self.prep.finished) {
-            (Busy::Preparing, Some(index), _) => {
-                let (step, label) = crate::prepare::STEPS[index];
-                let detail = &self.prep.step(step).detail;
-                format!("Preparando: {}/7 {label}. {detail}", index + 1)
-            }
-            (Busy::Preparing, None, _) => "Preparando…".to_string(),
-            (_, _, Some(done)) if done.ok => format!(
-                "Pronto em {}. Volte ao Início para jogar.",
-                crate::state::duration(done.seconds)
-            ),
-            (_, _, Some(_)) => "A preparação falhou.".to_string(),
-            _ => "Use o botão Preparar do Início.".to_string(),
-        };
-        let mut items = vec![
-            ui::any(ui::muted(
-                p,
-                "A tela completa ainda não foi portada para o GPUI (#38).",
-            )),
-            ui::any(div().mt(px(8.)).child(line)),
-        ];
-        if let Some(last) = self.prep.log.back() {
-            items.push(ui::any(
-                ui::small(p, last.text.clone())
-                    .mt(px(6.))
-                    .font_family(ui::MONO),
-            ));
-        }
-        vec![ui::any(ui::card(p, "Preparar", items))]
-    }
-
-    fn body(&mut self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn body(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         match self.screen {
-            Screen::Home => crate::home::render(self, p, cx),
-            Screen::Prepare => self.prepare_placeholder(p),
-            other => {
-                let (name, issue) = match other {
-                    Screen::Settings => ("Ajustes", 39),
-                    Screen::Controls => ("Controles", 40),
-                    _ => ("Memory card", 41),
-                };
-                vec![ui::any(ui::card(
-                    p,
-                    name,
-                    vec![ui::any(ui::muted(
-                        p,
-                        format!("Esta tela ainda não foi portada para o GPUI (#{issue})."),
-                    ))],
-                ))]
-            }
+            Screen::Home => screens::home::render(self, p, window, cx),
+            Screen::Prepare => screens::prepare::render(self, p, window, cx),
+            Screen::Settings => screens::settings::render(self, p, window, cx),
+            Screen::Controls => screens::controls::render(self, p, window, cx),
+            Screen::Card => screens::card::render(self, p, window, cx),
         }
     }
 }
 
 impl Render for Launcher {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
         let error = self
             .error
             .clone()
             .map(|error| ui::note(&p, Tone::Error, error));
-        let body = self.body(&p, cx);
+        let body = self.body(&p, window, cx);
         div()
             .flex()
             .flex_row()

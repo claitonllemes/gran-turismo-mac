@@ -24,7 +24,9 @@ pub struct Palette {
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub ok: Hsla,
+    pub warn: Hsla,
     pub error: Hsla,
+    pub info: Hsla,
     /// Fundo e borda das faixas de aviso: ok, warn, error, info.
     notes: [(Hsla, Hsla); 4],
 }
@@ -46,7 +48,9 @@ impl Palette {
             accent: c(0xff4838),
             accent_hover: c(0xff6a5c),
             ok: c(0x3ccf8e),
+            warn: c(0xf5b942),
             error: c(0xff5d5d),
+            info: c(0x6aa8ff),
             notes: [
                 (c(0x15291f), c(0x2a6b52)),
                 (c(0x2a2213), c(0x6d5526)),
@@ -68,7 +72,9 @@ impl Palette {
             accent: c(0xe8382a),
             accent_hover: c(0xf0574a),
             ok: c(0x1f9d63),
+            warn: c(0xb7791f),
             error: c(0xd93a3a),
+            info: c(0x2f6fd6),
             notes: [
                 (c(0xe8f6ee), c(0xa8dcc1)),
                 (c(0xfdf3e1), c(0xecd29b)),

@@ -13,7 +13,12 @@ use crate::state::{Busy, GameExit, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
-pub fn render(this: &mut Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+pub fn render(
+    this: &mut Launcher,
+    p: &Palette,
+    _window: &mut gpui::Window,
+    cx: &mut Context<Launcher>,
+) -> Vec<AnyElement> {
     let s = this.status.clone();
     let busy = this.backend.busy;
     let settings = this.backend.settings.clone();
