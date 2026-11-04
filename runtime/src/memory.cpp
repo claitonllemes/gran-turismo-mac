@@ -1,4 +1,5 @@
 #include "hw.hpp"
+#include "kernel.hpp"
 #include "vu_micro.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
@@ -44,7 +45,8 @@ void watch_hit(std::uint32_t a, std::uint32_t v, const char *via) {
     const std::uint8_t *at = (a < kRamSize) ? g_ram + a : ((a >> 14) == (kScratchpadBase >> 14) ? g_spr + (a & (kScratchpadSize - 1)) : nullptr);
     std::uint32_t was = 0;
     if (at) std::memcpy(&was, at, 4);
-    std::fprintf(stderr, "[watch] write %08X = %08X (was %08X) via %s, pc 0x%08X ra 0x%08X\n", a, v, was, via, g_cpu.pc, g_cpu.r[31].w[0]);
+    std::fprintf(stderr, "[watch] write %08X = %08X (was %08X) via %s, pc 0x%08X ra 0x%08X thread %d%s\n", a, v, was, via, g_cpu.pc,
+                 g_cpu.r[31].w[0], kernel::current_thread(), kernel::in_handler() ? " handler" : "");
 }
 
 void watch_span(std::uint32_t a, std::uint32_t n, const char *via) {
@@ -55,7 +57,8 @@ void watch_span(std::uint32_t a, std::uint32_t n, const char *via) {
         if (k < g_watch_base || k + 4 > g_watch_end) continue;
         std::uint32_t v;
         std::memcpy(&v, g_ram + k, 4);
-        std::fprintf(stderr, "[watch] span from %08X: word %08X = %08X via %s, pc 0x%08X\n", a, k, v, via, g_cpu.pc);
+        std::fprintf(stderr, "[watch] span from %08X: word %08X = %08X via %s, pc 0x%08X thread %d%s\n", a, k, v, via, g_cpu.pc,
+                     kernel::current_thread(), kernel::in_handler() ? " handler" : "");
     }
 }
 
