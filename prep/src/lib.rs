@@ -8,6 +8,7 @@ pub mod explore;
 pub mod iso;
 pub mod pattern;
 pub mod pipeline;
+pub mod stamp;
 
 use std::fmt;
 

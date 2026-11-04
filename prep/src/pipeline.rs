@@ -14,6 +14,7 @@
 //! build/         árvore do CMake; o jogo fica em build/gt4-run
 //! explore/       última rodada: log, faltas, memory card e quadros
 //! logs/          saída do CMake, do Ninja e dos recompiladores
+//! prep.stamp     o que gerou o build, gravado no fim (veja `stamp`)
 //! ```
 
 use std::fs;
@@ -28,6 +29,7 @@ use crate::core_gt4::Core;
 use crate::events::{Event, Step};
 use crate::explore;
 use crate::iso::Image;
+use crate::stamp::Stamp;
 use crate::{Error, Result, invalid};
 
 pub struct Config {
@@ -151,6 +153,7 @@ impl Pipeline<'_> {
         ] {
             fs::create_dir_all(dir)?;
         }
+        Stamp::remove(&self.layout.root)?;
 
         self.step(Step::Disc);
         let image = Image::open(&self.config.iso)?;
@@ -208,6 +211,7 @@ impl Pipeline<'_> {
 
         self.step(Step::Build);
         self.build_game()?;
+        Stamp::current(&self.config.source, &self.config.iso, &serial)?.write(&self.layout.root)?;
         (self.emit)(Event::Done {
             runner: self.layout.runner(),
             elf: self.layout.elf(),
