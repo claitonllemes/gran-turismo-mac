@@ -8,3 +8,5 @@
 004390D0 C4810010 wide_query   # lwc1 f1, 0x10(a0): começo da pergunta "é 16:9?"
 00492A34 16020006 text_width   # bne s0, v0, depois de lwc1 f26, 0x24(s2)
 0044DBDC C44D001C text_scale   # lwc1 f13, 0x1c(v0), depois de lwc1 f12, 0x18(v0)
+0043ABE4 3C040003 screen_preset   # lui a0, 3: logo depois do jal 0x00437608 que copia as configurações do save
+00437580 0C10E8E6 screen_save   # jal 0x0043A398: fim da cópia do bloco de configurações para o save

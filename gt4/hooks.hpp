@@ -19,5 +19,7 @@ bool wide_mode(ps2::Cpu &c);
 bool wide_query(ps2::Cpu &c);
 bool text_width(ps2::Cpu &c);
 bool text_scale(ps2::Cpu &c);
+bool screen_preset(ps2::Cpu &c);
+bool screen_save(ps2::Cpu &c);
 
 }
