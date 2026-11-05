@@ -35,6 +35,8 @@ bool download_async(std::uint8_t *memory, std::uint32_t offset, std::uint32_t by
 bool finish_download(std::uint32_t serial);
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut);
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut);
+// Which pages of GS memory the GPU has drawn to (they are read from the scaled copy, not decoded).
+void rendered_state(ps2::state::Stream &s);
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);

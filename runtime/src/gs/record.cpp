@@ -76,6 +76,7 @@ void start(std::uint64_t frame, const DisplayRegs &regs) {
     state.set_version(kStateVersion);
     render_state(state);
     gif::render_state(state);
+    render_extra_state(state);
     std::FILE *f = std::fopen(g_path.c_str(), "wb");
     if (!f) {
         std::fprintf(stderr, "[record] cannot write %s\n", g_path.c_str());
@@ -178,6 +179,7 @@ int replay_gs(const GsReplay &options) {
         state.set_version(record::kStateVersion);
         render_state(state);
         gif::render_state(state);
+        render_extra_state(state);
     } catch (const std::exception &e) {
         std::fprintf(stderr, "gs-replay: bad state in %s: %s\n", options.capture.c_str(), e.what());
         return 1;
@@ -216,14 +218,15 @@ int replay_gs(const GsReplay &options) {
             std::memcpy(&v, payload, sizeof v);
             frame = v.frame;
             set_frame_count(frame);
-            if (census::g_on) census::vblank(frame);
-            if (gpu::mode() != gpu::Mode::off) gpu::flush();
-            ++frames;
+            // In this order, as the game dumps a frame (gt4-run --frames-dir) before the GS vblank.
             if (dump && (frame - first) % every == 0) {
                 const auto t = std::chrono::steady_clock::now();
                 record::write_ppm(options.frames_dir, frame, v.video);
                 dump_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
             }
+            if (census::g_on) census::vblank(frame);
+            if (gpu::mode() != gpu::Mode::off) gpu::flush();
+            ++frames;
             break;
         }
         default:

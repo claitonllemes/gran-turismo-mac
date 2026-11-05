@@ -65,6 +65,9 @@ void soft_reset();
 // The GS state that drawing depends on (registers, local memory, CLUT, the GPU's copy at its
 // scale), on the thread that runs the GS. Save states and GS captures (#66) keep it.
 void render_state(ps2::state::Stream &s);
+// What GS captures keep beyond render_state (save states do not): the CLD 4/5 base pointers and
+// which pages the GPU has drawn to. After render_state, whose load resets the latter.
+void render_extra_state(ps2::state::Stream &s);
 
 std::uint64_t read_privileged(std::uint32_t address);
 void write_privileged(std::uint32_t address, std::uint64_t value);

@@ -1,5 +1,6 @@
 #include "gpu.hpp"
 #include "metalfx.hpp"
+#include "ps2/state.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 
@@ -1844,6 +1845,8 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
     clut.resize(kClutEntries);
     read_back(g_clut, kClutEntries * 4, clut.data(), static_cast<std::uint64_t>(g_clut_slot) * kClutEntries * 4);
 }
+
+void rendered_state(ps2::state::Stream &s) { s.pod(g_rendered); }
 
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
     wait_idle();

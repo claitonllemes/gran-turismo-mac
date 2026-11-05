@@ -284,9 +284,11 @@ void local_copy() {
     }
 }
 
+// CBP0 and CBP1: the CLUT base pointers CLD 2 and 3 store, which CLD 4 and 5 compare with.
+std::uint32_t cbp0 = ~0u, cbp1 = ~0u;
+
 void load_clut(std::uint64_t tex0) {
     const std::uint32_t cld = static_cast<std::uint32_t>(tex0 >> 61) & 7u;
-    static std::uint32_t cbp0 = ~0u, cbp1 = ~0u;
     const std::uint32_t cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu;
     switch (cld) {
     case 0: return;
@@ -1314,6 +1316,13 @@ void render_state(ps2::state::Stream &s) {
         }
         gpu::write_state(vram, scale, clut);
     }
+}
+
+void render_extra_state(ps2::state::Stream &s) {
+    s.tag("gsextra");
+    s.pod(cbp0);
+    s.pod(cbp1);
+    gpu::rendered_state(s);
 }
 
 void serve_state(const void *payload) {
