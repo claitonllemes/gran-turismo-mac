@@ -1041,7 +1041,10 @@ double gpu_busy_ms() {
 }
 
 std::uint32_t shown_lines(std::uint32_t dh, std::uint32_t dy, std::uint64_t smode2) {
-    const std::uint32_t scale = (smode2 & 1u) ? 2u : 1u;
+    // Interlaced modes and 480p (SetGsCrt mode 0x50) count lines at twice the
+    // rate of a 240-line field, so DY, DH and the visible span double too.
+    const bool double_rate = (smode2 & 1u) || hw::gs_crt_mode() == 0x50u;
+    const std::uint32_t scale = double_rate ? 2u : 1u;
     const std::uint32_t lines = (ps2::g_options.pal ? 288u : 240u) * scale;
     const std::uint32_t top = (ps2::g_options.pal ? 36u : 25u) * scale, span = (ps2::g_options.pal ? 256u : 224u) * scale;
     const std::uint32_t below = dy > top ? std::min(dy - top, span) : 0u;

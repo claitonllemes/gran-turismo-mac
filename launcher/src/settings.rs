@@ -18,6 +18,8 @@ pub struct Settings {
     /// Amplia a imagem para a janela com o MetalFX (`gt4-run --upscale metalfx`).
     pub metalfx: bool,
     pub widescreen: bool,
+    /// Races in the game's own 480p mode, full 448-line frames (`gt4-run --progressive`, #65).
+    pub progressive: bool,
     pub fullscreen: bool,
     pub controls: Controls,
 }
@@ -31,6 +33,7 @@ impl Default for Settings {
             scale: 2.0,
             metalfx: true,
             widescreen: true,
+            progressive: true,
             fullscreen: false,
             controls: Controls::default(),
         }
@@ -124,6 +127,9 @@ impl Settings {
         if self.widescreen {
             parts.push("widescreen".into());
         }
+        if self.progressive {
+            parts.push("progressive".into());
+        }
         parts.push(
             if self.fullscreen {
                 "fullscreen"
@@ -166,6 +172,7 @@ mod tests {
         assert_eq!(settings.scale, 3.0);
         assert!(settings.metalfx);
         assert!(settings.widescreen);
+        assert!(settings.progressive);
         assert!(!settings.fullscreen);
         assert_eq!(Settings::default().scale, 2.0);
         assert_eq!(settings.controls.keys["start"], "Return");

@@ -84,6 +84,20 @@ pub fn render(
                 ),
                 toggle(
                     p,
+                    "progressive",
+                    t("Progressivo (480p)", "Progressive (480p)"),
+                    t(
+                        "As corridas usam o modo 480p do próprio jogo: quadros inteiros, sem \
+                     linhas dobradas. Os menus do jogo seguem em 480i. O save não muda.",
+                        "Races use the game's own 480p mode: full frames, no doubled lines. \
+                     The game's menus stay 480i. The save does not change.",
+                    ),
+                    settings.progressive,
+                    |s, on| s.progressive = on,
+                    cx,
+                ),
+                toggle(
+                    p,
                     "fullscreen",
                     t("Tela cheia", "Fullscreen"),
                     t(

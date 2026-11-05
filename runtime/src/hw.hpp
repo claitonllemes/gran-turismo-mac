@@ -48,6 +48,8 @@ std::uint64_t gs_imr();
 std::uint64_t gs_csr();
 void gs_set_imr(std::uint64_t value);
 void gs_set_crt(std::uint32_t interlace, std::uint32_t mode, std::uint32_t field);
+// Video mode of the last SetGsCrt: 2 NTSC, 3 PAL, 0x50 480p, 0x51 1080i.
+std::uint32_t gs_crt_mode();
 
 std::uint32_t read32(std::uint32_t a);
 void write32(std::uint32_t a, std::uint32_t v);

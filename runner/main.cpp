@@ -19,7 +19,8 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
-                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n"
+                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive]\n"
+                 "              [--patches file]\n"
                  "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx]\n");
     return 2;
 }
@@ -44,6 +45,7 @@ int main(int argc, char **argv) {
         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--progressive") ps2::g_options.progressive = true;
         else if (a == "--upscale" && i + 1 < argc) {
             const std::string how = argv[++i];
             if (how != "off" && how != "metalfx") return usage();

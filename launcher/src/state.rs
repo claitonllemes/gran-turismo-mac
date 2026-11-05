@@ -311,6 +311,9 @@ impl Backend {
         if settings.widescreen {
             command.arg("--widescreen");
         }
+        if settings.progressive {
+            command.arg("--progressive");
+        }
         if settings.metalfx {
             command.args(["--upscale", "metalfx"]);
         }

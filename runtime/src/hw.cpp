@@ -181,6 +181,8 @@ void gs_set_crt(std::uint32_t interlace, std::uint32_t mode, std::uint32_t field
     if (!g_options.rate_forced) g_options.pal = mode == 3u;
 }
 
+std::uint32_t gs_crt_mode() { return g_crt[1]; }
+
 void dmac_raise(unsigned channel) {
     g_dmac_stat |= 1u << channel;
     if (g_dmac_stat & (0x10000u << channel)) kernel::wake_idle();

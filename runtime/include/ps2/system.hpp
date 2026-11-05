@@ -42,6 +42,7 @@ struct Options {
     bool trace_threads = false;
     bool pal = true;
     bool widescreen = false;
+    bool progressive = false;
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
     std::string misses_path;
