@@ -1848,6 +1848,11 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
 
 void rendered_state(ps2::state::Stream &s) { s.pod(g_rendered); }
 
+void set_profile_window(std::uint64_t from, std::uint64_t to) {
+    g_profile_from = from;
+    g_profile_to = to;
+}
+
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
     wait_idle();
     const std::size_t words = kMemorySize / 4;

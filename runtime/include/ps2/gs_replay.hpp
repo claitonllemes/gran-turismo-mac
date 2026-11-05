@@ -19,6 +19,11 @@ struct GsReplay {
     // upload), or at the end of the replay when it is 0. For `gs-replay diff`.
     std::string snapshot;
     std::uint64_t stop_after = 0;
+    // Where to write the GPU profile of every replayed frame (PS2_GPU_PROFILE's format, one line
+    // per pass); a summary per frame and per kind of pass is printed at the end. The compute
+    // renderer gives every pass its own timestamps in this mode, so compare shares and runs made
+    // the same way, not totals against normal mode.
+    std::string profile;
 };
 
 int replay_gs(const GsReplay &options);

@@ -1,6 +1,7 @@
 // gs-replay: runs a GS capture (PS2_GS_RECORD, #66) through the renderer without the game.
 //
-//   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--snapshot <file> [--stop-after <step>]]
+//   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>]
+//             [--snapshot <file> [--stop-after <step>]]
 //   gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>]
 //                  [--b-exe <gs-replay>] [--work <dir>]
 //
@@ -21,7 +22,7 @@
 namespace {
 
 const char *kUsage =
-    "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--snapshot <file> [--stop-after <step>]]\n"
+    "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>] [--snapshot <file> [--stop-after <step>]]\n"
     "       gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>] [--b-exe <gs-replay>] [--work <dir>]\n";
 
 std::string self() {
@@ -67,6 +68,7 @@ int main(int argc, char **argv) {
         else if (a == "--every" && i + 1 < argc) options.every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--snapshot" && i + 1 < argc) options.snapshot = argv[++i];
         else if (a == "--stop-after" && i + 1 < argc) options.stop_after = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--profile" && i + 1 < argc) options.profile = argv[++i];
         else if (options.capture.empty() && a[0] != '-') options.capture = a;
         else {
             std::fputs(kUsage, stderr);

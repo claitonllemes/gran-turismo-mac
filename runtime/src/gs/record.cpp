@@ -11,6 +11,7 @@
 #include "ps2/system.hpp"
 
 #include <chrono>
+#include <map>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -91,6 +92,55 @@ void start(std::uint64_t frame, const DisplayRegs &regs) {
     std::fwrite(&size, sizeof size, 1, f);
     std::fwrite(state.out.data(), 1, state.out.size(), f);
     g_out = f;
+}
+
+// Sums PS2_GPU_PROFILE's lines (frame, index, pipeline, ns, ...) per frame and per pipeline.
+void summarize_profile(const std::string &path, std::uint64_t from, std::uint64_t to) {
+    std::fflush(nullptr);
+    std::FILE *f = std::fopen(path.c_str(), "r");
+    if (!f) {
+        std::fprintf(stderr, "[profile] no profile in %s (the CPU renderer has none)\n", path.c_str());
+        return;
+    }
+    struct Sum {
+        double ns = 0;
+        std::uint64_t passes = 0;
+    };
+    std::map<std::uint64_t, Sum> frames;
+    std::map<std::string, Sum> kinds;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned long long frame = 0, ns = 0;
+        unsigned index = 0;
+        char kind[32];
+        if (std::sscanf(line, "%llu %u %31s %llu", &frame, &index, kind, &ns) != 4 || frame < from || frame > to) continue;
+        frames[frame].ns += static_cast<double>(ns);
+        ++frames[frame].passes;
+        kinds[kind].ns += static_cast<double>(ns);
+        ++kinds[kind].passes;
+    }
+    std::fclose(f);
+    if (frames.empty()) {
+        std::fprintf(stderr, "[profile] no passes timed (the adapter may lack timestamp queries)\n");
+        return;
+    }
+    double total = 0, lo = 1e30, hi = 0;
+    std::uint64_t passes = 0;
+    for (const auto &[n, s] : frames) {
+        total += s.ns;
+        passes += s.passes;
+        lo = std::min(lo, s.ns);
+        hi = std::max(hi, s.ns);
+    }
+    const double count = static_cast<double>(frames.size());
+    std::fprintf(stderr, "[profile] frames %llu-%llu (%zu): GPU %.2f ms per frame (%.2f-%.2f), %.0f passes per frame, profile mode\n",
+                 static_cast<unsigned long long>(frames.begin()->first), static_cast<unsigned long long>(frames.rbegin()->first), frames.size(), total / count / 1e6,
+                 lo / 1e6, hi / 1e6, static_cast<double>(passes) / count);
+    std::vector<std::pair<std::string, Sum>> sorted(kinds.begin(), kinds.end());
+    std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second.ns > b.second.ns; });
+    for (const auto &[kind, s] : sorted)
+        std::fprintf(stderr, "[profile]   %-10s %7.2f ms %5.1f%%  %6.0f passes per frame\n", kind.c_str(), s.ns / count / 1e6, 100.0 * s.ns / total,
+                     static_cast<double>(s.passes) / count);
 }
 
 void write_ppm(const std::string &dir, std::uint64_t frame, const Video &video) {
@@ -251,74 +301,95 @@ int replay_gs(const GsReplay &options) {
         std::fprintf(stderr, "gs-replay: %s is not a GS capture\n", options.capture.c_str());
         return 1;
     }
+    if (!options.profile.empty()) setenv("PS2_GPU_PROFILE", ("0,18446744073709551615," + options.profile).c_str(), 1);
     init();
-    try {
-        ps2::state::Reader state(file.data() + at, static_cast<std::size_t>(state_size));
-        state.set_version(record::kStateVersion);
-        render_state(state);
-        gif::render_state(state);
-        render_extra_state(state);
-    } catch (const std::exception &e) {
-        std::fprintf(stderr, "gs-replay: bad state in %s: %s\n", options.capture.c_str(), e.what());
-        return 1;
-    }
-    at += static_cast<std::size_t>(state_size);
-
+    const std::size_t state_at = at, messages_at = at + static_cast<std::size_t>(state_size);
     const std::uint64_t first = frame;
-    const bool dump = !options.frames_dir.empty();
+    const bool dump = !options.frames_dir.empty(), snapshot = !options.snapshot.empty();
     const std::uint32_t every = std::max<std::uint32_t>(1, options.every);
-    set_frame_count(frame);
-    if (dump) record::write_ppm(options.frames_dir, frame, video);
-    const bool snapshot = !options.snapshot.empty();
+    std::uint64_t frames = 0, messages = 0;
+    std::vector<std::uint8_t> scratch;
+    double dump_ms = 0;
+    bool failed = false;
+
+    // One pass over the capture from its state; `warm` only fills the renderer's caches.
+    auto play = [&](bool warm) {
+        try {
+            ps2::state::Reader state(file.data() + state_at, static_cast<std::size_t>(state_size));
+            state.set_version(record::kStateVersion);
+            render_state(state);
+            gif::render_state(state);
+            render_extra_state(state);
+        } catch (const std::exception &e) {
+            std::fprintf(stderr, "gs-replay: bad state in %s: %s\n", options.capture.c_str(), e.what());
+            failed = true;
+            return;
+        }
+        at = messages_at;
+        frame = first;
+        set_frame_count(frame);
+        if (dump && !warm) record::write_ppm(options.frames_dir, frame, video);
+        record::Header h;
+        while (!record::g_stopped && take(&h, sizeof h)) {
+            if (file.size() - at < h.bytes) {
+                std::fprintf(stderr, "gs-replay: %s is truncated\n", options.capture.c_str());
+                break;
+            }
+            const std::uint8_t *payload = file.data() + at;
+            at += h.bytes;
+            if (!warm) ++messages;
+            switch (h.type) {
+            case record::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
+            case record::kGifReset: gif::render_reset(); break;
+            case record::kReset: render_reset(); break;
+            case record::kSoftReset: soft_reset(); break;
+            case record::kDownload:
+                scratch.resize(static_cast<std::size_t>(h.arg0) * 16);
+                render_read_image(scratch.data(), h.arg0);
+                break;
+            case record::kVblank: {
+                record::VblankPayload v;
+                std::memcpy(&v, payload, sizeof v);
+                frame = v.frame;
+                set_frame_count(frame);
+                // In this order, as the game dumps a frame (gt4-run --frames-dir) before the GS vblank.
+                if (dump && !warm && (frame - first) % every == 0) {
+                    const auto t = std::chrono::steady_clock::now();
+                    record::write_ppm(options.frames_dir, frame, v.video);
+                    dump_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+                }
+                if (census::g_on && !warm) census::vblank(frame);
+                if (gpu::mode() != gpu::Mode::off) gpu::flush();
+                if (!warm) ++frames;
+                break;
+            }
+            default:
+                std::fprintf(stderr, "gs-replay: unknown message %u\n", h.type);
+                failed = true;
+                return;
+            }
+        }
+    };
+
+    // The GPU renderer keeps uploads in a cache keyed by content, which the game has warm and a
+    // fresh replay does not: the first ~10 frames would time cache misses the game never has. For
+    // timing, a first pass fills it, and the state is loaded again for the timed one.
+    if (!options.profile.empty() && gpu::mode() != gpu::Mode::off) {
+        gpu::set_profile_window(~0ull, ~0ull);
+        play(true);
+        flush_and_wait();
+        gpu::set_profile_window(0, ~0ull);
+        if (failed) return 1;
+    }
     if (snapshot) {
         record::g_counting = true;
         record::g_steps = 0;
         record::g_stop_at = options.stop_after;
         record::g_snapshot = options.snapshot;
     }
-    std::uint64_t frames = 0, messages = 0;
-    std::vector<std::uint8_t> scratch;
-    double dump_ms = 0;
     const auto start = std::chrono::steady_clock::now();
-    record::Header h;
-    while (!record::g_stopped && take(&h, sizeof h)) {
-        if (file.size() - at < h.bytes) {
-            std::fprintf(stderr, "gs-replay: %s is truncated\n", options.capture.c_str());
-            break;
-        }
-        const std::uint8_t *payload = file.data() + at;
-        at += h.bytes;
-        ++messages;
-        switch (h.type) {
-        case record::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
-        case record::kGifReset: gif::render_reset(); break;
-        case record::kReset: render_reset(); break;
-        case record::kSoftReset: soft_reset(); break;
-        case record::kDownload:
-            scratch.resize(static_cast<std::size_t>(h.arg0) * 16);
-            render_read_image(scratch.data(), h.arg0);
-            break;
-        case record::kVblank: {
-            record::VblankPayload v;
-            std::memcpy(&v, payload, sizeof v);
-            frame = v.frame;
-            set_frame_count(frame);
-            // In this order, as the game dumps a frame (gt4-run --frames-dir) before the GS vblank.
-            if (dump && (frame - first) % every == 0) {
-                const auto t = std::chrono::steady_clock::now();
-                record::write_ppm(options.frames_dir, frame, v.video);
-                dump_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-            }
-            if (census::g_on) census::vblank(frame);
-            if (gpu::mode() != gpu::Mode::off) gpu::flush();
-            ++frames;
-            break;
-        }
-        default:
-            std::fprintf(stderr, "gs-replay: unknown message %u\n", h.type);
-            return 1;
-        }
-    }
+    play(false);
+    if (failed) return 1;
     flush_and_wait();
     if (snapshot && !record::g_stopped) {
         record::g_counting = false;
@@ -332,6 +403,7 @@ int replay_gs(const GsReplay &options) {
         }
     }
     if (snapshot) return 0;
+    if (!options.profile.empty()) record::summarize_profile(options.profile, first + 1, frame);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() - dump_ms;
     std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n",
                  static_cast<unsigned long long>(first), static_cast<unsigned long long>(frame), static_cast<unsigned long long>(messages), ms,
