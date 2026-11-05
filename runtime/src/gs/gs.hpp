@@ -60,6 +60,11 @@ void read_image(std::uint8_t *data, std::uint32_t qwords);
 void download_counts(std::uint64_t &misses, std::uint64_t &hits);
 void render_read_image(std::uint8_t *data, std::uint32_t qwords);
 void render_reset();
+// A reset through CSR, on the thread that runs the GS.
+void soft_reset();
+// The GS state that drawing depends on (registers, local memory, CLUT, the GPU's copy at its
+// scale), on the thread that runs the GS. Save states and GS captures (#66) keep it.
+void render_state(ps2::state::Stream &s);
 
 std::uint64_t read_privileged(std::uint32_t address);
 void write_privileged(std::uint32_t address, std::uint64_t value);

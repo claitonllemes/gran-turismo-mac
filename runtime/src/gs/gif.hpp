@@ -15,6 +15,8 @@ void stats();
 void transfer(int path, const std::uint8_t *data, std::uint32_t qwc);
 void render(int path, const std::uint8_t *data, std::uint32_t qwc);
 void render_reset();
+// The packet state of the paths on the thread that draws, for GS captures (#66).
+void render_state(ps2::state::Stream &s);
 void scan_signals(int path, const std::uint8_t *data, std::uint32_t qwc);
 bool busy(int path);
 std::uint32_t read(std::uint32_t a);

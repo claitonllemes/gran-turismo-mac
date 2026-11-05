@@ -97,6 +97,8 @@ bool load_state(const std::uint8_t *data, std::size_t size);
 bool halted();
 const std::string &halt_reason();
 std::uint64_t frame_count();
+// Sets the frame number frame_count() returns, for tools that drive the GS without the game (gs-replay).
+void set_frame_count(std::uint64_t frame);
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 

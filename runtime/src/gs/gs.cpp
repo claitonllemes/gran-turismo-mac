@@ -4,6 +4,7 @@
 #include "gif.hpp"
 #include "queue.hpp"
 #include "raster.hpp"
+#include "record.hpp"
 #include "../hw.hpp"
 #include "gpu/gpu.hpp"
 
@@ -431,6 +432,7 @@ void init() {
 }
 
 void render_reset() {
+    record::message(record::kReset, 0);
     g_seen_ranges.clear();
     g_transfer_stale = false;
     init();
@@ -446,6 +448,7 @@ void render_reset() {
 // A reset through CSR clears the drawing environment, not just the vertex queue,
 // as PCSX2 does: Downhill Domination's movie player leaves SCANMSK set for it.
 void soft_reset() {
+    record::message(record::kSoftReset, 0);
     std::uint32_t clut[512];
     std::memcpy(clut, g_state.clut, sizeof clut);
     std::memset(&g_state, 0, sizeof g_state);
@@ -906,6 +909,7 @@ void note_transfer(std::uint32_t reg, std::uint64_t value) {
 }
 
 void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
+    record::message(record::kDownload, qwords);
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     std::memset(data, 0, bytes);
     if (!g_transfer.active || (g_state.trxdir & 3u) != 1) return;
@@ -1016,11 +1020,14 @@ void vblank(bool start) {
         capture::vblank();
         g_odd_field = !g_odd_field;
         raise(8);
-        // arg0: the frame that starts now, for the census on the render thread.
-        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+        // arg0: the frame that starts now, for the census on the render thread; the payload:
+        // the display registers, for a GS capture.
+        const DisplayRegs regs = display_regs();
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
             if (gpu_on()) gpu::flush();
+            record::vblank(frame_count(), regs);
         }
     }
 }
@@ -1175,10 +1182,14 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kGifReset: gif::render_reset(); break;
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
-        case queue::kVblank:
+        case queue::kVblank: {
             if (census::g_on) census::vblank(h.arg0);
             if (gpu_on()) gpu::flush();
+            DisplayRegs regs;
+            std::memcpy(&regs, payload, sizeof regs);
+            record::vblank(h.arg0, regs);
             break;
+        }
         case queue::kPresent: {
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
@@ -1254,6 +1265,8 @@ namespace {
 std::atomic<std::uint32_t> g_state_done{0};
 std::string g_state_error;
 
+}
+
 void render_state(ps2::state::Stream &s) {
     flush_and_wait();
     s.pod(g_state);
@@ -1301,8 +1314,6 @@ void render_state(ps2::state::Stream &s) {
         }
         gpu::write_state(vram, scale, clut);
     }
-}
-
 }
 
 void serve_state(const void *payload) {

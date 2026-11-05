@@ -2,6 +2,7 @@
 
 #include "gs.hpp"
 #include "queue.hpp"
+#include "record.hpp"
 
 #include "ps2/state.hpp"
 
@@ -236,10 +237,17 @@ void reset() {
 }
 
 void render_reset() {
+    gs::record::message(gs::record::kGifReset, 0);
     for (Path &p : g_paths) p = Path{};
 }
 
+void render_state(ps2::state::Stream &s) {
+    s.tag("gifpath");
+    s.pod(g_paths);
+}
+
 void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
+    gs::record::message(gs::record::kGif, static_cast<std::uint32_t>(path), qwc, data, qwc * 16);
     GsSink sink{path};
     walk(g_paths[path], data, qwc, sink);
 }

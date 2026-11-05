@@ -362,6 +362,7 @@ bool load_state(const std::string &path) {
 }
 
 std::uint64_t frame_count() { return g_frames; }
+void set_frame_count(std::uint64_t frame) { g_frames = frame; }
 
 bool load_elf(const std::string &path, std::uint32_t &entry) {
     std::ifstream file(path, std::ios::binary);

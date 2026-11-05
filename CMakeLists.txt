@@ -63,6 +63,7 @@ add_library(ps2runtime STATIC
     runtime/src/gs/gif.cpp
     runtime/src/gs/queue.cpp
     runtime/src/gs/raster.cpp
+    runtime/src/gs/record.cpp
     runtime/src/gs/gpu/gpu.cpp
     runtime/src/gs/gpu/metalfx.mm
     runtime/src/iop/cpu.cpp
@@ -119,6 +120,10 @@ add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp)
 target_include_directories(gt4hooks PUBLIC .)
 target_compile_options(gt4hooks PRIVATE -Wall -Wextra)
 target_link_libraries(gt4hooks PRIVATE ps2runtime)
+
+# gs-replay: roda uma captura do GS (PS2_GS_RECORD, #66) sem o jogo
+add_executable(gs-replay runtime/tools/gs_replay.cpp)
+target_link_libraries(gs-replay PRIVATE ps2runtime)
 
 # Kit do motor: o que o prep usa para traduzir e compilar o jogo, sem
 # CMake nem Homebrew. `cmake --install <build> --component kit --prefix <kit>`
