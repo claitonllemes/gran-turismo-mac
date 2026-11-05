@@ -6,7 +6,10 @@
 
 #include <SDL.h>
 #include <SDL_metal.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <sys/resource.h>
 
 #include <algorithm>
@@ -414,6 +417,18 @@ std::string read_text(const std::string &path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
+// Without this, macOS treats the game as a background app once its window loses focus (App Nap):
+// timers get coalesced and threads lose priority, so the ring timeouts and pace() oversleep and fps drops.
+// The activity lasts for the whole process: NSActivityUserInitiated | NSActivityLatencyCritical.
+void keep_awake() {
+    using Send = id (*)(id, SEL);
+    using Begin = id (*)(id, SEL, unsigned long long, id);
+    const id info = reinterpret_cast<Send>(objc_msgSend)(reinterpret_cast<id>(objc_getClass("NSProcessInfo")), sel_registerName("processInfo"));
+    const id reason = reinterpret_cast<id>(const_cast<__CFString *>(CFSTR("Gran Turismo 4 is running")));
+    const id activity = reinterpret_cast<Begin>(objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"), 0x00FFFFFFull | 0xFF00000000ull, reason);
+    if (activity) reinterpret_cast<Send>(objc_msgSend)(activity, sel_registerName("retain"));
+}
+
 }
 
 bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file) {
@@ -421,6 +436,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+    keep_awake();
     if (!controls.empty() && !load_controls(controls)) return false;
     const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
     g_window = SDL_CreateWindow("Gran Turismo 4",SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
