@@ -311,7 +311,7 @@ fn save_row(save: &Save, p: &Palette) -> gpui::Div {
         .child(div().w(px(80.)).child(kib(save.kib)))
 }
 
-/// Uma linha de tabela, com o traço em cima como o `td` do launcher Tauri.
+/// A table row, with a rule above it.
 fn table_row(p: &Palette, line: bool) -> gpui::Div {
     let row = div()
         .flex()
@@ -327,7 +327,7 @@ fn table_row(p: &Palette, line: bool) -> gpui::Div {
     }
 }
 
-/// `512 KiB` ou `1,5 MiB`, como o `kib` do launcher Tauri.
+/// `512 KiB` or `1,5 MiB`.
 fn kib(value: u32) -> String {
     if value >= 1024 {
         format!("{:.1} MiB", f64::from(value) / 1024.).replace('.', ",")
@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn kib_like_the_tauri_launcher() {
+    fn kib_formats_sizes() {
         assert_eq!(kib(512), "512 KiB");
         assert_eq!(kib(1024), "1,0 MiB");
         assert_eq!(kib(1536), "1,5 MiB");

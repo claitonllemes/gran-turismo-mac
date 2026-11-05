@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 
 use crate::theme::{Palette, Tone};
 
-/// Um cartão com título em caixa alta, como o `.card` do launcher Tauri.
+/// A card with an upper-case title.
 pub fn card(p: &Palette, title: &str, children: Vec<AnyElement>) -> Div {
     div()
         .flex()
@@ -70,7 +70,7 @@ pub fn any(element: impl IntoElement) -> AnyElement {
     element.into_any_element()
 }
 
-/// Botão do tamanho do launcher Tauri (7x14 px de respiro, 14 px de texto).
+/// A button with 7x14 px padding and 14 px text.
 /// O texto vai como filho: o `label` do gpui-component fixa o tamanho em
 /// `text_sm`.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {

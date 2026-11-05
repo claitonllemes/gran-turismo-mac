@@ -360,7 +360,7 @@ fn game_log(path: &Path) -> (Option<String>, String) {
 }
 
 /// O kit em `Contents/Resources/kit`, dentro do app; sem ele (`cargo run`),
-/// o repositório: `GT4_SOURCE` ou a pasta acima de `launcher-gpui/`.
+/// o repositório: `GT4_SOURCE` ou a pasta acima de `launcher/`.
 fn engine() -> Engine {
     let bundled = std::env::current_exe()
         .ok()

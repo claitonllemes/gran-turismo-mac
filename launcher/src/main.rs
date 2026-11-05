@@ -30,7 +30,7 @@ fn main() {
             items: vec![MenuItem::action("Sair do Gran Turismo 4", Quit)],
             disabled: false,
         }]);
-        // Fechar a janela fecha o launcher, como no Tauri.
+        // Closing the window quits the launcher.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

@@ -83,8 +83,8 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
     this.attempt(result, cx);
 }
 
-/// As três escalas lado a lado, como o `.segmented` do launcher Tauri: uma
-/// borda em volta, uma linha entre elas e a escolhida em vermelho.
+/// The three scales side by side: a border around them, a line between them
+/// and the chosen one in red.
 fn segmented(p: &Palette, current: u32, cx: &mut Context<Launcher>) -> gpui::Div {
     const SCALES: [u32; 3] = [1, 2, 3];
     // O raio de dentro: 9 px da borda menos 1 px da linha.
@@ -129,8 +129,7 @@ fn resolution(scale: u32) -> String {
     format!("{}×{}", 640 * scale, 448 * scale)
 }
 
-/// Uma caixa de marcar com o nome e a dica embaixo, como o `label.toggle` do
-/// launcher Tauri.
+/// A checkbox with its name and the hint below it.
 fn toggle(
     p: &Palette,
     id: &'static str,

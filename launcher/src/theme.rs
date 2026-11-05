@@ -1,5 +1,5 @@
-//! As cores do launcher, no tema escuro (as mesmas do launcher Tauri) e no
-//! claro, seguindo a aparência do macOS.
+//! The launcher colours, in a dark and a light theme that follow the macOS
+//! appearance.
 
 use gpui::{App, Hsla, Window, px, rgb};
 use gpui_component::{ActiveTheme, Theme};

@@ -11,9 +11,6 @@ generated/
 # Builds e dependências baixadas
 build/
 target/
-node_modules/
-launcher/dist/
-launcher/src-tauri/gen/
 
 # macOS
 .DS_Store

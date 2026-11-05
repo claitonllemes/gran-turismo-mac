@@ -1,6 +1,5 @@
-//! Builds Gran Turismo 4.app and the DMG in build/package/, without Tauri or
-//! Bun: compiles the GPUI launcher and assembles the bundle (Info.plist, icon,
-//! kit) itself.
+//! Builds Gran Turismo 4.app and the DMG in build/package/: compiles the GPUI
+//! launcher and assembles the bundle (Info.plist, icon, kit) itself.
 //!
 //! The app carries the engine kit in Contents/Resources/kit: recompilers,
 //! Ninja, runtime, runner, SDL2 and wgpu-native. On the player's Mac, preparing
@@ -57,7 +56,7 @@ fn run() -> Result<()> {
     exec(Command::new("codesign").args(["--force", "--sign", "-"]).args(&binaries))?;
 
     println!("== launcher");
-    let launcher = repo.join("launcher-gpui");
+    let launcher = repo.join("launcher");
     exec(
         Command::new("cargo")
             .args(["build", "--release", "--manifest-path"])
