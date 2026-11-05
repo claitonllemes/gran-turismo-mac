@@ -56,6 +56,8 @@ void note_transfer(std::uint32_t reg, std::uint64_t value);
 void write_packed(std::uint32_t reg, const Reg128 &q);
 void write_image(const std::uint8_t *data, std::uint32_t qwords);
 void read_image(std::uint8_t *data, std::uint32_t qwords);
+// GS->host downloads the emulation thread made through queue: misses waited for the render thread, hits came from the cache.
+void download_counts(std::uint64_t &misses, std::uint64_t &hits);
 void render_read_image(std::uint8_t *data, std::uint32_t qwords);
 void render_reset();
 

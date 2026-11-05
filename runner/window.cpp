@@ -349,47 +349,56 @@ double resident_mb() {
     return static_cast<double>(task.resident_size) / (1024.0 * 1024.0);
 }
 
+// Running totals the speed line turns into per-second rates.
+struct SpeedTotals {
+    double cpu = 0, gpu = 0, emu = 0, vu = 0, gs = 0, paced = 0;
+    ps2::EmulationWaits waits;
+    std::uint64_t interpreted = 0;
+    static SpeedTotals now() {
+        return {process_cpu_seconds(), ps2::gpu_busy_ms(), ps2::thread_waited_ms(0), ps2::vu_thread_idle_ms(), ps2::thread_waited_ms(2),
+                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls()};
+    }
+};
+
+// One line a second: fps, load, and where the emulation thread waited (#48). "idle emu" is the sum of the causes in brackets:
+// present = post_present backpressure, pace = vblank pacing (audio or timer), fence = VU thread fence, download = GS->host reads,
+// ring = a full command ring, state = save/load. "downloads" counts reads that waited for the render thread; "hit" came from the cache.
 void show_speed() {
     static std::uint64_t start = 0, frames = 0;
-    static double cpu_start = 0.0, gpu_start = 0.0, emu_start = 0.0, vu_start = 0.0, gs_start = 0.0;
-    static std::uint64_t interpreted_start = 0;
-    const auto emu_idle = [] { return ps2::thread_waited_ms(0) + g_paced_ms.load(); };
+    static SpeedTotals before;
     const std::uint64_t now = SDL_GetPerformanceCounter();
     if (!start) {
         start = now;
-        cpu_start = process_cpu_seconds();
-        gpu_start = ps2::gpu_busy_ms();
-        emu_start = emu_idle();
-        vu_start = ps2::vu_thread_idle_ms();
-        gs_start = ps2::thread_waited_ms(2);
-        interpreted_start = ps2::vu1_interpreted_calls();
+        before = SpeedTotals::now();
     }
     ++frames;
     const double seconds = static_cast<double>(now - start) / static_cast<double>(SDL_GetPerformanceFrequency());
     if (seconds < 1.0) return;
-    const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms(), emu = emu_idle(), vu = ps2::vu_thread_idle_ms(), gs = ps2::thread_waited_ms(2);
-    const std::uint64_t interpreted = ps2::vu1_interpreted_calls();
-    char title[256];
+    const SpeedTotals after = SpeedTotals::now();
+    const ps2::EmulationWaits &w0 = before.waits, &w1 = after.waits;
+    const auto pct = [&](double from, double to) { return (to - from) / (seconds * 10.0); };
+    const auto rate = [&](std::uint64_t from, std::uint64_t to) { return static_cast<double>(to - from) / seconds; };
     const double queued = g_audio ? SDL_GetQueuedAudioSize(g_audio) / static_cast<double>(kAudioBytesPerMs) : 0.0;
-    std::snprintf(title, sizeof title, "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% vu %.0f%% gs %.0f%%  RAM %.0f MB  audio %.0f ms",
-                  static_cast<double>(frames) / seconds, (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0),
-                  (emu - emu_start) / (seconds * 10.0), (vu - vu_start) / (seconds * 10.0), (gs - gs_start) / (seconds * 10.0), resident_mb(), queued);
-    if (interpreted > interpreted_start) {
-        const std::size_t used = std::strlen(title);
-        std::snprintf(title + used, sizeof title - used, "  vu1 interpreted %.0f/s", static_cast<double>(interpreted - interpreted_start) / seconds);
-    }
+    char title[512];
+    int used = std::snprintf(title, sizeof title,
+                             "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
+                             static_cast<double>(frames) / seconds, (after.cpu - before.cpu) / seconds * 100.0, pct(before.gpu, after.gpu),
+                             pct(before.emu + before.paced, after.emu + after.paced), pct(w0.present_ms, w1.present_ms), pct(before.paced, after.paced),
+                             pct(w0.vu_fence_ms, w1.vu_fence_ms), pct(w0.download_ms, w1.download_ms), pct(w0.ring_ms, w1.ring_ms));
+    const auto append = [&](const char *format, auto... args) {
+        if (used > 0 && static_cast<std::size_t>(used) < sizeof title) used += std::snprintf(title + used, sizeof title - used, format, args...);
+    };
+    if (w1.state_ms > w0.state_ms) append(" state %.0f", pct(w0.state_ms, w1.state_ms));
+    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
+           rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), resident_mb(), queued);
+    if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
     SDL_SetWindowTitle(g_window, title);
     // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run
     static const bool log = std::getenv("PS2_SPEED_LOG") != nullptr;
     if (log) std::fprintf(stderr, "[speed] frame %llu %s\n", static_cast<unsigned long long>(ps2::frame_count()), title + std::strlen("Gran Turismo 4  "));
     start = now;
     frames = 0;
-    emu_start = emu;
-    vu_start = vu;
-    gs_start = gs;
-    interpreted_start = interpreted;
-    cpu_start = cpu;
-    gpu_start = gpu;
+    before = after;
 }
 
 void on_vblank() {

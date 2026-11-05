@@ -281,7 +281,7 @@ void sync_vu_thread() {
     if (!gs::queue::vu_active()) return;
     const std::uint32_t seen = g_vu_fence.load();
     gs::queue::vu().post(gs::queue::kVuFence, 0, 0, nullptr, 0);
-    while (g_vu_fence.load() == seen) gs::queue::wait(g_vu_fence, seen);
+    while (g_vu_fence.load() == seen) gs::queue::wait(g_vu_fence, seen, gs::queue::Why::VuFence);
 }
 
 void machine_state(state::Stream &s) {
@@ -508,6 +508,18 @@ std::atomic<double> g_vu_idle_ms{0.0};
 
 double vu_thread_idle_ms() { return g_vu_idle_ms.load(); }
 double thread_waited_ms(int role) { return gs::queue::waited_ms(static_cast<gs::queue::Role>(role)); }
+
+EmulationWaits emulation_waits() {
+    using gs::queue::Why;
+    EmulationWaits w;
+    w.ring_ms = gs::queue::emulation_waited_ms(Why::Ring);
+    w.present_ms = gs::queue::emulation_waited_ms(Why::Present);
+    w.vu_fence_ms = gs::queue::emulation_waited_ms(Why::VuFence);
+    w.download_ms = gs::queue::emulation_waited_ms(Why::Download);
+    w.state_ms = gs::queue::emulation_waited_ms(Why::State);
+    gs::download_counts(w.download_misses, w.download_hits);
+    return w;
+}
 std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }
 
 void run_vu_thread() {

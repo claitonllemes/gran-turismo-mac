@@ -856,6 +856,12 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
 void write_image(const std::uint8_t *data, std::uint32_t qwords) { feed_image(data, static_cast<std::size_t>(qwords) * 16); }
 
 std::atomic<std::uint32_t> g_downloads{0};
+std::atomic<std::uint64_t> g_download_misses{0}, g_download_hits{0};
+
+void download_counts(std::uint64_t &misses, std::uint64_t &hits) {
+    misses = g_download_misses.load(std::memory_order_relaxed);
+    hits = g_download_hits.load(std::memory_order_relaxed);
+}
 
 void read_image(std::uint8_t *data, std::uint32_t qwords) {
     if (!queue::active()) {
@@ -872,14 +878,16 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
         if (it != g_download_cache.end() && it->data.size() == bytes) {
             std::memcpy(data, it->data.data(), bytes);
             it->used = ++g_cache_clock;
+            g_download_hits.fetch_add(1, std::memory_order_relaxed);
             queue::post(queue::kDownloadAsync, qwords, 0, &key, sizeof key);
             return;
         }
     }
+    g_download_misses.fetch_add(1, std::memory_order_relaxed);
     const std::uint32_t seen = g_downloads.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(data);
     queue::post(queue::kDownload, qwords, 0, &target, sizeof target);
-    while (g_downloads.load() == seen) queue::wait(g_downloads, seen);
+    while (g_downloads.load() == seen) queue::wait(g_downloads, seen, queue::Why::Download);
     remember(key, data, bytes);
 }
 
@@ -1139,7 +1147,7 @@ void post_present() {
     const DisplayRegs regs = display_regs();
     queue::post(queue::kPresent, 0, 0, &regs, sizeof regs);
     ++g_posted_presents;
-    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done);
+    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done, queue::Why::Present);
 }
 
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {
@@ -1306,7 +1314,7 @@ void state(ps2::state::Stream &s) {
     const std::uint32_t seen = g_state_done.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(&s);
     queue::post(queue::kState, 0, 0, &target, sizeof target);
-    while (g_state_done.load() == seen) queue::wait(g_state_done, seen);
+    while (g_state_done.load() == seen) queue::wait(g_state_done, seen, queue::Why::State);
     if (!g_state_error.empty()) throw std::runtime_error(g_state_error);
 }
 

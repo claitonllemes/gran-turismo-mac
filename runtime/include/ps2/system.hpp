@@ -117,6 +117,12 @@ void start_vu_thread();
 void run_vu_thread();
 double vu_thread_idle_ms();
 double thread_waited_ms(int role);
+// The emulation thread's waits split by cause, and its GS->host downloads (misses waited, hits came from the cache). Running totals.
+struct EmulationWaits {
+    double ring_ms = 0, present_ms = 0, vu_fence_ms = 0, download_ms = 0, state_ms = 0;
+    std::uint64_t download_misses = 0, download_hits = 0;
+};
+EmulationWaits emulation_waits();
 std::uint64_t vu1_interpreted_calls();
 void post_present();
 enum class Rendered { idle, presented, busy };

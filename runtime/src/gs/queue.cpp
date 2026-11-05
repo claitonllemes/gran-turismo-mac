@@ -16,12 +16,15 @@ constexpr std::uint64_t align16(std::uint64_t n) { return (n + 15) & ~15ull; }
 Ring g_render, g_vu;
 thread_local Role g_role = Role::Emulation;
 std::atomic<std::uint64_t> g_waited_us[3] = {};
+std::atomic<std::uint64_t> g_emulation_waited_us[static_cast<int>(Why::Count)] = {};
 
 struct WaitTimer {
+    Why why = Why::Count;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~WaitTimer() {
-        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
-        g_waited_us[static_cast<int>(g_role)].fetch_add(static_cast<std::uint64_t>(us), std::memory_order_relaxed);
+        const auto us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+        g_waited_us[static_cast<int>(g_role)].fetch_add(us, std::memory_order_relaxed);
+        if (g_role == Role::Emulation && why != Why::Count) g_emulation_waited_us[static_cast<int>(why)].fetch_add(us, std::memory_order_relaxed);
     }
 };
 
@@ -29,8 +32,10 @@ struct WaitTimer {
 
 double waited_ms(Role role) { return static_cast<double>(g_waited_us[static_cast<int>(role)].load(std::memory_order_relaxed)) / 1000.0; }
 
-void wait(std::atomic<std::uint32_t> &value, std::uint32_t seen) {
-    const WaitTimer timer;
+double emulation_waited_ms(Why why) { return static_cast<double>(g_emulation_waited_us[static_cast<int>(why)].load(std::memory_order_relaxed)) / 1000.0; }
+
+void wait(std::atomic<std::uint32_t> &value, std::uint32_t seen, Why why) {
+    const WaitTimer timer{why};
     value.wait(seen);
 }
 
@@ -71,7 +76,7 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
             break;
         }
         producer_waiting_.store(1);
-        if (head + pad + need - tail_.load() > capacity_) wait(freed_, seen);
+        if (head + pad + need - tail_.load() > capacity_) wait(freed_, seen, Why::Ring);
     }
     std::uint8_t *at = buffer_.get() + head % capacity_;
     const Header h{type, bytes, arg0, arg1};

@@ -12,6 +12,8 @@ namespace ps2::gs::queue {
 enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle };
 
 enum class Role { Emulation, Vu, Render };
+// Why a thread waits, so the speed line can split the emulation thread's idle time (#48).
+enum class Why { Ring, Present, VuFence, Download, State, Count };
 
 struct Header {
     std::uint32_t type, bytes, arg0, arg1;
@@ -48,8 +50,10 @@ bool active();
 bool vu_active();
 void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes);
 
-void wait(std::atomic<std::uint32_t> &value, std::uint32_t seen);
+void wait(std::atomic<std::uint32_t> &value, std::uint32_t seen, Why why);
 double waited_ms(Role role);
+// Time the emulation thread spent in wait() for one cause.
+double emulation_waited_ms(Why why);
 void notify(std::atomic<std::uint32_t> &value);
 
 }
