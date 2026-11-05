@@ -1,16 +1,20 @@
 ---
 name: grilling
-description: Relentless interview that settles every open decision in a GT4 plan, epic or ambiguous request before work starts, then turns the result into an epic with sub-issues when that is the goal. Use when the user says "grill", "grill me", "me sabatina", "me questiona", "me entrevista", wants to plan or open an epic, or wants to stress-test an idea for this project before acting.
+description: Relentless interview that settles every open decision in a GT4 plan, epic, issue, sub-issue or loose idea before work starts, then records the result where it belongs (a new epic with sub-issues, an edit to the issue, or a decision table). Use when the user says "grill", "grill me", "me sabatina", "me questiona", "me entrevista", wants to plan or open an epic, wants to settle the open points of an issue, or wants to stress-test an idea for this project before acting.
 ---
 
 Adapted from `mattpocock/skills` (`skills/productivity/grilling`, MIT), via the `reclipse` version.
 
 Interview the user relentlessly until you reach a shared understanding. Map it as a **decision tree**: each decision branches into the decisions that depend on it. Talk to the user in Portuguese (Brazilian); anything written to GitHub stays in English.
 
-## Two modes
+## Where it is used
 
-- **Plan or epic** (the user wants to plan something, open an epic, or says "me sabatina"): walk the whole tree, then draft the epic (see *Epic*).
-- **Before implementing** (a request or issue leaves a decision open): ask only what would change the code, the defaults, the numbers or the done criteria. Routine choices follow the project's patterns without a question. Then go back to the task.
+The interview is the same everywhere; what changes is where it starts and what it leaves behind. Pick from the user's words, and ask only if it is truly unclear.
+
+- **New epic** ("quero abrir um epic", "vamos planejar X"): walk the whole tree, then draft the epic (see *Epic*).
+- **An existing issue or sub-issue** ("me sabatina sobre a #58", or mid-work on one): read the issue, its parent epic and its sibling sub-issues first. Decisions already written in the epic are settled: do not ask them again, only flag a conflict when new facts contradict one. Walk the tree of what that issue still leaves open, then propose the edit to the issue (see *Recording*).
+- **A loose idea or decision** (no issue yet, e.g. "vale a pena trocar X por Y?"): walk the tree and end with the decision table. Offer to open an issue or an epic only if the outcome calls for one.
+- **Quick check before implementing** (Claude notices an open decision mid-task, without the user asking for a grilling): a single short round with only what would change the code, the defaults, the numbers or the done criteria. Routine choices follow the project's patterns. Then go back to the task.
 
 ## Facts are your job
 
@@ -57,7 +61,7 @@ The interview ends when the frontier is empty: every branch visited, nothing ass
 
 ## Epic
 
-In plan or epic mode, after the confirmation, draft the epic in English following #63's structure:
+For a new epic, after the confirmation, draft it in English following #63's structure:
 
 - Title: `Epic: <outcome> - <key number or target>`.
 - Body sections: **Goal** (the outcome with numbers), **Why** (what earlier issues measured, with links), **Decisions** (each settled decision and its reason), **Plan** (order, parallel steps, the go / no-go step first), **Measuring** (method and conditions), **Done when** (checkboxes), **Sub-issues** (checkboxes, filled in after creation).
@@ -66,4 +70,8 @@ In plan or epic mode, after the confirmation, draft the epic in English followin
 
 Show the full draft in the chat and ask with a card before creating anything on GitHub. After the yes: create the epic, create the sub-issues, link each one as a GitHub sub-issue (`gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<sub-issue id, from gh api repos/{owner}/{repo}/issues/<n> --jq .id>`), then edit the epic body so the Sub-issues list carries the real numbers. Reply with the links.
 
-In before-implementing mode, record a decision in the issue only when it is durable or changes a contract; do not turn the discussion itself into documentation.
+## Recording
+
+For an existing issue or sub-issue, after the confirmation, draft the change to its body in English: settled decisions under **Decisions** (each with its reason), new or sharper criteria under **Done when**, and new work as checkboxes or as proposed new sub-issues. Show the diff of the body and ask with a card before editing it on GitHub. A decision that changes the parent epic (its goal, numbers, order or scope) goes into the epic too, in the same approval.
+
+Record only what is durable or changes a contract; do not turn the discussion itself into documentation. A quick check before implementing usually records nothing.
