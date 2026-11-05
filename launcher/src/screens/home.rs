@@ -108,6 +108,17 @@ pub fn render(
         if let Some(exit) = this.last_exit.clone().filter(|_| busy == Busy::Idle) {
             items.push(any(exit_note(this, &exit, p, cx)));
         }
+        let quick = s.ready && busy == Busy::Idle && s.pending.any();
+        if quick {
+            items.push(any(note(
+                p,
+                Tone::Info,
+                format!(
+                    "{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.",
+                    recorded(s.pending.functions, s.pending.programs)
+                ),
+            )));
+        }
         let again = s
             .reason
             .as_deref()
@@ -118,6 +129,13 @@ pub fn render(
                     .disabled(!s.ready || busy != Busy::Idle)
                     .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
             )
+            .when(quick, |row| {
+                row.child(
+                    ui::button("prepare-quick", "Preparar rápido")
+                        .disabled(!s.tools.ready())
+                        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
+                )
+            })
             .when(!s.ready || busy == Busy::Preparing, |row| {
                 row.child(
                     ui::button(
@@ -129,7 +147,7 @@ pub fn render(
                         },
                     )
                     .disabled(busy != Busy::Idle || !s.tools.ready())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
                 )
             })));
         items.push(any(small(
@@ -162,6 +180,25 @@ pub fn render(
         },
     )));
     out
+}
+
+/// "3 funções novas e 1 microprograma novo da VU1".
+fn recorded(functions: usize, programs: usize) -> String {
+    let functions = match functions {
+        0 => None,
+        1 => Some("1 função nova".to_string()),
+        n => Some(format!("{n} funções novas")),
+    };
+    let programs = match programs {
+        0 => None,
+        1 => Some("1 microprograma novo da VU1".to_string()),
+        n => Some(format!("{n} microprogramas novos da VU1")),
+    };
+    match (functions, programs) {
+        (Some(f), Some(p)) => format!("O jogo gravou {f} e {p}"),
+        (Some(one), None) | (None, Some(one)) => format!("O jogo gravou {one}"),
+        (None, None) => "Nada gravado".into(),
+    }
 }
 
 fn exit_note(

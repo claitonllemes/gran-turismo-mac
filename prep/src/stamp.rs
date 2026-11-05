@@ -10,6 +10,7 @@
 //! sources=9f2c4e1a7b3d5f60
 //! iso=/Users/eu/Jogos/Gran Turismo 4.iso
 //! serial=SCUS-97328
+//! vu_programs=82
 //! ```
 
 use std::fs;
@@ -44,6 +45,10 @@ pub struct Stamp {
     /// Caminho canônico do ISO preparado.
     pub iso: PathBuf,
     pub serial: String,
+    /// Microprogramas da VU1 gravados em `vu1/` que entraram no build. Os
+    /// que o jogo gravar depois são os que a preparação rápida traduz.
+    /// `None` nos carimbos de antes deste campo.
+    pub vu_programs: Option<usize>,
 }
 
 impl Stamp {
@@ -55,6 +60,7 @@ impl Stamp {
             sources: engine.id()?,
             iso: fs::canonicalize(iso)?,
             serial: serial.to_string(),
+            vu_programs: None,
         })
     }
 
@@ -64,6 +70,7 @@ impl Stamp {
         let mut sources = None;
         let mut iso = None;
         let mut serial = None;
+        let mut vu_programs = None;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -74,6 +81,7 @@ impl Stamp {
                 "sources" => sources = Some(value.to_string()),
                 "iso" => iso = Some(PathBuf::from(value)),
                 "serial" => serial = Some(value.to_string()),
+                "vu_programs" => vu_programs = value.parse().ok(),
                 _ => {}
             }
         }
@@ -83,18 +91,23 @@ impl Stamp {
             sources: sources?,
             iso: iso?,
             serial: serial?,
+            vu_programs,
         })
     }
 
     pub fn to_text(&self) -> String {
-        format!(
+        let mut text = format!(
             "format={}\nprep={}\nsources={}\niso={}\nserial={}\n",
             self.format,
             self.prep,
             self.sources,
             self.iso.display(),
             self.serial
-        )
+        );
+        if let Some(count) = self.vu_programs {
+            text.push_str(&format!("vu_programs={count}\n"));
+        }
+        text
     }
 
     /// `None` se a pasta não tem carimbo ou ele não se lê.

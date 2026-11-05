@@ -66,6 +66,8 @@ O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas está
 
 A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
 
+A exploração não passa por todas as pistas e carros. Ao jogar pelo launcher, o `gt4-run` grava o que faltar: funções do EE em `misses.txt` (`--misses`) e microprogramas da VU1 em `vu1/` (`PS2_VU_RECORD`), um arquivo por microprograma novo (cerca de 0,1 ms, uma vez cada). A tela Início mostra quantos foram gravados desde a preparação e o botão **Preparar rápido**, que é o `prep gt4 --quick`: pula a exploração, soma as funções ao `entries.txt`, traduz de novo, roda o `vurecomp` e recompila só o que mudou. A preparação completa também soma o `misses.txt`.
+
 To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.
 
 ## Ganchos nativos

@@ -200,7 +200,7 @@ pub fn render(
                         )
                         .primary()
                         .disabled(!can_prepare)
-                        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
                     )
                     .child(small(p, this.backend.root.display().to_string()))),
                 any(steps),

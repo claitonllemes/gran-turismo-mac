@@ -24,7 +24,10 @@ uso: prep <comando> ...
       --rounds <n>                    rodadas de exploração, no máximo (padrão 8)
       --press <quadro:botão>          roteiro de botões, repetível; o padrão aperta
                                       start no quadro 300 e X a cada 300 quadros
-      --no-explore                    traduz e compila sem rodar o jogo
+      --quick                         preparação rápida: sem exploração, só soma o
+                                      que o jogo gravou ao jogar (misses.txt e vu1/),
+                                      traduz de novo e recompila o que mudou
+      --no-explore                    o mesmo que --quick
       --source <pasta>                repositório (padrão: o deste prep); o prep
                                       compila o kit do motor em <out>/kit
       --kit <pasta>                   usa um kit do motor pronto, como o do app,
@@ -232,7 +235,7 @@ fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
             "--press" => presses.push(value(arg)?),
             "--source" => engine = Engine::Source(PathBuf::from(value(arg)?)),
             "--kit" => engine = Engine::Kit(PathBuf::from(value(arg)?)),
-            "--no-explore" => explore = false,
+            "--quick" | "--no-explore" => explore = false,
             "--json" => *json = true,
             _ if arg.starts_with("--") => return Err(usage(&format!("opção desconhecida {arg}"))),
             _ if iso.is_none() => iso = Some(PathBuf::from(arg)),

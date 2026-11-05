@@ -6,11 +6,14 @@
 //! disc.iso       link para o ISO do jogador
 //! core.elf       o CORE.GT4 descompactado, que é o que o recompilador lê
 //! entries.txt    funções que só a exploração achou (cresce a cada preparação)
+//! misses.txt     funções que faltaram ao jogar (`gt4-run --misses`); a
+//!                preparação seguinte as soma ao entries.txt e apaga o arquivo
 //! memcard.ps2    memory card do jogador (o prep só lê, para semear a exploração)
 //! save.ps2       memory card que o prep gera com um save novo quando não há
 //!                outro com save; semeia as preparações seguintes
 //! generated/     C++ gerado pelo eerecomp e pelo vurecomp
-//! vu1/           microprogramas da VU1 gravados na exploração
+//! vu1/           microprogramas da VU1 gravados na exploração e ao jogar
+//!                (`PS2_VU_RECORD`)
 //! engine/        árvore do CMake do motor (só com o repositório)
 //! kit/           kit do motor instalado dela (só com o repositório; veja `kit`)
 //! build/         build.ninja do jogo e o jogo em build/gt4-run
@@ -51,6 +54,8 @@ pub struct Config {
     pub rounds: u32,
     /// Roteiro de botões (`quadro:botão`); vazio usa o padrão.
     pub presses: Vec<String>,
+    /// Sem exploração é a preparação rápida: só traduz o que o jogo gravou
+    /// ao jogar e recompila o que mudou.
     pub explore: bool,
 }
 
@@ -89,6 +94,10 @@ impl Layout {
     }
     pub fn entries(&self) -> PathBuf {
         self.root.join("entries.txt")
+    }
+    /// Onde o `gt4-run` grava as funções que faltaram ao jogar.
+    pub fn misses(&self) -> PathBuf {
+        self.root.join("misses.txt")
     }
     pub fn memcard(&self) -> PathBuf {
         self.root.join("memcard.ps2")
@@ -140,6 +149,37 @@ pub fn run(config: &Config, emit: &mut dyn FnMut(Event)) -> Result<()> {
         kit,
     }
     .run()
+}
+
+/// O que o jogo gravou ao jogar e a última preparação ainda não traduziu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pending {
+    /// Endereços de `misses.txt` que não estão no `entries.txt`.
+    pub functions: usize,
+    /// Microprogramas em `vu1/` além dos que o carimbo diz terem entrado no
+    /// build; zero com um carimbo de antes da contagem.
+    pub programs: usize,
+}
+
+impl Pending {
+    pub fn any(&self) -> bool {
+        self.functions + self.programs > 0
+    }
+}
+
+pub fn pending(root: &Path) -> Pending {
+    let layout = Layout {
+        root: root.to_path_buf(),
+    };
+    let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();
+    let functions = explore::new_entries(&read(layout.entries()), &read(layout.misses())).len();
+    let programs = Stamp::read(root)
+        .and_then(|stamp| stamp.vu_programs)
+        .map_or(0, |built| count_programs(&layout.vu1()).saturating_sub(built));
+    Pending {
+        functions,
+        programs,
+    }
 }
 
 /// Compila o kit do motor a partir do repositório `source`: a árvore do CMake
@@ -257,13 +297,17 @@ impl Pipeline<'_> {
         if !self.layout.entries().exists() {
             fs::write(self.layout.entries(), "")?;
         }
+        let played = self.merge_played()?;
+        if played > 0 {
+            self.info(format!("{played} funções novas gravadas ao jogar"));
+        }
         self.translate(&serial)?;
 
         self.step(Step::Explore);
         if self.config.explore {
             self.explore(&serial)?;
         } else {
-            self.info("pulada (--no-explore)");
+            self.info("pulada: preparação rápida");
         }
 
         self.step(Step::Vu);
@@ -282,7 +326,9 @@ impl Pipeline<'_> {
 
         self.step(Step::Build);
         self.build_game()?;
-        Stamp::current(&self.config.engine, &self.config.iso, &serial)?.write(&self.layout.root)?;
+        let mut stamp = Stamp::current(&self.config.engine, &self.config.iso, &serial)?;
+        stamp.vu_programs = Some(recorded);
+        stamp.write(&self.layout.root)?;
         (self.out.emit)(Event::Done {
             runner: self.layout.runner(),
             elf: self.layout.elf(),
@@ -306,6 +352,24 @@ impl Pipeline<'_> {
         (self.out.emit)(Event::Warning {
             message: message.into(),
         });
+    }
+
+    /// Soma ao `entries.txt` as funções que faltaram ao jogar e apaga o
+    /// `misses.txt`; devolve quantas eram novas.
+    fn merge_played(&mut self) -> Result<usize> {
+        let misses = match fs::read_to_string(self.layout.misses()) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error.into()),
+        };
+        let entries = fs::read_to_string(self.layout.entries())?;
+        let added = explore::new_entries(&entries, &misses);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(self.layout.entries())?
+            .write_all(explore::append_text(&entries, &added).as_bytes())?;
+        remove(&self.layout.misses())?;
+        Ok(added.len())
     }
 
     /// Traduz o ELF com as entradas conhecidas e, se o kit tiver, os ganchos

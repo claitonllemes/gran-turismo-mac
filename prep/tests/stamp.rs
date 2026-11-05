@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use prep::kit::Engine;
+use prep::pipeline::{self, Pending};
 use prep::stamp::{self, Freshness, Stamp};
 
 /// Um repositório e uma pasta de saída de mentira, só com o que o carimbo lê.
@@ -42,8 +43,14 @@ fn stamp_round_trips() {
         sources: "00ff".into(),
         iso: PathBuf::from("/Jogos/Gran Turismo 4.iso"),
         serial: "SCUS-97328".into(),
+        vu_programs: Some(82),
     };
-    assert_eq!(Stamp::parse(&stamp.to_text()), Some(stamp));
+    assert_eq!(Stamp::parse(&stamp.to_text()), Some(stamp.clone()));
+    let old = Stamp {
+        vu_programs: None,
+        ..stamp
+    };
+    assert_eq!(Stamp::parse(&old.to_text()), Some(old));
     assert_eq!(Stamp::parse("format=1\nprep=0.1.0\n"), None);
 }
 
@@ -122,5 +129,29 @@ fn missing_or_old_preparation() {
     assert_eq!(
         stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::PrepChanged
+    );
+}
+
+#[test]
+fn pending_counts_what_the_game_recorded() {
+    let (source, root, iso) = fixture("stamp-pending");
+    let vu1 = root.join("vu1");
+    fs::create_dir_all(&vu1).unwrap();
+    fs::write(vu1.join("0000000000000001_0000.bin"), "").unwrap();
+    let mut stamp = Stamp::current(&Engine::Source(source), &iso, "SCUS-97328").unwrap();
+    stamp.vu_programs = Some(1);
+    stamp.write(&root).unwrap();
+    fs::write(root.join("entries.txt"), "100000\n").unwrap();
+    assert!(!pipeline::pending(&root).any());
+
+    fs::write(vu1.join("0000000000000002_0000.bin"), "").unwrap();
+    fs::write(vu1.join("notas.txt"), "").unwrap();
+    fs::write(root.join("misses.txt"), "100000\n200000\n300000\n").unwrap();
+    assert_eq!(
+        pipeline::pending(&root),
+        Pending {
+            functions: 2,
+            programs: 1
+        }
     );
 }

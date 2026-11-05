@@ -117,9 +117,10 @@ impl Launcher {
     }
 
     /// Começa a preparação e abre a tela Preparar. Cada evento do `prep`
-    /// chega pelo canal e redesenha a tela; não há polling.
-    pub fn start_prepare(&mut self, cx: &mut Context<Self>) {
-        let receiver = match self.backend.prepare() {
+    /// chega pelo canal e redesenha a tela; não há polling. `quick` pula a
+    /// exploração.
+    pub fn start_prepare(&mut self, quick: bool, cx: &mut Context<Self>) {
+        let receiver = match self.backend.prepare(quick) {
             Ok(receiver) => receiver,
             Err(error) => return self.attempt(Err(error), cx),
         };

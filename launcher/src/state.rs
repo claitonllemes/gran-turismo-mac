@@ -11,7 +11,7 @@ use std::time::Instant;
 use prep::cnf::{Region, SystemCnf};
 use prep::iso::Image;
 use prep::kit::Engine;
-use prep::pipeline::{self, Config, Layout};
+use prep::pipeline::{self, Config, Layout, Pending};
 use prep::stamp;
 
 use crate::memcard;
@@ -45,6 +45,8 @@ pub struct Status {
     pub ready: bool,
     /// Por que preparar (de novo).
     pub reason: Option<String>,
+    /// Funções e microprogramas que o jogo gravou desde a preparação.
+    pub pending: Pending,
 }
 
 /// O memory card do slot 1.
@@ -132,6 +134,7 @@ impl Backend {
             disc_error,
             ready,
             reason,
+            pending: pipeline::pending(&self.root),
         }
     }
 
@@ -165,14 +168,15 @@ impl Backend {
 
     /// Roda o pipeline do `prep` numa thread. Cada evento chega pelo canal
     /// como [`Message::Event`] e, no fim, um [`Message::Finished`]; o canal
-    /// fecha depois dele.
-    pub fn prepare(&mut self) -> Result<smol::channel::Receiver<Message>, String> {
+    /// fecha depois dele. `quick` pula a exploração.
+    pub fn prepare(&mut self, quick: bool) -> Result<smol::channel::Receiver<Message>, String> {
         let iso = self.settings.iso.clone().ok_or("escolha o ISO primeiro")?;
         if !self.tools().ready() {
             return Err("faltam ferramentas para preparar; veja a tela Início".into());
         }
         self.claim(Busy::Preparing)?;
-        let config = Config::new(iso, self.root.clone(), self.engine.clone());
+        let mut config = Config::new(iso, self.root.clone(), self.engine.clone());
+        config.explore = !quick;
         let (sender, receiver) = smol::channel::unbounded();
         let spawned = std::thread::Builder::new()
             .name("prep".into())
@@ -235,6 +239,10 @@ impl Backend {
             .arg(self.root.join("states"))
             .arg("--stamp")
             .arg(self.root.join(stamp::FILE))
+            // O que faltar ao jogar fica gravado para a preparação rápida.
+            .arg("--misses")
+            .arg(layout.misses())
+            .env("PS2_VU_RECORD", layout.vu1())
             .arg(if settings.fullscreen {
                 "--fullscreen"
             } else {
