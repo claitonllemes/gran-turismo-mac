@@ -1,11 +1,14 @@
 //! A janela: barra lateral com as abas e a tela da aba aberta.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
 };
+use gpui_component::button::Button;
 
 use crate::prepare::Prep;
 use crate::screens;
@@ -36,6 +39,8 @@ pub struct Launcher {
     pub status: Status,
     /// A faixa vermelha no topo da tela.
     pub error: Option<SharedString>,
+    /// A faixa verde no topo da tela, como "Logs exportados".
+    pub notice: Option<SharedString>,
     pub last_exit: Option<GameExit>,
     /// Mostra o fim do log do jogo.
     pub show_tail: bool,
@@ -58,6 +63,7 @@ impl Launcher {
             screen: Screen::Home,
             status,
             error: None,
+            notice: None,
             last_exit: None,
             show_tail: false,
             prep: Prep::default(),
@@ -79,6 +85,7 @@ impl Launcher {
             screens::controls::on_leave(self);
         }
         self.screen = screen;
+        self.notice = None;
         match screen {
             Screen::Home => {}
             Screen::Prepare => screens::prepare::on_enter(self, cx),
@@ -91,8 +98,112 @@ impl Launcher {
 
     /// Roda uma ação; um erro vira a faixa vermelha.
     pub fn attempt(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        if let Err(error) = &result {
+            log::warn!("erro na tela {:?}: {error}", self.screen);
+        }
         self.error = result.err().map(SharedString::from);
         self.refresh(cx);
+    }
+
+    /// Abre a pasta dos logs no Finder.
+    pub fn open_logs(&mut self, cx: &mut Context<Self>) {
+        let result = crate::logs::open_folder(&self.backend.root);
+        self.attempt(result, cx);
+    }
+
+    /// Pergunta onde salvar e grava o `.zip` com os logs; depois mostra o
+    /// arquivo no Finder.
+    pub fn export_logs(&mut self, cx: &mut Context<Self>) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Exportar logs")
+            .set_file_name(crate::logs::file_name())
+            .add_filter("Arquivo zip", &["zip"]);
+        let root = self.backend.root.clone();
+        let summary = self.summary();
+        cx.spawn(async move |this, cx| {
+            let Some(file) = dialog.save_file().await else {
+                return;
+            };
+            let dest: PathBuf = file.path().to_path_buf();
+            let result = {
+                let dest = dest.clone();
+                cx.background_executor()
+                    .spawn(async move { crate::logs::export(&root, &summary, &dest) })
+                    .await
+            };
+            let _ = this.update(cx, |this, cx| {
+                if result.is_ok() {
+                    let _ = std::process::Command::new("open").arg("-R").arg(&dest).spawn();
+                    this.notice = Some(
+                        format!(
+                            "Logs exportados para {}. Mande esse arquivo junto com o relato do problema.",
+                            dest.display()
+                        )
+                        .into(),
+                    );
+                }
+                this.attempt(result, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// O que o launcher sabe agora, para o `system.txt` do pacote de logs.
+    fn summary(&self) -> String {
+        let s = &self.status;
+        let disc = match (&s.disc, &s.disc_error) {
+            (Some(disc), _) => format!(
+                "{} ({}{})",
+                disc.serial,
+                disc.region,
+                if disc.tested { "" } else { ", não testada" }
+            ),
+            (None, Some(error)) => format!("erro: {error}"),
+            (None, None) => "nenhum".into(),
+        };
+        let exit = self
+            .last_exit
+            .as_ref()
+            .map_or("nenhuma".to_string(), |exit| {
+                format!(
+                    "{} em {}, código {:?}",
+                    exit.reason.as_deref().unwrap_or("sem motivo"),
+                    crate::state::duration(exit.seconds),
+                    exit.code
+                )
+            });
+        let prep = self
+            .prep
+            .finished
+            .map_or("nenhuma nesta abertura".to_string(), |f| {
+                format!(
+                    "{} em {}",
+                    if f.ok { "ok" } else { "falhou" },
+                    crate::state::duration(f.seconds)
+                )
+            });
+        format!(
+            "motor: {:?}\n\
+             disco: {disc}\n\
+             preparado: {}{}\n\
+             pendente: {} funções, {} microprogramas da VU1\n\
+             ferramentas: {:?}\n\
+             ajustes: {}\n\
+             última preparação: {prep}\n\
+             última sessão de jogo: {exit}\n\
+             erro na tela: {}",
+            self.backend.engine,
+            if s.ready { "sim" } else { "não" },
+            s.reason
+                .as_ref()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default(),
+            s.pending.functions,
+            s.pending.programs,
+            s.tools,
+            self.backend.settings.describe(),
+            self.error.as_deref().unwrap_or("nenhum"),
+        )
     }
 
     /// Abre o diálogo do macOS e troca o ISO.
@@ -255,6 +366,10 @@ impl Render for Launcher {
             .error
             .clone()
             .map(|error| ui::note(&p, Tone::Error, error));
+        let notice = self
+            .notice
+            .clone()
+            .map(|notice| ui::note(&p, Tone::Ok, notice));
         let body = self.body(&p, window, cx);
         div()
             .flex()
@@ -277,9 +392,28 @@ impl Render for Launcher {
                     .pb(px(30.))
                     .gap(px(14.))
                     .children(error)
+                    .children(notice)
                     .children(body),
             )
     }
+}
+
+/// O launcher para as ações do menu do app, que não têm janela.
+pub struct Handle(pub WeakEntity<Launcher>);
+
+impl Global for Handle {}
+
+/// Roda `f` no launcher, se a janela ainda existe.
+pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<Launcher>)) {
+    if let Some(handle) = cx.try_global::<Handle>() {
+        let launcher = handle.0.clone();
+        let _ = launcher.update(cx, f);
+    }
+}
+
+/// O botão "Exportar logs…" das faixas de erro e dos Ajustes.
+pub fn export_logs_button(id: &'static str, cx: &mut Context<Launcher>) -> Button {
+    ui::button(id, "Exportar logs…").on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))
 }
 
 /// Shows the launcher's windows again after `cx.hide()`, even when macOS

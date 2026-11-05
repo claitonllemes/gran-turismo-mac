@@ -94,6 +94,12 @@ impl Prep {
     }
 
     fn push(&mut self, kind: LogKind, text: String) {
+        let level = match kind {
+            LogKind::Error => log::Level::Error,
+            LogKind::Warning => log::Level::Warn,
+            LogKind::Info | LogKind::Step => log::Level::Info,
+        };
+        log::log!(target: "gt4_launcher::prep", level, "{text}");
         self.log.push_back(LogLine { kind, text });
         while self.log.len() > LOG_LINES {
             self.log.pop_front();

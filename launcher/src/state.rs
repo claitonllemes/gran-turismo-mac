@@ -92,7 +92,9 @@ impl Backend {
             tools::fix_path();
         }
         let root = pipeline::default_root().expect("sem $HOME");
+        crate::logs::startup(&root, &format!("{engine:?}"));
         let settings = Settings::load(&root).sanitize();
+        log::info!("ajustes: {}", settings.describe());
         Backend {
             root,
             engine,
@@ -140,7 +142,15 @@ impl Backend {
 
     /// Confere o disco antes de guardar o caminho.
     pub fn choose_iso(&mut self, path: PathBuf) -> Result<(), String> {
-        inspect(&path)?;
+        let disc = inspect(&path).inspect_err(|error| {
+            log::warn!("ISO recusado {}: {error}", path.display());
+        })?;
+        log::info!(
+            "ISO escolhido: {} ({}, {})",
+            path.display(),
+            disc.serial,
+            disc.region
+        );
         let mut settings = self.settings.clone();
         settings.iso = Some(path);
         self.store(settings)
@@ -175,6 +185,11 @@ impl Backend {
             return Err("faltam ferramentas para preparar; veja a tela Início".into());
         }
         self.claim(Busy::Preparing)?;
+        log::info!(
+            "preparação {} começou: {}",
+            if quick { "rápida" } else { "completa" },
+            iso.display()
+        );
         let mut config = Config::new(iso, self.root.clone(), self.engine.clone());
         config.explore = !quick;
         let (sender, receiver) = smol::channel::unbounded();
@@ -186,6 +201,16 @@ impl Backend {
                     let _ = sender.send_blocking(Message::Event(event));
                 };
                 let result = pipeline::run(&config, &mut emit);
+                match &result {
+                    Ok(()) => log::info!(
+                        "preparação terminou em {}",
+                        duration(started.elapsed().as_secs())
+                    ),
+                    Err(error) => log::error!(
+                        "preparação falhou depois de {}: {error:#}",
+                        duration(started.elapsed().as_secs())
+                    ),
+                }
                 if let Err(error) = &result {
                     emit(prep::events::Event::Error {
                         message: error.to_string(),
@@ -224,6 +249,9 @@ impl Backend {
         fs::write(&controls, settings.controls.to_text()).map_err(|e| e.to_string())?;
         fs::create_dir_all(layout.logs()).map_err(|e| e.to_string())?;
         let log_path = layout.logs().join("gt4-run.log");
+        // O log do jogo anterior fica em `gt4-run.prev.log`: quem abre de novo
+        // depois de um crash não perde o que aconteceu.
+        crate::logs::rotate(&log_path);
         let log = fs::File::create(&log_path).map_err(|e| e.to_string())?;
 
         let mut command = Command::new(layout.runner());
@@ -259,10 +287,12 @@ impl Backend {
             command.args(["--upscale", "metalfx"]);
         }
         self.claim(Busy::Playing)?;
+        log::info!("abrindo o jogo: {command:?}");
         match command.spawn() {
             Ok(child) => Ok((child, log_path)),
             Err(error) => {
                 self.release();
+                log::error!("não abriu o gt4-run: {error}");
                 Err(format!("não abriu o gt4-run: {error}"))
             }
         }
@@ -276,6 +306,9 @@ impl Backend {
     pub fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
         let mut settings = settings.sanitize();
         settings.iso = self.settings.iso.clone();
+        if settings.describe() != self.settings.describe() {
+            log::info!("ajustes: {}", settings.describe());
+        }
         self.store(settings)
     }
 
@@ -346,13 +379,28 @@ fn inspect(path: &Path) -> Result<Disc, String> {
 pub fn wait(mut child: Child, log: PathBuf, started: Instant) -> GameExit {
     let status = child.wait();
     let (reason, tail) = game_log(&log);
-    GameExit {
+    let exit = GameExit {
         code: status.as_ref().ok().and_then(|s| s.code()),
         reason,
         seconds: started.elapsed().as_secs(),
         log,
         tail,
+    };
+    let how = format!(
+        "o jogo fechou depois de {}: {}, {}",
+        duration(exit.seconds),
+        exit.reason.as_deref().unwrap_or("sem motivo no log"),
+        match &status {
+            Ok(status) => status.to_string(),
+            Err(error) => format!("sem status: {error}"),
+        }
+    );
+    if exit.normal() {
+        log::info!("{how}");
+    } else {
+        log::warn!("{how}\n--- fim do gt4-run.log ---\n{}", exit.tail);
     }
+    exit
 }
 
 /// O motivo da última linha `[ee] stopped after ...: <motivo>` e o fim do log.

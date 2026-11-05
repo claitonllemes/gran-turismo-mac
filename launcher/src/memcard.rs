@@ -130,7 +130,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|error| format!("{} → {}: {error}", from.display(), to.display()))
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     Command::new("date")
         .arg("+%Y%m%d-%H%M%S")
         .output()

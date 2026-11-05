@@ -111,6 +111,12 @@ pub fn render(
                     this.backend.layout().logs().display()
                 ),
             )
+            .child(
+                row()
+                    .mt(px(8.))
+                    .child(crate::app::export_logs_button("prep-export-logs", cx))
+                    .child(small(p, "Mande o .zip junto com o relato do problema.")),
+            )
         }
     } else if s.ready {
         note(p, Tone::Ok, "O jogo já está preparado.")

@@ -1,0 +1,305 @@
+//! O log do launcher e o pacote de logs para relatar um problema.
+//!
+//! `logs/launcher.log` recebe tudo o que o launcher registra (e os panics);
+//! a abertura anterior fica em `launcher.prev.log`. O pacote é um `.zip` com
+//! os logs, os ajustes, o carimbo do `prep`, um resumo do Mac e os relatórios
+//! de crash recentes do macOS.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+/// Grava cada linha no arquivo e também no stderr (o `cargo run` vê).
+struct Tee(fs::File);
+
+impl Write for Tee {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write_all(buf)?;
+        let _ = io::stderr().write_all(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+pub fn dir(root: &Path) -> PathBuf {
+    root.join("logs")
+}
+
+/// Liga o log em `logs/launcher.log`. `RUST_LOG` ainda manda no filtro.
+/// Sem a pasta, o log fica só no stderr.
+pub fn init(root: &Path) {
+    let mut builder = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,gt4_launcher=info"),
+    );
+    builder.write_style(env_logger::WriteStyle::Never);
+    let file = fs::create_dir_all(dir(root)).and_then(|()| {
+        let path = dir(root).join("launcher.log");
+        rotate(&path);
+        fs::File::create(path)
+    });
+    match file {
+        Ok(file) => {
+            builder.target(env_logger::Target::Pipe(Box::new(Tee(file))));
+        }
+        Err(error) => eprintln!("sem o launcher.log: {error}"),
+    }
+    if builder.try_init().is_err() {
+        return;
+    }
+
+    // Um panic vai para o log com o backtrace antes da mensagem padrão.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!(
+            "panic: {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+        default(info);
+    }));
+}
+
+/// `x.log` vira `x.prev.log`; o anterior a ele some.
+pub fn rotate(path: &Path) {
+    if path.is_file() {
+        let _ = fs::rename(path, path.with_extension("prev.log"));
+    }
+}
+
+/// A primeira linha do log: versão, Mac e onde estão os dados.
+pub fn startup(root: &Path, engine: &str) {
+    log::info!(
+        "gt4-launcher {} | {} | {} | dados em {} | {engine}",
+        env!("CARGO_PKG_VERSION"),
+        macos(),
+        model(),
+        root.display()
+    );
+}
+
+/// Abre a pasta dos logs no Finder.
+pub fn open_folder(root: &Path) -> Result<(), String> {
+    let dir = dir(root);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Command::new("open")
+        .arg(&dir)
+        .status()
+        .map_err(|e| format!("não abriu o Finder: {e}"))
+        .map(|_| ())
+}
+
+/// O nome que o diálogo de exportar sugere.
+pub fn file_name() -> String {
+    format!("GT4-logs-{}.zip", crate::memcard::timestamp())
+}
+
+/// Monta o pacote numa pasta temporária e compacta com o `ditto` em `dest`.
+/// `summary`: o que o launcher sabe agora (disco, ajustes, ferramentas).
+pub fn export(root: &Path, summary: &str, dest: &Path) -> Result<(), String> {
+    let name = dest
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "GT4-logs".into());
+    let staging = std::env::temp_dir().join(format!("gt4-export-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let bundle = staging.join(&name);
+    let result = fill(root, summary, &bundle).and_then(|()| zip(&bundle, dest));
+    let _ = fs::remove_dir_all(&staging);
+    match &result {
+        Ok(()) => log::info!("logs exportados para {}", dest.display()),
+        Err(error) => log::error!("exportar os logs: {error}"),
+    }
+    result
+}
+
+fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
+    let logs = bundle.join("logs");
+    fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    for file in files(&dir(root), "log") {
+        copy(&file, &logs)?;
+    }
+    // A última exploração da preparação completa.
+    let explore = root.join("explore/run.log");
+    if explore.is_file() {
+        fs::copy(&explore, logs.join("explore.log")).map_err(|e| e.to_string())?;
+    }
+    for name in ["launcher.json", "prep.stamp", "controls.txt"] {
+        let file = root.join(name);
+        if file.is_file() {
+            copy(&file, bundle)?;
+        }
+    }
+    let crashes = recent_crashes();
+    if !crashes.is_empty() {
+        let dir = bundle.join("crashes");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for file in &crashes {
+            copy(file, &dir)?;
+        }
+    }
+    fs::write(bundle.join("system.txt"), system(summary, crashes.len())).map_err(|e| e.to_string())
+}
+
+fn zip(bundle: &Path, dest: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(dest);
+    let output = Command::new("/usr/bin/ditto")
+        .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
+        .arg(bundle)
+        .arg(dest)
+        .output()
+        .map_err(|e| format!("não rodou o ditto: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "o ditto falhou: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+fn copy(file: &Path, dir: &Path) -> Result<(), String> {
+    let name = file.file_name().ok_or("arquivo sem nome")?;
+    fs::copy(file, dir.join(name))
+        .map(|_| ())
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Os arquivos `*.ext` de uma pasta, sem descer.
+fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.is_file() && path.extension().is_some_and(|e| e == ext))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Os relatórios de crash do jogo e do launcher dos últimos 7 dias.
+fn recent_crashes() -> Vec<PathBuf> {
+    const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let dir = Path::new(&home).join("Library/Logs/DiagnosticReports");
+    let now = SystemTime::now();
+    files(&dir, "ips")
+        .into_iter()
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("gt4-run") || name.starts_with("gt4-launcher")
+        })
+        .filter(|path| {
+            fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age <= WEEK)
+        })
+        .collect()
+}
+
+fn system(summary: &str, crashes: usize) -> String {
+    format!(
+        "Gran Turismo 4 para macOS — pacote de logs\n\
+         data: {}\n\
+         launcher: {}\n\
+         macOS: {}\n\
+         Mac: {}\n\
+         chip: {}\n\
+         memória: {}\n\
+         relatórios de crash (7 dias): {crashes}\n\
+         \n{summary}\n",
+        command("date", &["+%Y-%m-%d %H:%M:%S %z"]),
+        env!("CARGO_PKG_VERSION"),
+        macos(),
+        model(),
+        command("sysctl", &["-n", "machdep.cpu.brand_string"]),
+        memory(),
+    )
+}
+
+fn macos() -> String {
+    format!(
+        "macOS {} ({})",
+        command("sw_vers", &["-productVersion"]),
+        command("sw_vers", &["-buildVersion"])
+    )
+}
+
+fn model() -> String {
+    command("sysctl", &["-n", "hw.model"])
+}
+
+fn memory() -> String {
+    command("sysctl", &["-n", "hw.memsize"])
+        .parse::<u64>()
+        .map(|bytes| format!("{} GB", bytes >> 30))
+        .unwrap_or_else(|_| "?".into())
+}
+
+/// A saída de um comando numa linha, ou `?`.
+fn command(program: &str, args: &[&str]) -> String {
+    Command::new(program)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "?".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotate_keeps_one_previous_log() {
+        let dir = std::env::temp_dir().join(format!("gt4-logs-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("gt4-run.log");
+        fs::write(&log, "primeiro").unwrap();
+        rotate(&log);
+        fs::write(&log, "segundo").unwrap();
+        rotate(&log);
+        assert!(!log.exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("gt4-run.prev.log")).unwrap(),
+            "segundo"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_bundle_has_the_logs_and_the_summary() {
+        let root = std::env::temp_dir().join(format!("gt4-export-test-{}", std::process::id()));
+        fs::create_dir_all(dir(&root)).unwrap();
+        fs::write(dir(&root).join("gt4-run.log"), "[ee] stopped").unwrap();
+        fs::write(root.join("launcher.json"), "{}").unwrap();
+        let bundle = root.join("out");
+        fill(&root, "disco: SCUS-97328", &bundle).unwrap();
+        assert!(bundle.join("logs/gt4-run.log").is_file());
+        assert!(bundle.join("launcher.json").is_file());
+        let system = fs::read_to_string(bundle.join("system.txt")).unwrap();
+        assert!(system.contains("disco: SCUS-97328"));
+
+        let zip = root.join("GT4-logs-teste.zip");
+        export(&root, "disco: SCUS-97328", &zip).unwrap();
+        let listing = Command::new("unzip").arg("-l").arg(&zip).output().unwrap();
+        let listing = String::from_utf8_lossy(&listing.stdout);
+        assert!(
+            listing.contains("GT4-logs-teste/logs/gt4-run.log"),
+            "{listing}"
+        );
+        assert!(listing.contains("GT4-logs-teste/system.txt"), "{listing}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

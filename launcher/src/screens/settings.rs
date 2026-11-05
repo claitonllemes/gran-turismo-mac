@@ -1,4 +1,4 @@
-//! A tela Ajustes: resolução interna, MetalFX, widescreen e tela cheia.
+//! A tela Ajustes: resolução interna, MetalFX, widescreen, tela cheia e logs.
 //!
 //! Cada mudança grava o `launcher.json` na hora; o jogo lê os ajustes quando
 //! abre. A tela não tem estado próprio: os ajustes moram no `Backend`.
@@ -13,7 +13,7 @@ use gpui_component::checkbox::Checkbox;
 use crate::app::Launcher;
 use crate::settings::Settings;
 use crate::theme::Palette;
-use crate::ui::{any, card, small};
+use crate::ui::{self, any, card, small};
 
 /// Chamado quando a aba abre.
 pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}
@@ -81,6 +81,25 @@ pub fn render(
         any(small(
             p,
             "Os ajustes valem na próxima vez que você abrir o jogo.",
+        )),
+        any(card(
+            p,
+            "Logs",
+            vec![
+                any(small(
+                    p,
+                    "Se algo der errado, exporte os logs e mande o .zip junto com o relato do \
+                     problema. Vão os logs do launcher, da preparação e do jogo (o da sessão \
+                     atual e o da anterior), os ajustes, um resumo do Mac e os relatórios de \
+                     crash do macOS da última semana.",
+                )),
+                any(ui::row()
+                    .child(crate::app::export_logs_button("settings-export-logs", cx).primary())
+                    .child(
+                        ui::button("settings-open-logs", "Abrir a pasta de logs")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
+                    )),
+            ],
         )),
     ]
 }

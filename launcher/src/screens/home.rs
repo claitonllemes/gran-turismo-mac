@@ -228,6 +228,12 @@ fn exit_note(
         format!("O jogo parou depois de {played}: {why}."),
     )
     .child(
+        row()
+            .mt(px(8.))
+            .child(crate::app::export_logs_button("exit-export-logs", cx))
+            .child(small(p, "Mande o .zip junto com o relato do problema.")),
+    )
+    .child(
         div()
             .id("tail")
             .mt(px(6.))

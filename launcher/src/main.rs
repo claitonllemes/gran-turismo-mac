@@ -2,6 +2,7 @@
 //! `prep`, ajusta e abre o `gt4-run`.
 
 mod app;
+mod logs;
 mod memcard;
 mod prepare;
 mod screens;
@@ -17,17 +18,28 @@ use gpui::{
 };
 use gpui_component::Root;
 
-actions!(launcher, [Quit]);
+actions!(launcher, [Quit, OpenLogs, ExportLogs]);
 
 fn main() {
-    env_logger::init();
+    if let Some(root) = prep::pipeline::default_root() {
+        logs::init(&root);
+    } else {
+        env_logger::init();
+    }
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &OpenLogs, cx| app::with_launcher(cx, |this, cx| this.open_logs(cx)));
+        cx.on_action(|_: &ExportLogs, cx| app::with_launcher(cx, |this, cx| this.export_logs(cx)));
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus(vec![Menu {
             name: "Gran Turismo 4".into(),
-            items: vec![MenuItem::action("Sair do Gran Turismo 4", Quit)],
+            items: vec![
+                MenuItem::action("Abrir a pasta de logs", OpenLogs),
+                MenuItem::action("Exportar logs…", ExportLogs),
+                MenuItem::separator(),
+                MenuItem::action("Sair do Gran Turismo 4", Quit),
+            ],
             disabled: false,
         }]);
         // Closing the window quits the launcher.
@@ -53,6 +65,7 @@ fn main() {
             |window, cx| {
                 theme::sync(window, cx);
                 let view = cx.new(|cx| app::Launcher::new(window, cx));
+                cx.set_global(app::Handle(view.downgrade()));
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )

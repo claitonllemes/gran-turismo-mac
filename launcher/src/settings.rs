@@ -114,6 +114,26 @@ impl Settings {
     }
 
     /// Limita os valores ao que o `gt4-run` aceita.
+    /// Os ajustes numa linha, para o log: "2x, MetalFX, widescreen, janela".
+    pub fn describe(&self) -> String {
+        let mut parts = vec![format!("{}x", self.scale)];
+        if self.metalfx {
+            parts.push("MetalFX".into());
+        }
+        if self.widescreen {
+            parts.push("widescreen".into());
+        }
+        parts.push(
+            if self.fullscreen {
+                "tela cheia"
+            } else {
+                "janela"
+            }
+            .into(),
+        );
+        parts.join(", ")
+    }
+
     pub fn sanitize(mut self) -> Settings {
         self.scale = self.scale.clamp(1, 3);
         self
