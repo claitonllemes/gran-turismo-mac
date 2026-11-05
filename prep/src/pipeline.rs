@@ -126,9 +126,34 @@ impl Layout {
     pub fn explore(&self) -> PathBuf {
         self.root.join("explore")
     }
+    /// O log do launcher e o do jogo.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
+    /// A saída de cada ferramenta da preparação (CMake, Ninja, recompiladores).
+    pub fn prep_logs(&self) -> PathBuf {
+        self.logs().join("prep")
+    }
+}
+
+/// Começa a pasta `logs/prep/` vazia: sem logs de uma preparação antiga, nem
+/// os que ficavam soltos em `logs/` antes da pasta existir.
+fn clean_prep_logs(layout: &Layout) -> Result<()> {
+    let prep = layout.prep_logs();
+    if prep.is_dir() {
+        fs::remove_dir_all(&prep)?;
+    }
+    if let Ok(entries) = fs::read_dir(layout.logs()) {
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let ours = name.starts_with("launcher") || name.starts_with("gt4-run");
+            if path.is_file() && name.ends_with(".log") && !ours {
+                fs::remove_file(&path)?;
+            }
+        }
+    }
+    fs::create_dir_all(prep)?;
+    Ok(())
 }
 
 pub fn run(config: &Config, emit: &mut dyn FnMut(Event)) -> Result<()> {
@@ -142,7 +167,7 @@ pub fn run(config: &Config, emit: &mut dyn FnMut(Event)) -> Result<()> {
     Pipeline {
         config,
         out: Out {
-            logs: layout.logs(),
+            logs: layout.prep_logs(),
             emit,
         },
         layout,
@@ -175,7 +200,9 @@ pub fn pending(root: &Path) -> Pending {
     let functions = explore::new_entries(&read(layout.entries()), &read(layout.misses())).len();
     let programs = Stamp::read(root)
         .and_then(|stamp| stamp.vu_programs)
-        .map_or(0, |built| count_programs(&layout.vu1()).saturating_sub(built));
+        .map_or(0, |built| {
+            count_programs(&layout.vu1()).saturating_sub(built)
+        });
     Pending {
         functions,
         programs,
@@ -195,9 +222,9 @@ pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Res
     let layout = Layout {
         root: root.to_path_buf(),
     };
-    fs::create_dir_all(layout.logs())?;
+    fs::create_dir_all(layout.prep_logs())?;
     let mut out = Out {
-        logs: layout.logs(),
+        logs: layout.prep_logs(),
         emit,
     };
     let engine = layout.engine();
@@ -248,11 +275,11 @@ impl Pipeline<'_> {
         for dir in [
             self.layout.root.clone(),
             self.layout.generated(),
-            self.layout.logs(),
             self.layout.explore(),
         ] {
             fs::create_dir_all(dir)?;
         }
+        clean_prep_logs(&self.layout)?;
         Stamp::remove(&self.layout.root)?;
 
         self.step(Step::Disc);
@@ -586,7 +613,7 @@ impl Pipeline<'_> {
     }
 }
 
-/// Roda as ferramentas com a saída em `logs/` e o progresso em eventos.
+/// Roda as ferramentas com a saída em `logs/prep/` e o progresso em eventos.
 struct Out<'a> {
     logs: PathBuf,
     emit: &'a mut dyn FnMut(Event),
@@ -752,4 +779,37 @@ fn tail(path: &Path, lines: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     let tail = all[all.len().saturating_sub(lines)..].join("\n");
     format!("{tail}\n(log completo em {})", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preparation_starts_with_an_empty_prep_log_folder() {
+        let root = std::env::temp_dir().join(format!("gt4-prep-logs-{}", std::process::id()));
+        let layout = Layout { root: root.clone() };
+        fs::create_dir_all(layout.prep_logs()).unwrap();
+        for name in [
+            "launcher.log",
+            "launcher.prev.log",
+            "gt4-run.log",
+            "cmake.log",
+        ] {
+            fs::write(layout.logs().join(name), "").unwrap();
+        }
+        fs::write(layout.prep_logs().join("ninja-old.log"), "").unwrap();
+        clean_prep_logs(&layout).unwrap();
+        let mut left: Vec<String> = fs::read_dir(layout.logs())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["gt4-run.log", "launcher.log", "launcher.prev.log", "prep"]
+        );
+        assert_eq!(fs::read_dir(layout.prep_logs()).unwrap().count(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

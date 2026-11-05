@@ -122,6 +122,14 @@ fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
     for file in files(&dir(root), "log") {
         copy(&file, &logs)?;
     }
+    let prep = dir(root).join("prep");
+    let tools = files(&prep, "log");
+    if !tools.is_empty() {
+        fs::create_dir_all(logs.join("prep")).map_err(|e| e.to_string())?;
+        for file in &tools {
+            copy(file, &logs.join("prep"))?;
+        }
+    }
     // A última exploração da preparação completa.
     let explore = root.join("explore/run.log");
     if explore.is_file() {
@@ -283,10 +291,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gt4-export-test-{}", std::process::id()));
         fs::create_dir_all(dir(&root)).unwrap();
         fs::write(dir(&root).join("gt4-run.log"), "[ee] stopped").unwrap();
+        fs::create_dir_all(dir(&root).join("prep")).unwrap();
+        fs::write(dir(&root).join("prep/cmake.log"), "-- Configuring done").unwrap();
         fs::write(root.join("launcher.json"), "{}").unwrap();
         let bundle = root.join("out");
         fill(&root, "disco: SCUS-97328", &bundle).unwrap();
         assert!(bundle.join("logs/gt4-run.log").is_file());
+        assert!(bundle.join("logs/prep/cmake.log").is_file());
         assert!(bundle.join("launcher.json").is_file());
         let system = fs::read_to_string(bundle.join("system.txt")).unwrap();
         assert!(system.contains("disco: SCUS-97328"));

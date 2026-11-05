@@ -108,7 +108,7 @@ pub fn render(
                 format!(
                     "A preparação falhou{failed}. O motivo está no log abaixo; a saída de cada \
                      ferramenta fica em {}.",
-                    this.backend.layout().logs().display()
+                    this.backend.layout().prep_logs().display()
                 ),
             )
             .child(
