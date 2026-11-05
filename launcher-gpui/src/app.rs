@@ -73,6 +73,11 @@ impl Launcher {
     }
 
     pub fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        // Leaving Controls cancels a pending capture, as the old launcher did:
+        // otherwise a pad press within 10 s rebinds a button from another tab.
+        if self.screen == Screen::Controls && screen != Screen::Controls {
+            screens::controls::on_leave(self);
+        }
         self.screen = screen;
         match screen {
             Screen::Home => {}
@@ -163,6 +168,7 @@ impl Launcher {
                 this.backend.release();
                 this.last_exit = Some(exit);
                 this.screen = Screen::Home;
+                unhide();
                 cx.activate(true);
                 screens::card::on_game_exit(this, cx);
                 this.refresh(cx);
@@ -272,5 +278,13 @@ impl Render for Launcher {
                     .children(error)
                     .children(body),
             )
+    }
+}
+
+/// Shows the launcher's windows again after `cx.hide()`, even when macOS
+/// refuses the activation request that follows (cooperative activation, 14+).
+fn unhide() {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(mtm).unhideWithoutActivation();
     }
 }

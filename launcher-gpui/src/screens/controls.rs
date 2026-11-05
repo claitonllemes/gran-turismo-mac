@@ -101,6 +101,11 @@ impl State {
     }
 }
 
+/// Called when the tab closes: drops a pending capture.
+pub fn on_leave(this: &mut Launcher) {
+    this.controls.stop(None);
+}
+
 /// Chamado quando a aba abre.
 pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
     this.controls.stop(None);
