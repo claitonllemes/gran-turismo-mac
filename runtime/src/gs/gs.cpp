@@ -1,5 +1,6 @@
 #include "gs.hpp"
 
+#include "census.hpp"
 #include "gif.hpp"
 #include "queue.hpp"
 #include "raster.hpp"
@@ -295,6 +296,7 @@ void load_clut(std::uint64_t tex0) {
     case 5: if (cbp1 == cbp) return; cbp1 = cbp; break;
     default: return;
     }
+    if (census::g_on) census::clut_load(tex0, g_state.texclut);
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;
@@ -438,6 +440,7 @@ void render_reset() {
     g_transfer = Transfer{};
     g_primitives = 0;
     raster::reset();
+    if (census::g_on) census::reset();
 }
 
 // A reset through CSR clears the drawing environment, not just the vertex queue,
@@ -648,6 +651,7 @@ void kick(bool draw) {
         if (cpu_raster()) raster::draw(s, s.queue, needed);
         if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
+        if (census::g_on) census::draw(s, s.queue, needed);
         ++g_primitives;
     }
     switch (prim) {
@@ -762,6 +766,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
         }
         capture::transfer(s, value);
+        if (census::g_on) census::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1011,8 +1016,12 @@ void vblank(bool start) {
         capture::vblank();
         g_odd_field = !g_odd_field;
         raise(8);
-        if (queue::active()) queue::post(queue::kVblank, 0, 0, nullptr, 0);
-        else if (gpu_on()) gpu::flush();
+        // arg0: the frame that starts now, for the census on the render thread.
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+        else {
+            if (census::g_on) census::vblank(frame_count());
+            if (gpu_on()) gpu::flush();
+        }
     }
 }
 
@@ -1164,6 +1173,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank:
+            if (census::g_on) census::vblank(h.arg0);
             if (gpu_on()) gpu::flush();
             break;
         case queue::kPresent: {
