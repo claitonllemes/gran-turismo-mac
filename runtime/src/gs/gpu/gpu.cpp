@@ -15,6 +15,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <unordered_map>
 
@@ -71,7 +72,20 @@ std::uint32_t g_overlay_width = 0, g_overlay_height = 0;
 bool g_overlay_dirty = false;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
 bool g_have_previous = false;
-std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
+// The internal resolution is g_scale_n / g_scale_d (PS2_SCALE, 1 to 3 in steps of 1/32). g_scale is the samples each VRAM
+// word keeps per axis, ceil of that: a fractional scale stores as many as the next whole one but draws fewer (gs.wgsl).
+std::uint32_t g_scale = 1, g_scale_n = 1, g_scale_d = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
+
+// The first sample column (or row) of pixel `p`, which is also how many samples `p` pixels span; the pixel of sample `c`.
+std::uint32_t samples(std::uint32_t p) { return (p * g_scale_n + g_scale_d - 1) / g_scale_d; }
+std::uint32_t pixel_of(std::uint32_t c) { return c * g_scale_d / g_scale_n; }
+
+// Save states keep the scale as one number: n for a whole scale (what older states hold), d << 16 | n otherwise.
+std::uint32_t scale_code() { return g_scale_d == 1 ? g_scale_n : (g_scale_d << 16) | g_scale_n; }
+std::uint32_t slots_of(std::uint32_t code) {
+    const std::uint32_t n = code & 0xFFFFu, d = std::max(code >> 16, 1u);
+    return std::max((n + d - 1) / d, 1u);
+}
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
 
@@ -367,9 +381,8 @@ std::vector<Span> g_spans;
 std::vector<std::uint32_t> g_span_start;
 
 void add_spans(const std::uint32_t *rec, std::uint32_t lo, std::uint32_t hi) {
-    const int sc = static_cast<int>(g_scale);
-    const int tx0 = static_cast<int>(lo & 0xFFFFu) * sc / 16, ty0 = static_cast<int>(lo >> 16) * sc / 16;
-    const int tx1 = (static_cast<int>(hi & 0xFFFFu) * sc + sc - 1) / 16, ty1 = (static_cast<int>(hi >> 16) * sc + sc - 1) / 16;
+    const int tx0 = static_cast<int>(samples(lo & 0xFFFFu)) / 16, ty0 = static_cast<int>(samples(lo >> 16)) / 16;
+    const int tx1 = (static_cast<int>(samples((hi & 0xFFFFu) + 1)) - 1) / 16, ty1 = (static_cast<int>(samples((hi >> 16) + 1)) - 1) / 16;
     const auto whole = [&] {
         for (int ty = ty0; ty <= ty1; ++ty) g_spans.push_back({static_cast<std::int16_t>(ty), static_cast<std::int16_t>(tx0), static_cast<std::int16_t>(tx1)});
     };
@@ -393,7 +406,7 @@ void add_spans(const std::uint32_t *rec, std::uint32_t lo, std::uint32_t hi) {
         m[e] = kind[e] ? -cb / ca : cb;
         q[e] = kind[e] ? -cc / ca : cc;
     }
-    const double span = 16.0 / static_cast<double>(sc);
+    const double span = 16.0 * static_cast<double>(g_scale_d) / static_cast<double>(g_scale_n);
     for (int ty = ty0; ty <= ty1; ++ty) {
         const double y0 = ty * span - 1.0, y1 = (ty + 1) * span + 1.0;
         double left = -1e30, right = 1e30;
@@ -1361,9 +1374,15 @@ bool init(Mode m) {
             g_profile_to = z;
         }
     }
-    if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 3u);
+    if (const char *scale = std::getenv("PS2_SCALE")) {
+        const std::uint32_t steps = static_cast<std::uint32_t>(std::lround(std::clamp(std::atof(scale), 1.0, 3.0) * 32.0));
+        const std::uint32_t common = std::gcd(steps, 32u);
+        g_scale_n = steps / common;
+        g_scale_d = 32u / common;
+        g_scale = (g_scale_n + g_scale_d - 1) / g_scale_d;
+    }
     g_copy_words = (1u << 20) * g_scale * g_scale;
-    g_tiles_per_row = (2048 * static_cast<int>(g_scale) + 15) / 16;
+    g_tiles_per_row = (static_cast<int>(samples(2048)) + 15) / 16;
     g_tile_count.assign(static_cast<std::size_t>(g_tiles_per_row) * g_tiles_per_row, 0);
     g_tile_fill.assign(static_cast<std::size_t>(g_tiles_per_row) * g_tiles_per_row, 0);
     g_field_words = (1u << 19) * g_scale * g_scale;
@@ -1433,15 +1452,16 @@ bool init(Mode m) {
         cd.layout = g_pipeline_layout;
         cd.compute.module = module;
         cd.compute.entryPoint = view(kEntryPoints[entry]);
-        WGPUConstantEntry constants[4];
-        const char *const keys[4] = {"SCALE", "TEX", "BILINEAR", "LINES"};
-        const double values[4] = {static_cast<double>(g_scale), static_cast<double>(variant / 4), static_cast<double>((variant >> 1) & 1u), static_cast<double>(variant & 1u)};
-        for (int k = 0; k < 4; ++k) {
+        WGPUConstantEntry constants[6];
+        const char *const keys[6] = {"SCALE", "SCALE_N", "SCALE_D", "TEX", "BILINEAR", "LINES"};
+        const double values[6] = {static_cast<double>(g_scale), static_cast<double>(g_scale_n), static_cast<double>(g_scale_d),
+                                  static_cast<double>(variant / 4), static_cast<double>((variant >> 1) & 1u), static_cast<double>(variant & 1u)};
+        for (int k = 0; k < 6; ++k) {
             constants[k] = WGPU_CONSTANT_ENTRY_INIT;
             constants[k].key = view(keys[k]);
             constants[k].value = values[k];
         }
-        cd.compute.constantCount = entry == kRaster ? 4 : 1;
+        cd.compute.constantCount = entry == kRaster ? 6 : 3;
         cd.compute.constants = constants;
         return wgpuDeviceCreateComputePipeline(g_device, &cd);
     };
@@ -1485,8 +1505,14 @@ void draw(const State &st, const Vertex *v, int count) {
     const int scay0 = static_cast<int>(setup[11] & 0xFFFFu), scay1 = static_cast<int>(setup[11] >> 16);
     const auto sx = [&](const Vertex &p) { return (static_cast<float>(p.x) - static_cast<float>(ofx)) / 16.0f; };
     const auto sy = [&](const Vertex &p) { return (static_cast<float>(p.y) - static_cast<float>(ofy)) / 16.0f; };
-    const float samples = static_cast<float>(g_scale);
-    const auto first = [&](float lo) { return static_cast<int>(std::floor(std::ceil(lo * samples) / samples)); };
+    // The first pixel with a sample at or right of `lo`. A fractional scale backs off one sample so that rounding
+    // never drops a column the shader would cover; the edge test there rejects what is not.
+    const float per_pixel = static_cast<float>(g_scale);
+    const auto first = [&](float lo) {
+        if (g_scale_d == 1) return static_cast<int>(std::floor(std::ceil(lo * per_pixel) / per_pixel));
+        const double c = std::ceil(static_cast<double>(lo) * g_scale_n / g_scale_d) - 1.0;
+        return c <= 0.0 ? static_cast<int>(std::floor(lo)) : static_cast<int>(pixel_of(static_cast<std::uint32_t>(c)));
+    };
 
     std::uint32_t rec[kPrimWords] = {};
     int minx, miny, maxx, maxy;
@@ -1812,7 +1838,7 @@ void download(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes) {
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut) {
     flush_all();
     submit();
-    scale = g_scale;
+    scale = scale_code();
     vram.resize(static_cast<std::size_t>(kMemorySize / 4) * g_scale * g_scale);
     read_back(g_vram, vram.size() * 4, vram.data());
     clut.resize(kClutEntries);
@@ -1822,11 +1848,12 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
     wait_idle();
     const std::size_t words = kMemorySize / 4;
-    const std::uint32_t from = scale * scale, to = g_scale * g_scale;
-    std::fill(std::begin(g_rendered), std::end(g_rendered), from == to && to > 1);
+    const std::uint32_t from = slots_of(scale) * slots_of(scale), to = g_scale * g_scale;
+    const bool same = scale == scale_code();
+    std::fill(std::begin(g_rendered), std::end(g_rendered), same && to > 1);
     g_decoded_textures.clear();
     forget_clut_contents();
-    if (from == to && vram.size() == words * to) {
+    if (same && vram.size() == words * to) {
         wgpuQueueWriteBuffer(g_queue, g_vram, 0, vram.data(), vram.size() * 4);
     } else {
         std::vector<std::uint32_t> layers(words * to);
@@ -2056,7 +2083,7 @@ bool present(const DisplaySource &src) {
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, current});
-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    g_commands.push_back({kDisplay, (samples(src.width) + 7) / 8, (samples(src.height) + 7) / 8, param});
     // The picture area: the largest 4:3 (or 16:9) rectangle in the window, centred, on whole pixels so that
     // MetalFX's output lands one texel per pixel.
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
@@ -2064,7 +2091,7 @@ bool present(const DisplaySource &src) {
     const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
     const BlitTarget area = {nullptr, g_blit, static_cast<float>((g_surface_width - std::min(vw, g_surface_width)) / 2),
                              static_cast<float>((g_surface_height - std::min(vh, g_surface_height)) / 2), static_cast<float>(vw), static_cast<float>(vh)};
-    const std::uint32_t in_w = src.width * g_scale, in_h = src.height * g_scale;
+    const std::uint32_t in_w = samples(src.width), in_h = samples(src.height);
     const bool fx = (ps2::video_options() & ps2::kVideoMetalFx) && prepare_fx(in_w, in_h, vw, vh);
     // With MetalFX the blit pass draws at the GS resolution, so sample() reads whole texels. It also smooths
     // the edges first: the spatial scaler sharpens whatever edges it gets, and the GS's aliased, horizontally
@@ -2155,7 +2182,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
     for (Copy &c : g_copies)
         if (!c.busy) slot = &c;
     if (slot) {
-        const std::uint64_t bytes = static_cast<std::uint64_t>(src.width) * src.height * g_scale * g_scale * 4;
+        const std::uint64_t bytes = static_cast<std::uint64_t>(samples(src.width)) * samples(src.height) * 4;
         if (slot->size < bytes) {
             if (slot->buffer) wgpuBufferRelease(slot->buffer);
             slot->size = bytes;
@@ -2163,7 +2190,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
         }
         flush_all();
         const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
-        g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+        g_commands.push_back({kDisplay, (samples(src.width) + 7) / 8, (samples(src.height) + 7) / 8, param});
         submit();
         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
         wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, 0, slot->buffer, 0, bytes);
@@ -2173,8 +2200,8 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
         wgpuCommandEncoderRelease(enc);
         slot->busy = true;
         slot->order = ++g_copy_order;
-        slot->width = src.width * g_scale;
-        slot->height = src.height * g_scale;
+        slot->width = samples(src.width);
+        slot->height = samples(src.height);
         WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
         cb.mode = WGPUCallbackMode_AllowProcessEvents;
         cb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *copy, void *) {
@@ -2191,10 +2218,10 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
     flush_all();
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u});
-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    g_commands.push_back({kDisplay, (samples(src.width) + 7) / 8, (samples(src.height) + 7) / 8, param});
     submit();
-    width = src.width * g_scale;
-    height = src.height * g_scale;
+    width = samples(src.width);
+    height = samples(src.height);
     rgba.resize(static_cast<std::size_t>(width) * height);
     read_back(g_scratch, rgba.size() * 4, rgba.data());
     return true;

@@ -11,7 +11,14 @@ struct Params {
 @group(0) @binding(6) var<storage, read> cache: array<u32>;
 @group(0) @binding(7) var<storage, read_write> decoded: array<u32>;
 
+// Internal resolution SCALE_N / SCALE_D. Every VRAM word keeps SCALE x SCALE samples, SCALE = ceil(SCALE_N / SCALE_D).
+// At a whole scale every pixel uses them all. At a fractional one the samples sit on one even grid over the whole buffer,
+// so a pixel gets SCALE or SCALE - 1 of them per axis (2.5x: 3, 2, 3, 2...) and the slots it leaves unused hold stale
+// values: a read of another pixel's samples (a texture, a copy) goes through `slot_for`. SCALE_D divides 32, so the
+// pattern repeats inside a page and a texture based on another page of the buffer sees the samples where they were drawn.
 override SCALE: u32 = 1u;
+override SCALE_N: u32 = 1u;
+override SCALE_D: u32 = 1u;
 // Raster variants. The CPU picks the smallest one a batch needs (raster_variant in gpu.cpp), so the paths the batch never
 // takes are compiled out: a smaller shader keeps more threads in flight and hides more memory latency.
 // TEX: 0 no texture, 1 only textures decoded by `decode`, 2 any texture (read from VRAM through the swizzle and CLUT).
@@ -46,6 +53,25 @@ const CLUT_ENTRIES: u32 = 512u;
 
 fn prm(i: u32) -> u32 {
     return params.v[i / 4u][i % 4u];
+}
+
+// The first sample column (or row) of pixel `p`, and the pixel that sample column `c` falls in.
+fn first_sample(p: u32) -> u32 {
+    return (p * SCALE_N + SCALE_D - 1u) / SCALE_D;
+}
+
+fn pixel_of(c: u32) -> u32 {
+    return c * SCALE_D / SCALE_N;
+}
+
+// Slot `k` of a sample grid moved onto pixel (x, y): the nearest one that pixel has.
+fn slot_for(x: u32, y: u32, k: u32) -> u32 {
+    if (SCALE_D == 1u) {
+        return k;
+    }
+    let i = min(k % SCALE, first_sample(x + 1u) - first_sample(x) - 1u);
+    let j = min(k / SCALE, first_sample(y + 1u) - first_sample(y) - 1u);
+    return j * SCALE + i;
 }
 
 struct Loc {
@@ -327,7 +353,7 @@ fn copy_read(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pixel = i / n;
     let x = (prm(3u) + pixel % w) & 0x7FFu;
     let y = (prm(4u) + pixel / w) & 0x7FFu;
-    scratch[i] = read_sample(prm(2u), prm(0u), prm(1u), x, y, i % n);
+    scratch[i] = read_sample(prm(2u), prm(0u), prm(1u), x, y, slot_for(x, y, i % n));
 }
 
 @compute @workgroup_size(64)
@@ -395,8 +421,8 @@ fn load_clut(@builtin(local_invocation_index) k: u32) {
 
 @compute @workgroup_size(8, 8)
 fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let w = prm(5u) * SCALE;
-    let h = prm(6u) * SCALE;
+    let w = first_sample(prm(5u));
+    let h = first_sample(prm(6u));
     if (gid.x >= w || gid.y >= h) {
         return;
     }
@@ -405,7 +431,11 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (prm(7u) != 0u) {
         sy = gid.y / 2u;
     }
-    var c = read_sample(psm, prm(0u), prm(1u), prm(3u) + gid.x / SCALE, prm(4u) + sy / SCALE, (sy % SCALE) * SCALE + gid.x % SCALE);
+    let cx = first_sample(prm(3u)) + gid.x;
+    let cy = first_sample(prm(4u)) + sy;
+    let x = pixel_of(cx);
+    let y = pixel_of(cy);
+    var c = read_sample(psm, prm(0u), prm(1u), x, y, (cy - first_sample(y)) * SCALE + cx - first_sample(x));
     if (psm == PSMCT16 || psm == PSMCT16S) {
         c = ((c & 0x1Fu) << 3u) | ((c & 0x3E0u) << 6u) | ((c & 0x7C00u) << 9u);
     }
@@ -573,7 +603,7 @@ fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
     if (TEX == 1u || s.dec != 0xFFFFFFFFu) {
         return decoded[s.dec + (y << s.tw) + x];
     }
-    return convert(s, load_texel(addr(s.tf, x, y), k));
+    return convert(s, load_texel(addr(s.tf, x, y), slot_for(x, y, k)));
 }
 
 fn convert(s: Setup, raw: u32) -> u32 {
@@ -1125,11 +1155,15 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     let origin = data[tile];
     let sx = (origin & 0xFFFFu) * 16u + lid.x;
     let sy = (origin >> 16u) * 16u + lid.y;
-    let x = i32(sx / SCALE);
-    let y = i32(sy / SCALE);
-    let k = (sy % SCALE) * SCALE + sx % SCALE;
-    let px = f32(x) + f32(sx % SCALE) / f32(SCALE);
-    let py = f32(y) + f32(sy % SCALE) / f32(SCALE);
+    let ux = pixel_of(sx);
+    let uy = pixel_of(sy);
+    let x = i32(ux);
+    let y = i32(uy);
+    let i = sx - first_sample(ux);
+    let j = sy - first_sample(uy);
+    let k = j * SCALE + i;
+    let px = f32(x) + f32(sx * SCALE_D - ux * SCALE_N) / f32(SCALE_N);
+    let py = f32(y) + f32(sy * SCALE_D - uy * SCALE_N) / f32(SCALE_N);
     let first = data[tile + 1u];
     let count = data[tile + 3u] - first;
     let lists = prm(4u);
