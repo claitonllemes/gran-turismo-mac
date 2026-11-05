@@ -26,9 +26,11 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             iso: None,
-            scale: 1.0,
-            metalfx: false,
-            widescreen: false,
+            // #52: on an M3 Pro, 2x is the highest scale that holds 60 fps in races, and MetalFX takes it to
+            // the screen at no measurable cost.
+            scale: 2.0,
+            metalfx: true,
+            widescreen: true,
             fullscreen: false,
             controls: Controls::default(),
         }
@@ -162,8 +164,10 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"scale": 9}"#).unwrap();
         let settings = settings.sanitize();
         assert_eq!(settings.scale, 3.0);
-        assert!(!settings.metalfx);
-        assert!(!settings.widescreen);
+        assert!(settings.metalfx);
+        assert!(settings.widescreen);
+        assert!(!settings.fullscreen);
+        assert_eq!(Settings::default().scale, 2.0);
         assert_eq!(settings.controls.keys["start"], "Return");
     }
 

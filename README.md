@@ -48,7 +48,7 @@ O launcher, em Rust com o [GPUI](https://github.com/zed-industries/zed/tree/main
 
 - **Início:** escolhe o ISO, mostra o código e a região do disco, confere as ferramentas (Command Line Tools; no `cargo run`, também CMake e Ninja) e diz se o jogo está pronto ou por que precisa preparar de novo. **Jogar** abre o `gt4-run` e esconde o launcher até o jogo fechar.
 - **Preparar:** roda o `prep` como biblioteca, com o progresso de cada etapa e o log.
-- **Ajustes:** resolução interna 1x/2x/3x, MetalFX, widescreen e tela cheia.
+- **Ajustes:** resolução interna 1x/2x/2.5x/3x, MetalFX, widescreen e tela cheia. O padrão é 2x com MetalFX e widescreen, a maior escala que segura 60 fps nas corridas num M3 Pro (#52).
 - **Controles:** cada botão do PS2 numa tecla e num botão do controle.
 - **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
 

@@ -39,12 +39,12 @@ pub fn render(
                 any(small(
                     p,
                     t(
-                        "1x é a resolução do PS2 e roda a 60 fps. 2x, 2.5x e 3x deixam a imagem \
-                     mais nítida e pesam mais na GPU. 2.5x passa de 1080 linhas e pesa cerca \
-                     de 20% menos que 3x.",
-                        "1x is the PS2 resolution and runs at 60 fps. 2x, 2.5x and 3x make the image \
-                     sharper and weigh more on the GPU. 2.5x goes past 1080 lines and weighs \
-                     about 20% less than 3x.",
+                        "1x é a resolução do PS2. 2x é o padrão: roda a 60 fps nas corridas num \
+                     M3 Pro. 2.5x e 3x deixam a imagem mais nítida, mas pesam mais na GPU e \
+                     ficam abaixo de 60 fps (cerca de 48 e 39 numa corrida).",
+                        "1x is the PS2 resolution. 2x is the default: it runs races at 60 fps on an \
+                     M3 Pro. 2.5x and 3x make the image sharper, but weigh more on the GPU and \
+                     run below 60 fps (about 48 and 39 in a race).",
                     ),
                 )
                 .mt(px(12.))),
@@ -73,10 +73,10 @@ pub fn render(
                     "widescreen",
                     "Widescreen",
                     t(
-                        "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 \
-                     para o jogo desenhar em widescreen.",
-                        "16:9 window and image. Also choose 16:9 in the GT4 options \
-                     so the game draws in widescreen.",
+                        "Janela e imagem em 16:9. O jogo desenha em 16:9 mesmo com o save \
+                     em 4:3, e o save não muda.",
+                        "16:9 window and image. The game draws in 16:9 even with a 4:3 save, \
+                     and the save does not change.",
                     ),
                     settings.widescreen,
                     |s, on| s.widescreen = on,
