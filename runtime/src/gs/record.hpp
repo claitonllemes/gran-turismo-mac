@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 // GS capture (#66): PS2_GS_RECORD=<frame>,<file>[,<frames>] writes, at the vblank that starts
 // <frame>, the GS state that drawing depends on, then every message the GS takes (GIF data,
@@ -27,5 +29,37 @@ inline void message(std::uint32_t type, std::uint32_t arg0, std::uint32_t arg1 =
 
 // Once per vblank, after the GPU has flushed, with the frame that starts now.
 void vblank(std::uint64_t frame, const DisplayRegs &regs);
+
+// Steps for the draw-by-draw diff (`gs-replay diff`): on replay, each GS operation that can change
+// local memory counts one step, and `--stop-after <n>` saves the memory and the drawing state right
+// after step n. Off in the game.
+enum class Step : std::uint32_t { primitive, copy, image };
+
+extern bool g_counting;
+
+void count(Step kind);
+
+inline void step(Step kind) {
+    if (g_counting) [[unlikely]]
+        count(kind);
+}
+
+// What a replay saves after a step, or at its end: the drawing state and GS memory.
+struct Snapshot {
+    // The step it was taken after, and how many the replay had counted (the same at the end).
+    std::uint64_t step = 0, steps = 0, frame = 0;
+    // Primitives drawn since the GS reset, the number PS2_CAPTURE's draws.tsv counts with.
+    std::uint64_t primitives = 0;
+    Step kind = Step::primitive;
+    State state{};
+    // Local memory at 1x, as the CPU renderer has it or as the GPU resolves it.
+    std::vector<std::uint8_t> memory;
+    // The GPU's own copy at its scale (gpu::read_state); empty on the CPU renderer.
+    std::uint32_t scale = 0;
+    std::vector<std::uint32_t> vram;
+};
+
+bool write_snapshot(const std::string &path, const Snapshot &s);
+bool read_snapshot(const std::string &path, Snapshot &s);
 
 }

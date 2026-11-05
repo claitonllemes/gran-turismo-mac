@@ -64,6 +64,7 @@ add_library(ps2runtime STATIC
     runtime/src/gs/queue.cpp
     runtime/src/gs/raster.cpp
     runtime/src/gs/record.cpp
+    runtime/src/gs/diff.cpp
     runtime/src/gs/gpu/gpu.cpp
     runtime/src/gs/gpu/metalfx.mm
     runtime/src/iop/cpu.cpp

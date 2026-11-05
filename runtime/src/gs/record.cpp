@@ -119,6 +119,84 @@ void write_ppm(const std::string &dir, std::uint64_t frame, const Video &video) 
 }
 
 std::FILE *g_out = nullptr;
+bool g_counting = false;
+
+namespace {
+
+constexpr char kSnapshotMagic[8] = {'G', 'S', 'S', 'N', 'A', 'P', '0', '2'};
+
+std::uint64_t g_steps = 0, g_stop_at = 0;
+std::string g_snapshot;
+bool g_stopped = false;
+
+Snapshot take_snapshot(Step kind) {
+    Snapshot s;
+    s.step = s.steps = g_steps;
+    s.frame = frame_count();
+    s.primitives = primitives_drawn();
+    s.kind = kind;
+    s.state = g_state;
+    s.memory.resize(kMemorySize);
+    if (gpu::mode() == gpu::Mode::primary) gpu::download(s.memory.data());
+    else std::memcpy(s.memory.data(), memory(), kMemorySize);
+    if (gpu::mode() != gpu::Mode::off) {
+        std::vector<std::uint32_t> clut;
+        gpu::read_state(s.vram, s.scale, clut);
+    }
+    return s;
+}
+
+}
+
+void count(Step kind) {
+    if (++g_steps != g_stop_at) return;
+    if (!write_snapshot(g_snapshot, take_snapshot(kind))) std::fprintf(stderr, "gs-replay: cannot write %s\n", g_snapshot.c_str());
+    g_stopped = true;
+    g_counting = false;
+}
+
+bool write_snapshot(const std::string &path, const Snapshot &s) {
+    std::FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const std::uint64_t memory_bytes = s.memory.size(), vram_words = s.vram.size();
+    std::fwrite(kSnapshotMagic, 1, sizeof kSnapshotMagic, f);
+    std::fwrite(&s.step, sizeof s.step, 1, f);
+    std::fwrite(&s.steps, sizeof s.steps, 1, f);
+    std::fwrite(&s.frame, sizeof s.frame, 1, f);
+    std::fwrite(&s.primitives, sizeof s.primitives, 1, f);
+    std::fwrite(&s.kind, sizeof s.kind, 1, f);
+    std::fwrite(&s.state, sizeof s.state, 1, f);
+    std::fwrite(&s.scale, sizeof s.scale, 1, f);
+    std::fwrite(&memory_bytes, sizeof memory_bytes, 1, f);
+    std::fwrite(s.memory.data(), 1, s.memory.size(), f);
+    std::fwrite(&vram_words, sizeof vram_words, 1, f);
+    std::fwrite(s.vram.data(), 4, s.vram.size(), f);
+    return std::fclose(f) == 0;
+}
+
+bool read_snapshot(const std::string &path, Snapshot &s) {
+    std::FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char magic[8];
+    std::uint64_t memory_bytes = 0, vram_words = 0;
+    bool ok = std::fread(magic, 1, sizeof magic, f) == sizeof magic && std::memcmp(magic, kSnapshotMagic, sizeof magic) == 0 &&
+              std::fread(&s.step, sizeof s.step, 1, f) == 1 && std::fread(&s.steps, sizeof s.steps, 1, f) == 1 &&
+              std::fread(&s.frame, sizeof s.frame, 1, f) == 1 && std::fread(&s.primitives, sizeof s.primitives, 1, f) == 1 &&
+              std::fread(&s.kind, sizeof s.kind, 1, f) == 1 &&
+              std::fread(&s.state, sizeof s.state, 1, f) == 1 && std::fread(&s.scale, sizeof s.scale, 1, f) == 1 &&
+              std::fread(&memory_bytes, sizeof memory_bytes, 1, f) == 1 && memory_bytes == kMemorySize;
+    if (ok) {
+        s.memory.resize(memory_bytes);
+        ok = std::fread(s.memory.data(), 1, s.memory.size(), f) == s.memory.size() && std::fread(&vram_words, sizeof vram_words, 1, f) == 1 &&
+             vram_words <= (64ull << 20);
+    }
+    if (ok) {
+        s.vram.resize(vram_words);
+        ok = std::fread(s.vram.data(), 4, s.vram.size(), f) == s.vram.size();
+    }
+    std::fclose(f);
+    return ok;
+}
 
 void write(std::uint32_t type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) {
     const Header h{type, bytes, arg0, arg1};
@@ -191,12 +269,19 @@ int replay_gs(const GsReplay &options) {
     const std::uint32_t every = std::max<std::uint32_t>(1, options.every);
     set_frame_count(frame);
     if (dump) record::write_ppm(options.frames_dir, frame, video);
+    const bool snapshot = !options.snapshot.empty();
+    if (snapshot) {
+        record::g_counting = true;
+        record::g_steps = 0;
+        record::g_stop_at = options.stop_after;
+        record::g_snapshot = options.snapshot;
+    }
     std::uint64_t frames = 0, messages = 0;
     std::vector<std::uint8_t> scratch;
     double dump_ms = 0;
     const auto start = std::chrono::steady_clock::now();
     record::Header h;
-    while (take(&h, sizeof h)) {
+    while (!record::g_stopped && take(&h, sizeof h)) {
         if (file.size() - at < h.bytes) {
             std::fprintf(stderr, "gs-replay: %s is truncated\n", options.capture.c_str());
             break;
@@ -235,6 +320,18 @@ int replay_gs(const GsReplay &options) {
         }
     }
     flush_and_wait();
+    if (snapshot && !record::g_stopped) {
+        record::g_counting = false;
+        if (options.stop_after) {
+            std::fprintf(stderr, "gs-replay: the capture has only %llu steps\n", static_cast<unsigned long long>(record::g_steps));
+            return 1;
+        }
+        if (!record::write_snapshot(options.snapshot, record::take_snapshot(record::Step::primitive))) {
+            std::fprintf(stderr, "gs-replay: cannot write %s\n", options.snapshot.c_str());
+            return 1;
+        }
+    }
+    if (snapshot) return 0;
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() - dump_ms;
     std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n",
                  static_cast<unsigned long long>(first), static_cast<unsigned long long>(frame), static_cast<unsigned long long>(messages), ms,

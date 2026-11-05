@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ps2 {
 
@@ -13,8 +14,30 @@ struct GsReplay {
     std::string frames_dir;
     // A frame every this many vblanks, counted from the capture's first frame.
     std::uint32_t every = 1;
+    // Where to save the drawing state and GS memory, right after step `stop_after` (each GS
+    // operation that can change memory is a step: a primitive, a local copy, a piece of an
+    // upload), or at the end of the replay when it is 0. For `gs-replay diff`.
+    std::string snapshot;
+    std::uint64_t stop_after = 0;
 };
 
 int replay_gs(const GsReplay &options);
+
+// One side of a diff: the gs-replay to run and the variables it runs with (NAME=value).
+struct GsDiffSide {
+    std::string exe;
+    std::vector<std::string> env;
+};
+
+// Finds the step after which two replays of a capture stop having the same GS memory, from the
+// same memory before it, and reports that step's drawing state and what differs.
+struct GsDiff {
+    std::string capture;
+    GsDiffSide a, b;
+    // Where the snapshots and the cropped pictures of the step's target go.
+    std::string work_dir;
+};
+
+int diff_gs(const GsDiff &options);
 
 }

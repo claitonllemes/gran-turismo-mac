@@ -239,7 +239,7 @@ void transfer_pixel(std::uint32_t value) {
 std::uint8_t g_carry[4];
 std::size_t g_carried = 0;
 
-void feed_image(const std::uint8_t *data, std::size_t bytes) {
+void feed_image_now(const std::uint8_t *data, std::size_t bytes) {
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
     if (!cpu_raster()) return;
     if (!g_transfer.active || (g_state.trxdir & 3u) != 0) return;
@@ -261,6 +261,11 @@ void feed_image(const std::uint8_t *data, std::size_t bytes) {
         else std::memcpy(&v, data + bit / 8, bits / 8);
         transfer_pixel(v);
     }
+}
+
+void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    feed_image_now(data, bytes);
+    if ((g_state.trxdir & 3u) == 0) record::step(record::Step::image);
 }
 
 void local_copy() {
@@ -658,6 +663,7 @@ void kick(bool draw) {
         capture::prim(s, needed);
         if (census::g_on) census::draw(s, s.queue, needed);
         ++g_primitives;
+        record::step(record::Step::primitive);
     }
     switch (prim) {
     case 2:
@@ -781,8 +787,10 @@ void write(std::uint32_t reg, std::uint64_t value) {
             else if ((value & 3u) == 1 && !cpu_raster()) download_source(s);
         }
         if ((value & 3u) == 0) g_transfer.active = true;
-        else if ((value & 3u) == 2) { if (cpu_raster()) local_copy(); }
-        else if ((value & 3u) == 1) g_transfer.active = true;
+        else if ((value & 3u) == 2) {
+            if (cpu_raster()) local_copy();
+            record::step(record::Step::copy);
+        } else if ((value & 3u) == 1) g_transfer.active = true;
         break;
     case 0x54:
         feed_image(reinterpret_cast<const std::uint8_t *>(&value), 8);
