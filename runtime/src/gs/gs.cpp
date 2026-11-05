@@ -1,6 +1,7 @@
 #include "gs.hpp"
 
 #include "census.hpp"
+#include "hw/draw.hpp"
 #include "hw/metal.hpp"
 #include "hw/proto.hpp"
 #include "gif.hpp"
@@ -668,7 +669,10 @@ void kick(bool draw) {
     if (s.count < needed) return;
     if (draw) {
         if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
+        // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
+        const bool hw_drawn = hwdraw::g_on && hwdraw::before(s, s.queue, needed);
         if (cpu_raster()) raster::draw(s, s.queue, needed);
+        if (hw_drawn) hwdraw::after();
         if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
         if (census::g_on) census::draw(s, s.queue, needed);

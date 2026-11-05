@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <vector>
 
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
+
 // The Metal backend of the hardware renderer (#57, epic #63). It has its own MTLDevice and command queue
 // and presents to the window's CAMetalLayer itself; the wgpu compute renderer (gpu.cpp) stays as it is,
 // unchanged, until #62 removes both. Chosen at start with PS2_GS_RENDERER=hw (gt4-run --renderer hw).
@@ -40,5 +44,12 @@ bool display(std::vector<std::uint32_t> &rgba, std::uint32_t width, std::uint32_
 // GPU time of the committed command buffers, milliseconds since the last call (the speed line).
 double busy_ms();
 void stats();
+
+#ifdef __OBJC__
+// The backend's device, queue and vertex ring, for the draw passes (hw/draw.mm).
+id<MTLDevice> device();
+id<MTLCommandQueue> queue();
+id<MTLBuffer> vertex_ring_buffer();
+#endif
 
 }

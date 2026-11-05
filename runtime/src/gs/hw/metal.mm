@@ -288,6 +288,10 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
 
 bool has_surface() { return g && g->layer && g->surface_w && g->surface_h; }
 
+id<MTLDevice> device() { return g ? g->device : nil; }
+id<MTLCommandQueue> queue() { return g ? g->queue : nil; }
+id<MTLBuffer> vertex_ring_buffer() { return g ? g->vertex_ring : nil; }
+
 std::uint8_t *gs_memory() { return g ? static_cast<std::uint8_t *>(g->gs_memory.contents) : nullptr; }
 std::size_t gs_memory_bytes() { return kGsMemoryBytes; }
 std::uint8_t *vertex_ring() { return g ? static_cast<std::uint8_t *>(g->vertex_ring.contents) : nullptr; }

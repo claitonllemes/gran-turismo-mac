@@ -31,6 +31,15 @@ struct GsReplay {
     int metal_repeats = 5;
     // Where the prototype writes its main targets and the CPU renderer's, at the first scale.
     std::string metal_dump;
+    // The hardware renderer's draw path (#69): replays on the CPU renderer while Metal draws every
+    // untextured primitive from the same memory and the result is compared draw by draw (exact at 1x;
+    // other scales only run). `hw_out` gets one line per draw.
+    bool hw = false;
+    double hw_scale_x = 1.0, hw_scale_y = 1.0;
+    std::string hw_out;
+    // Instead of a capture: this many seeded random primitives through the same check (--hw-selftest).
+    unsigned hw_selftest = 0;
+    std::uint32_t hw_seed = 1;
 };
 
 int replay_gs(const GsReplay &options);

@@ -3,6 +3,7 @@
 #include "census.hpp"
 #include "gif.hpp"
 #include "gpu/gpu.hpp"
+#include "hw/draw.hpp"
 #include "hw/proto.hpp"
 
 #include "../hw.hpp"
@@ -276,6 +277,13 @@ namespace ps2 {
 
 int replay_gs(const GsReplay &options) {
     using namespace ps2::gs;
+    if (options.hw_selftest) {
+        hwdraw::Options o;
+        o.scale_x = options.hw_scale_x;
+        o.scale_y = options.hw_scale_y;
+        o.out = options.hw_out;
+        return hwdraw::selftest(options.hw_selftest, options.hw_seed, o);
+    }
     std::FILE *f = std::fopen(options.capture.c_str(), "rb");
     if (!f) {
         std::fprintf(stderr, "gs-replay: cannot open %s\n", options.capture.c_str());
@@ -305,7 +313,18 @@ int replay_gs(const GsReplay &options) {
     if (!options.profile.empty()) setenv("PS2_GPU_PROFILE", ("0,18446744073709551615," + options.profile).c_str(), 1);
     const bool metal = !options.metal.empty();
     if (metal) setenv("PS2_GS", "cpu", 1);
+    if (options.hw) setenv("PS2_GS_RENDERER", "hw", 1);
     init();
+    if (options.hw) {
+        hwdraw::Options o;
+        o.scale_x = options.hw_scale_x;
+        o.scale_y = options.hw_scale_y;
+        o.out = options.hw_out;
+        if (!hwdraw::start(o)) {
+            std::fprintf(stderr, "gs-replay: the Metal draw path did not start\n");
+            return 1;
+        }
+    }
     const std::size_t state_at = at, messages_at = at + static_cast<std::size_t>(state_size);
     const std::uint64_t first = frame;
     const bool dump = !options.frames_dir.empty(), snapshot = !options.snapshot.empty();
@@ -363,6 +382,7 @@ int replay_gs(const GsReplay &options) {
                 }
                 if (census::g_on && !warm) census::vblank(frame);
                 if (hwproto::g_on && !warm) hwproto::vblank(frame);
+                hwdraw::vblank(frame);
                 if (gpu::mode() != gpu::Mode::off) gpu::flush();
                 if (!warm) ++frames;
                 break;
@@ -408,6 +428,7 @@ int replay_gs(const GsReplay &options) {
         }
     }
     if (snapshot) return 0;
+    if (options.hw) return hwdraw::finish();
     if (metal) {
         hwproto::Options o;
         o.out = options.metal;
