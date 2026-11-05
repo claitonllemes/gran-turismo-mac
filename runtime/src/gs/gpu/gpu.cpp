@@ -38,7 +38,6 @@ constexpr std::uint32_t kClutEntries = 512;
 constexpr std::uint32_t kPrimWords = 28;
 constexpr std::uint32_t kSetupWords = 25;
 constexpr std::uint32_t kDecodedWords = 4u << 20;
-constexpr std::uint32_t kDecodePrims = 64;
 
 Mode g_mode = Mode::off;
 std::uint64_t g_dispatches[kPipelines] = {}, g_submits = 0;
@@ -92,16 +91,22 @@ WGPUBindGroupLayout g_layout = nullptr;
 WGPUPipelineLayout g_pipeline_layout = nullptr;
 WGPUBindGroup g_group = nullptr;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
+// `raster` compiled once per combination of the TEX, BILINEAR and LINES overrides in gs.wgsl; see raster_variant().
+constexpr std::uint32_t kRasterVariants = 12;
+WGPUComputePipeline g_raster[kRasterVariants] = {};
 
 struct Command {
     Pipeline pipeline;
     std::uint32_t x, y;
     std::uint32_t param;
+    std::uint32_t variant = kRasterVariants - 1;
 };
+
+WGPUComputePipeline pipeline_of(const Command &c) { return c.pipeline == kRaster ? g_raster[c.variant] : g_pipelines[c.pipeline]; }
 
 struct CommandInfo {
     std::size_t index;
-    std::uint32_t values[8];
+    std::uint32_t values[9];
 };
 std::vector<CommandInfo> g_command_info;
 std::FILE *g_profile_out = nullptr;
@@ -477,41 +482,112 @@ bool rendered(const Range &r) {
     return false;
 }
 
+std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    h ^= h >> 31;
+    return h * 0xBF58476D1CE4E5B9ull;
+}
+
+// Write stamps per 8 KB page, in the order the GPU runs the writes: a CLUT load reads its source pages as they were at
+// the last stamp before it.
+std::uint32_t g_page_stamp[512] = {}, g_write_stamp = 0;
+
+void stamp_pages(const Range &r) {
+    ++g_write_stamp;
+    for (std::uint64_t at = r.lo & ~8191ull; at < r.hi; at += 8192) g_page_stamp[(at >> 13) & 511u] = g_write_stamp;
+}
+
+std::uint32_t page_stamp(const Range &r) {
+    std::uint32_t stamp = 0;
+    for (std::uint64_t at = r.lo & ~8191ull; at < r.hi; at += 8192) stamp = std::max(stamp, g_page_stamp[(at >> 13) & 511u]);
+    return stamp;
+}
+
+// What each CLUT slot holds, as one id per block of 16 entries: the load that wrote the block (its registers and its
+// source pages' stamp) and the block's place. GT4 loads the CLUT again before most draws and every load takes a new slot, so two slots with
+// the same ids hold the same colors and a texture decoded through one can be reused through the other.
+constexpr std::uint32_t kClutBlocks = kClutEntries / 16;
+std::vector<std::array<std::uint64_t, kClutBlocks>> g_clut_blocks;
+std::uint64_t g_clut_unknown = 0;
+
+void forget_clut_contents() {
+    g_clut_blocks.resize(kClutSlots);
+    for (auto &slot : g_clut_blocks)
+        for (std::uint64_t &id : slot) id = mix(0x434C5554ull, ++g_clut_unknown);
+}
+
+// The colors a decode of this setup reads: all 256 entries for 8-bit indices, the CSA block for 4-bit ones.
+std::uint64_t clut_contents(const std::uint32_t *w) {
+    const std::uint32_t tpsm = w[14];
+    const auto &slot = g_clut_blocks[w[22] % kClutSlots];
+    if (tpsm == PSMT8 || tpsm == PSMT8H) {
+        std::uint64_t h = 8;
+        for (std::uint32_t b = 0; b < 16; ++b) h = mix(h, slot[b]);
+        return h;
+    }
+    if (tpsm == PSMT4 || tpsm == PSMT4HL || tpsm == PSMT4HH) return mix(4, slot[w[17] & 15u]);
+    return 0;
+}
+
 struct Decode {
     std::uint32_t setup, offset, words;
 };
 std::vector<Decode> g_decodes;
 
-void plan_decodes(std::uint32_t prims) {
+// Textures decoded earlier in the pending submit, reused by later batches until something writes to their pages.
+// A decode depends on the texture's place and format, the CLUT colors it reads, TEXA and AEM.
+constexpr int kDecodeKey[] = {12, 13, 14, 15, 16, 17, 20};
+constexpr std::size_t kDecodeKeyWords = std::size(kDecodeKey) + 3;
+struct DecodedTexture {
+    std::uint32_t key[kDecodeKeyWords];
+    std::uint32_t offset;
+    Range pages;
+};
+std::vector<DecodedTexture> g_decoded_textures;
+
+void decode_key(const std::uint32_t *w, std::uint32_t *key) {
+    for (std::size_t k = 0; k < std::size(kDecodeKey); ++k) key[k] = w[kDecodeKey[k]];
+    const std::uint64_t colors = clut_contents(w);
+    key[std::size(kDecodeKey)] = w[0] & 32768u;
+    key[std::size(kDecodeKey) + 1] = static_cast<std::uint32_t>(colors);
+    key[std::size(kDecodeKey) + 2] = static_cast<std::uint32_t>(colors >> 32);
+}
+
+// Something wrote to `r` (an upload, a local copy, a batch's frame or Z buffer): decodes of those pages are stale.
+void forget_decodes(const Range &r) {
+    std::erase_if(g_decoded_textures, [&](const DecodedTexture &d) { return d.pages.overlaps(r.lo, r.hi); });
+}
+
+void plan_decodes() {
     Batch &b = g_batch;
     g_decodes.clear();
-    if (!g_decode || prims <= kDecodePrims) return;
+    if (!g_decode) return;
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
-    static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
         if (!(w[0] & 2u)) continue;
-        bool shared = false;
-        for (const Decode &d : g_decodes) {
-            const std::uint32_t *o = b.setups.data() + d.setup * kSetupWords;
-            bool same = (o[0] & 32768u) == (w[0] & 32768u);
-            for (int k : kKey) same = same && o[k] == w[k];
-            if (same) {
-                w[24] = d.offset;
-                shared = true;
-                break;
-            }
+        std::uint32_t key[kDecodeKeyWords];
+        decode_key(w, key);
+        const auto known = std::find_if(g_decoded_textures.begin(), g_decoded_textures.end(), [&](const DecodedTexture &d) { return std::memcmp(d.key, key, sizeof key) == 0; });
+        if (known != g_decoded_textures.end()) {
+            w[24] = known->offset;
+            continue;
         }
-        if (shared) continue;
         const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
         const std::uint32_t mu = (w[7] >> 24) & 3u, mv = (w[7] >> 26) & 3u;
         const auto inside = [](std::uint32_t mode, std::uint32_t region, std::uint32_t size) { return mode < 2 || ((region & 0x3FFu) < (1u << size) && (region >> 16) < (1u << size)); };
         if (!inside(mu, w[18], tw) || !inside(mv, w[19], th)) continue;
         const std::uint32_t words = 1u << (tw + th);
         if (g_decoded_used + words > kDecodedWords) continue;
-        if (g_scale > 1 && rendered(pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1))) continue;
+        const Range texture = pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1);
+        if (g_scale > 1 && rendered(texture)) continue;
         w[24] = g_decoded_used;
         g_decodes.push_back({i, g_decoded_used, words});
+        DecodedTexture d;
+        std::memcpy(d.key, key, sizeof key);
+        d.offset = g_decoded_used;
+        d.pages = texture;
+        g_decoded_textures.push_back(d);
         g_decoded_used += words;
     }
 }
@@ -584,13 +660,29 @@ std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32
     return words;
 }
 
+// The smallest raster variant that draws this batch exactly like the full one: TEX 0 when nothing is textured, 1 when
+// every texture was decoded, 2 otherwise; BILINEAR when a textured setup filters; LINES when a line or point is drawn.
+std::uint32_t raster_variant(std::uint32_t prims) {
+    const Batch &b = g_batch;
+    std::uint32_t tex = 0;
+    bool bilinear = false, lines = false;
+    for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
+        const std::uint32_t *w = b.setups.data() + i;
+        if (!(w[0] & 2u)) continue;
+        tex = std::max(tex, w[24] == 0xFFFFFFFFu ? 2u : 1u);
+        bilinear = bilinear || (w[0] & 16384u);
+    }
+    for (std::uint32_t i = 0; i < prims && !lines; ++i) lines = b.prims[i * kPrimWords + 1] >= 2;
+    return tex * 4 + (bilinear ? 2 : 0) + (lines ? 1 : 0);
+}
+
 void note_raster(std::uint32_t prims, std::uint32_t tiles, std::uint32_t entries, std::uint32_t snapshot) {
     if (!g_profile_out) return;
     const Batch &b = g_batch;
     const std::uint32_t *first = b.setups.data();
     std::uint32_t textured = 0;
     for (std::uint32_t i = 0; i < prims; ++i) textured += (b.setups[b.prims[i * kPrimWords] * kSetupWords] & 2u) ? 1u : 0u;
-    g_command_info.push_back({g_commands.size(), {prims, tiles, entries, snapshot, b.prims[1], first[3] | (first[14] << 8) | (first[6] << 16), first[0], textured}});
+    g_command_info.push_back({g_commands.size(), {prims, tiles, entries, snapshot, b.prims[1], first[3] | (first[14] << 8) | (first[6] << 16), first[0], textured, raster_variant(prims)}});
 }
 
 void flush_batch() {
@@ -614,7 +706,7 @@ void flush_batch() {
         }
     }
     g_span_start[prims] = static_cast<std::uint32_t>(g_spans.size());
-    plan_decodes(prims);
+    plan_decodes();
     const std::uint32_t prim_offset = arena_append(b.prims.data(), b.prims.size() * 4);
     const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
     for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.words, push_params({setup_offset + d.setup * kSetupWords, d.offset, d.words}));
@@ -650,9 +742,17 @@ void flush_batch() {
     const std::uint32_t snapshot = snapshot_batch(prims, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run);
     const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run});
     note_raster(prims, tiles, total, snapshot);
-    g_commands.push_back({kRaster, std::min(tiles, 1024u), (tiles + 1023) / 1024, param});
-    mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
-    if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
+    g_commands.push_back({kRaster, std::min(tiles, 1024u), (tiles + 1023) / 1024, param, raster_variant(prims)});
+    const Range fb_pages = pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+    mark_rendered(fb_pages);
+    forget_decodes(fb_pages);
+    stamp_pages(fb_pages);
+    if (b.zwrite) {
+        const Range z_pages = pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+        mark_rendered(z_pages);
+        forget_decodes(z_pages);
+        stamp_pages(z_pages);
+    }
     b.prims.clear();
     b.setups.clear();
     b.boxes.clear();
@@ -704,6 +804,7 @@ void emit_pre() {
         for (std::size_t k = i; k < j; ++k) {
             std::memcpy(records + (k - i) * 12, g_pre[k].rec, sizeof g_pre[k].rec);
             if (!clut) {
+                forget_decodes(g_pre[k].range);
                 records[(k - i) * 12 + 11] = total;
                 total += g_pre[k].rec[7];
             }
@@ -722,6 +823,7 @@ void emit_all() {
 
 void queue_pre(const PreOp &op) {
     if (batch_conflict(op.range, op.clut)) emit_all();
+    if (!op.clut) stamp_pages(op.range);
     g_pre.push_back(op);
 }
 
@@ -887,7 +989,7 @@ void profile_submit() {
         WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
         if (i < n) cd.timestampWrites = &writes;
         WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
-        wgpuComputePassEncoderSetPipeline(pass, g_pipelines[c.pipeline]);
+        wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
         const std::uint32_t offset = c.param * kParamStride;
         wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
         wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
@@ -928,6 +1030,7 @@ void profile_submit() {
     g_param_records.clear();
     g_arena.clear();
     g_decoded_used = 0;
+    g_decoded_textures.clear();
     g_clut_loads = 0;
 }
 
@@ -982,14 +1085,14 @@ void submit(const BlitTarget *blit = nullptr) {
     WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     if (measure) cd.timestampWrites = &writes;
     WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
-    Pipeline current = kPipelines;
+    WGPUComputePipeline current = nullptr;
     ++g_submits;
     ++g_total_passes;
     for (const Command &c : g_commands) {
         ++g_dispatches[c.pipeline];
-        if (c.pipeline != current) {
-            wgpuComputePassEncoderSetPipeline(pass, g_pipelines[c.pipeline]);
-            current = c.pipeline;
+        if (pipeline_of(c) != current) {
+            current = pipeline_of(c);
+            wgpuComputePassEncoderSetPipeline(pass, current);
         }
         const std::uint32_t offset = c.param * kParamStride;
         wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
@@ -1023,6 +1126,7 @@ void submit(const BlitTarget *blit = nullptr) {
     g_param_records.clear();
     g_arena.clear();
     g_decoded_used = 0;
+    g_decoded_textures.clear();
     g_clut_loads = 0;
 }
 
@@ -1273,6 +1377,7 @@ bool init(Mode m) {
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     g_decoded = make_buffer(static_cast<std::uint64_t>(kDecodedWords) * 4, WGPUBufferUsage_Storage);
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
+    forget_clut_contents();
     g_cache_copy.assign(kCacheWords, 0);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     if (g_timestamps) {
@@ -1305,24 +1410,46 @@ bool init(Mode m) {
     pld.bindGroupLayouts = &g_layout;
     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
+    // PS2_GS_SHADER=<file.wgsl> reads the GS shader from a file instead of the built-in copy, to try changes without a rebuild.
+    std::string shader_text = kGsShader;
+    if (const char *path = std::getenv("PS2_GS_SHADER")) {
+        if (std::FILE *f = std::fopen(path, "rb")) {
+            shader_text.clear();
+            char chunk[4096];
+            for (std::size_t n; (n = std::fread(chunk, 1, sizeof chunk, f)) > 0;) shader_text.append(chunk, n);
+            std::fclose(f);
+            std::fprintf(stderr, "[gpu] GS shader from %s\n", path);
+        } else {
+            std::fprintf(stderr, "[gpu] cannot read %s, using the built-in GS shader\n", path);
+        }
+    }
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = view(kGsShader);
+    source.code = view(shader_text.c_str());
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-    for (int i = 0; i < kPipelines; ++i) {
+    const auto make_pipeline = [&](int entry, std::uint32_t variant) {
         WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
         cd.layout = g_pipeline_layout;
         cd.compute.module = module;
-        cd.compute.entryPoint = view(kEntryPoints[i]);
-        WGPUConstantEntry constant = WGPU_CONSTANT_ENTRY_INIT;
-        constant.key = view("SCALE");
-        constant.value = static_cast<double>(g_scale);
-        cd.compute.constantCount = 1;
-        cd.compute.constants = &constant;
-        g_pipelines[i] = wgpuDeviceCreateComputePipeline(g_device, &cd);
-        if (!g_pipelines[i]) return false;
-    }
+        cd.compute.entryPoint = view(kEntryPoints[entry]);
+        WGPUConstantEntry constants[4];
+        const char *const keys[4] = {"SCALE", "TEX", "BILINEAR", "LINES"};
+        const double values[4] = {static_cast<double>(g_scale), static_cast<double>(variant / 4), static_cast<double>((variant >> 1) & 1u), static_cast<double>(variant & 1u)};
+        for (int k = 0; k < 4; ++k) {
+            constants[k] = WGPU_CONSTANT_ENTRY_INIT;
+            constants[k].key = view(keys[k]);
+            constants[k].value = values[k];
+        }
+        cd.compute.constantCount = entry == kRaster ? 4 : 1;
+        cd.compute.constants = constants;
+        return wgpuDeviceCreateComputePipeline(g_device, &cd);
+    };
+    for (int i = 0; i < kPipelines; ++i)
+        if (i != kRaster && !(g_pipelines[i] = make_pipeline(i, 0))) return false;
+    for (std::uint32_t v = 0; v < kRasterVariants; ++v)
+        if (!(g_raster[v] = make_pipeline(kRaster, v))) return false;
+    g_pipelines[kRaster] = g_raster[kRasterVariants - 1];
     wgpuShaderModuleRelease(module);
     ensure_capacity();
     g_mode = m;
@@ -1546,9 +1673,12 @@ void local_copy(const State &s) {
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
     const std::uint32_t w = static_cast<std::uint32_t>(reg) & 0xFFFu, h = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     if (!w || !h) return;
-    mark_rendered(pages(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
-                        static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, (static_cast<int>(pos >> 32) & 0x7FF) + static_cast<int>(w) - 1,
-                        (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1));
+    const Range written = pages(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
+                                static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, (static_cast<int>(pos >> 32) & 0x7FF) + static_cast<int>(w) - 1,
+                                (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1);
+    mark_rendered(written);
+    forget_decodes(written);
+    stamp_pages(written);
     const std::uint32_t read = push_params({static_cast<std::uint32_t>(buf) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, static_cast<std::uint32_t>(buf >> 24) & 0x3Fu,
                                             static_cast<std::uint32_t>(pos) & 0x7FFu, static_cast<std::uint32_t>(pos >> 16) & 0x7FFu, w, h});
     const std::uint32_t write = push_params({static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
@@ -1577,6 +1707,16 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
     op.range = csm ? region(cbp, cbw, cpsm, static_cast<int>(cou * 16), static_cast<int>(cov), static_cast<int>(cou * 16 + 255), static_cast<int>(cov))
                    : region(cbp, 1, cpsm, 0, 0, 15, 15);
     queue_pre(op);
+    // The same blocks `load_clut` in gs.wgsl writes: CSA onwards with CSM2, the CSA block (4-bit) or entries 0-255 (8-bit) with CSM1.
+    std::uint64_t source = mix(page_stamp(op.range), op.range.lo);
+    for (int i = 2; i < 10; ++i) source = mix(source, rec[i]);
+    auto &blocks = g_clut_blocks[next];
+    blocks = g_clut_blocks[g_clut_slot];
+    const std::uint32_t csa = rec[5], count = rec[6] ? 16u : 1u;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint32_t block = csm ? (csa + i) % kClutBlocks : rec[6] ? i : csa & 15u;
+        blocks[block] = mix(source, block);
+    }
     g_clut_slot = next;
     ++g_clut_loads;
 }
@@ -1684,6 +1824,8 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
     std::fill(std::begin(g_rendered), std::end(g_rendered), from == to && to > 1);
+    g_decoded_textures.clear();
+    forget_clut_contents();
     if (from == to && vram.size() == words * to) {
         wgpuQueueWriteBuffer(g_queue, g_vram, 0, vram.data(), vram.size() * 4);
     } else {

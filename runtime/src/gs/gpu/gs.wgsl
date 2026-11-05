@@ -12,6 +12,12 @@ struct Params {
 @group(0) @binding(7) var<storage, read_write> decoded: array<u32>;
 
 override SCALE: u32 = 1u;
+// Raster variants. The CPU picks the smallest one a batch needs (raster_variant in gpu.cpp), so the paths the batch never
+// takes are compiled out: a smaller shader keeps more threads in flight and hides more memory latency.
+// TEX: 0 no texture, 1 only textures decoded by `decode`, 2 any texture (read from VRAM through the swizzle and CLUT).
+override TEX: u32 = 2u;
+override BILINEAR: bool = true;
+override LINES: bool = true;
 
 const PSMCT32: u32 = 0x00u;
 const PSMCT24: u32 = 0x01u;
@@ -564,7 +570,7 @@ fn load_texel(l: Loc, k: u32) -> u32 {
 fn fetch(s: Setup, xi: i32, yi: i32, k: u32) -> u32 {
     let x = texel_x(s, xi);
     let y = texel_y(s, yi);
-    if (s.dec != 0xFFFFFFFFu) {
+    if (TEX == 1u || s.dec != 0xFFFFFFFFu) {
         return decoded[s.dec + (y << s.tw) + x];
     }
     return convert(s, load_texel(addr(s.tf, x, y), k));
@@ -606,7 +612,7 @@ fn convert(s: Setup, raw: u32) -> u32 {
 }
 
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
-    if (!has(s, F_BILINEAR)) {
+    if (!BILINEAR || !has(s, F_BILINEAR)) {
         return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
     }
     let u = uin - 0.5;
@@ -742,7 +748,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
     var g = i32(at.g);
     var b = i32(at.b);
     var a = i32(at.a);
-    if (has(s, F_TME)) {
+    if (TEX != 0u && has(s, F_TME)) {
         var u: f32;
         var v: f32;
         if (has(s, F_FST)) {
@@ -1024,6 +1030,9 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             at = Attr(c.x, c.y, c.z, c.w, a.x + (b.x - a.x) * tx, a.y + (b.y - a.y) * ty, b.z, b.w, data[p + 24u]);
         }
         case 2u {
+            if (!LINES) {
+                return;
+            }
             let x0 = fat(p + 4u);
             let y0 = fat(p + 5u);
             let x1 = fat(p + 6u);
@@ -1063,7 +1072,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, tex.w, z_at(p, fat(p + 25u) * t));
         }
         default {
-            if (x != i32(data[p + 4u]) || y != i32(data[p + 5u])) {
+            if (!LINES || x != i32(data[p + 4u]) || y != i32(data[p + 5u])) {
                 return;
             }
             let c = vertex_attr(p, 0u);
