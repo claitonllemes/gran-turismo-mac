@@ -1,6 +1,7 @@
 #include "gs.hpp"
 
 #include "census.hpp"
+#include "hw/metal.hpp"
 #include "hw/proto.hpp"
 #include "gif.hpp"
 #include "queue.hpp"
@@ -10,6 +11,7 @@
 #include "gpu/gpu.hpp"
 
 #include "ps2/state.hpp"
+#include "ps2/video.hpp"
 #include "ps2/system.hpp"
 
 #include <algorithm>
@@ -435,6 +437,11 @@ void init() {
     if (built) return;
     build_tables();
     built = true;
+    // PS2_GS_RENDERER=hw: the Metal backend (#57) owns the window; until the draw passes of #58 the CPU rasteriser draws.
+    if (hwmetal::init()) {
+        std::fprintf(stderr, "[gs] hardware renderer: Metal backend, CPU rasteriser for the draw calls\n");
+        return;
+    }
     const char *backend = std::getenv("PS2_GS");
     const gpu::Mode wanted = !backend || std::strcmp(backend, "gpu") == 0 ? gpu::Mode::primary : std::strcmp(backend, "both") == 0 ? gpu::Mode::mirror : gpu::Mode::off;
     if (wanted != gpu::Mode::off && !gpu::init(wanted)) std::fprintf(stderr, "[gs] WebGPU unavailable, using the software renderer\n");
@@ -1049,15 +1056,18 @@ void vblank(bool start) {
 bool interlaced_odd_field() { return g_odd_field; }
 
 bool attach_window(void *layer, std::uint32_t width, std::uint32_t height) {
+    if (hwmetal::active()) return hwmetal::attach_surface(layer, width, height);
     if (gpu::mode() != gpu::Mode::primary) return false;
     return gpu::attach_surface(gpu::SurfaceTarget{layer, width, height});
 }
 
 void resize_window(std::uint32_t width, std::uint32_t height) {
+    if (hwmetal::active()) return hwmetal::resize_surface(width, height);
     gpu::resize_surface(width, height);
 }
 
 double gpu_busy_ms() {
+    if (hwmetal::active()) return hwmetal::busy_ms();
     return gpu::busy_ms();
 }
 
@@ -1077,6 +1087,13 @@ DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0],
 bool present() { return present(display_regs()); }
 
 bool present(const DisplayRegs &r) {
+    if (hwmetal::active()) {
+        if (!hwmetal::has_surface()) return false;
+        std::vector<std::uint32_t> rgba;
+        std::uint32_t width = 0, height = 0;
+        if (!display(r, rgba, width, height)) return true;
+        return hwmetal::present(rgba.data(), width, height, ps2::g_options.widescreen, (ps2::video_options() & ps2::kVideoMetalFx) != 0);
+    }
     if (!gpu::has_surface()) return false;
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
     if (circuit < 0) return true;
@@ -1089,7 +1106,11 @@ bool present(const DisplayRegs &r) {
     return gpu::present(src);
 }
 
-bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return display(display_regs(), rgba, width, height); }
+bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+    if (!display(display_regs(), rgba, width, height)) return false;
+    // Headless dumps go through the Metal pass too, so they show what the window would.
+    return !hwmetal::active() || hwmetal::display(rgba, width, height);
+}
 
 bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
@@ -1264,6 +1285,7 @@ void dump_region(const char *spec) {
 void stats() {
     if (const char *spec = std::getenv("PS2_DUMP_VRAM")) dump_region(spec);
     gpu::stats();
+    hwmetal::stats();
     std::fprintf(stderr, "[gs] %llu primitives drawn, register writes:", static_cast<unsigned long long>(g_primitives));
     for (int r = 0; r < 128; ++r)
         if (g_writes[r]) std::fprintf(stderr, " %02X:%llu", r, static_cast<unsigned long long>(g_writes[r]));

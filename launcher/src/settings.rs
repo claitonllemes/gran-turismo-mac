@@ -20,6 +20,10 @@ pub struct Settings {
     pub widescreen: bool,
     /// Races in the game's own 480p mode, full 448-line frames (`gt4-run --progressive`, #65).
     pub progressive: bool,
+    /// Experimental, not on the settings screen: the Metal backend of the hardware renderer
+    /// (`gt4-run --renderer hw`, #57). It presents the picture but does not draw the game on the GPU
+    /// yet, so it is only for developers who set it in the settings file.
+    pub hardware_renderer: bool,
     pub fullscreen: bool,
     pub controls: Controls,
 }
@@ -34,6 +38,7 @@ impl Default for Settings {
             metalfx: true,
             widescreen: true,
             progressive: true,
+            hardware_renderer: false,
             fullscreen: false,
             controls: Controls::default(),
         }
@@ -173,6 +178,7 @@ mod tests {
         assert!(settings.metalfx);
         assert!(settings.widescreen);
         assert!(settings.progressive);
+        assert!(!settings.hardware_renderer);
         assert!(!settings.fullscreen);
         assert_eq!(Settings::default().scale, 2.0);
         assert_eq!(settings.controls.keys["start"], "Return");

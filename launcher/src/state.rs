@@ -317,6 +317,9 @@ impl Backend {
         if settings.metalfx {
             command.args(["--upscale", "metalfx"]);
         }
+        if settings.hardware_renderer {
+            command.args(["--renderer", "hw"]);
+        }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
         match command.spawn() {

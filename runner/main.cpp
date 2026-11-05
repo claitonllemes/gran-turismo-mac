@@ -21,7 +21,7 @@ int usage() {
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive]\n"
                  "              [--patches file]\n"
-                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx]\n");
+                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx] [--renderer compute|hw]\n");
     return 2;
 }
 
@@ -46,6 +46,12 @@ int main(int argc, char **argv) {
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--progressive") ps2::g_options.progressive = true;
+        else if (a == "--renderer" && i + 1 < argc) {
+            // compute: the wgpu compute renderer (default); hw: the Metal backend (#57)
+            const std::string which = argv[++i];
+            if (which != "compute" && which != "hw") return usage();
+            setenv("PS2_GS_RENDERER", which.c_str(), 1);
+        }
         else if (a == "--upscale" && i + 1 < argc) {
             const std::string how = argv[++i];
             if (how != "off" && how != "metalfx") return usage();

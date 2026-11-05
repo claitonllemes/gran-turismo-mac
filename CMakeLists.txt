@@ -68,6 +68,7 @@ add_library(ps2runtime STATIC
     runtime/src/gs/gpu/gpu.cpp
     runtime/src/gs/gpu/metalfx.mm
     runtime/src/gs/hw/proto.mm
+    runtime/src/gs/hw/metal.mm
     runtime/src/iop/cpu.cpp
     runtime/src/iop/kernel.cpp
     runtime/src/iop/libs.cpp
@@ -84,7 +85,7 @@ target_include_directories(ps2runtime PUBLIC runtime/include PRIVATE "${wgpu_nat
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 # MetalFX is Objective-C only: this one file is Objective-C++ with ARC. It stays a CXX source so that
 # enabling OBJCXX does not also change how SDL2 compiles its .m files.
-set_source_files_properties(runtime/src/gs/gpu/metalfx.mm runtime/src/gs/hw/proto.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+set_source_files_properties(runtime/src/gs/gpu/metalfx.mm runtime/src/gs/hw/proto.mm runtime/src/gs/hw/metal.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_link_libraries(ps2runtime PUBLIC
     "${wgpu_native_SOURCE_DIR}/lib/libwgpu_native.a"
     "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation"
