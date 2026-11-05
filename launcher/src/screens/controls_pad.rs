@@ -37,7 +37,10 @@ pub fn start() {
     STARTED.get_or_init(|| {
         let spawned = thread::Builder::new().name("gamepad".into()).spawn(read);
         if let Err(error) = spawned {
-            *lock(&ERROR) = Some(format!("não abriu a thread do controle: {error}"));
+            *lock(&ERROR) = Some(prep::tr!(
+                "não abriu a thread do controle: {error}",
+                "could not start the controller thread: {error}"
+            ));
         }
     });
 }
@@ -59,7 +62,10 @@ fn read() {
         Ok(gilrs) => gilrs,
         Err(gilrs::Error::NotImplemented(gilrs)) => gilrs,
         Err(error) => {
-            *lock(&ERROR) = Some(format!("não abriu o leitor de controles: {error}"));
+            *lock(&ERROR) = Some(prep::tr!(
+                "não abriu o leitor de controles: {error}",
+                "could not open the controller reader: {error}"
+            ));
             return;
         }
     };

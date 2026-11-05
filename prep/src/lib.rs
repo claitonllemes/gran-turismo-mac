@@ -5,6 +5,7 @@ pub mod cnf;
 pub mod core_gt4;
 pub mod events;
 pub mod explore;
+pub mod i18n;
 pub mod iso;
 pub mod kit;
 pub mod pattern;
@@ -33,9 +34,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(error) => error.fmt(f),
-            Error::NotIso => f.write_str(
+            Error::NotIso => f.write_str(i18n::t(
                 "não é uma imagem ISO 9660: falta o descritor de volume primário no setor 16",
-            ),
+                "not an ISO 9660 image: no primary volume descriptor at sector 16",
+            )),
             Error::Invalid(message) => f.write_str(message),
             Error::Tool { tool, message } => write!(f, "{tool}: {message}"),
         }

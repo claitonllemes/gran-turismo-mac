@@ -17,7 +17,11 @@ const APP_NAME: &str = "Gran Turismo 4";
 const EXECUTABLE: &str = "gt4-launcher";
 const IDENTIFIER: &str = "com.github.claitonllemes.gt4";
 const MINIMUM_SYSTEM: &str = "14.0";
-const COPYRIGHT: &str = "MIT. Gran Turismo e PlayStation são marcas da Sony Interactive Entertainment.";
+/// The launcher speaks these two; macOS picks one for the system dialogs
+/// (save, open) from the user's language list, as the launcher does.
+const LOCALIZATIONS: [&str; 2] = ["en", "pt"];
+const COPYRIGHT: &str =
+    "MIT. Gran Turismo e PlayStation são marcas da Sony Interactive Entertainment.";
 
 fn main() -> ExitCode {
     match run() {
@@ -53,7 +57,11 @@ fn run() -> Result<()> {
         .collect::<std::io::Result<_>>()
         .map_err(|e| format!("kit/bin: {e}"))?;
     binaries.sort();
-    exec(Command::new("codesign").args(["--force", "--sign", "-"]).args(&binaries))?;
+    exec(
+        Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .args(&binaries),
+    )?;
 
     println!("== launcher");
     let launcher = repo.join("launcher");
@@ -68,7 +76,11 @@ fn run() -> Result<()> {
 
     println!("== app");
     let version = cargo_version(&launcher.join("Cargo.toml"))?;
-    let build = output(Command::new("git").args(["rev-list", "--count", "HEAD"]).current_dir(&repo))?;
+    let build = output(
+        Command::new("git")
+            .args(["rev-list", "--count", "HEAD"])
+            .current_dir(&repo),
+    )?;
     let app = out.join(format!("{APP_NAME}.app"));
     remove(&app)?;
     let contents = app.join("Contents");
@@ -80,24 +92,59 @@ fn run() -> Result<()> {
     let binary = launcher.join(format!("target/release/{EXECUTABLE}"));
     fs::copy(&binary, macos.join(EXECUTABLE)).map_err(|e| format!("{}: {e}", binary.display()))?;
     let plist = contents.join("Info.plist");
-    fs::write(&plist, info_plist(&version, &build)).map_err(|e| format!("{}: {e}", plist.display()))?;
-    icns(&launcher.join("icon.png"), &resources.join("icon.icns"), &out)?;
-    exec(Command::new("ditto").arg(out.join("kit")).arg(resources.join("kit")))?;
+    fs::write(&plist, info_plist(&version, &build))
+        .map_err(|e| format!("{}: {e}", plist.display()))?;
+    icns(
+        &launcher.join("icon.png"),
+        &resources.join("icon.icns"),
+        &out,
+    )?;
+    // macOS finds the app's languages by its .lproj folders; an empty folder
+    // does not survive every copy, so each carries the app name.
+    for lang in LOCALIZATIONS {
+        let lproj = resources.join(format!("{lang}.lproj"));
+        fs::create_dir_all(&lproj).map_err(|e| format!("{}: {e}", lproj.display()))?;
+        let strings = lproj.join("InfoPlist.strings");
+        fs::write(&strings, format!("CFBundleDisplayName = \"{APP_NAME}\";\n"))
+            .map_err(|e| format!("{}: {e}", strings.display()))?;
+    }
+    exec(
+        Command::new("ditto")
+            .arg(out.join("kit"))
+            .arg(resources.join("kit")),
+    )?;
     // The kit binaries are already signed; this signs the launcher and seals
     // the bundle (Info.plist and Resources).
     exec(
         Command::new("codesign")
-            .args(["--force", "--options", "runtime", "--identifier", IDENTIFIER, "--sign", "-"])
+            .args([
+                "--force",
+                "--options",
+                "runtime",
+                "--identifier",
+                IDENTIFIER,
+                "--sign",
+                "-",
+            ])
             .arg(&app),
     )?;
-    exec(Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&app))?;
+    exec(
+        Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&app),
+    )?;
 
     println!("== DMG");
     let stage = out.join("dmg");
     remove(&stage)?;
     fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-    exec(Command::new("ditto").arg(&app).arg(stage.join(format!("{APP_NAME}.app"))))?;
-    symlink("/Applications", stage.join("Applications")).map_err(|e| format!("Applications: {e}"))?;
+    exec(
+        Command::new("ditto")
+            .arg(&app)
+            .arg(stage.join(format!("{APP_NAME}.app"))),
+    )?;
+    symlink("/Applications", stage.join("Applications"))
+        .map_err(|e| format!("Applications: {e}"))?;
     let dmg = out.join(format!("{APP_NAME} {version}.dmg"));
     if dmg.exists() {
         fs::remove_file(&dmg).map_err(|e| format!("{}: {e}", dmg.display()))?;
@@ -111,7 +158,9 @@ fn run() -> Result<()> {
     )?;
     remove(&stage)?;
 
-    let size = fs::metadata(&dmg).map_err(|e| format!("{}: {e}", dmg.display()))?.len();
+    let size = fs::metadata(&dmg)
+        .map_err(|e| format!("{}: {e}", dmg.display()))?
+        .len();
     println!();
     println!("Done: {}", app.display());
     println!("      {} ({})", dmg.display(), human(size));
@@ -131,7 +180,9 @@ fn cargo_version(path: &Path) -> Result<String> {
         if section != "[package]" {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         if key.trim() == "version" {
             let value = value.trim();
             if let Some(version) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
@@ -144,8 +195,7 @@ fn cargo_version(path: &Path) -> Result<String> {
 
 fn info_plist(version: &str, build: &str) -> String {
     let entries = [
-        // The launcher UI is in Portuguese, so system dialogs follow it.
-        ("CFBundleDevelopmentRegion", "pt-BR"),
+        ("CFBundleDevelopmentRegion", "en"),
         ("CFBundleDisplayName", APP_NAME),
         ("CFBundleExecutable", EXECUTABLE),
         ("CFBundleIconFile", "icon"),
@@ -155,7 +205,10 @@ fn info_plist(version: &str, build: &str) -> String {
         ("CFBundlePackageType", "APPL"),
         ("CFBundleShortVersionString", version),
         ("CFBundleVersion", build),
-        ("LSApplicationCategoryType", "public.app-category.racing-games"),
+        (
+            "LSApplicationCategoryType",
+            "public.app-category.racing-games",
+        ),
         ("LSMinimumSystemVersion", MINIMUM_SYSTEM),
         ("NSHumanReadableCopyright", COPYRIGHT),
     ];
@@ -166,14 +219,24 @@ fn info_plist(version: &str, build: &str) -> String {
         "<plist version=\"1.0\">\n<dict>\n",
     ));
     for (key, value) in entries {
-        plist += &format!("\t<key>{key}</key>\n\t<string>{}</string>\n", xml_escape(value));
+        plist += &format!(
+            "\t<key>{key}</key>\n\t<string>{}</string>\n",
+            xml_escape(value)
+        );
     }
+    plist += "\t<key>CFBundleLocalizations</key>\n\t<array>\n";
+    for lang in LOCALIZATIONS {
+        plist += &format!("\t\t<string>{lang}</string>\n");
+    }
+    plist += "\t</array>\n";
     plist += "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n</dict>\n</plist>\n";
     plist
 }
 
 fn xml_escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// The `.icns` from the PNG, with `sips` and `iconutil`. Sizes larger than the
@@ -196,7 +259,11 @@ fn icns(png: &Path, icns: &Path, work: &Path) -> Result<()> {
             }
             exec(
                 Command::new("sips")
-                    .args(["--resampleHeightWidth", &pixels.to_string(), &pixels.to_string()])
+                    .args([
+                        "--resampleHeightWidth",
+                        &pixels.to_string(),
+                        &pixels.to_string(),
+                    ])
                     .arg(png)
                     .arg("--out")
                     .arg(iconset.join(format!("icon_{size}x{size}{suffix}.png")))
@@ -204,7 +271,12 @@ fn icns(png: &Path, icns: &Path, work: &Path) -> Result<()> {
             )?;
         }
     }
-    exec(Command::new("iconutil").args(["--convert", "icns", "--output"]).arg(icns).arg(&iconset))?;
+    exec(
+        Command::new("iconutil")
+            .args(["--convert", "icns", "--output"])
+            .arg(icns)
+            .arg(&iconset),
+    )?;
     remove(&iconset)
 }
 
@@ -238,7 +310,9 @@ fn name(command: &Command) -> String {
 }
 
 fn exec(command: &mut Command) -> Result<()> {
-    let status = command.status().map_err(|e| format!("{}: {e}", name(command)))?;
+    let status = command
+        .status()
+        .map_err(|e| format!("{}: {e}", name(command)))?;
     if status.success() {
         Ok(())
     } else {
@@ -247,7 +321,9 @@ fn exec(command: &mut Command) -> Result<()> {
 }
 
 fn output(command: &mut Command) -> Result<String> {
-    let result = command.output().map_err(|e| format!("{}: {e}", name(command)))?;
+    let result = command
+        .output()
+        .map_err(|e| format!("{}: {e}", name(command)))?;
     if !result.status.success() {
         return Err(format!("{} exited with {}", name(command), result.status));
     }

@@ -111,8 +111,9 @@ impl Kit {
     }
 
     fn incomplete(&self, file: &str) -> crate::Error {
-        invalid(format!(
+        invalid(crate::tr!(
             "kit do motor incompleto em {}: falta {file}",
+            "incomplete engine kit in {}: missing {file}",
             self.root.display()
         ))
     }

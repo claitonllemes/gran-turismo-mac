@@ -17,10 +17,24 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_component::Root;
+use prep::i18n::t;
 
 actions!(launcher, [Quit, OpenLogs, ExportLogs]);
 
+/// Portuguese or English, from the languages in macOS System Settings, in
+/// order of preference; the bundle declares the same two, so the system
+/// dialogs (save, open) match the launcher. `GT4_LANG` forces one.
+fn language() -> prep::i18n::Lang {
+    if let Some(forced) = prep::i18n::forced() {
+        return forced;
+    }
+    let languages = objc2_foundation::NSLocale::preferredLanguages();
+    let tags: Vec<String> = languages.iter().map(|tag| tag.to_string()).collect();
+    prep::i18n::from_tags(tags.iter().map(String::as_str))
+}
+
 fn main() {
+    prep::i18n::set(language());
     if let Some(root) = prep::pipeline::default_root() {
         logs::init(&root);
     } else {
@@ -35,10 +49,10 @@ fn main() {
         cx.set_menus(vec![Menu {
             name: "Gran Turismo 4".into(),
             items: vec![
-                MenuItem::action("Abrir a pasta de logs", OpenLogs),
-                MenuItem::action("Exportar logs…", ExportLogs),
+                MenuItem::action(t("Abrir a pasta de logs", "Open Logs Folder"), OpenLogs),
+                MenuItem::action(t("Exportar logs…", "Export Logs…"), ExportLogs),
                 MenuItem::separator(),
-                MenuItem::action("Sair do Gran Turismo 4", Quit),
+                MenuItem::action(t("Sair do Gran Turismo 4", "Quit Gran Turismo 4"), Quit),
             ],
             disabled: false,
         }]);
@@ -69,7 +83,7 @@ fn main() {
                 cx.new(|cx| Root::new(view, window, cx))
             },
         )
-        .expect("não abriu a janela do launcher");
+        .expect("could not open the launcher window");
         cx.activate(true);
     });
 }

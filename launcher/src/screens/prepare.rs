@@ -15,7 +15,10 @@ use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
 
 use crate::app::{Launcher, Screen};
-use crate::prepare::{LogKind, STEPS, StepState};
+use prep::i18n::t;
+use prep::tr;
+
+use crate::prepare::{LogKind, StepState, steps};
 use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
@@ -81,9 +84,11 @@ pub fn render(
         note(
             p,
             Tone::Info,
-            format!(
+            tr!(
                 "Preparando há {elapsed}. Do zero leva uns 3 minutos num M3 Pro; a exploração \
-                 roda o jogo sem janela."
+                 roda o jogo sem janela.",
+                "Preparing for {elapsed}. From scratch it takes about 3 minutes on an M3 Pro; exploration \
+                 runs the game without a window."
             ),
         )
     } else if let Some(finished) = prep.finished {
@@ -91,23 +96,26 @@ pub fn render(
             note(
                 p,
                 Tone::Ok,
-                format!(
+                tr!(
                     "Pronto em {}. Volte ao Início para jogar.",
+                    "Done in {}. Go back to Home to play.",
                     duration(finished.seconds)
                 ),
             )
         } else {
-            let failed = STEPS
-                .iter()
-                .find(|&&(step, _)| prep.step(step).state == StepState::Error)
-                .map(|&(_, label)| format!(" em \"{label}\""))
+            let failed = steps()
+                .into_iter()
+                .find(|&(step, _)| prep.step(step).state == StepState::Error)
+                .map(|(_, label)| tr!(" em \"{label}\"", " in \"{label}\""))
                 .unwrap_or_default();
             note(
                 p,
                 Tone::Error,
-                format!(
+                tr!(
                     "A preparação falhou{failed}. O motivo está no log abaixo; a saída de cada \
                      ferramenta fica em {}.",
+                    "The preparation failed{failed}. The reason is in the log below; each \
+                     tool's output is in {}.",
                     this.backend.layout().prep_logs().display()
                 ),
             )
@@ -115,15 +123,33 @@ pub fn render(
                 row()
                     .mt(px(8.))
                     .child(crate::app::export_logs_button("prep-export-logs", cx))
-                    .child(small(p, "Mande o .zip junto com o relato do problema.")),
+                    .child(small(
+                        p,
+                        t(
+                            "Mande o .zip junto com o relato do problema.",
+                            "Attach the .zip to your problem report.",
+                        ),
+                    )),
             )
         }
     } else if s.ready {
-        note(p, Tone::Ok, "O jogo já está preparado.")
+        note(
+            p,
+            Tone::Ok,
+            t("O jogo já está preparado.", "The game is already prepared."),
+        )
     } else if let Some(reason) = &s.reason {
-        note(p, Tone::Warn, format!("Precisa preparar: {reason}."))
+        note(
+            p,
+            Tone::Warn,
+            tr!("Precisa preparar: {reason}.", "Needs preparing: {reason}."),
+        )
     } else {
-        note(p, Tone::Warn, "Escolha o ISO no Início.")
+        note(
+            p,
+            Tone::Warn,
+            t("Escolha o ISO no Início.", "Choose the ISO on Home."),
+        )
     };
 
     let steps = div()
@@ -131,7 +157,7 @@ pub fn render(
         .flex_col()
         .gap(px(8.))
         .mt(px(14.))
-        .children(STEPS.iter().map(|&(step, label)| {
+        .children(steps().into_iter().map(|(step, label)| {
             let view = prep.step(step);
             let color = match view.state {
                 StepState::Pending => p.muted,
@@ -175,7 +201,7 @@ pub fn render(
         .text_size(px(12.))
         .line_height(relative(1.55))
         .when(prep.log.is_empty(), |log| {
-            log.child(muted(p, "Nada ainda."))
+            log.child(muted(p, t("Nada ainda.", "Nothing yet.")))
         })
         .children(prep.log.iter().map(|line| {
             let line_div = div().child(line.text.clone());
@@ -191,7 +217,7 @@ pub fn render(
     vec![
         any(card(
             p,
-            "Preparação",
+            t("Preparação", "Preparation"),
             vec![
                 any(header),
                 any(row()
@@ -199,9 +225,9 @@ pub fn render(
                         ui::button(
                             "prepare-again",
                             if s.ready {
-                                "Preparar de novo"
+                                t("Preparar de novo", "Prepare Again")
                             } else {
-                                "Preparar"
+                                t("Preparar", "Prepare")
                             },
                         )
                         .primary()

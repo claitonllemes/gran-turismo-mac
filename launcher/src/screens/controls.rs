@@ -13,6 +13,9 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
+use prep::i18n::t;
+use prep::tr;
+
 use super::controls_keys::{self as keys, key_label};
 use super::controls_pad::{self as pad, Press};
 use crate::app::Launcher;
@@ -20,47 +23,48 @@ use crate::state::Backend;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any};
 
-/// Os botões do PS2 na ordem de [`BUTTONS`](crate::settings::BUTTONS), com o rótulo da tela.
-const PS2_BUTTONS: [(&str, &str); 16] = [
-    ("up", "Direcional ↑"),
-    ("down", "Direcional ↓"),
-    ("left", "Direcional ←"),
-    ("right", "Direcional →"),
-    ("cross", "✕ Cross"),
-    ("circle", "○ Circle"),
-    ("square", "□ Square"),
-    ("triangle", "△ Triangle"),
-    ("l1", "L1"),
-    ("r1", "R1"),
-    ("l2", "L2"),
-    ("r2", "R2"),
-    ("l3", "L3"),
-    ("r3", "R3"),
-    ("start", "Start"),
-    ("select", "Select"),
+/// Os botões do PS2 na ordem de [`BUTTONS`](crate::settings::BUTTONS), com o rótulo da tela
+/// em português e em inglês.
+const PS2_BUTTONS: [(&str, &str, &str); 16] = [
+    ("up", "Direcional ↑", "D-pad ↑"),
+    ("down", "Direcional ↓", "D-pad ↓"),
+    ("left", "Direcional ←", "D-pad ←"),
+    ("right", "Direcional →", "D-pad →"),
+    ("cross", "✕ Cross", "✕ Cross"),
+    ("circle", "○ Circle", "○ Circle"),
+    ("square", "□ Square", "□ Square"),
+    ("triangle", "△ Triangle", "△ Triangle"),
+    ("l1", "L1", "L1"),
+    ("r1", "R1", "R1"),
+    ("l2", "L2", "L2"),
+    ("r2", "R2", "R2"),
+    ("l3", "L3", "L3"),
+    ("r3", "R3", "R3"),
+    ("start", "Start", "Start"),
+    ("select", "Select", "Select"),
 ];
 
-/// Entradas do controle: nome do SDL e rótulo Xbox / PlayStation.
-const PAD_INPUTS: [(&str, &str); 19] = [
-    ("a", "A / ✕"),
-    ("b", "B / ○"),
-    ("x", "X / □"),
-    ("y", "Y / △"),
-    ("leftshoulder", "LB / L1"),
-    ("rightshoulder", "RB / R1"),
-    ("lefttrigger", "LT / L2 (gatilho)"),
-    ("righttrigger", "RT / R2 (gatilho)"),
-    ("leftstick", "Analógico esquerdo (L3)"),
-    ("rightstick", "Analógico direito (R3)"),
-    ("dpup", "Direcional ↑"),
-    ("dpdown", "Direcional ↓"),
-    ("dpleft", "Direcional ←"),
-    ("dpright", "Direcional →"),
-    ("start", "Start / Options"),
-    ("back", "Back / Share"),
-    ("guide", "Guide / PS"),
-    ("touchpad", "Touchpad"),
-    ("misc1", "Share / Capture"),
+/// Entradas do controle: nome do SDL e rótulo Xbox / PlayStation, em português e em inglês.
+const PAD_INPUTS: [(&str, &str, &str); 19] = [
+    ("a", "A / ✕", "A / ✕"),
+    ("b", "B / ○", "B / ○"),
+    ("x", "X / □", "X / □"),
+    ("y", "Y / △", "Y / △"),
+    ("leftshoulder", "LB / L1", "LB / L1"),
+    ("rightshoulder", "RB / R1", "RB / R1"),
+    ("lefttrigger", "LT / L2 (gatilho)", "LT / L2 (trigger)"),
+    ("righttrigger", "RT / R2 (gatilho)", "RT / R2 (trigger)"),
+    ("leftstick", "Analógico esquerdo (L3)", "Left stick (L3)"),
+    ("rightstick", "Analógico direito (R3)", "Right stick (R3)"),
+    ("dpup", "Direcional ↑", "D-pad ↑"),
+    ("dpdown", "Direcional ↓", "D-pad ↓"),
+    ("dpleft", "Direcional ←", "D-pad ←"),
+    ("dpright", "Direcional →", "D-pad →"),
+    ("start", "Start / Options", "Start / Options"),
+    ("back", "Back / Share", "Back / Share"),
+    ("guide", "Guide / PS", "Guide / PS"),
+    ("touchpad", "Touchpad", "Touchpad"),
+    ("misc1", "Share / Capture", "Share / Capture"),
 ];
 
 /// Quanto tempo o botão do controle fica esperando.
@@ -115,15 +119,15 @@ pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
 fn ps2_label(button: &str) -> &str {
     PS2_BUTTONS
         .iter()
-        .find(|(id, _)| *id == button)
-        .map_or(button, |(_, label)| label)
+        .find(|(id, ..)| *id == button)
+        .map_or(button, |&(_, pt, en)| t(pt, en))
 }
 
 fn pad_label(input: &str) -> &str {
     PAD_INPUTS
         .iter()
-        .find(|(sdl, _)| sdl.eq_ignore_ascii_case(input))
-        .map_or(input, |(_, label)| label)
+        .find(|(sdl, ..)| sdl.eq_ignore_ascii_case(input))
+        .map_or(input, |&(_, pt, en)| t(pt, en))
 }
 
 /// Liga um botão do PS2 a uma tecla ou entrada, ou tira a dele (`None`).
@@ -154,7 +158,14 @@ fn bind(
                     Kind::Key => key_label(Some(&name)),
                     Kind::Pad => pad_label(&name).to_string(),
                 };
-                this.controls.note = Some(format!("{shown} saiu de {}.", ps2_label(&other)).into());
+                this.controls.note = Some(
+                    tr!(
+                        "{shown} saiu de {}.",
+                        "{shown} was removed from {}.",
+                        ps2_label(&other)
+                    )
+                    .into(),
+                );
             }
             map.insert(button.to_string(), name);
         }
@@ -180,8 +191,13 @@ fn capture_key(
     if waiting(this, button, Kind::Key) {
         this.controls.stop(None);
     } else {
-        this.controls
-            .stop(Some("Esc cancela. F11 fica para a tela cheia.".into()));
+        this.controls.stop(Some(
+            t(
+                "Esc cancela. F11 fica para a tela cheia.",
+                "Esc cancels. F11 is kept for fullscreen.",
+            )
+            .into(),
+        ));
         this.controls.capturing = Some(Capture {
             button,
             kind: Kind::Key,
@@ -206,8 +222,13 @@ fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launc
             return cx.notify();
         }
     };
-    this.controls
-        .stop(Some("Aperte um botão no controle.".into()));
+    this.controls.stop(Some(
+        t(
+            "Aperte um botão no controle.",
+            "Press a button on the controller.",
+        )
+        .into(),
+    ));
     this.controls.capturing = Some(Capture {
         button,
         kind: Kind::Pad,
@@ -228,13 +249,21 @@ fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launc
                 Some(Press::Input(name)) => bind(this, Kind::Pad, button, Some(name.into()), cx),
                 Some(Press::Unknown) => {
                     this.controls.stop(Some(
-                        "Esse botão do controle não tem nome no SDL. Escolha na lista.".into(),
+                        t(
+                            "Esse botão do controle não tem nome no SDL. Escolha na lista.",
+                            "That controller button has no SDL name. Pick it from the list.",
+                        )
+                        .into(),
                     ));
                     cx.notify();
                 }
                 None => {
                     this.controls.stop(Some(
-                        "Nenhum botão do controle chegou. Escolha na lista.".into(),
+                        t(
+                            "Nenhum botão do controle chegou. Escolha na lista.",
+                            "No controller button came in. Pick it from the list.",
+                        )
+                        .into(),
                     ));
                     cx.notify();
                 }
@@ -268,8 +297,13 @@ fn on_key_down(this: &mut Launcher, event: &KeyDownEvent, cx: &mut Context<Launc
     match keys::sdl_key(key) {
         Some(name) => bind(this, Kind::Key, button, Some(name), cx),
         None => {
-            this.controls.note =
-                Some(format!("A tecla {key} não pode ser usada. Escolha outra.").into());
+            this.controls.note = Some(
+                tr!(
+                    "A tecla {key} não pode ser usada. Escolha outra.",
+                    "The {key} key cannot be used. Choose another."
+                )
+                .into(),
+            );
             cx.notify();
         }
     }
@@ -291,7 +325,13 @@ fn on_modifiers_changed(
     match keys::modifier_name(modifier, keys::device_flags()) {
         Some(name) => bind(this, Kind::Key, button, Some(name.into()), cx),
         None => {
-            this.controls.note = Some("A tecla fn não pode ser usada. Escolha outra.".into());
+            this.controls.note = Some(
+                t(
+                    "A tecla fn não pode ser usada. Escolha outra.",
+                    "The fn key cannot be used. Choose another.",
+                )
+                .into(),
+            );
             cx.notify();
         }
     }
@@ -353,16 +393,17 @@ pub fn render(
         .flex()
         .flex_row()
         .child(header(p, "PS2").w(relative(0.3)))
-        .child(header(p, "Teclado").flex_1())
-        .child(header(p, "Controle").flex_1()))];
-    for (id, label) in PS2_BUTTONS {
+        .child(header(p, t("Teclado", "Keyboard")).flex_1())
+        .child(header(p, t("Controle", "Controller")).flex_1()))];
+    for (id, pt, en) in PS2_BUTTONS {
+        let label = t(pt, en);
         let key = controls.keys.get(id).filter(|key| !key.is_empty());
         let input = controls.pad.get(id).cloned().unwrap_or_default();
         let waiting_key = waiting(this, id, Kind::Key);
         let waiting_pad = waiting(this, id, Kind::Pad);
 
         let key_text = if waiting_key {
-            "Aperte uma tecla…".to_string()
+            t("Aperte uma tecla…", "Press a key…").to_string()
         } else {
             key_label(key.map(String::as_str))
         };
@@ -373,7 +414,10 @@ pub fn render(
                 .text_size(px(12.))
                 .when(waiting_key, |text| text.text_color(p.accent_hover))
                 .child(key_text.clone()),
-            format!("Tecla de {label}: {key_text}"),
+            tr!(
+                "Tecla de {label}: {key_text}",
+                "Key for {label}: {key_text}"
+            ),
         )
         .min_w(px(130.))
         .when(waiting_key, |button| {
@@ -384,9 +428,9 @@ pub fn render(
             cell_button(
                 SharedString::from(format!("clear-{id}")),
                 div().text_size(px(14.)).child("×"),
-                format!("Tirar a tecla de {label}"),
+                tr!("Tirar a tecla de {label}", "Remove the key for {label}"),
             )
-            .tooltip("Sem tecla")
+            .tooltip(t("Sem tecla", "No key"))
             .on_click(cx.listener(move |this, _, _, cx| bind(this, Kind::Key, id, None, cx)))
         });
 
@@ -400,14 +444,17 @@ pub fn render(
         let pad_menu = cell_button(
             SharedString::from(format!("pad-{id}")),
             div().text_size(px(13.)).child(pad_text.to_string()),
-            format!("Controle de {label}: {pad_text}"),
+            tr!(
+                "Controle de {label}: {pad_text}",
+                "Controller for {label}: {pad_text}"
+            ),
         )
         .min_w(px(200.))
         .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.min_w(px(220.)).max_h(px(380.)).scrollable(true);
-            let choices =
-                std::iter::once(("", "—")).chain(PAD_INPUTS.iter().map(|&(sdl, name)| (sdl, name)));
+            let choices = std::iter::once(("", "—"))
+                .chain(PAD_INPUTS.iter().map(|&(sdl, pt, en)| (sdl, t(pt, en))));
             for (sdl, name) in choices {
                 let entity = menu_entity.clone();
                 menu = menu.item(
@@ -427,9 +474,12 @@ pub fn render(
             div()
                 .text_size(px(14.))
                 .child(if waiting_pad { "…" } else { "🎮" }),
-            format!("Apertar no controle para {label}"),
+            tr!(
+                "Apertar no controle para {label}",
+                "Press on the controller for {label}"
+            ),
         )
-        .tooltip("Apertar no controle")
+        .tooltip(t("Apertar no controle", "Press on Controller"))
         .when(waiting_pad, |button| {
             button.border_1().border_color(p.accent)
         })
@@ -445,9 +495,14 @@ pub fn render(
 
     let mut items: Vec<AnyElement> = vec![any(ui::muted(
         p,
-        "O teclado e o primeiro controle comandam o jogador 1; um segundo controle vira o \
+        t(
+            "O teclado e o primeiro controle comandam o jogador 1; um segundo controle vira o \
          jogador 2. O direcional no teclado também move o analógico esquerdo, que é o que o \
          GT4 usa para virar.",
+            "The keyboard and the first controller drive player 1; a second controller becomes \
+         player 2. The arrow keys also move the left stick, which is what GT4 uses to \
+         steer.",
+        ),
     )
     .text_size(px(12.)))];
     if let Some(note) = this.controls.note.clone() {
@@ -455,11 +510,11 @@ pub fn render(
     }
     items.push(any(div().flex().flex_col().mt(px(8.)).children(rows)));
     items.push(any(ui::row().child(
-        ui::button("controls-reset", "Voltar ao padrão")
+        ui::button("controls-reset", t("Voltar ao padrão", "Restore Defaults"))
             .on_click(cx.listener(|this, _, _, cx| reset(this, cx))),
     )));
 
-    vec![any(ui::card(p, "Controles", items)
+    vec![any(ui::card(p, t("Controles", "Controls"), items)
         .track_focus(&focus)
         .on_key_down(cx.listener(|this, event, _, cx| on_key_down(this, event, cx)))
         .on_modifiers_changed(cx.listener(|this, event, _, cx| {
@@ -474,7 +529,7 @@ mod tests {
 
     #[test]
     fn ps2_buttons_follow_the_settings_order() {
-        let ids: Vec<_> = PS2_BUTTONS.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<_> = PS2_BUTTONS.iter().map(|(id, ..)| *id).collect();
         let settings: Vec<_> = BUTTONS.iter().map(|(id, ..)| *id).collect();
         assert_eq!(ids, settings);
     }
@@ -482,7 +537,7 @@ mod tests {
     #[test]
     fn default_pad_inputs_are_in_the_list() {
         for (_, _, input) in BUTTONS {
-            assert!(PAD_INPUTS.iter().any(|(sdl, _)| *sdl == input), "{input}");
+            assert!(PAD_INPUTS.iter().any(|(sdl, ..)| *sdl == input), "{input}");
         }
         assert_eq!(pad_label("leftshoulder"), "LB / L1");
         assert_eq!(pad_label("paddle1"), "paddle1");

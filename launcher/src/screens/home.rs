@@ -6,7 +6,9 @@ use gpui::{
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
+use prep::i18n::t;
 use prep::kit::Engine;
+use prep::tr;
 
 use crate::app::Launcher;
 use crate::state::{Busy, GameExit, duration};
@@ -59,7 +61,10 @@ pub fn render(
             ))),
         None => items.push(any(muted(
             p,
-            "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
+            t(
+                "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
+                "Choose the ISO image of your Gran Turismo 4 disc.",
+            ),
         ))),
     }
     if let Some(error) = &s.disc_error {
@@ -69,39 +74,55 @@ pub fn render(
         items.push(any(note(
             p,
             Tone::Warn,
-            "Só a versão americana (SCUS-97328) foi testada.",
+            t(
+                "Só a versão americana (SCUS-97328) foi testada.",
+                "Only the US version (SCUS-97328) has been tested.",
+            ),
         )));
     }
     items.push(any(row().child(
         ui::button(
             "choose-iso",
             if disc.is_some() {
-                "Trocar ISO…"
+                t("Trocar ISO…", "Change ISO…")
             } else {
-                "Escolher ISO…"
+                t("Escolher ISO…", "Choose ISO…")
             },
         )
         .disabled(busy != Busy::Idle)
         .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
     )));
-    out.push(any(card(p, "Disco", items)));
+    out.push(any(card(p, t("Disco", "Disc"), items)));
 
     if disc.is_some() {
         let mut items: Vec<AnyElement> = Vec::new();
         items.push(any(match busy {
-            Busy::Preparing => note(p, Tone::Info, "Preparando… acompanhe na tela Preparar."),
+            Busy::Preparing => note(
+                p,
+                Tone::Info,
+                t(
+                    "Preparando… acompanhe na tela Preparar.",
+                    "Preparing… follow it on the Prepare screen.",
+                ),
+            ),
             Busy::Playing => note(
                 p,
                 Tone::Info,
-                "O jogo está aberto. O launcher volta quando você fechar a janela do jogo.",
+                t(
+                    "O jogo está aberto. O launcher volta quando você fechar a janela do jogo.",
+                    "The game is open. The launcher comes back when you close the game window.",
+                ),
             ),
-            Busy::Idle if s.ready => note(p, Tone::Ok, "Pronto para jogar."),
+            Busy::Idle if s.ready => note(p, Tone::Ok, t("Pronto para jogar.", "Ready to play.")),
             Busy::Idle => note(
                 p,
                 Tone::Warn,
-                format!(
+                tr!(
                     "Precisa preparar: {}.",
-                    s.reason.as_deref().unwrap_or("motivo desconhecido")
+                    "Needs preparing: {}.",
+                    s.reason
+                        .as_deref()
+                        .unwrap_or(t("motivo desconhecido", "unknown reason"))
                 ),
             ),
         }));
@@ -113,25 +134,21 @@ pub fn render(
             items.push(any(note(
                 p,
                 Tone::Info,
-                format!(
-                    "{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.",
+                tr!("{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.", "{} since the preparation. A quick preparation translates them without exploring the game again.",
                     recorded(s.pending.functions, s.pending.programs)
                 ),
             )));
         }
-        let again = s
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason != "o jogo ainda não foi preparado");
+        let again = s.reason.is_some() && !s.never_prepared;
         items.push(any(row()
             .child(
-                ui::big_button("play", "Jogar")
+                ui::big_button("play", t("Jogar", "Play"))
                     .disabled(!s.ready || busy != Busy::Idle)
                     .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
             )
             .when(quick, |row| {
                 row.child(
-                    ui::button("prepare-quick", "Preparar rápido")
+                    ui::button("prepare-quick", t("Preparar rápido", "Quick Prepare"))
                         .disabled(!s.tools.ready())
                         .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
                 )
@@ -141,9 +158,9 @@ pub fn render(
                     ui::button(
                         "prepare",
                         if again {
-                            "Preparar de novo"
+                            t("Preparar de novo", "Prepare Again")
                         } else {
-                            "Preparar"
+                            t("Preparar", "Prepare")
                         },
                     )
                     .disabled(busy != Busy::Idle || !s.tools.ready())
@@ -152,8 +169,9 @@ pub fn render(
             })));
         items.push(any(small(
             p,
-            format!(
+            tr!(
                 "{}x{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
+                "{}x{} · {} · {} · Esc opens the in-game menu, F11 toggles fullscreen",
                 settings.scale,
                 if settings.metalfx { " + MetalFX" } else { "" },
                 if settings.widescreen {
@@ -162,21 +180,25 @@ pub fn render(
                     "4:3"
                 },
                 if settings.fullscreen {
-                    "tela cheia"
+                    t("tela cheia", "fullscreen")
                 } else {
-                    "janela"
+                    t("janela", "window")
                 },
             ),
         )
         .mt(px(8.))));
-        out.push(any(card(p, "Jogo", items)));
+        out.push(any(card(p, t("Jogo", "Game"), items)));
     }
 
     out.push(any(small(
         p,
         match &this.backend.engine {
-            Engine::Kit(_) => "Motor do app".to_string(),
-            Engine::Source(path) => format!("Motor do repositório: {}", path.display()),
+            Engine::Kit(_) => t("Motor do app", "App engine").to_string(),
+            Engine::Source(path) => tr!(
+                "Motor do repositório: {}",
+                "Repository engine: {}",
+                path.display()
+            ),
         },
     )));
     out
@@ -186,18 +208,23 @@ pub fn render(
 fn recorded(functions: usize, programs: usize) -> String {
     let functions = match functions {
         0 => None,
-        1 => Some("1 função nova".to_string()),
-        n => Some(format!("{n} funções novas")),
+        1 => Some(t("1 função nova", "1 new function").to_string()),
+        n => Some(tr!("{n} funções novas", "{n} new functions")),
     };
     let programs = match programs {
         0 => None,
-        1 => Some("1 microprograma novo da VU1".to_string()),
-        n => Some(format!("{n} microprogramas novos da VU1")),
+        1 => Some(t("1 microprograma novo da VU1", "1 new VU1 microprogram").to_string()),
+        n => Some(tr!(
+            "{n} microprogramas novos da VU1",
+            "{n} new VU1 microprograms"
+        )),
     };
     match (functions, programs) {
-        (Some(f), Some(p)) => format!("O jogo gravou {f} e {p}"),
-        (Some(one), None) | (None, Some(one)) => format!("O jogo gravou {one}"),
-        (None, None) => "Nada gravado".into(),
+        (Some(f), Some(p)) => tr!("O jogo gravou {f} e {p}", "The game recorded {f} and {p}"),
+        (Some(one), None) | (None, Some(one)) => {
+            tr!("O jogo gravou {one}", "The game recorded {one}")
+        }
+        (None, None) => t("Nada gravado", "Nothing recorded").into(),
     }
 }
 
@@ -212,12 +239,16 @@ fn exit_note(
         return any(note(
             p,
             Tone::Info,
-            format!("Sessão anterior: {played} de jogo."),
+            tr!(
+                "Sessão anterior: {played} de jogo.",
+                "Last session: {played} of play."
+            ),
         ));
     }
     let why = exit.reason.clone().unwrap_or_else(|| {
-        format!(
+        tr!(
             "código {}",
+            "code {}",
             exit.code.map_or("?".to_string(), |code| code.to_string())
         )
     });
@@ -225,13 +256,22 @@ fn exit_note(
     any(note(
         p,
         Tone::Warn,
-        format!("O jogo parou depois de {played}: {why}."),
+        tr!(
+            "O jogo parou depois de {played}: {why}.",
+            "The game stopped after {played}: {why}."
+        ),
     )
     .child(
         row()
             .mt(px(8.))
             .child(crate::app::export_logs_button("exit-export-logs", cx))
-            .child(small(p, "Mande o .zip junto com o relato do problema.")),
+            .child(small(
+                p,
+                t(
+                    "Mande o .zip junto com o relato do problema.",
+                    "Attach the .zip to your problem report.",
+                ),
+            )),
     )
     .child(
         div()
@@ -240,9 +280,9 @@ fn exit_note(
             .cursor_pointer()
             .text_color(p.muted)
             .child(if open {
-                "▾ Últimas linhas do log"
+                t("▾ Últimas linhas do log", "▾ Last lines of the log")
             } else {
-                "▸ Últimas linhas do log"
+                t("▸ Últimas linhas do log", "▸ Last lines of the log")
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_tail = !this.show_tail;
@@ -262,39 +302,51 @@ fn exit_note(
 }
 
 fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
-    let t = &this.status.tools;
+    let tools = &this.status.tools;
     let item = |ok: bool, name: &str| {
         div()
             .text_color(if ok { p.ok } else { p.error })
             .child(format!("{} {name}", if ok { "✓" } else { "✗" }))
     };
     let mut items: Vec<AnyElement> = vec![
-        any(div().child("A preparação compila o jogo no seu Mac e precisa destas ferramentas:")),
+        any(div().child(t(
+            "A preparação compila o jogo no seu Mac e precisa destas ferramentas:",
+            "Preparing builds the game on your Mac and needs these tools:",
+        ))),
         any(div()
             .flex()
             .flex_col()
             .my(px(8.))
-            .child(item(t.clt, "Xcode Command Line Tools (clang)"))
-            .children(t.cmake.map(|ok| item(ok, "CMake")))
-            .children(t.ninja.map(|ok| item(ok, "Ninja")))),
+            .child(item(tools.clt, "Xcode Command Line Tools (clang)"))
+            .children(tools.cmake.map(|ok| item(ok, "CMake")))
+            .children(tools.ninja.map(|ok| item(ok, "Ninja")))),
     ];
-    if !t.clt {
+    if !tools.clt {
         items.push(any(row()
             .child(
-                ui::button("install-clt", "Instalar as Command Line Tools")
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let result = crate::tools::install_clt().map_err(|e| e.to_string());
-                        this.attempt(result, cx);
-                    })),
+                ui::button(
+                    "install-clt",
+                    t(
+                        "Instalar as Command Line Tools",
+                        "Install the Command Line Tools",
+                    ),
+                )
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let result = crate::tools::install_clt().map_err(|e| e.to_string());
+                    this.attempt(result, cx);
+                })),
             )
             .child(small(
                 p,
-                "Abre o instalador do macOS. Depois clique em Verificar de novo.",
+                t(
+                    "Abre o instalador do macOS. Depois clique em Verificar de novo.",
+                    "Opens the macOS installer. Then click Check Again.",
+                ),
             ))));
     }
-    if !t.brew_command.is_empty() {
-        let command = t.brew_command.clone();
+    if !tools.brew_command.is_empty() {
+        let command = tools.brew_command.clone();
         items.push(any(div()
             .flex()
             .flex_row()
@@ -302,7 +354,10 @@ fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div 
             .items_center()
             .gap(px(6.))
             .my(px(8.))
-            .child("Com o Homebrew (brew.sh), rode no Terminal:")
+            .child(t(
+                "Com o Homebrew (brew.sh), rode no Terminal:",
+                "With Homebrew (brew.sh), run in Terminal:",
+            ))
             .child(
                 div()
                     .id("brew")
@@ -320,11 +375,11 @@ fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div 
                         cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
                     }),
             )
-            .child(small(p, "(clique para copiar)"))));
+            .child(small(p, t("(clique para copiar)", "(click to copy)")))));
     }
     items.push(any(row().child(
-        ui::button("check-tools", "Verificar de novo")
+        ui::button("check-tools", t("Verificar de novo", "Check Again"))
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
     )));
-    card(p, "Ferramentas", items)
+    card(p, t("Ferramentas", "Tools"), items)
 }

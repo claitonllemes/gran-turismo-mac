@@ -4,6 +4,8 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use crate::i18n::t;
+
 /// As etapas, na ordem em que rodam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -48,12 +50,12 @@ impl Step {
 
     pub fn label(self) -> &'static str {
         match self {
-            Step::Disc => "disco",
+            Step::Disc => t("disco", "disc"),
             Step::Core => "CORE.GT4",
-            Step::Tools => "kit do motor",
-            Step::Translate => "código do EE para C++",
-            Step::Explore => "exploração",
-            Step::Vu => "microprogramas da VU1",
+            Step::Tools => t("kit do motor", "engine kit"),
+            Step::Translate => t("código do EE para C++", "EE code to C++"),
+            Step::Explore => t("exploração", "exploration"),
+            Step::Vu => t("microprogramas da VU1", "VU1 microprograms"),
             Step::Build => "gt4-run",
         }
     }

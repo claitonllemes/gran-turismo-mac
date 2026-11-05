@@ -151,7 +151,10 @@ impl Image {
         out: &mut Vec<Entry>,
     ) -> Result<()> {
         if depth > MAX_DEPTH {
-            return Err(invalid(format!("diretórios aninhados demais em {prefix}")));
+            return Err(invalid(crate::tr!(
+                "diretórios aninhados demais em {prefix}",
+                "too many nested directories in {prefix}"
+            )));
         }
         let size = size as usize;
         let data = self.read(
@@ -169,8 +172,9 @@ impl Image {
                 .get(offset..offset + length)
                 .filter(|record| record.len() >= 34 && 33 + record[32] as usize <= record.len())
                 .ok_or_else(|| {
-                    invalid(format!(
-                        "registro de diretório inválido em {prefix} (setor {lba})"
+                    invalid(crate::tr!(
+                        "registro de diretório inválido em {prefix} (setor {lba})",
+                        "invalid directory record in {prefix} (sector {lba})"
                     ))
                 })?;
             offset += length;
@@ -181,8 +185,9 @@ impl Image {
             let name = String::from_utf8_lossy(name);
             let name = name.split(';').next().unwrap_or_default();
             if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-                return Err(invalid(format!(
-                    "nome de arquivo inválido em {prefix}: {name:?}"
+                return Err(invalid(crate::tr!(
+                    "nome de arquivo inválido em {prefix}: {name:?}",
+                    "invalid file name in {prefix}: {name:?}"
                 )));
             }
             let path = format!("{prefix}{name}");

@@ -30,3 +30,5 @@ gilrs = "0.11"
 # which macOS 14+ may refuse. Same versions GPUI already pulls in.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+# The preferred languages of macOS, for the launcher's language.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSArray", "NSString"] }

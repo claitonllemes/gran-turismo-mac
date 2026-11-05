@@ -12,6 +12,9 @@ use gpui::{
 use gpui_component::Disableable;
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 
+use prep::i18n::t;
+use prep::tr;
+
 use crate::app::Launcher;
 use crate::memcard::{Backup, Save};
 use crate::state::{Busy, CardState};
@@ -20,7 +23,9 @@ use crate::ui::{self, any, card, muted, note, row, small};
 
 /// Os seriais do GT4 que ganham o selo na lista de saves.
 const GT4: [&str; 2] = ["SCUS-97328", "SCES-51719"];
-const FILTER: &str = "Memory card do PCSX2";
+fn filter() -> &'static str {
+    t("Memory card do PCSX2", "PCSX2 memory card")
+}
 
 /// O estado próprio da tela.
 #[derive(Default)]
@@ -63,22 +68,29 @@ fn backup(this: &mut Launcher, cx: &mut Context<Launcher>) {
     let result = this
         .backend
         .card_backup()
-        .map(|path| format!("Backup salvo: {}", path.display()));
+        .map(|path| tr!("Backup salvo: {}", "Backup saved: {}", path.display()));
     finish(this, result, cx);
 }
 
 fn import(this: &mut Launcher, path: PathBuf, cx: &mut Context<Launcher>) {
     let result = this.backend.card_import(&path).map(|saved| match saved {
-        Some(saved) => format!("Card importado. O anterior ficou em {}.", saved.display()),
-        None => "Card importado.".into(),
+        Some(saved) => tr!(
+            "Card importado. O anterior ficou em {}.",
+            "Card imported. The previous one is in {}.",
+            saved.display()
+        ),
+        None => t("Card importado.", "Card imported.").into(),
     });
     finish(this, result, cx);
 }
 
 fn choose_import(cx: &mut Context<Launcher>) {
     let dialog = AsyncFileDialog::new()
-        .set_title("Importar memory card do PCSX2")
-        .add_filter(FILTER, &["ps2"]);
+        .set_title(t(
+            "Importar memory card do PCSX2",
+            "Import a PCSX2 memory card",
+        ))
+        .add_filter(filter(), &["ps2"]);
     cx.spawn(async move |this, cx| {
         let Some(file) = dialog.pick_file().await else {
             return;
@@ -91,9 +103,17 @@ fn choose_import(cx: &mut Context<Launcher>) {
         };
         if exists {
             let name = file.file_name();
-            let question =
-                format!("Trocar o memory card atual por {name}? O atual vira um backup antes.");
-            if !confirm("Importar memory card", question, "Importar").await {
+            let question = tr!(
+                "Trocar o memory card atual por {name}? O atual vira um backup antes.",
+                "Replace the current memory card with {name}? The current one is backed up first."
+            );
+            if !confirm(
+                t("Importar memory card", "Import Memory Card"),
+                question,
+                t("Importar", "Import"),
+            )
+            .await
+            {
                 return;
             }
         }
@@ -108,7 +128,10 @@ async fn confirm(title: &str, question: String, ok: &str) -> bool {
         .set_level(MessageLevel::Warning)
         .set_title(title)
         .set_description(question)
-        .set_buttons(MessageButtons::OkCancelCustom(ok.into(), "Cancelar".into()))
+        .set_buttons(MessageButtons::OkCancelCustom(
+            ok.into(),
+            t("Cancelar", "Cancel").into(),
+        ))
         .show()
         .await
         == MessageDialogResult::Custom(ok.into())
@@ -116,19 +139,22 @@ async fn confirm(title: &str, question: String, ok: &str) -> bool {
 
 fn choose_export(cx: &mut Context<Launcher>) {
     let dialog = AsyncFileDialog::new()
-        .set_title("Exportar memory card")
+        .set_title(t("Exportar memory card", "Export Memory Card"))
         .set_file_name("Gran Turismo 4.ps2")
-        .add_filter(FILTER, &["ps2"]);
+        .add_filter(filter(), &["ps2"]);
     cx.spawn(async move |this, cx| {
         let Some(file) = dialog.save_file().await else {
             return;
         };
         let path = file.path().to_path_buf();
         let _ = this.update(cx, |this, cx| {
-            let result = this
-                .backend
-                .card_export(&path)
-                .map(|()| format!("Card exportado para {}.", path.display()));
+            let result = this.backend.card_export(&path).map(|()| {
+                tr!(
+                    "Card exportado para {}.",
+                    "Card exported to {}.",
+                    path.display()
+                )
+            });
             finish(this, result, cx);
         });
     })
@@ -139,16 +165,24 @@ fn choose_export(cx: &mut Context<Launcher>) {
 fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
     let (name, path) = (backup.name.clone(), backup.path.clone());
     cx.spawn(async move |this, cx| {
-        let question =
-            format!("Trocar o memory card atual por {name}? O atual vira um backup antes.");
-        if !confirm("Restaurar backup", question, "Restaurar").await {
+        let question = tr!(
+            "Trocar o memory card atual por {name}? O atual vira um backup antes.",
+            "Replace the current memory card with {name}? The current one is backed up first."
+        );
+        if !confirm(
+            t("Restaurar backup", "Restore Backup"),
+            question,
+            t("Restaurar", "Restore"),
+        )
+        .await
+        {
             return;
         }
         let _ = this.update(cx, |this, cx| {
             let result = this
                 .backend
                 .card_import(&path)
-                .map(|_| format!("{name} restaurado."));
+                .map(|_| tr!("{name} restaurado.", "{name} restored."));
             finish(this, result, cx);
         });
     })
@@ -175,7 +209,7 @@ pub fn render(
     {
         items.push(any(small(
             p,
-            format!("{} livres de 8 MiB.", kib(c.free_kib)),
+            tr!("{} livres de 8 MiB.", "{} free of 8 MiB.", kib(c.free_kib)),
         )));
     }
     if let Some(c) = &state.card {
@@ -183,17 +217,17 @@ pub fn render(
     }
     items.push(any(row()
         .child(
-            ui::button("card-backup", "Fazer backup")
+            ui::button("card-backup", t("Fazer backup", "Back Up"))
                 .disabled(!exists)
                 .on_click(cx.listener(|this, _, _, cx| backup(this, cx))),
         )
         .child(
-            ui::button("card-import", "Importar do PCSX2…")
+            ui::button("card-import", t("Importar do PCSX2…", "Import from PCSX2…"))
                 .disabled(playing)
                 .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
         )
         .child(
-            ui::button("card-export", "Exportar…")
+            ui::button("card-export", t("Exportar…", "Export…"))
                 .disabled(!exists)
                 .on_click(cx.listener(|_, _, _, cx| choose_export(cx))),
         )));
@@ -201,18 +235,25 @@ pub fn render(
         items.push(any(note(
             p,
             Tone::Info,
-            "Feche o jogo para importar ou restaurar um card.",
+            t(
+                "Feche o jogo para importar ou restaurar um card.",
+                "Close the game to import or restore a card.",
+            ),
         )));
     }
     items.push(any(small(
         p,
-        "O formato é o do PCSX2 (.ps2 de 8 MiB com ECC). Importar ou restaurar faz um \
+        t(
+            "O formato é o do PCSX2 (.ps2 de 8 MiB com ECC). Importar ou restaurar faz um \
          backup do card atual antes.",
+            "The format is PCSX2's (8 MiB .ps2 with ECC). Importing or restoring backs up \
+         the current card first.",
+        ),
     )
     .mt(px(10.))));
 
     let backups = if state.backups.is_empty() {
-        vec![any(muted(p, "Nenhum backup ainda."))]
+        vec![any(muted(p, t("Nenhum backup ainda.", "No backups yet.")))]
     } else {
         state
             .backups
@@ -232,7 +273,7 @@ pub fn render(
                     .child(
                         ui::button(
                             ElementId::Name(format!("restore-{}", backup.name).into()),
-                            "Restaurar",
+                            t("Restaurar", "Restore"),
                         )
                         .disabled(playing)
                         .on_click(cx.listener(move |_, _, _, cx| confirm_restore(&restore, cx))),
@@ -243,20 +284,23 @@ pub fn render(
 
     vec![
         any(card(p, "Memory card (slot 1)", items)),
-        any(card(p, "Backups", backups)),
+        any(card(p, t("Backups", "Backups"), backups)),
     ]
 }
 
 /// O que há no card: um aviso ou a tabela de saves.
 fn content(state: Option<&CardState>, p: &Palette) -> AnyElement {
     let Some(state) = state else {
-        return any(muted(p, "Lendo…"));
+        return any(muted(p, t("Lendo…", "Reading…")));
     };
     if !state.exists {
         return any(note(
             p,
             Tone::Info,
-            "Ainda não há memory card. O jogo cria um quando você salvar, ou importe um do PCSX2.",
+            t(
+                "Ainda não há memory card. O jogo cria um quando você salvar, ou importe um do PCSX2.",
+                "There is no memory card yet. The game creates one when you save, or import one from PCSX2.",
+            ),
         ));
     }
     if let Some(error) = &state.error {
@@ -266,18 +310,28 @@ fn content(state: Option<&CardState>, p: &Palette) -> AnyElement {
         return any(note(
             p,
             Tone::Warn,
-            "O card não está formatado. O GT4 oferece formatar quando você salvar.",
+            t(
+                "O card não está formatado. O GT4 oferece formatar quando você salvar.",
+                "The card is not formatted. GT4 offers to format it when you save.",
+            ),
         ));
     };
     if card.saves.is_empty() {
-        return any(note(p, Tone::Info, "O card está formatado e vazio."));
+        return any(note(
+            p,
+            Tone::Info,
+            t(
+                "O card está formatado e vazio.",
+                "The card is formatted and empty.",
+            ),
+        ));
     }
     let header = table_row(p, false)
         .text_size(px(12.))
         .text_color(p.muted)
         .child(div().flex_1().child("Save"))
-        .child(div().w(px(140.)).child("Gravado em"))
-        .child(div().w(px(80.)).child("Tamanho"));
+        .child(div().w(px(140.)).child(t("Gravado em", "Saved on")))
+        .child(div().w(px(80.)).child(t("Tamanho", "Size")));
     let rows = card.saves.iter().map(|save| any(save_row(save, p)));
     any(div().flex().flex_col().child(header).children(rows))
 }
@@ -330,7 +384,14 @@ fn table_row(p: &Palette, line: bool) -> gpui::Div {
 /// `512 KiB` or `1,5 MiB`.
 fn kib(value: u32) -> String {
     if value >= 1024 {
-        format!("{:.1} MiB", f64::from(value) / 1024.).replace('.', ",")
+        {
+            let text = format!("{:.1} MiB", f64::from(value) / 1024.);
+            if prep::i18n::en() {
+                text
+            } else {
+                text.replace('.', ",")
+            }
+        }
     } else {
         format!("{value} KiB")
     }
@@ -341,7 +402,10 @@ fn kib(value: u32) -> String {
 fn short_date(iso: &str) -> String {
     match epoch(iso).and_then(local) {
         Some((year, month, day, hour, minute)) => {
-            format!("{day:02}/{month:02}/{year}, {hour:02}:{minute:02}")
+            tr!(
+                "{day:02}/{month:02}/{year}, {hour:02}:{minute:02}",
+                "{year}-{month:02}-{day:02} {hour:02}:{minute:02}"
+            )
         }
         None => iso.to_string(),
     }
@@ -441,6 +505,7 @@ mod tests {
 
     #[test]
     fn kib_formats_sizes() {
+        prep::i18n::set(prep::i18n::Lang::Pt);
         assert_eq!(kib(512), "512 KiB");
         assert_eq!(kib(1024), "1,0 MiB");
         assert_eq!(kib(1536), "1,5 MiB");

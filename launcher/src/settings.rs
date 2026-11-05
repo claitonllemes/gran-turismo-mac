@@ -85,8 +85,7 @@ impl Default for Controls {
 impl Controls {
     /// O arquivo de `gt4-run --controls`, na ordem de [`BUTTONS`].
     pub fn to_text(&self) -> String {
-        let mut text =
-            String::from("# Gerado pelo launcher: key|pad <botão do PS2> <nome do SDL>\n");
+        let mut text = String::from("# Written by the launcher: key|pad <PS2 button> <SDL name>\n");
         for (kind, map) in [("key", &self.keys), ("pad", &self.pad)] {
             for (button, ..) in BUTTONS {
                 if let Some(name) = map.get(button).filter(|name| !name.is_empty()) {
@@ -114,7 +113,7 @@ impl Settings {
     }
 
     /// Limita os valores ao que o `gt4-run` aceita.
-    /// Os ajustes numa linha, para o log: "2x, MetalFX, widescreen, janela".
+    /// The settings in one line, for the log: "2x, MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let mut parts = vec![format!("{}x", self.scale)];
         if self.metalfx {
@@ -125,9 +124,9 @@ impl Settings {
         }
         parts.push(
             if self.fullscreen {
-                "tela cheia"
+                "fullscreen"
             } else {
-                "janela"
+                "window"
             }
             .into(),
         );

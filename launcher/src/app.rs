@@ -10,6 +10,9 @@ use gpui::{
 };
 use gpui_component::button::Button;
 
+use prep::i18n::t;
+use prep::tr;
+
 use crate::prepare::Prep;
 use crate::screens;
 use crate::state::{Backend, Busy, GameExit, Status};
@@ -25,13 +28,15 @@ pub enum Screen {
     Card,
 }
 
-const SCREENS: [(Screen, &str); 5] = [
-    (Screen::Home, "Início"),
-    (Screen::Prepare, "Preparar"),
-    (Screen::Settings, "Ajustes"),
-    (Screen::Controls, "Controles"),
-    (Screen::Card, "Memory card"),
-];
+fn screens() -> [(Screen, &'static str); 5] {
+    [
+        (Screen::Home, t("Início", "Home")),
+        (Screen::Prepare, t("Preparar", "Prepare")),
+        (Screen::Settings, t("Ajustes", "Settings")),
+        (Screen::Controls, t("Controles", "Controls")),
+        (Screen::Card, "Memory card"),
+    ]
+}
 
 pub struct Launcher {
     pub backend: Backend,
@@ -99,7 +104,7 @@ impl Launcher {
     /// Roda uma ação; um erro vira a faixa vermelha.
     pub fn attempt(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = &result {
-            log::warn!("erro na tela {:?}: {error}", self.screen);
+            log::warn!("error on {:?}: {error}", self.screen);
         }
         self.error = result.err().map(SharedString::from);
         self.refresh(cx);
@@ -115,9 +120,9 @@ impl Launcher {
     /// arquivo no Finder.
     pub fn export_logs(&mut self, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
-            .set_title("Exportar logs")
+            .set_title(t("Exportar logs", "Export Logs"))
             .set_file_name(crate::logs::file_name())
-            .add_filter("Arquivo zip", &["zip"]);
+            .add_filter(t("Arquivo zip", "Zip archive"), &["zip"]);
         let root = self.backend.root.clone();
         let summary = self.summary();
         cx.spawn(async move |this, cx| {
@@ -135,8 +140,7 @@ impl Launcher {
                 if result.is_ok() {
                     let _ = std::process::Command::new("open").arg("-R").arg(&dest).spawn();
                     this.notice = Some(
-                        format!(
-                            "Logs exportados para {}. Mande esse arquivo junto com o relato do problema.",
+                        tr!("Logs exportados para {}. Mande esse arquivo junto com o relato do problema.", "Logs exported to {}. Attach this file to your problem report.",
                             dest.display()
                         )
                         .into(),
@@ -156,44 +160,41 @@ impl Launcher {
                 "{} ({}{})",
                 disc.serial,
                 disc.region,
-                if disc.tested { "" } else { ", não testada" }
+                if disc.tested { "" } else { ", untested" }
             ),
-            (None, Some(error)) => format!("erro: {error}"),
-            (None, None) => "nenhum".into(),
+            (None, Some(error)) => format!("error: {error}"),
+            (None, None) => "none".into(),
         };
-        let exit = self
-            .last_exit
-            .as_ref()
-            .map_or("nenhuma".to_string(), |exit| {
-                format!(
-                    "{} em {}, código {:?}",
-                    exit.reason.as_deref().unwrap_or("sem motivo"),
-                    crate::state::duration(exit.seconds),
-                    exit.code
-                )
-            });
+        let exit = self.last_exit.as_ref().map_or("none".to_string(), |exit| {
+            format!(
+                "{} after {}, code {:?}",
+                exit.reason.as_deref().unwrap_or("no reason"),
+                crate::state::duration(exit.seconds),
+                exit.code
+            )
+        });
         let prep = self
             .prep
             .finished
-            .map_or("nenhuma nesta abertura".to_string(), |f| {
+            .map_or("none in this run".to_string(), |f| {
                 format!(
-                    "{} em {}",
-                    if f.ok { "ok" } else { "falhou" },
+                    "{} in {}",
+                    if f.ok { "ok" } else { "failed" },
                     crate::state::duration(f.seconds)
                 )
             });
         format!(
-            "motor: {:?}\n\
-             disco: {disc}\n\
-             preparado: {}{}\n\
-             pendente: {} funções, {} microprogramas da VU1\n\
-             ferramentas: {:?}\n\
-             ajustes: {}\n\
-             última preparação: {prep}\n\
-             última sessão de jogo: {exit}\n\
-             erro na tela: {}",
+            "engine: {:?}\n\
+             disc: {disc}\n\
+             prepared: {}{}\n\
+             pending: {} functions, {} VU1 microprograms\n\
+             tools: {:?}\n\
+             settings: {}\n\
+             last preparation: {prep}\n\
+             last game session: {exit}\n\
+             error on screen: {}",
             self.backend.engine,
-            if s.ready { "sim" } else { "não" },
+            if s.ready { "yes" } else { "no" },
             s.reason
                 .as_ref()
                 .map(|r| format!(" ({r})"))
@@ -202,15 +203,18 @@ impl Launcher {
             s.pending.programs,
             s.tools,
             self.backend.settings.describe(),
-            self.error.as_deref().unwrap_or("nenhum"),
+            self.error.as_deref().unwrap_or("none"),
         )
     }
 
     /// Abre o diálogo do macOS e troca o ISO.
     pub fn choose_iso(&mut self, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
-            .set_title("Escolher o ISO do Gran Turismo 4")
-            .add_filter("Imagem de disco", &["iso"]);
+            .set_title(t(
+                "Escolher o ISO do Gran Turismo 4",
+                "Choose the Gran Turismo 4 ISO",
+            ))
+            .add_filter(t("Imagem de disco", "Disc image"), &["iso"]);
         cx.spawn(async move |this, cx| {
             let Some(file) = dialog.pick_file().await else {
                 return;
@@ -291,7 +295,7 @@ impl Launcher {
     }
 
     fn nav(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = SCREENS.iter().map(|&(screen, label)| {
+        let tabs = screens().into_iter().map(|(screen, label)| {
             let active = self.screen == screen;
             let preparing = screen == Screen::Prepare && self.backend.busy == Busy::Preparing;
             div()
@@ -338,7 +342,7 @@ impl Launcher {
                             .font_weight(FontWeight::BOLD)
                             .child("Gran Turismo 4"),
                     )
-                    .child(ui::small(p, "para macOS")),
+                    .child(ui::small(p, t("para macOS", "for macOS"))),
             )
             .children(tabs)
     }
@@ -413,7 +417,8 @@ pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<La
 
 /// O botão "Exportar logs…" das faixas de erro e dos Ajustes.
 pub fn export_logs_button(id: &'static str, cx: &mut Context<Launcher>) -> Button {
-    ui::button(id, "Exportar logs…").on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))
+    ui::button(id, t("Exportar logs…", "Export Logs…"))
+        .on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))
 }
 
 /// Shows the launcher's windows again after `cx.hide()`, even when macOS

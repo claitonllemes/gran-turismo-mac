@@ -46,7 +46,7 @@ pub fn init(root: &Path) {
         Ok(file) => {
             builder.target(env_logger::Target::Pipe(Box::new(Tee(file))));
         }
-        Err(error) => eprintln!("sem o launcher.log: {error}"),
+        Err(error) => eprintln!("no launcher.log: {error}"),
     }
     if builder.try_init().is_err() {
         return;
@@ -73,10 +73,11 @@ pub fn rotate(path: &Path) {
 /// A primeira linha do log: versão, Mac e onde estão os dados.
 pub fn startup(root: &Path, engine: &str) {
     log::info!(
-        "gt4-launcher {} | {} | {} | dados em {} | {engine}",
+        "gt4-launcher {} | {} | {} | language {:?} | data in {} | {engine}",
         env!("CARGO_PKG_VERSION"),
         macos(),
         model(),
+        prep::i18n::lang(),
         root.display()
     );
 }
@@ -88,7 +89,7 @@ pub fn open_folder(root: &Path) -> Result<(), String> {
     Command::new("open")
         .arg(&dir)
         .status()
-        .map_err(|e| format!("não abriu o Finder: {e}"))
+        .map_err(|e| prep::tr!("não abriu o Finder: {e}", "could not open Finder: {e}"))
         .map(|_| ())
 }
 
@@ -110,8 +111,8 @@ pub fn export(root: &Path, summary: &str, dest: &Path) -> Result<(), String> {
     let result = fill(root, summary, &bundle).and_then(|()| zip(&bundle, dest));
     let _ = fs::remove_dir_all(&staging);
     match &result {
-        Ok(()) => log::info!("logs exportados para {}", dest.display()),
-        Err(error) => log::error!("exportar os logs: {error}"),
+        Ok(()) => log::info!("logs exported to {}", dest.display()),
+        Err(error) => log::error!("exporting the logs: {error}"),
     }
     result
 }
@@ -159,19 +160,22 @@ fn zip(bundle: &Path, dest: &Path) -> Result<(), String> {
         .arg(bundle)
         .arg(dest)
         .output()
-        .map_err(|e| format!("não rodou o ditto: {e}"))?;
+        .map_err(|e| prep::tr!("não rodou o ditto: {e}", "could not run ditto: {e}"))?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(format!(
+        Err(prep::tr!(
             "o ditto falhou: {}",
+            "ditto failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
 }
 
 fn copy(file: &Path, dir: &Path) -> Result<(), String> {
-    let name = file.file_name().ok_or("arquivo sem nome")?;
+    let name = file
+        .file_name()
+        .ok_or(prep::i18n::t("arquivo sem nome", "file without a name"))?;
     fs::copy(file, dir.join(name))
         .map(|_| ())
         .map_err(|e| format!("{}: {e}", file.display()))
@@ -216,17 +220,19 @@ fn recent_crashes() -> Vec<PathBuf> {
 
 fn system(summary: &str, crashes: usize) -> String {
     format!(
-        "Gran Turismo 4 para macOS — pacote de logs\n\
-         data: {}\n\
+        "Gran Turismo 4 for macOS: logs bundle\n\
+         date: {}\n\
          launcher: {}\n\
+         language: {:?}\n\
          macOS: {}\n\
          Mac: {}\n\
          chip: {}\n\
-         memória: {}\n\
-         relatórios de crash (7 dias): {crashes}\n\
+         memory: {}\n\
+         crash reports (7 days): {crashes}\n\
          \n{summary}\n",
         command("date", &["+%Y-%m-%d %H:%M:%S %z"]),
         env!("CARGO_PKG_VERSION"),
+        prep::i18n::lang(),
         macos(),
         model(),
         command("sysctl", &["-n", "machdep.cpu.brand_string"]),

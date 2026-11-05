@@ -85,19 +85,24 @@ impl Core {
 
 fn unpack(file: &[u8]) -> Result<Vec<u8>> {
     if file.len() < 6 {
-        return Err(invalid("CORE.GT4 curto demais"));
+        return Err(invalid(crate::i18n::t(
+            "CORE.GT4 curto demais",
+            "CORE.GT4 is too short",
+        )));
     }
     let flags = u16::from_le_bytes([file[0], file[1]]);
     let size = u32::from_le_bytes(file[2..6].try_into().unwrap()) as usize;
     let image =
         miniz_oxide::inflate::decompress_to_vec_with_limit(&file[6..], size).map_err(|error| {
-            invalid(format!(
-                "CORE.GT4 não é um fluxo deflate cru (flags 0x{flags:04x}): {error}"
+            invalid(crate::tr!(
+                "CORE.GT4 não é um fluxo deflate cru (flags 0x{flags:04x}): {error}",
+                "CORE.GT4 is not a raw deflate stream (flags 0x{flags:04x}): {error}"
             ))
         })?;
     if image.len() != size {
-        return Err(invalid(format!(
+        return Err(invalid(crate::tr!(
             "CORE.GT4 descompactou {} bytes, o cabeçalho diz {size}",
+            "CORE.GT4 unpacked to {} bytes, the header says {size}",
             image.len()
         )));
     }
@@ -116,8 +121,9 @@ fn sections(image: &[u8]) -> Result<(u32, Vec<Segment>)> {
     let count = reader.u32()? as i32;
     let entry = reader.u32()?;
     if count < 0 {
-        return Err(invalid(format!(
-            "CORE.GT4 com número de seções negativo: {count}"
+        return Err(invalid(crate::tr!(
+            "CORE.GT4 com número de seções negativo: {count}",
+            "CORE.GT4 has a negative section count: {count}"
         )));
     }
     let mut result = Vec::new();
@@ -130,8 +136,9 @@ fn sections(image: &[u8]) -> Result<(u32, Vec<Segment>)> {
         });
     }
     if reader.offset != image.len() {
-        return Err(invalid(format!(
+        return Err(invalid(crate::tr!(
             "a tabela de seções do CORE.GT4 termina em 0x{:x} de 0x{:x}",
+            "the CORE.GT4 section table ends at 0x{:x} of 0x{:x}",
             reader.offset,
             image.len()
         )));
@@ -150,8 +157,9 @@ fn merge(mut parts: Vec<Segment>) -> Result<Vec<Segment>> {
                 let inside = (part.address - last.address) as usize;
                 let overlap = &last.data[inside..(inside + part.data.len()).min(last.data.len())];
                 if overlap != &part.data[..overlap.len()] {
-                    return Err(invalid(format!(
+                    return Err(invalid(crate::tr!(
                         "seções do CORE.GT4 se sobrepõem com bytes diferentes em 0x{:08x}",
+                        "CORE.GT4 sections overlap with different bytes at 0x{:08x}",
                         part.address
                     )));
                 }
@@ -166,9 +174,10 @@ fn merge(mut parts: Vec<Segment>) -> Result<Vec<Segment>> {
         .iter()
         .any(|s| s.address as u64 + s.data.len() as u64 > 1 << 32)
     {
-        return Err(invalid(
+        return Err(invalid(crate::i18n::t(
             "seção do CORE.GT4 passa do fim do espaço de endereços",
-        ));
+            "a CORE.GT4 section runs past the end of the address space",
+        )));
     }
     Ok(segments)
 }
@@ -184,8 +193,9 @@ impl<'a> Reader<'a> {
             .data
             .get(self.offset..self.offset.saturating_add(count))
             .ok_or_else(|| {
-                invalid(format!(
+                invalid(crate::tr!(
                     "CORE.GT4 acaba no meio de uma seção (0x{:x})",
+                    "CORE.GT4 ends in the middle of a section (0x{:x})",
                     self.offset
                 ))
             })?;

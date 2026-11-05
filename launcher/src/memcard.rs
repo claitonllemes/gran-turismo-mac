@@ -7,6 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use prep::i18n::t;
+use prep::tr;
+
 pub const PAGE: usize = 528;
 pub const DATA: usize = 512;
 pub const PAGES: usize = 0x4000;
@@ -43,11 +46,12 @@ pub struct Backup {
 pub fn read(data: &[u8]) -> Result<Card, String> {
     if data.len() != CARD_BYTES {
         return Err(if data.len() == PAGES * DATA {
-            "card de 8 MiB sem ECC: o gt4-run usa o formato do PCSX2, com ECC (8.650.752 bytes)"
+            t("card de 8 MiB sem ECC: o gt4-run usa o formato do PCSX2, com ECC (8.650.752 bytes)", "8 MiB card without ECC: gt4-run uses the PCSX2 format, with ECC (8,650,752 bytes)")
                 .into()
         } else {
-            format!(
+            tr!(
                 "não é um memory card do PCSX2: tem {} bytes, e não {CARD_BYTES}",
+                "not a PCSX2 memory card: {} bytes instead of {CARD_BYTES}",
                 data.len()
             )
         });
@@ -61,8 +65,13 @@ pub fn read(data: &[u8]) -> Result<Card, String> {
             free_kib: 0,
         });
     }
-    fs.card()
-        .ok_or_else(|| "o sistema de arquivos do card está corrompido".into())
+    fs.card().ok_or_else(|| {
+        t(
+            "o sistema de arquivos do card está corrompido",
+            "the card's file system is corrupted",
+        )
+        .into()
+    })
 }
 
 pub fn read_file(path: &Path) -> Result<Card, String> {
@@ -72,7 +81,11 @@ pub fn read_file(path: &Path) -> Result<Card, String> {
 /// Copia o card para `backups/memcard-AAAAMMDD-HHMMSS.ps2`.
 pub fn backup(card: &Path, root: &Path) -> Result<PathBuf, String> {
     if !card.is_file() {
-        return Err("ainda não há memory card: o jogo cria um ao salvar".into());
+        return Err(t(
+            "ainda não há memory card: o jogo cria um ao salvar",
+            "there is no memory card yet: the game creates one when it saves",
+        )
+        .into());
     }
     let dir = root.join("backups");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -117,7 +130,11 @@ pub fn import(source: &Path, card: &Path, root: &Path) -> Result<Option<PathBuf>
 
 pub fn export(card: &Path, target: &Path) -> Result<(), String> {
     if !card.is_file() {
-        return Err("ainda não há memory card: o jogo cria um ao salvar".into());
+        return Err(t(
+            "ainda não há memory card: o jogo cria um ao salvar",
+            "there is no memory card yet: the game creates one when it saves",
+        )
+        .into());
     }
     copy(card, target)
 }
@@ -373,6 +390,7 @@ mod tests {
 
     #[test]
     fn blank_and_wrong_size() {
+        prep::i18n::set(prep::i18n::Lang::Pt);
         let blank = read(&vec![0xFF; CARD_BYTES]).unwrap();
         assert!(!blank.formatted);
         assert!(

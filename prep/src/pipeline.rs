@@ -214,8 +214,9 @@ pub fn pending(root: &Path) -> Pending {
 /// Ninja do jogo não recompilar à toa.
 pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Result<Kit> {
     if !source.join("CMakeLists.txt").is_file() {
-        return Err(invalid(format!(
+        return Err(invalid(crate::tr!(
             "{} não é o repositório do gran-turismo-mac (falta o CMakeLists.txt)",
+            "{} is not the gran-turismo-mac repository (no CMakeLists.txt)",
             source.display()
         )));
     }
@@ -267,8 +268,9 @@ impl Pipeline<'_> {
         if let Engine::Source(source) = &self.config.engine
             && !source.join("CMakeLists.txt").is_file()
         {
-            return Err(invalid(format!(
+            return Err(invalid(crate::tr!(
                 "{} não é o repositório do gran-turismo-mac (falta o CMakeLists.txt)",
+                "{} is not the gran-turismo-mac repository (no CMakeLists.txt)",
                 source.display()
             )));
         }
@@ -288,18 +290,25 @@ impl Pipeline<'_> {
         let serial = cnf.serial();
         self.info(format!("{serial}, {}", cnf.region().name()));
         if cnf.region() != Region::NorthAmerica {
-            self.warn("só a versão americana (SCUS-97328) foi testada");
+            self.warn(crate::i18n::t(
+                "só a versão americana (SCUS-97328) foi testada",
+                "only the US version (SCUS-97328) has been tested",
+            ));
         }
         link_disc(&self.config.iso, &self.layout.disc())?;
 
         self.step(Step::Core);
-        let entry = image
-            .find("CORE.GT4")?
-            .ok_or_else(|| invalid("o disco não tem CORE.GT4: não é o Gran Turismo 4"))?;
+        let entry = image.find("CORE.GT4")?.ok_or_else(|| {
+            invalid(crate::i18n::t(
+                "o disco não tem CORE.GT4: não é o Gran Turismo 4",
+                "the disc has no CORE.GT4: not Gran Turismo 4",
+            ))
+        })?;
         let core = Core::parse(&image.read_file(&entry)?)?;
         write_if_changed(&self.layout.elf(), &core.elf())?;
-        self.info(format!(
+        self.info(crate::tr!(
             "entrada 0x{:08x}, {} segmentos",
+            "entry 0x{:08x}, {} segments",
             core.entry,
             core.segments.len()
         ));
@@ -309,14 +318,19 @@ impl Pipeline<'_> {
         match &self.config.engine {
             Engine::Source(source) => {
                 self.kit = build_kit(source, &self.layout.root, self.out.emit)?;
-                self.info(format!(
+                self.info(crate::tr!(
                     "kit do motor compilado em {}",
+                    "engine kit built in {}",
                     self.kit.root.display()
                 ));
             }
             Engine::Kit(_) => {
                 self.kit.check()?;
-                self.info(format!("kit do motor: {}", self.kit.root.display()));
+                self.info(crate::tr!(
+                    "kit do motor: {}",
+                    "engine kit: {}",
+                    self.kit.root.display()
+                ));
             }
         }
 
@@ -326,7 +340,10 @@ impl Pipeline<'_> {
         }
         let played = self.merge_played()?;
         if played > 0 {
-            self.info(format!("{played} funções novas gravadas ao jogar"));
+            self.info(crate::tr!(
+                "{played} funções novas gravadas ao jogar",
+                "{played} new functions recorded while playing"
+            ));
         }
         self.translate(&serial)?;
 
@@ -334,7 +351,10 @@ impl Pipeline<'_> {
         if self.config.explore {
             self.explore(&serial)?;
         } else {
-            self.info("pulada: preparação rápida");
+            self.info(crate::i18n::t(
+                "pulada: preparação rápida",
+                "skipped: quick preparation",
+            ));
         }
 
         self.step(Step::Vu);
@@ -348,7 +368,10 @@ impl Pipeline<'_> {
             )?;
             self.info(last_line(&out));
         } else {
-            self.info("nenhum gravado: o gt4-run interpreta os microprogramas");
+            self.info(crate::i18n::t(
+                "nenhum gravado: o gt4-run interpreta os microprogramas",
+                "none recorded: gt4-run interprets the microprograms",
+            ));
         }
 
         self.step(Step::Build);
@@ -416,9 +439,12 @@ impl Pipeline<'_> {
         let out = self.out.tool("eerecomp", &mut command)?;
         for line in out.lines() {
             if let Some(rest) = line.strip_prefix("hooks ") {
-                self.info(format!("ganchos nativos: {rest}"));
+                self.info(crate::tr!(
+                    "ganchos nativos: {rest}",
+                    "native hooks: {rest}"
+                ));
             } else if line.starts_with("hook ") {
-                self.warn(format!("gancho nativo {line}"));
+                self.warn(crate::tr!("gancho nativo {line}", "native hook {line}"));
             }
         }
         self.info(last_line(&out));
@@ -469,7 +495,10 @@ impl Pipeline<'_> {
             self.build_game()?;
             let saving = seed.is_none();
             let (frames, presses) = if saving {
-                self.info("rodada do save: formata um memory card vazio e cria o save do GT4");
+                self.info(crate::i18n::t(
+                    "rodada do save: formata um memory card vazio e cria o save do GT4",
+                    "save round: formats an empty memory card and creates the GT4 save",
+                ));
                 (explore::SAVE_FRAMES, explore::save_presses())
             } else {
                 (self.config.frames, presses.clone())
@@ -525,7 +554,11 @@ impl Pipeline<'_> {
             let outcome = explore::outcome(&fs::read_to_string(&log_path).unwrap_or_default());
             let reason = outcome.reason.unwrap_or_else(|| match status {
                 Some(status) => describe(status),
-                None => format!("passou de {} s e foi interrompido", limit.as_secs()),
+                None => crate::tr!(
+                    "passou de {} s e foi interrompido",
+                    "ran past {} s and was stopped",
+                    limit.as_secs()
+                ),
             });
             let entries = fs::read_to_string(self.layout.entries())?;
             let added =
@@ -551,8 +584,9 @@ impl Pipeline<'_> {
                 vu_programs: count_programs(&self.layout.vu1()),
             });
             if saved {
-                self.info(format!(
+                self.info(crate::tr!(
                     "save do {serial} criado: {}",
+                    "{serial} save created: {}",
                     self.layout.save_card().display()
                 ));
             }
@@ -561,18 +595,22 @@ impl Pipeline<'_> {
                 explore::Next::Explore => {}
                 explore::Next::Stop => return Ok(()),
                 explore::Next::NoSave => {
-                    self.warn(format!(
+                    self.warn(crate::tr!(
                         "a rodada do save não criou o save do {serial} (quadros em {}): a \
                          exploração não passa da tela de nome nem chega à corrida",
+                        "the save round did not create the {serial} save (frames in {}): \
+                         exploration cannot get past the name screen to a race",
                         shots.display()
                     ));
                     return Ok(());
                 }
             }
         }
-        self.warn(format!(
+        self.warn(crate::tr!(
             "a exploração ainda achava funções novas na rodada {rounds}; rode o prep de novo \
-             para continuar"
+             para continuar",
+            "exploration was still finding new functions in round {rounds}; run prep again \
+             to continue"
         ));
         Ok(())
     }
@@ -586,8 +624,9 @@ impl Pipeline<'_> {
         let mut candidates = Vec::new();
         match &self.config.memcard {
             Some(path) if !path.is_file() => {
-                return Err(invalid(format!(
+                return Err(invalid(crate::tr!(
                     "memory card não encontrado: {}",
+                    "memory card not found: {}",
                     path.display()
                 )));
             }
@@ -600,13 +639,22 @@ impl Pipeline<'_> {
                 continue;
             }
             if explore::card_has_save(&fs::read(&path)?, serial) {
-                self.info(format!("memory card com save: {}", path.display()));
+                self.info(crate::tr!(
+                    "memory card com save: {}",
+                    "memory card with a save: {}",
+                    path.display()
+                ));
                 return Ok(Some(path));
             }
-            self.warn(format!("{} não tem save do {serial}", path.display()));
+            self.warn(crate::tr!(
+                "{} não tem save do {serial}",
+                "{} has no {serial} save",
+                path.display()
+            ));
         }
-        self.info(format!(
+        self.info(crate::tr!(
             "sem memory card com save do {serial}: a primeira rodada cria um em {}",
+            "no memory card with a {serial} save: the first round creates one in {}",
             self.layout.save_card().display()
         ));
         Ok(None)
@@ -744,8 +792,10 @@ fn wait_with_timeout(mut child: Child, limit: Duration) -> Result<Option<ExitSta
 
 fn describe(status: ExitStatus) -> String {
     match (status.code(), status.signal()) {
-        (Some(code), _) => format!("saiu com código {code}"),
-        (None, Some(signal)) => format!("caiu com o sinal {signal}"),
+        (Some(code), _) => crate::tr!("saiu com código {code}", "exited with code {code}"),
+        (None, Some(signal)) => {
+            crate::tr!("caiu com o sinal {signal}", "crashed with signal {signal}")
+        }
         _ => status.to_string(),
     }
 }
@@ -753,13 +803,16 @@ fn describe(status: ExitStatus) -> String {
 fn missing_tool(name: &str, error: std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         let hint = if matches!(name, "cmake" | "cmake-install" | "ninja") {
-            "; instale com `brew install cmake ninja`"
+            crate::i18n::t(
+                "; instale com `brew install cmake ninja`",
+                "; install with `brew install cmake ninja`",
+            )
         } else {
             ""
         };
         Error::Tool {
             tool: name.into(),
-            message: format!("não encontrado{hint}"),
+            message: crate::tr!("não encontrado{hint}", "not found{hint}"),
         }
     } else {
         error.into()
@@ -778,7 +831,11 @@ fn tail(path: &Path, lines: usize) -> String {
     let text = fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     let tail = all[all.len().saturating_sub(lines)..].join("\n");
-    format!("{tail}\n(log completo em {})", path.display())
+    crate::tr!(
+        "{tail}\n(log completo em {})",
+        "{tail}\n(full log in {})",
+        path.display()
+    )
 }
 
 #[cfg(test)]

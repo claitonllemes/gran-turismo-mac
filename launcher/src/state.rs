@@ -14,6 +14,9 @@ use prep::kit::Engine;
 use prep::pipeline::{self, Config, Layout, Pending};
 use prep::stamp;
 
+use prep::i18n::t;
+use prep::tr;
+
 use crate::memcard;
 use crate::prepare::{Finished, Message};
 use crate::settings::{Controls, Settings};
@@ -45,6 +48,8 @@ pub struct Status {
     pub ready: bool,
     /// Por que preparar (de novo).
     pub reason: Option<String>,
+    /// Nunca preparou este disco: o botão diz Preparar, não Preparar de novo.
+    pub never_prepared: bool,
     /// Funções e microprogramas que o jogo gravou desde a preparação.
     pub pending: Pending,
 }
@@ -94,7 +99,7 @@ impl Backend {
         let root = pipeline::default_root().expect("sem $HOME");
         crate::logs::startup(&root, &format!("{engine:?}"));
         let settings = Settings::load(&root).sanitize();
-        log::info!("ajustes: {}", settings.describe());
+        log::info!("settings: {}", settings.describe());
         Backend {
             root,
             engine,
@@ -125,6 +130,7 @@ impl Backend {
         let freshness = disc
             .as_ref()
             .map(|disc| stamp::check(&self.root, &self.engine, &disc.path));
+        let never_prepared = matches!(freshness, Some(Ok(stamp::Freshness::NotPrepared)));
         let (ready, reason) = match freshness {
             None => (false, None),
             Some(Ok(freshness)) => (freshness.reason().is_none(), freshness.reason()),
@@ -136,6 +142,7 @@ impl Backend {
             disc_error,
             ready,
             reason,
+            never_prepared,
             pending: pipeline::pending(&self.root),
         }
     }
@@ -143,10 +150,10 @@ impl Backend {
     /// Confere o disco antes de guardar o caminho.
     pub fn choose_iso(&mut self, path: PathBuf) -> Result<(), String> {
         let disc = inspect(&path).inspect_err(|error| {
-            log::warn!("ISO recusado {}: {error}", path.display());
+            log::warn!("ISO rejected {}: {error}", path.display());
         })?;
         log::info!(
-            "ISO escolhido: {} ({}, {})",
+            "ISO chosen: {} ({}, {})",
             path.display(),
             disc.serial,
             disc.region
@@ -160,8 +167,12 @@ impl Backend {
     fn idle(&self) -> Result<(), String> {
         match self.busy {
             Busy::Idle => Ok(()),
-            Busy::Preparing => Err("a preparação ainda está rodando".into()),
-            Busy::Playing => Err("o jogo está aberto".into()),
+            Busy::Preparing => Err(t(
+                "a preparação ainda está rodando",
+                "the preparation is still running",
+            )
+            .into()),
+            Busy::Playing => Err(t("o jogo está aberto", "the game is open").into()),
         }
     }
 
@@ -180,14 +191,22 @@ impl Backend {
     /// como [`Message::Event`] e, no fim, um [`Message::Finished`]; o canal
     /// fecha depois dele. `quick` pula a exploração.
     pub fn prepare(&mut self, quick: bool) -> Result<smol::channel::Receiver<Message>, String> {
-        let iso = self.settings.iso.clone().ok_or("escolha o ISO primeiro")?;
+        let iso = self
+            .settings
+            .iso
+            .clone()
+            .ok_or(t("escolha o ISO primeiro", "choose the ISO first"))?;
         if !self.tools().ready() {
-            return Err("faltam ferramentas para preparar; veja a tela Início".into());
+            return Err(t(
+                "faltam ferramentas para preparar; veja a tela Início",
+                "tools are missing to prepare; see the Home screen",
+            )
+            .into());
         }
         self.claim(Busy::Preparing)?;
         log::info!(
-            "preparação {} começou: {}",
-            if quick { "rápida" } else { "completa" },
+            "{} preparation started: {}",
+            if quick { "quick" } else { "full" },
             iso.display()
         );
         let mut config = Config::new(iso, self.root.clone(), self.engine.clone());
@@ -203,11 +222,11 @@ impl Backend {
                 let result = pipeline::run(&config, &mut emit);
                 match &result {
                     Ok(()) => log::info!(
-                        "preparação terminou em {}",
+                        "preparation finished in {}",
                         duration(started.elapsed().as_secs())
                     ),
                     Err(error) => log::error!(
-                        "preparação falhou depois de {}: {error:#}",
+                        "preparation failed after {}: {error:#}",
                         duration(started.elapsed().as_secs())
                     ),
                 }
@@ -223,7 +242,10 @@ impl Backend {
             });
         if let Err(error) = spawned {
             self.release();
-            return Err(format!("não abriu a thread do prep: {error}"));
+            return Err(tr!(
+                "não abriu a thread do prep: {error}",
+                "could not start the prep thread: {error}"
+            ));
         }
         Ok(receiver)
     }
@@ -239,10 +261,16 @@ impl Backend {
         // Antes de tudo: o jogo aberto ainda escreve no log.
         self.idle()?;
         let settings = self.settings.clone();
-        let iso = settings.iso.clone().ok_or("escolha o ISO primeiro")?;
+        let iso = settings
+            .iso
+            .clone()
+            .ok_or(t("escolha o ISO primeiro", "choose the ISO first"))?;
         let freshness = stamp::check(&self.root, &self.engine, &iso).map_err(|e| e.to_string())?;
         if let Some(reason) = freshness.reason() {
-            return Err(format!("prepare o jogo antes: {reason}"));
+            return Err(tr!(
+                "prepare o jogo antes: {reason}",
+                "prepare the game first: {reason}"
+            ));
         }
         let layout = self.layout();
         let controls = self.root.join("controls.txt");
@@ -287,13 +315,16 @@ impl Backend {
             command.args(["--upscale", "metalfx"]);
         }
         self.claim(Busy::Playing)?;
-        log::info!("abrindo o jogo: {command:?}");
+        log::info!("opening the game: {command:?}");
         match command.spawn() {
             Ok(child) => Ok((child, log_path)),
             Err(error) => {
                 self.release();
-                log::error!("não abriu o gt4-run: {error}");
-                Err(format!("não abriu o gt4-run: {error}"))
+                log::error!("could not open gt4-run: {error}");
+                Err(tr!(
+                    "não abriu o gt4-run: {error}",
+                    "could not open gt4-run: {error}"
+                ))
             }
         }
     }
@@ -307,7 +338,7 @@ impl Backend {
         let mut settings = settings.sanitize();
         settings.iso = self.settings.iso.clone();
         if settings.describe() != self.settings.describe() {
-            log::info!("ajustes: {}", settings.describe());
+            log::info!("settings: {}", settings.describe());
         }
         self.store(settings)
     }
@@ -347,7 +378,11 @@ impl Backend {
     /// atual vira backup antes.
     pub fn card_import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
         if self.busy == Busy::Playing {
-            return Err("feche o jogo antes de trocar o memory card".into());
+            return Err(t(
+                "feche o jogo antes de trocar o memory card",
+                "close the game before changing the memory card",
+            )
+            .into());
         }
         memcard::import(path, &self.layout().memcard(), &self.root)
     }
@@ -361,8 +396,9 @@ fn inspect(path: &Path) -> Result<Disc, String> {
     let image = Image::open(path).map_err(|e| e.to_string())?;
     let cnf = SystemCnf::read(&image).map_err(|e| e.to_string())?;
     if image.find("CORE.GT4").map_err(|e| e.to_string())?.is_none() {
-        return Err(format!(
+        return Err(tr!(
             "{} ({}) não é o Gran Turismo 4: falta o CORE.GT4",
+            "{} ({}) is not Gran Turismo 4: no CORE.GT4",
             cnf.serial(),
             cnf.region().name()
         ));
@@ -387,18 +423,18 @@ pub fn wait(mut child: Child, log: PathBuf, started: Instant) -> GameExit {
         tail,
     };
     let how = format!(
-        "o jogo fechou depois de {}: {}, {}",
+        "the game closed after {}: {}, {}",
         duration(exit.seconds),
-        exit.reason.as_deref().unwrap_or("sem motivo no log"),
+        exit.reason.as_deref().unwrap_or("no reason in the log"),
         match &status {
             Ok(status) => status.to_string(),
-            Err(error) => format!("sem status: {error}"),
+            Err(error) => format!("no status: {error}"),
         }
     );
     if exit.normal() {
         log::info!("{how}");
     } else {
-        log::warn!("{how}\n--- fim do gt4-run.log ---\n{}", exit.tail);
+        log::warn!("{how}\n--- end of gt4-run.log ---\n{}", exit.tail);
     }
     exit
 }

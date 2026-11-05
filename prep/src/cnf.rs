@@ -1,6 +1,7 @@
 //! `SYSTEM.CNF`: diz qual programa o PS2 carrega ao ligar (`BOOT2`) e o modo
 //! de vídeo. O nome do programa é o código do disco, que dá a região.
 
+use crate::i18n::t;
 use crate::iso::Image;
 use crate::{Result, invalid};
 
@@ -25,12 +26,12 @@ pub enum Region {
 impl Region {
     pub fn name(self) -> &'static str {
         match self {
-            Region::NorthAmerica => "NTSC-U (América do Norte)",
-            Region::Europe => "PAL (Europa)",
-            Region::Japan => "NTSC-J (Japão)",
-            Region::Asia => "NTSC (Ásia)",
-            Region::Korea => "NTSC (Coreia)",
-            Region::Unknown => "desconhecida",
+            Region::NorthAmerica => t("NTSC-U (América do Norte)", "NTSC-U (North America)"),
+            Region::Europe => t("PAL (Europa)", "PAL (Europe)"),
+            Region::Japan => t("NTSC-J (Japão)", "NTSC-J (Japan)"),
+            Region::Asia => t("NTSC (Ásia)", "NTSC (Asia)"),
+            Region::Korea => t("NTSC (Coreia)", "NTSC (Korea)"),
+            Region::Unknown => t("desconhecida", "unknown"),
         }
     }
 }
@@ -52,8 +53,12 @@ impl SystemCnf {
                 _ => {}
             }
         }
-        let boot =
-            boot.ok_or_else(|| invalid("o SYSTEM.CNF não tem BOOT2: não é um disco de PS2"))?;
+        let boot = boot.ok_or_else(|| {
+            invalid(t(
+                "o SYSTEM.CNF não tem BOOT2: não é um disco de PS2",
+                "SYSTEM.CNF has no BOOT2: not a PS2 disc",
+            ))
+        })?;
         Ok(SystemCnf {
             boot: boot_path(&boot)?,
             version,
@@ -62,9 +67,12 @@ impl SystemCnf {
     }
 
     pub fn read(image: &Image) -> Result<SystemCnf> {
-        let entry = image
-            .find("SYSTEM.CNF")?
-            .ok_or_else(|| invalid("o disco não tem SYSTEM.CNF"))?;
+        let entry = image.find("SYSTEM.CNF")?.ok_or_else(|| {
+            invalid(t(
+                "o disco não tem SYSTEM.CNF",
+                "the disc has no SYSTEM.CNF",
+            ))
+        })?;
         SystemCnf::parse(&String::from_utf8_lossy(&image.read_file(&entry)?))
     }
 
@@ -93,7 +101,12 @@ fn boot_path(value: &str) -> Result<String> {
         .get(..7)
         .filter(|device| device.eq_ignore_ascii_case("cdrom0:"))
         .map(|_| &value[7..])
-        .ok_or_else(|| invalid(format!("BOOT2 não aponta para o disco: {value}")))?;
+        .ok_or_else(|| {
+            invalid(crate::tr!(
+                "BOOT2 não aponta para o disco: {value}",
+                "BOOT2 does not point to the disc: {value}"
+            ))
+        })?;
     let path = rest
         .split(';')
         .next()
@@ -101,7 +114,10 @@ fn boot_path(value: &str) -> Result<String> {
         .replace('\\', "/");
     let path = path.trim_matches('/');
     if path.is_empty() {
-        return Err(invalid(format!("BOOT2 sem programa: {value}")));
+        return Err(invalid(crate::tr!(
+            "BOOT2 sem programa: {value}",
+            "BOOT2 without a program: {value}"
+        )));
     }
     Ok(path.to_string())
 }

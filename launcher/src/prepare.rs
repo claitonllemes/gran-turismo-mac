@@ -5,17 +5,45 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use prep::events::{Event, Step};
+use prep::i18n::t;
+use prep::tr;
 
 /// As etapas do `prep`, na ordem de [`Step::ALL`], com o nome da tela.
-pub const STEPS: [(Step, &str); 7] = [
-    (Step::Disc, "Ler o disco"),
-    (Step::Core, "Descompactar o CORE.GT4"),
-    (Step::Tools, "Kit do motor (recompiladores e runtime)"),
-    (Step::Translate, "Traduzir o código do EE para C++"),
-    (Step::Explore, "Explorar o jogo sem janela"),
-    (Step::Vu, "Traduzir os microprogramas da VU1"),
-    (Step::Build, "Compilar o gt4-run"),
-];
+pub fn steps() -> [(Step, &'static str); 7] {
+    [
+        (Step::Disc, t("Ler o disco", "Read the disc")),
+        (Step::Core, t("Descompactar o CORE.GT4", "Unpack CORE.GT4")),
+        (
+            Step::Tools,
+            t(
+                "Kit do motor (recompiladores e runtime)",
+                "Engine kit (recompilers and runtime)",
+            ),
+        ),
+        (
+            Step::Translate,
+            t(
+                "Traduzir o código do EE para C++",
+                "Translate the EE code to C++",
+            ),
+        ),
+        (
+            Step::Explore,
+            t(
+                "Explorar o jogo sem janela",
+                "Explore the game without a window",
+            ),
+        ),
+        (
+            Step::Vu,
+            t(
+                "Traduzir os microprogramas da VU1",
+                "Translate the VU1 microprograms",
+            ),
+        ),
+        (Step::Build, t("Compilar o gt4-run", "Build gt4-run")),
+    ]
+}
 
 /// Quantas linhas o log guarda.
 const LOG_LINES: usize = 800;
@@ -137,7 +165,8 @@ impl Prep {
                 total,
             } => {
                 if let Some(current) = self.running() {
-                    current.detail = format!("{target}: {done} de {total}");
+                    current.detail =
+                        tr!("{target}: {done} de {total}", "{target}: {done} of {total}");
                     current.progress = (total > 0).then(|| done as f32 / total as f32);
                 }
             }
@@ -147,12 +176,18 @@ impl Prep {
                 frames,
             } => {
                 if let Some(current) = self.running() {
-                    current.detail = format!("rodada {round} de até {rounds}, {frames} quadros");
+                    current.detail = tr!(
+                        "rodada {round} de até {rounds}, {frames} quadros",
+                        "round {round} of up to {rounds}, {frames} frames"
+                    );
                     current.progress = None;
                 }
                 self.push(
                     LogKind::Info,
-                    format!("rodada {round}/{rounds}: {frames} quadros…"),
+                    tr!(
+                        "rodada {round}/{rounds}: {frames} quadros…",
+                        "round {round}/{rounds}: {frames} frames…"
+                    ),
                 );
             }
             Event::RoundEnd {
@@ -163,18 +198,23 @@ impl Prep {
                 vu_programs,
             } => {
                 let after = frames
-                    .map(|frames| format!(" após {frames} quadros"))
+                    .map(|frames| tr!(" após {frames} quadros", " after {frames} frames"))
                     .unwrap_or_default();
                 self.push(
                     LogKind::Info,
-                    format!(
+                    tr!(
                         "rodada {round}: {reason}{after}; {added} funções novas, \
-                         {vu_programs} microprogramas da VU1"
+                         {vu_programs} microprogramas da VU1",
+                        "round {round}: {reason}{after}; {added} new functions, \
+                         {vu_programs} VU1 microprograms"
                     ),
                 );
             }
             Event::Info { message } => self.push(LogKind::Info, message),
-            Event::Warning { message } => self.push(LogKind::Warning, format!("aviso: {message}")),
+            Event::Warning { message } => self.push(
+                LogKind::Warning,
+                tr!("aviso: {message}", "warning: {message}"),
+            ),
             Event::Error { message } => {
                 if let Some(current) = self.running() {
                     current.state = StepState::Error;
@@ -186,7 +226,7 @@ impl Prep {
                     step.state = StepState::Done;
                     step.progress = None;
                 }
-                self.push(LogKind::Info, "Pronto.".into());
+                self.push(LogKind::Info, t("Pronto.", "Done.").into());
             }
         }
     }
@@ -198,7 +238,7 @@ mod tests {
 
     #[test]
     fn steps_follow_the_prep_order() {
-        let order: Vec<Step> = STEPS.iter().map(|&(step, _)| step).collect();
+        let order: Vec<Step> = steps().iter().map(|&(step, _)| step).collect();
         assert_eq!(order, Step::ALL);
     }
 

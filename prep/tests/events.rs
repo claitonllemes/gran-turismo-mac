@@ -10,6 +10,7 @@ fn steps_are_numbered_in_order() {
 
 #[test]
 fn events_are_one_json_line() {
+    prep::i18n::set(prep::i18n::Lang::Pt);
     assert_eq!(
         Event::Step {
             step: Step::Explore

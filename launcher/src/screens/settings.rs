@@ -10,6 +10,8 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 
+use prep::i18n::t;
+
 use crate::app::Launcher;
 use crate::settings::Settings;
 use crate::theme::Palette;
@@ -28,7 +30,7 @@ pub fn render(
     vec![
         any(card(
             p,
-            "Resolução interna",
+            t("Resolução interna", "Internal resolution"),
             vec![
                 any(div()
                     .flex()
@@ -36,16 +38,24 @@ pub fn render(
                     .child(segmented(p, settings.scale, cx))),
                 any(small(
                     p,
-                    "1x é a resolução do PS2 e roda a 60 fps. 2x e 3x deixam a imagem \
+                    t(
+                        "1x é a resolução do PS2 e roda a 60 fps. 2x e 3x deixam a imagem \
                      mais nítida e pesam mais na GPU.",
+                        "1x is the PS2 resolution and runs at 60 fps. 2x and 3x make the image \
+                     sharper and weigh more on the GPU.",
+                    ),
                 )
                 .mt(px(12.))),
                 any(div().mt(px(8.)).child(toggle(
                     p,
                     "metalfx",
                     "MetalFX",
-                    "Amplia a imagem para o tamanho da janela com o MetalFX da Apple: \
+                    t(
+                        "Amplia a imagem para o tamanho da janela com o MetalFX da Apple: \
                      bordas e texto mais definidos. Não acrescenta detalhe como 2x e 3x.",
+                        "Scales the image to the window size with Apple's MetalFX: \
+                     crisper edges and text. It does not add detail like 2x and 3x.",
+                    ),
                     settings.metalfx,
                     |s, on| s.metalfx = on,
                     cx,
@@ -54,14 +64,18 @@ pub fn render(
         )),
         any(card(
             p,
-            "Tela",
+            t("Tela", "Display"),
             vec![
                 toggle(
                     p,
                     "widescreen",
                     "Widescreen",
-                    "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 \
+                    t(
+                        "Janela e imagem em 16:9. Escolha também 16:9 nas opções do GT4 \
                      para o jogo desenhar em widescreen.",
+                        "16:9 window and image. Also choose 16:9 in the GT4 options \
+                     so the game draws in widescreen.",
+                    ),
                     settings.widescreen,
                     |s, on| s.widescreen = on,
                     cx,
@@ -69,9 +83,13 @@ pub fn render(
                 toggle(
                     p,
                     "fullscreen",
-                    "Tela cheia",
-                    "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
+                    t("Tela cheia", "Fullscreen"),
+                    t(
+                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
                      (Esc) também.",
+                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
+                     does the menu (Esc).",
+                    ),
                     settings.fullscreen,
                     |s, on| s.fullscreen = on,
                     cx,
@@ -80,7 +98,10 @@ pub fn render(
         )),
         any(small(
             p,
-            "Os ajustes valem na próxima vez que você abrir o jogo.",
+            t(
+                "Os ajustes valem na próxima vez que você abrir o jogo.",
+                "Settings apply the next time you open the game.",
+            ),
         )),
         any(card(
             p,
@@ -88,16 +109,25 @@ pub fn render(
             vec![
                 any(small(
                     p,
-                    "Se algo der errado, exporte os logs e mande o .zip junto com o relato do \
+                    t(
+                        "Se algo der errado, exporte os logs e mande o .zip junto com o relato do \
                      problema. Vão os logs do launcher, da preparação e do jogo (o da sessão \
                      atual e o da anterior), os ajustes, um resumo do Mac e os relatórios de \
                      crash do macOS da última semana.",
+                        "If something goes wrong, export the logs and attach the .zip to your problem \
+                     report. It holds the launcher, preparation and game logs (this session \
+                     and the previous one), the settings, a summary of the Mac and the macOS \
+                     crash reports from the last week.",
+                    ),
                 )),
                 any(ui::row()
                     .child(crate::app::export_logs_button("settings-export-logs", cx).primary())
                     .child(
-                        ui::button("settings-open-logs", "Abrir a pasta de logs")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
+                        ui::button(
+                            "settings-open-logs",
+                            t("Abrir a pasta de logs", "Open Logs Folder"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
                     )),
             ],
         )),

@@ -17,6 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::Result;
+use crate::i18n::t;
 use crate::kit::Engine;
 
 /// Sobe quando o que o pipeline gera muda sem mudar as fontes do motor.
@@ -156,13 +157,33 @@ impl Freshness {
     pub fn reason(&self) -> Option<String> {
         Some(match self {
             Freshness::Ready => return None,
-            Freshness::NotPrepared => "o jogo ainda não foi preparado".into(),
-            Freshness::Incomplete => "a última preparação não terminou".into(),
-            Freshness::NoStamp => "a preparação é de uma versão anterior do prep".into(),
-            Freshness::SourcesChanged => "o recompilador ou o runtime mudaram".into(),
-            Freshness::PrepChanged => "o prep mudou".into(),
+            Freshness::NotPrepared => t(
+                "o jogo ainda não foi preparado",
+                "the game is not prepared yet",
+            )
+            .into(),
+            Freshness::Incomplete => t(
+                "a última preparação não terminou",
+                "the last preparation did not finish",
+            )
+            .into(),
+            Freshness::NoStamp => t(
+                "a preparação é de uma versão anterior do prep",
+                "the preparation is from an older prep",
+            )
+            .into(),
+            Freshness::SourcesChanged => t(
+                "o recompilador ou o runtime mudaram",
+                "the recompiler or the runtime changed",
+            )
+            .into(),
+            Freshness::PrepChanged => t("o prep mudou", "prep changed").into(),
             Freshness::OtherDisc { prepared } => {
-                format!("a preparação é de outro ISO: {}", prepared.display())
+                crate::tr!(
+                    "a preparação é de outro ISO: {}",
+                    "the preparation is from another ISO: {}",
+                    prepared.display()
+                )
             }
         })
     }
