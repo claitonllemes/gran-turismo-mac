@@ -24,6 +24,13 @@ struct GsReplay {
     // renderer gives every pass its own timestamps in this mode, so compare shares and runs made
     // the same way, not totals against normal mode.
     std::string profile;
+    // Metal prototype (#56 part 2): replays on the CPU renderer while recording every batch, then
+    // draws the recorded frames with Metal at each scale and writes GPU time per frame here.
+    std::string metal;
+    std::vector<double> metal_scales{1.0, 2.5, 4.0, 5.0};
+    int metal_repeats = 5;
+    // Where the prototype writes its main targets and the CPU renderer's, at the first scale.
+    std::string metal_dump;
 };
 
 int replay_gs(const GsReplay &options);

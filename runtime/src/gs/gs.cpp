@@ -1,6 +1,7 @@
 #include "gs.hpp"
 
 #include "census.hpp"
+#include "hw/proto.hpp"
 #include "gif.hpp"
 #include "queue.hpp"
 #include "raster.hpp"
@@ -305,6 +306,7 @@ void load_clut(std::uint64_t tex0) {
     default: return;
     }
     if (census::g_on) census::clut_load(tex0, g_state.texclut);
+    if (hwproto::g_on) hwproto::clut_load(tex0, g_state.texclut);
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;
@@ -658,6 +660,7 @@ void kick(bool draw) {
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
     if (draw) {
+        if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
         if (cpu_raster()) raster::draw(s, s.queue, needed);
         if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
@@ -778,6 +781,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         }
         capture::transfer(s, value);
         if (census::g_on) census::transfer(s, value);
+        if (hwproto::g_on) hwproto::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;

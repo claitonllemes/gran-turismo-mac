@@ -3,6 +3,7 @@
 #include "census.hpp"
 #include "gif.hpp"
 #include "gpu/gpu.hpp"
+#include "hw/proto.hpp"
 
 #include "../hw.hpp"
 
@@ -302,6 +303,8 @@ int replay_gs(const GsReplay &options) {
         return 1;
     }
     if (!options.profile.empty()) setenv("PS2_GPU_PROFILE", ("0,18446744073709551615," + options.profile).c_str(), 1);
+    const bool metal = !options.metal.empty();
+    if (metal) setenv("PS2_GS", "cpu", 1);
     init();
     const std::size_t state_at = at, messages_at = at + static_cast<std::size_t>(state_size);
     const std::uint64_t first = frame;
@@ -359,6 +362,7 @@ int replay_gs(const GsReplay &options) {
                     dump_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
                 }
                 if (census::g_on && !warm) census::vblank(frame);
+                if (hwproto::g_on && !warm) hwproto::vblank(frame);
                 if (gpu::mode() != gpu::Mode::off) gpu::flush();
                 if (!warm) ++frames;
                 break;
@@ -387,6 +391,7 @@ int replay_gs(const GsReplay &options) {
         record::g_stop_at = options.stop_after;
         record::g_snapshot = options.snapshot;
     }
+    if (metal) hwproto::start(first);
     const auto start = std::chrono::steady_clock::now();
     play(false);
     if (failed) return 1;
@@ -403,6 +408,14 @@ int replay_gs(const GsReplay &options) {
         }
     }
     if (snapshot) return 0;
+    if (metal) {
+        hwproto::Options o;
+        o.out = options.metal;
+        o.scales = options.metal_scales;
+        o.repeats = options.metal_repeats;
+        o.dump_dir = options.metal_dump;
+        return hwproto::run(o);
+    }
     if (!options.profile.empty()) record::summarize_profile(options.profile, first + 1, frame);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() - dump_ms;
     std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n",
