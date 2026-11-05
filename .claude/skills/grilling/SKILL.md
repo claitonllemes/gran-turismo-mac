@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: Relentless interview that settles every open decision in a GT4 plan, epic, issue, sub-issue or loose idea before work starts, then records the result where it belongs (a new epic with sub-issues, an edit to the issue, or a decision table). Use when the user says "grill", "grill me", "me sabatina", "me questiona", "me entrevista", wants to plan or open an epic, wants to settle the open points of an issue, or wants to stress-test an idea for this project before acting.
+description: Relentless interview that settles every open decision in a GT4 plan, epic, issue, sub-issue or loose idea before work starts, then records the result where it belongs (a new epic with sub-issues, an edit to the issue, or a decision table). Use when the user names it ("grilling", "grill", "use a skill grill", "/grilling") or says "me sabatina", "me questiona", "me entrevista"; also when they say "vamos discutir", "vamos decidir", "vamos planejar" or "quero pensar com você" about how to do something in this project (a feature, an epic, an issue, a technical choice), and when they want to plan or open an epic or settle the open points of an issue. Not for a plain question that has a direct answer.
 ---
 
 Adapted from `mattpocock/skills` (`skills/productivity/grilling`, MIT), via the `reclipse` version.
