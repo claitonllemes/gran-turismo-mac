@@ -13,8 +13,8 @@ pub const FILE: &str = "launcher.json";
 pub struct Settings {
     /// ISO escolhido pelo jogador.
     pub iso: Option<PathBuf>,
-    /// Resolução interna do GS: 1x, 2x ou 3x (`PS2_SCALE`).
-    pub scale: u32,
+    /// Resolução interna do GS, de 1x a 3x: 1, 2, 2.5 ou 3 pela tela (`PS2_SCALE`).
+    pub scale: f32,
     /// Amplia a imagem para a janela com o MetalFX (`gt4-run --upscale metalfx`).
     pub metalfx: bool,
     pub widescreen: bool,
@@ -26,7 +26,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             iso: None,
-            scale: 1,
+            scale: 1.0,
             metalfx: false,
             widescreen: false,
             fullscreen: false,
@@ -134,7 +134,11 @@ impl Settings {
     }
 
     pub fn sanitize(mut self) -> Settings {
-        self.scale = self.scale.clamp(1, 3);
+        self.scale = if self.scale.is_finite() {
+            self.scale.clamp(1.0, 3.0)
+        } else {
+            1.0
+        };
         self
     }
 }
@@ -157,9 +161,17 @@ mod tests {
     fn missing_fields_take_defaults() {
         let settings: Settings = serde_json::from_str(r#"{"scale": 9}"#).unwrap();
         let settings = settings.sanitize();
-        assert_eq!(settings.scale, 3);
+        assert_eq!(settings.scale, 3.0);
         assert!(!settings.metalfx);
         assert!(!settings.widescreen);
         assert_eq!(settings.controls.keys["start"], "Return");
+    }
+
+    #[test]
+    fn fractional_scale_survives_a_save() {
+        let settings: Settings = serde_json::from_str(r#"{"scale": 2.5}"#).unwrap();
+        assert_eq!(settings.clone().sanitize().scale, 2.5);
+        assert_eq!(settings.scale.to_string(), "2.5");
+        assert_eq!(settings.describe().split(',').next(), Some("2.5x"));
     }
 }

@@ -39,10 +39,12 @@ pub fn render(
                 any(small(
                     p,
                     t(
-                        "1x é a resolução do PS2 e roda a 60 fps. 2x e 3x deixam a imagem \
-                     mais nítida e pesam mais na GPU.",
-                        "1x is the PS2 resolution and runs at 60 fps. 2x and 3x make the image \
-                     sharper and weigh more on the GPU.",
+                        "1x é a resolução do PS2 e roda a 60 fps. 2x, 2.5x e 3x deixam a imagem \
+                     mais nítida e pesam mais na GPU. 2.5x passa de 1080 linhas e pesa cerca \
+                     de 20% menos que 3x.",
+                        "1x is the PS2 resolution and runs at 60 fps. 2x, 2.5x and 3x make the image \
+                     sharper and weigh more on the GPU. 2.5x goes past 1080 lines and weighs \
+                     about 20% less than 3x.",
                     ),
                 )
                 .mt(px(12.))),
@@ -142,10 +144,10 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
     this.attempt(result, cx);
 }
 
-/// The three scales side by side: a border around them, a line between them
-/// and the chosen one in red.
-fn segmented(p: &Palette, current: u32, cx: &mut Context<Launcher>) -> gpui::Div {
-    const SCALES: [u32; 3] = [1, 2, 3];
+/// The scales side by side: a border around them, a line between them and the
+/// chosen one in red.
+fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div {
+    const SCALES: [f32; 4] = [1.0, 2.0, 2.5, 3.0];
     // O raio de dentro: 9 px da borda menos 1 px da linha.
     let inner = px(8.);
     div()
@@ -155,7 +157,7 @@ fn segmented(p: &Palette, current: u32, cx: &mut Context<Launcher>) -> gpui::Div
         .border_color(p.line)
         .rounded(px(9.))
         .children(SCALES.into_iter().enumerate().map(|(i, scale)| {
-            let active = scale == current;
+            let active = (scale - current).abs() < 0.01;
             let size = resolution(scale);
             let label = SharedString::from(format!("{scale}x"));
             Button::new(SharedString::from(format!("scale-{scale}")))
@@ -183,9 +185,11 @@ fn segmented(p: &Palette, current: u32, cx: &mut Context<Launcher>) -> gpui::Div
         }))
 }
 
-/// O tamanho da imagem numa escala: 640×448 do PS2 vezes a escala.
-fn resolution(scale: u32) -> String {
-    format!("{}×{}", 640 * scale, 448 * scale)
+/// O tamanho da imagem numa escala: 640×448 do PS2 vezes a escala, arredondado
+/// para cima como o `gt4-run` faz.
+fn resolution(scale: f32) -> String {
+    let side = |pixels: f32| (pixels * scale).ceil() as u32;
+    format!("{}×{}", side(640.), side(448.))
 }
 
 /// A checkbox with its name and the hint below it.
@@ -225,7 +229,7 @@ mod tests {
 
     #[test]
     fn scales_show_the_ps2_resolution_times_the_scale() {
-        let sizes: Vec<String> = [1, 2, 3].into_iter().map(resolution).collect();
-        assert_eq!(sizes, ["640×448", "1280×896", "1920×1344"]);
+        let sizes: Vec<String> = [1.0, 2.0, 2.5, 3.0].into_iter().map(resolution).collect();
+        assert_eq!(sizes, ["640×448", "1280×896", "1600×1120", "1920×1344"]);
     }
 }
