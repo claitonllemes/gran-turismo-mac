@@ -1,4 +1,5 @@
 #include "gpu.hpp"
+#include "metalfx.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 
@@ -51,6 +52,16 @@ std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
+// MetalFX upscaling (ps2::kVideoMetalFx): the blit pass draws the picture at the GS resolution into g_fx_in,
+// MetalFX's spatial scaler enlarges it into g_fx_out at the size of the picture area in the window, and a last
+// pass puts g_fx_out on the window under the overlay. g_fx_none stands in for g_fx_out in the bind group.
+WGPURenderPipeline g_blit_scene = nullptr, g_blit_upscaled = nullptr;
+WGPUBindGroupLayout g_blit_layout = nullptr;
+WGPUTexture g_fx_in = nullptr, g_fx_out = nullptr, g_fx_none = nullptr;
+WGPUTextureView g_fx_in_view = nullptr, g_fx_out_view = nullptr, g_fx_none_view = nullptr;
+bool g_fx_supported = false;
+// The last sizes MetalFX refused (input, output), so it is not asked again every frame.
+std::array<std::uint32_t, 4> g_fx_refused = {};
 // A host-drawn picture (a menu) composited over the game in the blit pass. The host hands it over from any
 // thread; the thread that presents uploads it when it changed.
 constexpr std::uint32_t kOverlayMaxPixels = 1280 * 720;
@@ -714,7 +725,14 @@ void queue_pre(const PreOp &op) {
     g_pre.push_back(op);
 }
 
-void submit(WGPUTextureView present_view);
+// A blit pass: `pipeline` draws the picture into `view`, inside the viewport.
+struct BlitTarget {
+    WGPUTextureView view;
+    WGPURenderPipeline pipeline;
+    float x, y, width, height;
+};
+
+void submit(const BlitTarget *blit);
 
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
     Image &im = g_image;
@@ -736,7 +754,7 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
             // once it wraps, and every upload from then on goes through the per-submit buffer.
             if (!cached && !g_cache_ring.empty() && g_cache_ring.front().used == g_serial) {
                 emit_all();
-                submit(nullptr);
+                submit(static_cast<const BlitTarget *>(nullptr));
                 cached = cache_insert(key, bytes, n, offset);
             }
         }
@@ -913,9 +931,29 @@ void profile_submit() {
     g_clut_loads = 0;
 }
 
-void submit(WGPUTextureView present_view = nullptr) {
-    if (g_commands.empty() && !present_view) return;
-    if (g_profile_out && !present_view && g_timestamps && frame_count() >= g_profile_from && frame_count() < g_profile_to) {
+void blit_pass(WGPUCommandEncoder enc, const BlitTarget &t) {
+    WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    color.view = t.view;
+    color.loadOp = WGPULoadOp_Clear;
+    color.storeOp = WGPUStoreOp_Store;
+    color.clearValue = WGPUColor{0.0, 0.0, 0.0, 1.0};
+    WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rd.colorAttachmentCount = 1;
+    rd.colorAttachments = &color;
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+    if (t.pipeline) {
+        wgpuRenderPassEncoderSetViewport(rp, t.x, t.y, t.width, t.height, 0.0f, 1.0f);
+        wgpuRenderPassEncoderSetPipeline(rp, t.pipeline);
+        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
+        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+    }
+    wgpuRenderPassEncoderEnd(rp);
+    wgpuRenderPassEncoderRelease(rp);
+}
+
+void submit(const BlitTarget *blit = nullptr) {
+    if (g_commands.empty() && !blit) return;
+    if (g_profile_out && !blit && g_timestamps && frame_count() >= g_profile_from && frame_count() < g_profile_to) {
         profile_submit();
         return;
     }
@@ -963,26 +1001,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         wgpuCommandEncoderResolveQuerySet(enc, g_queries, 0, 2, g_query_resolve, 0);
         wgpuCommandEncoderCopyBufferToBuffer(enc, g_query_resolve, 0, g_query_read, 0, 16);
     }
-    if (present_view) {
-        WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        color.view = present_view;
-        color.loadOp = WGPULoadOp_Clear;
-        color.storeOp = WGPUStoreOp_Store;
-        color.clearValue = WGPUColor{0.0, 0.0, 0.0, 1.0};
-        WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-        rd.colorAttachmentCount = 1;
-        rd.colorAttachments = &color;
-        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
-        const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
-        const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
-        const float vw = std::min(w, h * aspect), vh = vw / aspect;
-        wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_blit);
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
-        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
-        wgpuRenderPassEncoderEnd(rp);
-        wgpuRenderPassEncoderRelease(rp);
-    }
+    if (blit) blit_pass(enc, *blit);
     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
     wgpuQueueSubmit(g_queue, 1, &cmd);
     wgpuCommandBufferRelease(cmd);
@@ -1218,11 +1237,16 @@ bool init(Mode m) {
     };
     dcb.userdata1 = &g_device;
     dcb.userdata2 = &device_done;
+    metalfx::capture_queue_begin();
     wgpuAdapterRequestDevice(adapter, &dd, dcb);
     while (!device_done) pump();
     g_adapter = adapter;
-    if (!g_device) return false;
+    if (!g_device) {
+        metalfx::capture_queue_end(nullptr, nullptr);
+        return false;
+    }
     g_queue = wgpuDeviceGetQueue(g_device);
+    metalfx::capture_queue_end(wgpuDeviceGetNativeMetalDevice(g_device), wgpuQueueGetNativeMetalCommandQueue(g_queue));
 
     if (const char *spec = std::getenv("PS2_GPU_PROFILE")) {
         char path[512] = {};
@@ -1691,6 +1715,89 @@ void configure_surface() {
     wgpuSurfaceConfigure(g_surface, &config);
 }
 
+// MetalFX's input and output: plain 8-bit RGBA, read by the scaler and by the blit shader.
+constexpr WGPUTextureFormat kFxFormat = WGPUTextureFormat_RGBA8Unorm;
+
+WGPUTexture make_texture(std::uint32_t width, std::uint32_t height, WGPUTextureUsage usage) {
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.usage = usage;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size = {width, height, 1};
+    td.format = kFxFormat;
+    return wgpuDeviceCreateTexture(g_device, &td);
+}
+
+// A render pass that only clears: wgpu then counts the texture as written, and does not zero it on the first
+// read after MetalFX (which wgpu does not see) wrote it.
+void clear_texture(WGPUTextureView view) {
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+    blit_pass(enc, {view, nullptr, 0.0f, 0.0f, 0.0f, 0.0f});
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuQueueSubmit(g_queue, 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+}
+
+void make_blit_group() {
+    if (g_blit_group) wgpuBindGroupRelease(g_blit_group);
+    WGPUBindGroupEntry be[4] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].buffer = g_scratch;
+    be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1;
+    be[1].buffer = g_blit_params;
+    be[1].size = 48;
+    be[2].binding = 2;
+    be[2].buffer = g_overlay;
+    be[2].size = WGPU_WHOLE_SIZE;
+    be[3].binding = 3;
+    be[3].textureView = g_fx_out_view ? g_fx_out_view : g_fx_none_view;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = g_blit_layout;
+    bd.entryCount = 4;
+    bd.entries = be;
+    g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+}
+
+void release_fx() {
+    for (WGPUTextureView *v : {&g_fx_in_view, &g_fx_out_view})
+        if (*v) wgpuTextureViewRelease(*v), *v = nullptr;
+    for (WGPUTexture *t : {&g_fx_in, &g_fx_out})
+        if (*t) wgpuTextureRelease(*t), *t = nullptr;
+}
+
+// Textures and a scaler for MetalFX from in_w x in_h to out_w x out_h. False draws this frame without MetalFX.
+bool prepare_fx(std::uint32_t in_w, std::uint32_t in_h, std::uint32_t out_w, std::uint32_t out_h) {
+    if (!g_fx_supported || out_w < in_w || out_h < in_h || (out_w == in_w && out_h == in_h)) return false;
+    const std::array<std::uint32_t, 4> key = {in_w, in_h, out_w, out_h};
+    if (key == g_fx_refused) return false;
+    const bool same_in = g_fx_in && wgpuTextureGetWidth(g_fx_in) == in_w && wgpuTextureGetHeight(g_fx_in) == in_h;
+    const bool same_out = g_fx_out && wgpuTextureGetWidth(g_fx_out) == out_w && wgpuTextureGetHeight(g_fx_out) == out_h;
+    if (!same_in || !same_out) {
+        if (!same_in) {
+            if (g_fx_in_view) wgpuTextureViewRelease(g_fx_in_view);
+            if (g_fx_in) wgpuTextureRelease(g_fx_in);
+            g_fx_in = make_texture(in_w, in_h, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment);
+            g_fx_in_view = wgpuTextureCreateView(g_fx_in, nullptr);
+        }
+        if (!same_out) {
+            if (g_fx_out_view) wgpuTextureViewRelease(g_fx_out_view);
+            if (g_fx_out) wgpuTextureRelease(g_fx_out);
+            g_fx_out = make_texture(out_w, out_h, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_StorageBinding | WGPUTextureUsage_RenderAttachment);
+            g_fx_out_view = wgpuTextureCreateView(g_fx_out, nullptr);
+            clear_texture(g_fx_out_view);
+            make_blit_group();
+        }
+    }
+    if (metalfx::prepare(wgpuDeviceGetNativeMetalDevice(g_device), wgpuTextureGetNativeMetalTexture(g_fx_in), wgpuTextureGetNativeMetalTexture(g_fx_out)))
+        return true;
+    g_fx_refused = key;
+    metalfx::reset();
+    release_fx();
+    make_blit_group();
+    return false;
+}
+
 bool attach_surface(const SurfaceTarget &target) {
     if (g_mode != Mode::primary || !g_device) return false;
     WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
@@ -1725,7 +1832,8 @@ bool attach_surface(const SurfaceTarget &target) {
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-    WGPUBindGroupLayoutEntry le[3] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    WGPUBindGroupLayoutEntry le[4] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+                                      WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
     le[0].binding = 0;
     le[0].visibility = WGPUShaderStage_Fragment;
     le[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
@@ -1735,48 +1843,47 @@ bool attach_surface(const SurfaceTarget &target) {
     le[2].binding = 2;
     le[2].visibility = WGPUShaderStage_Fragment;
     le[2].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    le[3].binding = 3;
+    le[3].visibility = WGPUShaderStage_Fragment;
+    le[3].texture.sampleType = WGPUTextureSampleType_Float;
+    le[3].texture.viewDimension = WGPUTextureViewDimension_2D;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 3;
+    ld.entryCount = 4;
     ld.entries = le;
-    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    g_blit_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     pld.bindGroupLayoutCount = 1;
-    pld.bindGroupLayouts = &layout;
+    pld.bindGroupLayouts = &g_blit_layout;
     WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
-    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
-    color.format = g_surface_format;
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    fragment.module = module;
-    fragment.entryPoint = view("fs");
-    fragment.targetCount = 1;
-    fragment.targets = &color;
-    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    rd.layout = pipeline_layout;
-    rd.vertex.module = module;
-    rd.vertex.entryPoint = view("vs");
-    rd.fragment = &fragment;
-    g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    const auto pipeline = [&](const char *entry, WGPUTextureFormat format) {
+        WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+        color.format = format;
+        WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+        fragment.module = module;
+        fragment.entryPoint = view(entry);
+        fragment.targetCount = 1;
+        fragment.targets = &color;
+        WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        rd.layout = pipeline_layout;
+        rd.vertex.module = module;
+        rd.vertex.entryPoint = view("vs");
+        rd.fragment = &fragment;
+        return wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    };
+    g_blit = pipeline("fs", g_surface_format);
+    g_blit_scene = pipeline("fs_scene", kFxFormat);
+    g_blit_upscaled = pipeline("fs_upscaled", g_surface_format);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(48, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     g_overlay = make_buffer(static_cast<std::uint64_t>(kOverlayMaxPixels) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-    WGPUBindGroupEntry be[3] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
-    be[0].binding = 0;
-    be[0].buffer = g_scratch;
-    be[0].size = WGPU_WHOLE_SIZE;
-    be[1].binding = 1;
-    be[1].buffer = g_blit_params;
-    be[1].size = 48;
-    be[2].binding = 2;
-    be[2].buffer = g_overlay;
-    be[2].size = WGPU_WHOLE_SIZE;
-    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    bd.layout = layout;
-    bd.entryCount = 3;
-    bd.entries = be;
-    g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
-    wgpuBindGroupLayoutRelease(layout);
-    return g_blit != nullptr;
+    g_fx_none = make_texture(1, 1, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment);
+    g_fx_none_view = wgpuTextureCreateView(g_fx_none, nullptr);
+    clear_texture(g_fx_none_view);
+    make_blit_group();
+    g_fx_supported = metalfx::supported(wgpuDeviceGetNativeMetalDevice(g_device));
+    if (!g_fx_supported && (ps2::video_options() & ps2::kVideoMetalFx)) std::fprintf(stderr, "[gpu] MetalFX is not available on this GPU\n");
+    return g_blit != nullptr && g_blit_scene != nullptr && g_blit_upscaled != nullptr;
 }
 
 void resize_surface(std::uint32_t width, std::uint32_t height) {
@@ -1808,10 +1915,20 @@ bool present(const DisplaySource &src) {
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, current});
     g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
+    // The picture area: the largest 4:3 (or 16:9) rectangle in the window, centred, on whole pixels so that
+    // MetalFX's output lands one texel per pixel.
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
-    const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    std::uint32_t blit[12] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(g_surface_width), static_cast<float>(g_surface_height) * aspect)));
+    const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
+    const BlitTarget area = {nullptr, g_blit, static_cast<float>((g_surface_width - std::min(vw, g_surface_width)) / 2),
+                             static_cast<float>((g_surface_height - std::min(vh, g_surface_height)) / 2), static_cast<float>(vw), static_cast<float>(vh)};
+    const std::uint32_t in_w = src.width * g_scale, in_h = src.height * g_scale;
+    const bool fx = (ps2::video_options() & ps2::kVideoMetalFx) && prepare_fx(in_w, in_h, vw, vh);
+    // With MetalFX the blit pass draws at the GS resolution, so sample() reads whole texels. It also smooths
+    // the edges first: the spatial scaler sharpens whatever edges it gets, and the GS's aliased, horizontally
+    // soft picture comes out with streaks and doubled outlines without it.
+    std::uint32_t blit[12] = {in_w, in_h, current, previous, blend ? 1u : 0u, fx ? in_w : vw, fx ? in_h : vh,
+                              ps2::video_options() | (fx ? ps2::kVideoEdgeAa : 0u)};
     {
         std::lock_guard<std::mutex> lock(g_overlay_mutex);
         if (g_overlay_dirty) {
@@ -1835,7 +1952,22 @@ bool present(const DisplaySource &src) {
         return true;
     }
     WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
-    submit(target);
+    BlitTarget window = area;
+    window.view = target;
+    if (fx) {
+        const BlitTarget scene = {g_fx_in_view, g_blit_scene, 0.0f, 0.0f, static_cast<float>(in_w), static_cast<float>(in_h)};
+        submit(&scene);
+        metalfx::upscale(wgpuTextureGetNativeMetalTexture(g_fx_in), wgpuTextureGetNativeMetalTexture(g_fx_out));
+        window.pipeline = g_blit_upscaled;
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+        blit_pass(enc, window);
+        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuQueueSubmit(g_queue, 1, &cmd);
+        wgpuCommandBufferRelease(cmd);
+        wgpuCommandEncoderRelease(enc);
+    } else {
+        submit(&window);
+    }
     wgpuSurfacePresent(g_surface);
     wgpuTextureViewRelease(target);
     wgpuTextureRelease(st.texture);

@@ -135,8 +135,9 @@ pub fn render(
         items.push(any(small(
             p,
             format!(
-                "{}x · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
+                "{}x{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
                 settings.scale,
+                if settings.metalfx { " + MetalFX" } else { "" },
                 if settings.widescreen {
                     "widescreen"
                 } else {

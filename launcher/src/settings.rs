@@ -15,6 +15,8 @@ pub struct Settings {
     pub iso: Option<PathBuf>,
     /// Resolução interna do GS: 1x, 2x ou 3x (`PS2_SCALE`).
     pub scale: u32,
+    /// Amplia a imagem para a janela com o MetalFX (`gt4-run --upscale metalfx`).
+    pub metalfx: bool,
     pub widescreen: bool,
     pub fullscreen: bool,
     pub controls: Controls,
@@ -25,6 +27,7 @@ impl Default for Settings {
         Settings {
             iso: None,
             scale: 1,
+            metalfx: false,
             widescreen: false,
             fullscreen: false,
             controls: Controls::default(),
@@ -136,6 +139,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"scale": 9}"#).unwrap();
         let settings = settings.sanitize();
         assert_eq!(settings.scale, 3);
+        assert!(!settings.metalfx);
         assert!(!settings.widescreen);
         assert_eq!(settings.controls.keys["start"], "Return");
     }

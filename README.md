@@ -48,7 +48,7 @@ O launcher, em Rust com o [GPUI](https://github.com/zed-industries/zed/tree/main
 
 - **Início:** escolhe o ISO, mostra o código e a região do disco, confere as ferramentas (Command Line Tools; no `cargo run`, também CMake e Ninja) e diz se o jogo está pronto ou por que precisa preparar de novo. **Jogar** abre o `gt4-run` e esconde o launcher até o jogo fechar.
 - **Preparar:** roda o `prep` como biblioteca, com o progresso de cada etapa e o log.
-- **Ajustes:** resolução interna 1x/2x/3x, widescreen e tela cheia.
+- **Ajustes:** resolução interna 1x/2x/3x, MetalFX, widescreen e tela cheia.
 - **Controles:** cada botão do PS2 numa tecla e num botão do controle.
 - **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
 
@@ -87,6 +87,12 @@ Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE 
 Com o menu aberto o PS2 não recebe nada do teclado nem do controle, e o que estava apertado ao fechar fica mudo até soltar, para o Enter de "Continuar" não virar um Start no jogo. O menu é desenhado pelo passe de blit: o runner monta uma imagem RGBA com fonte de bitmap (`ps2::set_overlay`) e o shader a mistura sobre o quadro. O launcher passa `--states <pasta> --stamp <prep.stamp>`; sem `--states` o salvar e o carregar ficam desligados.
 
 `gt4-run --controls <arquivo>` troca o mapeamento padrão de teclado e controle. Uma linha por entrada, com os nomes do SDL: `key cross Z`, `pad l2 lefttrigger`. Um botão sem linha fica sem mapeamento.
+
+## MetalFX
+
+Com `gt4-run --upscale metalfx` (a opção MetalFX do launcher), o quadro do GS não é esticado pelo shader até a janela: o passe de blit o desenha na resolução interna, com o antialiasing de bordas, e o `MTLFXSpatialScaler` da Apple o amplia para o tamanho da imagem na janela, onde o menu do jogo é desenhado por cima. Bordas e texto ficam mais definidos; detalhe novo só vem de 2x e 3x. Se o MetalFX recusar os tamanhos (a janela menor que a resolução interna, por exemplo), o quadro sai pelo caminho normal.
+
+O MetalFX roda nas texturas do próprio wgpu-native e precisa da fila de comandos dele, para o Metal ordenar o trabalho. O wgpu-native v29 devolve NULL em `wgpuQueueGetNativeMetalCommandQueue`, então o runtime guarda a fila que o wgpu cria durante o `wgpuAdapterRequestDevice` (`runtime/src/gs/gpu/metalfx.mm`).
 
 ## Créditos
 

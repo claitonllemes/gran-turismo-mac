@@ -247,6 +247,9 @@ impl Backend {
         if settings.widescreen {
             command.arg("--widescreen");
         }
+        if settings.metalfx {
+            command.args(["--upscale", "metalfx"]);
+        }
         self.claim(Busy::Playing)?;
         match command.spawn() {
             Ok(child) => Ok((child, log_path)),

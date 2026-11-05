@@ -14,6 +14,8 @@ struct Blit {
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
 @group(0) @binding(1) var<uniform> blit: Blit;
 @group(0) @binding(2) var<storage, read> overlay: array<u32>;
+// MetalFX's output, the size of the picture area (a 1x1 stand-in without MetalFX).
+@group(0) @binding(3) var upscaled: texture_2d<f32>;
 
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -80,15 +82,40 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     return select(b, a, lb < low || lb > high);
 }
 
-@fragment
-fn fs(in: VertexOut) -> @location(0) vec4<f32> {
-    var c = scene(in.uv);
-    if ((blit.options & 1u) != 0u) { c = edge_aa(in.uv, c); }
+fn picture(uv: vec2<f32>) -> vec3<f32> {
+    var c = scene(uv);
+    if ((blit.options & 1u) != 0u) { c = edge_aa(uv, c); }
+    return c;
+}
+
+fn with_overlay(uv: vec2<f32>, picture: vec3<f32>) -> vec4<f32> {
+    var c = picture;
     if (blit.overlay_width != 0u) {
-        let ox = min(u32(in.uv.x * f32(blit.overlay_width)), blit.overlay_width - 1u);
-        let oy = min(u32(in.uv.y * f32(blit.overlay_height)), blit.overlay_height - 1u);
+        let ox = min(u32(uv.x * f32(blit.overlay_width)), blit.overlay_width - 1u);
+        let oy = min(u32(uv.y * f32(blit.overlay_height)), blit.overlay_height - 1u);
         let o = unpack4x8unorm(overlay[oy * blit.overlay_width + ox]);
         c = mix(c, o.rgb, o.a);
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+// The picture scaled to the window.
+@fragment
+fn fs(in: VertexOut) -> @location(0) vec4<f32> {
+    return with_overlay(in.uv, picture(in.uv));
+}
+
+// MetalFX's input: the picture at the GS resolution, one fragment per pixel (out_width/out_height are the
+// source size, so sample() reads whole texels), without the overlay.
+@fragment
+fn fs_scene(in: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(clamp(picture(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+// MetalFX's output, one texel per pixel of the picture area, under the overlay.
+@fragment
+fn fs_upscaled(in: VertexOut) -> @location(0) vec4<f32> {
+    let size = textureDimensions(upscaled);
+    let p = min(vec2<u32>(in.uv * vec2<f32>(size)), size - 1u);
+    return with_overlay(in.uv, textureLoad(upscaled, p, 0).rgb);
 }

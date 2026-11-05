@@ -133,7 +133,7 @@ const LIBS: [&str; 5] = [
 
 /// Frameworks do runtime (o `ps2runtime` no `CMakeLists.txt`) e do SDL2
 /// estático (o `Libs` do `sdl2.pc`).
-const FRAMEWORKS: &str = "-framework Metal -framework QuartzCore -framework Foundation \
+const FRAMEWORKS: &str = "-framework Metal -framework MetalFX -framework QuartzCore -framework Foundation \
      -framework CoreFoundation -framework IOKit -framework IOSurface -framework CoreVideo \
      -framework Cocoa -framework ForceFeedback -framework Carbon -framework CoreAudio \
      -framework AudioToolbox -framework AVFoundation -framework GameController \

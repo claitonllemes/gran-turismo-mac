@@ -1,4 +1,5 @@
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 #include "window.hpp"
 
 #include <cstdio>
@@ -19,7 +20,7 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n"
-                 "              [--states dir] [--stamp prep.stamp]\n");
+                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx]\n");
     return 2;
 }
 
@@ -43,6 +44,12 @@ int main(int argc, char **argv) {
         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--upscale" && i + 1 < argc) {
+            const std::string how = argv[++i];
+            if (how != "off" && how != "metalfx") return usage();
+            const std::uint32_t options = ps2::video_options() & ~ps2::kVideoMetalFx;
+            ps2::set_video_options(how == "metalfx" ? options | ps2::kVideoMetalFx : options);
+        }
         else if (a == "--patches" && i + 1 < argc) {
             if (!ps2::load_patches(argv[++i])) return usage();
         }

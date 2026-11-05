@@ -1,4 +1,4 @@
-//! A tela Ajustes: resolução interna, widescreen e tela cheia.
+//! A tela Ajustes: resolução interna, MetalFX, widescreen e tela cheia.
 //!
 //! Cada mudança grava o `launcher.json` na hora; o jogo lê os ajustes quando
 //! abre. A tela não tem estado próprio: os ajustes moram no `Backend`.
@@ -40,6 +40,16 @@ pub fn render(
                      mais nítida e pesam mais na GPU.",
                 )
                 .mt(px(12.))),
+                any(div().mt(px(8.)).child(toggle(
+                    p,
+                    "metalfx",
+                    "MetalFX",
+                    "Amplia a imagem para o tamanho da janela com o MetalFX da Apple: \
+                     bordas e texto mais definidos. Não acrescenta detalhe como 2x e 3x.",
+                    settings.metalfx,
+                    |s, on| s.metalfx = on,
+                    cx,
+                ))),
             ],
         )),
         any(card(
