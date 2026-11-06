@@ -52,6 +52,7 @@ constant bool kBilinear [[function_constant(21)]];
 constant bool kFst      [[function_constant(22)]];  // UV (12.4) instead of ST/Q
 constant uint kWms      [[function_constant(23)]];  // CLAMP: 0 repeat, 1 clamp, 2 region clamp, 3 region repeat
 constant uint kWmt      [[function_constant(24)]];
+constant bool kFixed    [[function_constant(25)]];  // the blend is the pipeline's (dual-source): the shader returns the colour and C = As or FIX over 128
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -196,9 +197,10 @@ inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d) 
     return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
 }
 
-// The whole of the GS's per-pixel path for an untextured fragment. `dstf` is the framebuffer fetch (only
-// meaningful when `fetch`); returns the colour to store, discards when the GS would not write anything.
-inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch) {
+// The whole of the GS's per-pixel path for a fragment. `dstf` is the framebuffer fetch (only meaningful when `fetch`); returns
+// the colour to store, discards when the GS would not write anything. With kFixed the blend and the frame mask are the pipeline's
+// (blend equation and colour write mask): the colour is the source colour and `cf` is C.
+inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch, thread float &cf) {
     const int gy = int(floor(in.position.y / d.sy));
     if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
     if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
@@ -247,6 +249,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         else if (!pass) discard_fragment();
     }
 
+    if (kFixed) cf = float(((kAbcd >> 4) & 3u) == 0u ? uint(a) : d.fix) / 128.0;
     uint4 dst = uint4(0);
     uint dstw = 0;
     if (fetch) {
@@ -259,7 +262,9 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         if (bit != kDatm) discard_fragment();
     }
 
-    if (kAbe && (!kPabe || (a & 0x80))) {
+    if (kFixed) {
+        // The pipeline blends: As and FIX are at most 0x80 here (the host checked), the colour is already in range.
+    } else if (kAbe && (!kPabe || (a & 0x80))) {
         const int cd[3] = {int(dst.r), int(dst.g), int(dst.b)};
         const int cs[3] = {r, g, b};
         const uint ka = kAbcd & 3u, kb = (kAbcd >> 2) & 3u, kc = (kAbcd >> 4) & 3u, kd = (kAbcd >> 6) & 3u;
@@ -283,8 +288,9 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     uint out_a = uint(a & 0xFF);
     if (kFba) out_a |= 0x80u;
     uint v = uint(r) | (uint(g) << 8) | (uint(b) << 16) | (out_a << 24);
-    uint mask = d.fbmsk;
-    if (kRgbOnly) mask |= 0xFF000000u;
+    // Without fetch the masks that remain are whole channels, in the colour write mask.
+    uint mask = fetch ? d.fbmsk : 0u;
+    if (kRgbOnly && fetch) mask |= 0xFF000000u;
     if (kFpsm == 1) {
         mask |= 0xFF000000u;
         v = (v & ~mask) | (dstw & mask);
@@ -298,8 +304,15 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)) / 255.0;
 }
 
-fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]],
+struct DualOut {
+    float4 color [[color(0), index(0)]];
+    float4 factor [[color(0), index(1)]];
+};
+
+fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
+    float cf = 0.0;
+    DualOut o;
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
         const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
@@ -312,15 +325,40 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, tex, float4(0.0), false);
+        o.color = shade(in, d, tex, float4(0.0), false, cf);
+        if (kZwrite) zt.write(uint4(z), p);
+    } else {
+        o.color = shade(in, d, tex, float4(0.0), false, cf);
+    }
+    o.factor = float4(cf);
+    return o;
+}
+
+fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]],
+                         texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
+    float unused = 0.0;
+    if (kZ32) {
+        const uint2 p = uint2(in.position.xy);
+        const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
+        const uint old = zt.read(p).r;
+        bool pass;
+        switch (kZtst) {
+        case 0: pass = false; break;
+        case 1: pass = true; break;
+        case 2: pass = z >= old; break;
+        default: pass = z > old; break;
+        }
+        if (!pass) discard_fragment();
+        const float4 r = shade(in, d, tex, float4(0.0), false, unused);
         if (kZwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, tex, float4(0.0), false);
+    return shade(in, d, tex, float4(0.0), false, unused);
 }
 
 fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], float4 dst [[color(0)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
+    float unused = 0.0;
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
         const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
@@ -333,11 +371,11 @@ fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, tex, dst, true);
+        const float4 r = shade(in, d, tex, dst, true, unused);
         if (kZwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, tex, dst, true);
+    return shade(in, d, tex, dst, true, unused);
 }
 )MSL";
 
@@ -479,6 +517,9 @@ struct PipeKey {
     bool zwrite = false, rgb_only = false, fetch = false, depth = false, color_write = true;
     bool tme = false, tcc = false, bilinear = false, fst = false;
     std::uint32_t tfx = 0, wms = 0, wmt = 0;
+    // The blend in the pipeline (dual-source, #71): the equation as a blend operation and two factors (0 zero, 1 one, 2 C, 3 1 - C), and the colour write mask (R, G, B, A bits).
+    bool fixed = false;
+    std::uint32_t bop = 0, bsf = 0, bdf = 0, wmask = 15;
 
     std::uint64_t pack() const {
         std::uint64_t k = 0;
@@ -487,6 +528,7 @@ struct PipeKey {
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
+        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4);
         return k;
     }
 };
@@ -527,6 +569,9 @@ struct Totals {
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
     std::map<std::uint32_t, std::uint64_t> by_tpsm;
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
+    // Colour draws by how they blend and mask (#71): the pipeline's blend, framebuffer fetch (and why), neither.
+    std::uint64_t v_fixed = 0, v_fetch = 0, v_fetch_blend = 0, v_fetch_date = 0, v_fetch_mask = 0, v_plain = 0, v_wmask = 0, why[6] = {};
+    std::map<std::uint64_t, std::uint64_t> mask_fetch;  // frame (format << 32 | FBMSK) of colour draws whose mask needs the destination
 };
 
 struct Draws {
@@ -542,6 +587,7 @@ struct Draws {
         id<MTLTexture> tex = nil;
         std::shared_ptr<const std::vector<std::uint32_t>> pixels;
         std::uint32_t w = 0, h = 0;
+        std::uint32_t max_alpha = 0;  // the largest texel alpha, to know whether As can pass 0x80 (a fixed-function blend needs C <= 1)
     };
     std::unordered_map<std::uint64_t, TexEntry> textures;
     std::size_t texture_bytes = 0;
@@ -656,6 +702,7 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     const auto t0 = std::chrono::steady_clock::now();
     auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(w) * h);
     const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
+    std::uint32_t max_alpha = 0;
     for (std::uint32_t y = 0; y < h; ++y)
         for (std::uint32_t x = 0; x < w; ++x) {
             const std::uint32_t raw = read_pixel(c.tpsm, c.tbp, c.tbw, x, y);
@@ -677,6 +724,7 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
             default: out = raw; break;
             }
             (*pixels)[static_cast<std::size_t>(y) * w + x] = out;
+            max_alpha = std::max(max_alpha, out >> 24);
         }
     // Private, shader-read only, filled by a blit: the GPU keeps it compressed (#63).
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
@@ -707,6 +755,7 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     e.tex = t;
     e.w = w;
     e.h = h;
+    e.max_alpha = max_alpha;
     if (keep_pixels) e.pixels = pixels;
     D.totals.tex_decode_us += static_cast<std::uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
     return &e;
@@ -792,17 +841,32 @@ id<MTLRenderPipelineState> pipeline(const PipeKey &k) {
     const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
     u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
     b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
-    b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24);
+    b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25);
     NSError *error = nil;
     id<MTLFunction> vs = [g->lib newFunctionWithName:@"vs" constantValues:fc error:&error];
-    id<MTLFunction> fs = vs ? [g->lib newFunctionWithName:k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
+    id<MTLFunction> fs = vs ? [g->lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
     id<MTLRenderPipelineState> pso = nil;
     if (vs && fs) {
         MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
         d.vertexFunction = vs;
         d.fragmentFunction = fs;
         d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-        d.colorAttachments[0].writeMask = k.color_write ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+        d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
+                                                                                           ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
+                                                          : MTLColorWriteMaskNone;
+        if (k.fixed) {
+            // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
+            const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
+            const MTLBlendOperation ops[3] = {MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract};
+            MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
+            ca.blendingEnabled = YES;
+            ca.rgbBlendOperation = ops[k.bop];
+            ca.sourceRGBBlendFactor = factors[k.bsf];
+            ca.destinationRGBBlendFactor = factors[k.bdf];
+            ca.alphaBlendOperation = MTLBlendOperationAdd;
+            ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
+            ca.destinationAlphaBlendFactor = MTLBlendFactorZero;
+        }
         if (k.depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         d.label = [NSString stringWithFormat:@"GS draw %016llx", static_cast<unsigned long long>(key)];
         pso = [g->device newRenderPipelineStateWithDescriptor:d error:&error];
@@ -814,6 +878,44 @@ id<MTLRenderPipelineState> pipeline(const PipeKey &k) {
     g->pipelines[key] = pso;
     ++g->totals.pipelines;
     return pso;
+}
+
+// The GS blend (A - B) * C + D with A, B, D one of Cs (0), Cd (1) or zero, as a fixed-function blend. Each of Cs and Cd gets a coefficient k0 + k1 * C; one that is 0, 1, C,
+// 1 - C or -C is a blend factor (the minus is the operation), anything else (1 + C: Cs + (Cs - Cd) * C) is not and the draw uses framebuffer fetch.
+struct FixedBlend {
+    bool ok = false;
+    std::uint32_t op = 0, sf = 0, df = 0;  // op: 0 add, 1 source - destination, 2 destination - source
+};
+
+FixedBlend fixed_blend(int a, int b, int d) {
+    const auto form = [&](int x) {
+        const int k0 = d == x, k1 = (a == x) - (b == x);
+        if (k0 == 0 && k1 == 0) return 0;
+        if (k0 == 1 && k1 == 0) return 1;
+        if (k0 == 0 && k1 == 1) return 2;
+        if (k0 == 1 && k1 == -1) return 3;
+        if (k0 == 0 && k1 == -1) return 4;
+        return -1;
+    };
+    const int s = form(0), t = form(1);
+    FixedBlend f;
+    if (s < 0 || t < 0) return f;
+    f.ok = true;
+    if (s == 4 && t == 4) f.sf = f.df = 0;  // both negative: clamps to zero
+    else if (s == 4) f.op = 2, f.sf = 2, f.df = static_cast<std::uint32_t>(t);
+    else if (t == 4) f.op = 1, f.sf = static_cast<std::uint32_t>(s), f.df = 2;
+    else f.sf = static_cast<std::uint32_t>(s), f.df = static_cast<std::uint32_t>(t);
+    return f;
+}
+
+// The largest source alpha the draw can produce (after the texture function), to know that C = As stays within 0x80.
+std::uint32_t alpha_bound(const Cfg &c, std::uint32_t vertex_max, std::uint32_t texel_max) {
+    if (!c.tme || !c.tcc) return vertex_max;
+    switch (c.tfx) {
+    case 0: return std::min<std::uint32_t>(255, (texel_max * vertex_max) >> 7);
+    case 2: return std::min<std::uint32_t>(255, texel_max + vertex_max);
+    default: return texel_max;
+    }
 }
 
 struct Rect {
@@ -943,6 +1045,8 @@ bool before(const State &st, const Vertex *v, int count) {
 
         const bool z32 = c.zte && c.zpsm == PSMZ32;
         const bool depth = c.zte && !z32;
+        std::uint32_t vertex_alpha_max = 0;
+        for (int i = 0; i < nverts; ++i) vertex_alpha_max = std::max<std::uint32_t>(vertex_alpha_max, v[i].a);
         const std::uint32_t rows = static_cast<std::uint32_t>(std::max(c.scay1 + 1, r.y1 + 1));
         const std::uint64_t ckey = (static_cast<std::uint64_t>(c.fbp) << 20) | (c.fbw << 8) | c.fpsm;
         Target &color = target_for(D.colors, ckey, MTLPixelFormatRGBA8Unorm, w1, rows, false);
@@ -1074,8 +1178,34 @@ bool before(const State &st, const Vertex *v, int count) {
             k.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
             k.zwrite = z32 ? var.zwrite : false;
             k.rgb_only = var.rgb_only;
-            const bool partial_mask = c.fbmsk != 0;
-            k.fetch = (var.color && (c.abe || partial_mask || var.rgb_only)) || c.date;
+            // Whole-channel masks are the colour write mask; bits of a channel (and CT16, which packs to 5 bits in the shader) need the destination, so the framebuffer fetch.
+            const auto byte_ok = [&](int sh) { const std::uint32_t m = (c.fbmsk >> sh) & 255u; return m == 0 || m == 255u; };
+            const bool mask_ok = fclass == 2 ? c.fbmsk == 0 : (byte_ok(0) && byte_ok(8) && byte_ok(16) && (fclass == 1 || byte_ok(24)));
+            // The blend is the pipeline's when the equation is exact there: no C = Ad, no PABE, no wrap, not CT16, and As / FIX within 0x80.
+            FixedBlend fb;
+            if (c.abe && !c.pabe && c.colclamp && fclass != 2 && c.c != 1) {
+                fb = fixed_blend(c.a, c.b, c.d);
+                if (fb.ok && c.c == 0) fb.ok = alpha_bound(c, vertex_alpha_max, tex ? tex->max_alpha : 0) <= 0x80;
+                if (fb.ok && c.c != 0) fb.ok = c.fix <= 0x80;
+            }
+            const bool other_fetch = c.date || !mask_ok;
+            k.fixed = var.color && c.abe && fb.ok && !other_fetch;
+            k.fetch = (var.color && (other_fetch || (c.abe && !k.fixed))) || c.date;
+            if (var.color && !c.date && !mask_ok) ++D.totals.mask_fetch[(static_cast<std::uint64_t>(c.fpsm) << 32) | c.fbmsk];
+            if (var.color && c.abe && !other_fetch && !k.fixed)
+                ++D.totals.why[c.c == 1 ? 0 : c.pabe ? 1 : !c.colclamp ? 2 : fclass == 2 ? 3 : !fixed_blend(c.a, c.b, c.d).ok ? 4 : 5];
+            if (var.color && mask_ok && !k.fetch) {
+                std::uint32_t wm = ((c.fbmsk & 0xFFu) ? 0u : 1u) | ((c.fbmsk & 0xFF00u) ? 0u : 2u) | ((c.fbmsk & 0xFF0000u) ? 0u : 4u) | ((c.fbmsk & 0xFF000000u) || var.rgb_only ? 0u : 8u);
+                if (fclass == 1) wm |= 8u;
+                k.wmask = wm;
+            }
+            if (k.fixed) k.bop = fb.op, k.bsf = fb.sf, k.bdf = fb.df;
+            if (var.color) {
+                Totals &V = D.totals;
+                (k.fixed ? V.v_fixed : k.fetch ? V.v_fetch : V.v_plain) += 1;
+                if (k.fetch) V.v_fetch_date += c.date, V.v_fetch_mask += !c.date && !mask_ok, V.v_fetch_blend += !c.date && mask_ok && c.abe;
+                V.v_wmask += !k.fetch && k.wmask != 15;
+            }
             k.depth = depth;
             k.color_write = var.color;
             if (c.tme) {
@@ -1088,6 +1218,7 @@ bool before(const State &st, const Vertex *v, int count) {
                 k.wmt = static_cast<std::uint32_t>(c.wmt);
             }
             if (!k.abe) k.abcd = 0;
+            if (k.fixed) k.abcd = static_cast<std::uint32_t>((c.c == 0 ? 0 : 2) << 4);  // only the source of C reaches the shader
             if (!k.ate) k.atst = 0;
             id<MTLRenderPipelineState> pso = pipeline(k);
             if (!pso) {
@@ -1528,6 +1659,14 @@ int finish() {
                  static_cast<unsigned long long>(T.f_afail), static_cast<unsigned long long>(T.f_date), static_cast<unsigned long long>(T.f_mask), static_cast<unsigned long long>(T.f_z),
                  static_cast<unsigned long long>(T.f_z32), static_cast<unsigned long long>(T.f_zlt), static_cast<unsigned long long>(T.f_ct16), static_cast<unsigned long long>(T.f_ct24),
                  static_cast<unsigned long long>(T.f_fba), static_cast<unsigned long long>(T.f_noclamp), static_cast<unsigned long long>(T.f_scanmsk), static_cast<unsigned long long>(T.f_flat));
+    std::fprintf(stderr, "[hw] blends left to framebuffer fetch, by first cause (no DATE or frame mask): C = Ad %llu, PABE %llu, wrap %llu, CT16 %llu, equation with 1 + C %llu, As or FIX above 0x80 %llu\n",
+                 static_cast<unsigned long long>(T.why[0]), static_cast<unsigned long long>(T.why[1]), static_cast<unsigned long long>(T.why[2]), static_cast<unsigned long long>(T.why[3]),
+                 static_cast<unsigned long long>(T.why[4]), static_cast<unsigned long long>(T.why[5]));
+    for (const auto &[key, n] : T.mask_fetch)
+        if (n * 20 >= T.v_fetch_mask) std::fprintf(stderr, "[hw] frame mask with fetch: PSM %02X FBMSK %08X: %llu draws\n", static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xFFFFFFFFu), static_cast<unsigned long long>(n));
+    std::fprintf(stderr, "[hw] colour draws: %llu blend in the pipeline (dual-source), %llu with framebuffer fetch (%llu for DATE, %llu for a frame mask the colour write mask cannot do, %llu for a blend it cannot do), %llu with neither; %llu use a colour write mask for a whole-channel FBMSK or RGB_ONLY\n",
+                 static_cast<unsigned long long>(T.v_fixed), static_cast<unsigned long long>(T.v_fetch), static_cast<unsigned long long>(T.v_fetch_date), static_cast<unsigned long long>(T.v_fetch_mask),
+                 static_cast<unsigned long long>(T.v_fetch_blend), static_cast<unsigned long long>(T.v_plain), static_cast<unsigned long long>(T.v_wmask));
     if (T.checked) {
         std::fprintf(stderr,
                      "[hw] checked %llu draws at 1x: %llu pixels in the rectangles, %llu changed by the CPU renderer; %llu pixels differ at all, %llu beyond 2 per channel (8 on CT16): "

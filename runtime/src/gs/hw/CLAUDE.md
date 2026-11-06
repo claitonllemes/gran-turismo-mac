@@ -30,3 +30,6 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
 - `gs-replay <capture> --metal <tsv> --metal-scales 1,2.5,5` also runs the colour LUT loop check (#75): the loop alone, seeded from the CPU renderer's memory,
   compared strip by strip at 1x, plus the `atlas_lut` timing. Check an end-to-end Metal frame against the CPU renderer only with that seeding: the scene's own
   small differences spread through the palettes (76% within 2 after the loop, 100% with the loop seeded).
+- Blend (#71): the pipeline blends (dual-source, `Source1Color` = C) when the GS equation is exact in fixed function; whole-channel FBMSK and RGB_ONLY are the colour write
+  mask. Framebuffer fetch stays for DATE, C = Ad, bit-partial FBMSK (GT4 writes single alpha bits: 6 masks `7FFFFFFF`..`FBFFFFFF` in carselect), CT16, PABE, wrap, As above 0x80
+  and the equations that need a factor above 1. `gs-replay --renderer hw` prints how many colour draws took each path and why.

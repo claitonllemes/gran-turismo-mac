@@ -14,6 +14,11 @@
 // rule and expands sprites, lines and points to quads. Pipelines come from the GS state: function
 // constants for the discrete state, a uniform buffer for the values.
 //
+// Blend and masks (#71): the GS equation (A - B) * C + D is the pipeline's blend (dual-source: the fragment returns the colour and C = As or FIX over 128) when it is exact
+// there: each of Cs and Cd gets a coefficient 0, 1, C, 1 - C or -C, C <= 1 (FIX, or As bounded from the vertex alphas and the texture's largest alpha), COLCLAMP on, no PABE,
+// not CT16. A frame mask of whole channels (and RGB_ONLY) is the colour write mask. Framebuffer fetch is left for C = Ad, DATE, bits of a channel in FBMSK, CT16 (5-bit
+// packing in the shader), wrap, PABE, the equations with 1 + C (Cs + (Cs - Cd) * C) and As above 0x80.
+//
 // Textures are decoded on the CPU from GS memory the way the CPU renderer's fetch() reads them (formats CT32/24/16,
 // T8, T4 and the H variants, CLUT, TEXA and AEM applied) into RGBA8 textures, private and filled by a blit so
 // the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and a hash of the pages they cover. The fragment
