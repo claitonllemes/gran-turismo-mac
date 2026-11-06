@@ -734,6 +734,10 @@ struct Totals {
     // Mipmapped draws (#73): drawn, left to the CPU renderer (levels that are not an MTLTexture's), and against the CPU renderer's pixels (the exact model reads the base level only).
     std::uint64_t mip_draws = 0, mip_left = 0, mip_pixels = 0, mip_changed = 0, mip_over = 0, mip_aref = 0, mip_z_over = 0;
     int mip_worst = 0;
+    // Texture time on the drawing thread (#74), in ns: building the key (hashing the pages), the CPU decode loops, and the upload (blit and wait); per frame as well.
+    std::uint64_t tex_key_ns = 0, tex_loop_ns = 0, tex_up_ns = 0, tex_loop_px = 0;
+    struct TexFrame { std::uint64_t frame, key_ns, loop_ns, up_ns, hits, misses, px; };
+    std::vector<TexFrame> tex_frames;
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
     std::map<std::uint32_t, std::uint64_t> by_tpsm;
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
@@ -882,6 +886,7 @@ bool mip_supported(const Cfg &c) {
 // With mipmaps (c.mxl > 0) every level is decoded from its own place (MIPTBP1/2) into the texture's levels. Returns null when the texture could not be made.
 Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     Draws &D = *g;
+    const auto tk0 = std::chrono::steady_clock::now();
     const std::uint32_t levels = c.mxl + 1;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
     std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
@@ -902,12 +907,14 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
         key = mix(key, hash_memory(fs, fe));
     }
     auto it = D.textures.find(key);
+    const auto tk1 = std::chrono::steady_clock::now();
+    D.totals.tex_key_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(tk1 - tk0).count();
     if (it != D.textures.end() && (!keep_pixels || it->second.pixels)) {
         ++D.totals.tex_hits;
         return &it->second;
     }
     ++D.totals.tex_misses;
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = tk1;
     const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
     std::uint32_t max_alpha = 0;
     std::vector<std::shared_ptr<std::vector<std::uint32_t>>> level_pixels;
@@ -939,6 +946,9 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
             }
         level_pixels.push_back(std::move(pixels));
     }
+    const auto t1 = std::chrono::steady_clock::now();
+    D.totals.tex_loop_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+    for (const auto &lp : level_pixels) D.totals.tex_loop_px += lp->size();
     // Private, shader-read only, filled by blits: the GPU keeps it compressed (#63).
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
     td.mipmapLevelCount = levels;
@@ -976,6 +986,7 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     e.h = h;
     e.max_alpha = max_alpha;
     if (keep_pixels) e.pixels = level_pixels[0];
+    D.totals.tex_up_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t1).count();
     D.totals.tex_decode_us += static_cast<std::uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
     return &e;
 }
@@ -2057,7 +2068,10 @@ void after() {
 }
 
 void vblank(std::uint64_t frame) {
-    if (g) g->frame = frame;
+    if (!g) return;
+    Totals &T = g->totals;
+    T.tex_frames.push_back({g->frame, T.tex_key_ns, T.tex_loop_ns, T.tex_up_ns, T.tex_hits, T.tex_misses, T.tex_loop_px});
+    g->frame = frame;
 }
 
 // One line per key seen: the packed key, the draws that used it, how long its specialised pipeline took to be ready and the decoded state.
@@ -2135,6 +2149,15 @@ int finish() {
         std::fprintf(stderr, "[hw] texture formats: %s\n", formats.c_str());
         std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits), static_cast<unsigned long long>(T.tex_misses),
                      T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
+    }
+    if (!T.tex_frames.empty()) {
+        std::fprintf(stderr, "[hw] texture time on the drawing thread per frame (#74), cumulative counters differenced: key (hash) / decode loops / upload+wait, ms; hits, decodes, Mpixels decoded\n");
+        Totals::TexFrame prev{};
+        for (const auto &f : T.tex_frames) {
+            std::fprintf(stderr, "[hw]   frame %llu: key %.2f  loops %.2f  upload %.2f  hits %llu  decodes %llu  %.2f Mpx\n", static_cast<unsigned long long>(f.frame), (f.key_ns - prev.key_ns) / 1e6,
+                         (f.loop_ns - prev.loop_ns) / 1e6, (f.up_ns - prev.up_ns) / 1e6, static_cast<unsigned long long>(f.hits - prev.hits), static_cast<unsigned long long>(f.misses - prev.misses), (f.px - prev.px) / 1e6);
+            prev = f;
+        }
     }
     if (T.mip_draws || T.mip_left)
         std::fprintf(stderr, "[hw] mipmapped draws (#73): %llu drawn, %llu left to the CPU renderer (levels that are not an MTLTexture's); of %llu pixels in their rectangles the CPU renderer changed %llu, "
