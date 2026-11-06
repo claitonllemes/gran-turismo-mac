@@ -1,20 +1,20 @@
-//! O que a preparação precisa no Mac: as Xcode Command Line Tools (clang).
-//! Sem o kit do app, no modo repositório, também o CMake e o Ninja do
-//! Homebrew para compilar o kit.
+//! What the preparation needs on the Mac: the Xcode Command Line Tools (clang).
+//! Without the app's kit, in repository mode, also Homebrew's CMake and Ninja
+//! to build the kit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Onde o Homebrew instala, em Apple Silicon e em Intel.
+/// Where Homebrew installs, on Apple Silicon and on Intel.
 const BREW: [&str; 2] = ["/opt/homebrew", "/usr/local"];
 
 #[derive(Clone, Debug)]
 pub struct Tools {
     pub clt: bool,
-    /// `None` quando não é preciso (com o kit do app).
+    /// `None` when not needed (with the app's kit).
     pub cmake: Option<bool>,
     pub ninja: Option<bool>,
-    /// Comando do Homebrew para o que falta, ou vazio.
+    /// Homebrew command for what is missing, or empty.
     pub brew_command: String,
 }
 
@@ -24,8 +24,8 @@ impl Tools {
     }
 }
 
-/// Um app aberto pelo Finder herda só `/usr/bin:/bin:/usr/sbin:/sbin`; no
-/// modo repositório o `prep` chama `cmake` e `ninja` pelo nome.
+/// An app opened from Finder inherits only `/usr/bin:/bin:/usr/sbin:/sbin`; in
+/// repository mode `prep` calls `cmake` and `ninja` by name.
 pub fn fix_path() {
     let current = std::env::var("PATH").unwrap_or_default();
     let mut parts: Vec<String> = current.split(':').map(String::from).collect();
@@ -35,11 +35,11 @@ pub fn fix_path() {
             parts.insert(0, bin);
         }
     }
-    // SAFETY: chamado no início do `main`, antes de qualquer outra thread.
+    // SAFETY: called at the start of `main`, before any other thread.
     unsafe { std::env::set_var("PATH", parts.join(":")) };
 }
 
-/// `source`: modo repositório, que compila o kit com CMake e Ninja.
+/// `source`: repository mode, which builds the kit with CMake and Ninja.
 pub fn check(source: bool) -> Tools {
     let clt = has_clang();
     let cmake = source.then(|| which("cmake").is_some());
@@ -61,14 +61,14 @@ pub fn check(source: bool) -> Tools {
     }
 }
 
-/// Abre o instalador das Command Line Tools do macOS.
+/// Opens the macOS Command Line Tools installer.
 pub fn install_clt() -> std::io::Result<()> {
     Command::new("xcode-select").arg("--install").spawn()?;
     Ok(())
 }
 
-/// Sem chamar `xcrun` nem `clang` de `/usr/bin`: sem as ferramentas, eles
-/// abrem o instalador sozinhos.
+/// Without calling `xcrun` or `clang` from `/usr/bin`: without the tools, they
+/// open the installer by themselves.
 fn has_clang() -> bool {
     let Ok(output) = Command::new("xcode-select")
         .arg("-p")

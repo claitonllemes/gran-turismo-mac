@@ -1,4 +1,4 @@
-//! Monta imagens ISO 9660 pequenas para os testes, sem dados do jogo.
+//! Builds small ISO 9660 images for the tests, without game data.
 
 use std::path::PathBuf;
 
@@ -22,8 +22,8 @@ impl Dir {
     }
 }
 
-/// Uma camada: 16 setores vazios, o descritor primário, o terminador e depois
-/// os diretórios e arquivos. Os setores são relativos ao início da camada.
+/// One layer: 16 empty sectors, the primary descriptor, the terminator and then
+/// the directories and files. The sectors are relative to the start of the layer.
 pub fn layer(volume: &str, root: &Dir) -> Vec<u8> {
     let mut out = vec![0; 18 * SECTOR];
     let (lba, size) = place(root, &mut out, 18);
@@ -39,8 +39,8 @@ pub fn layer(volume: &str, root: &Dir) -> Vec<u8> {
     out
 }
 
-/// Grava o diretório (e tudo abaixo dele) no fim de `out` e devolve o setor
-/// e o tamanho dele.
+/// Writes the directory (and everything below it) at the end of `out` and returns its sector
+/// and size.
 fn place(dir: &Dir, out: &mut Vec<u8>, parent: u32) -> (u32, u32) {
     let names: Vec<(String, bool)> = dir
         .dirs

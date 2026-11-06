@@ -91,7 +91,7 @@ fn save_script_types_a_name_and_formats_the_card() {
             (frame.parse().unwrap(), button)
         })
         .collect();
-    // Um botão de cada vez, nomes que o gt4-run aceita, em ordem e com folga.
+    // One button at a time, names that gt4-run accepts, in order and with slack.
     for (frame, button) in &parsed {
         assert!(BUTTONS.contains(button), "{button}");
         assert!(*frame < SAVE_FRAMES - 600, "{frame}");

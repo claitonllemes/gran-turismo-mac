@@ -1,14 +1,14 @@
-//! Carimbo da preparação (`prep.stamp`): o que foi usado para gerar o
-//! `gt4-run`. O launcher compara com o estado atual para saber se precisa
-//! preparar de novo, por exemplo quando o recompilador ou o runtime mudaram.
+//! Preparation stamp (`prep.stamp`): what was used to generate
+//! `gt4-run`. The launcher compares it with the current state to know whether it needs to
+//! prepare again, for example when the recompiler or the runtime changed.
 //!
-//! O arquivo tem uma chave por linha:
+//! The file has one key per line:
 //!
 //! ```text
 //! format=2
 //! prep=0.1.0
 //! sources=9f2c4e1a7b3d5f60
-//! iso=/Users/eu/Jogos/Gran Turismo 4.iso
+//! iso=/Users/me/Games/Gran Turismo 4.iso
 //! serial=SCUS-97328
 //! vu_programs=82
 //! ```
@@ -20,11 +20,11 @@ use crate::Result;
 use crate::i18n::t;
 use crate::kit::Engine;
 
-/// Sobe quando o que o pipeline gera muda sem mudar as fontes do motor.
-/// 2: o jogo passou a ser compilado com o kit, não pelo CMake.
+/// Goes up when what the pipeline generates changes without the engine sources changing.
+/// 2: the game started being built with the kit, not by CMake.
 pub const FORMAT: u32 = 2;
 
-/// O que entra no `gt4-run`, relativo à raiz do repositório.
+/// What goes into `gt4-run`, relative to the repository root.
 pub const SOURCES: [&str; 6] = [
     "CMakeLists.txt",
     "cmake",
@@ -40,20 +40,20 @@ pub const FILE: &str = "prep.stamp";
 pub struct Stamp {
     pub format: u32,
     pub prep: String,
-    /// O motor: hash das fontes do repositório ou `id` do kit, que é o hash
-    /// das fontes de onde ele saiu.
+    /// The engine: hash of the repository sources or the kit's `id`, which is the hash
+    /// of the sources it came from.
     pub sources: String,
-    /// Caminho canônico do ISO preparado.
+    /// Canonical path of the prepared ISO.
     pub iso: PathBuf,
     pub serial: String,
-    /// Microprogramas da VU1 gravados em `vu1/` que entraram no build. Os
-    /// que o jogo gravar depois são os que a preparação rápida traduz.
-    /// `None` nos carimbos de antes deste campo.
+    /// VU1 microprograms recorded in `vu1/` that went into the build. The
+    /// ones the game records later are the ones the quick preparation translates.
+    /// `None` in stamps from before this field.
     pub vu_programs: Option<usize>,
 }
 
 impl Stamp {
-    /// O carimbo que uma preparação feita agora gravaria.
+    /// The stamp a preparation done now would write.
     pub fn current(engine: &Engine, iso: &Path, serial: &str) -> Result<Stamp> {
         Ok(Stamp {
             format: FORMAT,
@@ -111,7 +111,7 @@ impl Stamp {
         text
     }
 
-    /// `None` se a pasta não tem carimbo ou ele não se lê.
+    /// `None` if the folder has no stamp or it cannot be read.
     pub fn read(root: &Path) -> Option<Stamp> {
         Stamp::parse(&fs::read_to_string(root.join(FILE)).ok()?)
     }
@@ -123,7 +123,7 @@ impl Stamp {
         Ok(())
     }
 
-    /// Apaga o carimbo: uma preparação pela metade não conta como pronta.
+    /// Deletes the stamp: a half-done preparation does not count as ready.
     pub fn remove(root: &Path) -> Result<()> {
         match fs::remove_file(root.join(FILE)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
@@ -132,28 +132,28 @@ impl Stamp {
     }
 }
 
-/// Se a pasta de saída está pronta para jogar com este ISO.
+/// Whether the output folder is ready to play with this ISO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Freshness {
     Ready,
-    /// Nada preparado ainda.
+    /// Nothing prepared yet.
     NotPrepared,
-    /// A preparação não terminou ou o `gt4-run` sumiu.
+    /// The preparation did not finish or `gt4-run` disappeared.
     Incomplete,
-    /// Preparado por uma versão do `prep` sem carimbo.
+    /// Prepared by a `prep` version without a stamp.
     NoStamp,
-    /// O recompilador, o runtime ou o runner mudaram.
+    /// The recompiler, the runtime or the runner changed.
     SourcesChanged,
-    /// O `prep` mudou o que gera.
+    /// `prep` changed what it generates.
     PrepChanged,
-    /// Preparado com outro ISO.
+    /// Prepared with another ISO.
     OtherDisc {
         prepared: PathBuf,
     },
 }
 
 impl Freshness {
-    /// Por que preparar de novo; `None` quando está pronto.
+    /// Why to prepare again; `None` when ready.
     pub fn reason(&self) -> Option<String> {
         Some(match self {
             Freshness::Ready => return None,
@@ -189,7 +189,7 @@ impl Freshness {
     }
 }
 
-/// Compara a pasta de saída `root` com o motor e o ISO.
+/// Compares the output folder `root` with the engine and the ISO.
 pub fn check(root: &Path, engine: &Engine, iso: &Path) -> Result<Freshness> {
     let runner = root.join("build/gt4-run");
     let Some(stamp) = Stamp::read(root) else {
@@ -218,8 +218,8 @@ pub fn check(root: &Path, engine: &Engine, iso: &Path) -> Result<Freshness> {
     Ok(Freshness::Ready)
 }
 
-/// FNV-1a de 64 bits sobre caminho e conteúdo de cada arquivo de [`SOURCES`],
-/// em ordem. Estável entre versões do Rust, ao contrário do `DefaultHasher`.
+/// 64-bit FNV-1a over the path and contents of each file in [`SOURCES`],
+/// in order. Stable across Rust versions, unlike `DefaultHasher`.
 pub fn sources_hash(source: &Path) -> Result<String> {
     let mut files = Vec::new();
     for entry in SOURCES {

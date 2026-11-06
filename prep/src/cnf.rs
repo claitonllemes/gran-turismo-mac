@@ -1,5 +1,5 @@
-//! `SYSTEM.CNF`: diz qual programa o PS2 carrega ao ligar (`BOOT2`) e o modo
-//! de vídeo. O nome do programa é o código do disco, que dá a região.
+//! `SYSTEM.CNF`: says which program the PS2 loads at power-on (`BOOT2`) and the
+//! video mode. The program name is the disc code, which gives the region.
 
 use crate::i18n::t;
 use crate::iso::Image;
@@ -7,7 +7,7 @@ use crate::{Result, invalid};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemCnf {
-    /// Caminho do programa no disco, como `SCUS_973.28`.
+    /// Path of the program on the disc, like `SCUS_973.28`.
     pub boot: String,
     pub version: Option<String>,
     pub vmode: Option<String>,
@@ -76,7 +76,7 @@ impl SystemCnf {
         SystemCnf::parse(&String::from_utf8_lossy(&image.read_file(&entry)?))
     }
 
-    /// Código do disco, como `SCUS-97328`.
+    /// Disc code, like `SCUS-97328`.
     pub fn serial(&self) -> String {
         let name = self.boot.rsplit('/').next().unwrap_or_default();
         name.replace('_', "-").replace('.', "")

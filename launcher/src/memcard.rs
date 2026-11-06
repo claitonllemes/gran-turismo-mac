@@ -1,7 +1,7 @@
-//! Memory card no formato do PCSX2, o mesmo do `gt4-run`: a imagem crua de
-//! 8 MiB com o ECC, 16.384 páginas de 528 bytes (512 de dados e 16 de ECC).
-//! Aqui só se lê o sistema de arquivos para listar os saves; quem grava é o
-//! jogo.
+//! Memory card in PCSX2's format, the same as `gt4-run`'s: the raw image of
+//! 8 MiB with ECC, 16,384 pages of 528 bytes (512 of data and 16 of ECC).
+//! Here the file system is only read, to list the saves; the game is
+//! what writes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,15 +15,15 @@ pub const DATA: usize = 512;
 pub const PAGES: usize = 0x4000;
 pub const CARD_BYTES: usize = PAGE * PAGES;
 const MAGIC: &[u8] = b"Sony PS2 Memory Card Format ";
-/// Bit de "existe" e de diretório no modo de uma entrada.
+/// "Exists" and directory bits in an entry's mode.
 const EXISTS: u16 = 0x8000;
 const DIRECTORY: u16 = 0x0020;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
-    /// Nome do diretório, como `BASCUS-97328GT4`.
+    /// Directory name, like `BASCUS-97328GT4`.
     pub name: String,
-    /// Data da última gravação em ISO 8601; o PS2 grava na hora do Japão.
+    /// Date of the last write in ISO 8601; the PS2 writes in Japan time.
     pub modified: String,
     pub kib: u32,
 }
@@ -42,7 +42,7 @@ pub struct Backup {
     pub saves: usize,
 }
 
-/// Confere o tamanho e lê o card. `Err` com a mensagem para o jogador.
+/// Checks the size and reads the card. `Err` with the message for the player.
 pub fn read(data: &[u8]) -> Result<Card, String> {
     if data.len() != CARD_BYTES {
         return Err(if data.len() == PAGES * DATA {
@@ -78,7 +78,7 @@ pub fn read_file(path: &Path) -> Result<Card, String> {
     read(&fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)
 }
 
-/// Copia o card para `backups/memcard-AAAAMMDD-HHMMSS.ps2`.
+/// Copies the card to `backups/memcard-YYYYMMDD-HHMMSS.ps2`.
 pub fn backup(card: &Path, root: &Path) -> Result<PathBuf, String> {
     if !card.is_file() {
         return Err(t(
@@ -116,7 +116,7 @@ pub fn backups(root: &Path) -> Vec<Backup> {
     list
 }
 
-/// Troca o card do jogo por `source`, depois de um backup do atual.
+/// Swaps the game's card for `source`, after a backup of the current one.
 pub fn import(source: &Path, card: &Path, root: &Path) -> Result<Option<PathBuf>, String> {
     read_file(source)?;
     let saved = if card.is_file() {
@@ -139,7 +139,7 @@ pub fn export(card: &Path, target: &Path) -> Result<(), String> {
     copy(card, target)
 }
 
-/// Grava ao lado e renomeia: o card nunca fica pela metade.
+/// Writes alongside and renames: the card is never left half-written.
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     let partial = to.with_extension("ps2.partial");
     fs::copy(from, &partial)
@@ -190,7 +190,7 @@ impl Fs<'_> {
         let root = self.entry(&geometry, root_cluster, 0)?;
         let count = Self::u32(&root, 4) as usize;
         let mut saves = Vec::new();
-        // As duas primeiras entradas são "." e "..".
+        // The first two entries are "." and "..".
         for index in 2..count {
             let entry = self.entry(&geometry, root_cluster, index)?;
             let mode = Self::u16(&entry, 0);
@@ -227,7 +227,7 @@ impl Fs<'_> {
         })
     }
 
-    /// Dados de um cluster absoluto.
+    /// Data of an absolute cluster.
     fn cluster(&self, geometry: &Geometry, cluster: u32) -> Option<Vec<u8>> {
         let first = cluster as usize * geometry.pages_per_cluster;
         if first + geometry.pages_per_cluster > PAGES {
@@ -240,7 +240,7 @@ impl Fs<'_> {
         )
     }
 
-    /// Entrada da FAT de um cluster relativo ao começo da área alocável.
+    /// FAT entry of a cluster relative to the start of the allocatable area.
     fn fat(&self, geometry: &Geometry, cluster: u32) -> Option<u32> {
         let per = geometry.cluster_bytes() as u32 / 4;
         let indirect = self.cluster(geometry, geometry.ifc)?;
@@ -253,7 +253,7 @@ impl Fs<'_> {
         Some(Self::u32(&fat, (cluster % per) as usize * 4))
     }
 
-    /// Clusters relativos da cadeia que começa em `first`.
+    /// Relative clusters of the chain that starts at `first`.
     fn chain(&self, geometry: &Geometry, first: u32) -> Option<Vec<u32>> {
         let mut chain = vec![first];
         let mut current = first;
@@ -274,8 +274,8 @@ impl Fs<'_> {
         }
     }
 
-    /// A entrada `index` (512 bytes) do diretório que começa no cluster
-    /// relativo `first`.
+    /// Entry `index` (512 bytes) of the directory that starts at the
+    /// relative cluster `first`.
     fn entry(&self, geometry: &Geometry, first: u32, index: usize) -> Option<Vec<u8>> {
         let per_cluster = geometry.cluster_bytes() / DATA;
         let chain = self.chain(geometry, first)?;
@@ -303,7 +303,7 @@ impl Geometry {
     }
 }
 
-/// `sod` do PS2: [_, segundo, minuto, hora, dia, mês, ano (u16)], em JST.
+/// The PS2's `sod`: [_, second, minute, hour, day, month, year (u16)], in JST.
 fn date(sod: &[u8]) -> String {
     let year = u16::from_le_bytes([sod[6], sod[7]]);
     format!(
@@ -316,11 +316,11 @@ fn date(sod: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// Um card formatado como o PS2 faz, com um diretório de save.
+    /// A card formatted the way the PS2 does it, with one save directory.
     fn card(saves: &[&str]) -> Vec<u8> {
         let mut data = vec![0xFF; CARD_BYTES];
         let mut write = |cluster: usize, offset: usize, bytes: &[u8]| {
-            // cluster de 2 páginas; offset dentro dos 1024 bytes de dados
+            // 2-page cluster; offset within the 1024 bytes of data
             let page = cluster * 2 + offset / DATA;
             let at = page * PAGE + offset % DATA;
             data[at..at + bytes.len()].copy_from_slice(bytes);
@@ -335,10 +335,10 @@ mod tests {
         sb[0x3C..0x40].copy_from_slice(&0u32.to_le_bytes());
         sb[0x50..0x54].copy_from_slice(&8u32.to_le_bytes());
         write(0, 0, &sb);
-        // FAT indireta no cluster 8 aponta para a FAT no 9.
+        // Indirect FAT at cluster 8 points to the FAT at 9.
         write(8, 0, &9u32.to_le_bytes());
         let mut fat = vec![0x7FFF_FFFFu32; 256];
-        // raiz: clusters 0 e 1 (4 entradas: ".", "..", saves); cada save usa 1 cluster
+        // root: clusters 0 and 1 (4 entries: ".", "..", saves); each save uses 1 cluster
         fat[0] = 0x8000_0001;
         fat[1] = 0xFFFF_FFFF;
         for (i, _) in saves.iter().enumerate() {
@@ -384,7 +384,7 @@ mod tests {
         );
         assert_eq!(card.saves[0].modified, "2026-11-03T21:15:30+09:00");
         assert_eq!(card.saves[0].kib, 1);
-        // 100 clusters alocáveis, 2 da raiz e 1 por save
+        // 100 allocatable clusters, 2 for the root and 1 per save
         assert_eq!(card.free_kib, 96);
     }
 
@@ -401,7 +401,7 @@ mod tests {
         assert!(read(&[0; 10]).unwrap_err().contains("10 bytes"));
     }
 
-    /// `GT4_CARD=<card.ps2> cargo test -- --ignored`: lê um card de verdade.
+    /// `GT4_CARD=<card.ps2> cargo test -- --ignored`: reads a real card.
     #[test]
     #[ignore]
     fn real_card() {

@@ -1,7 +1,7 @@
-//! A tela Controles (#40): cada botão do PS2 numa tecla e numa entrada do
-//! controle, com os nomes do SDL que o `gt4-run --controls` lê.
+//! The Controls screen (#40): each PS2 button on a key and on a controller
+//! input, with the SDL names that `gt4-run --controls` reads.
 //!
-//! O estado da tela fica em [`State`], guardado em `Launcher::controls`.
+//! The screen's state is in [`State`], kept in `Launcher::controls`.
 
 use std::time::Duration;
 
@@ -23,8 +23,8 @@ use crate::state::Backend;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any};
 
-/// Os botões do PS2 na ordem de [`BUTTONS`](crate::settings::BUTTONS), com o rótulo da tela
-/// em português e em inglês.
+/// The PS2 buttons in the order of [`BUTTONS`](crate::settings::BUTTONS), with the screen label
+/// in Portuguese and in English.
 const PS2_BUTTONS: [(&str, &str, &str); 16] = [
     ("up", "Direcional ↑", "D-pad ↑"),
     ("down", "Direcional ↓", "D-pad ↓"),
@@ -44,7 +44,7 @@ const PS2_BUTTONS: [(&str, &str, &str); 16] = [
     ("select", "Select", "Select"),
 ];
 
-/// Entradas do controle: nome do SDL e rótulo Xbox / PlayStation, em português e em inglês.
+/// Controller inputs: SDL name and Xbox / PlayStation label, in Portuguese and in English.
 const PAD_INPUTS: [(&str, &str, &str); 19] = [
     ("a", "A / ✕", "A / ✕"),
     ("b", "B / ○", "B / ○"),
@@ -67,7 +67,7 @@ const PAD_INPUTS: [(&str, &str, &str); 19] = [
     ("misc1", "Share / Capture", "Share / Capture"),
 ];
 
-/// Quanto tempo o botão do controle fica esperando.
+/// How long the screen waits for a controller button.
 const PAD_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,18 +82,18 @@ struct Capture {
     kind: Kind,
 }
 
-/// O estado próprio da tela.
+/// The screen's own state.
 #[derive(Default)]
 pub struct State {
-    /// O foco da tela: as teclas só chegam ao elemento com foco.
+    /// The screen's focus: keys only reach the focused element.
     focus: Option<FocusHandle>,
-    /// A tecla ou o botão do controle que a tela espera.
+    /// The key or controller button the screen is waiting for.
     capturing: Option<Capture>,
-    /// Cresce a cada captura; a espera do controle confere antes de ligar.
+    /// Grows with each capture; the controller wait checks it before binding.
     generation: u64,
-    /// As modificadoras no último evento, para saber qual desceu.
+    /// The modifiers in the last event, to know which one went down.
     modifiers: Modifiers,
-    /// A faixa azul: como capturar ou "X saiu de Y".
+    /// The blue banner: how to capture, or "X moved from Y".
     note: Option<SharedString>,
 }
 
@@ -110,7 +110,7 @@ pub fn on_leave(this: &mut Launcher) {
     this.controls.stop(None);
 }
 
-/// Chamado quando a aba abre.
+/// Called when the tab opens.
 pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
     this.controls.stop(None);
     pad::start();
@@ -130,8 +130,8 @@ fn pad_label(input: &str) -> &str {
         .map_or(input, |&(_, pt, en)| t(pt, en))
 }
 
-/// Liga um botão do PS2 a uma tecla ou entrada, ou tira a dele (`None`).
-/// A mesma tecla ou entrada sai de outro botão.
+/// Binds a PS2 button to a key or input, or removes it (`None`).
+/// The same key or input is taken off another button.
 fn bind(
     this: &mut Launcher,
     kind: Kind,
@@ -181,7 +181,7 @@ fn waiting(this: &Launcher, button: &'static str, kind: Kind) -> bool {
     this.controls.capturing == Some(Capture { button, kind })
 }
 
-/// Clicar na tecla espera uma tecla; clicar de novo desiste.
+/// Clicking the key waits for a key; clicking again gives up.
 fn capture_key(
     this: &mut Launcher,
     button: &'static str,
@@ -209,7 +209,7 @@ fn capture_key(
     cx.notify();
 }
 
-/// Espera um botão do controle por até [`PAD_WAIT`].
+/// Waits for a controller button for up to [`PAD_WAIT`].
 fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launcher>) {
     if waiting(this, button, Kind::Pad) {
         this.controls.stop(None);
@@ -309,7 +309,7 @@ fn on_key_down(this: &mut Launcher, event: &KeyDownEvent, cx: &mut Context<Launc
     }
 }
 
-/// Shift, Control, Option e Command sozinhos não geram `KeyDownEvent`.
+/// Shift, Control, Option and Command alone do not generate `KeyDownEvent`.
 fn on_modifiers_changed(
     this: &mut Launcher,
     event: &ModifiersChangedEvent,
@@ -345,7 +345,7 @@ fn reset(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.attempt(result, cx);
 }
 
-/// Botão pequeno da tabela, com a fonte posta como o `ui::button` faz.
+/// Small button of the table, with the font set the way `ui::button` does it.
 fn cell_button(
     id: impl Into<ElementId>,
     label: Div,

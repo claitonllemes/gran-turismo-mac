@@ -1,5 +1,5 @@
-//! Padrões de nome de arquivo com `*` e `?`, sem diferenciar maiúsculas.
-//! `*` também atravessa `/`, como no `fnmatch` do Python.
+//! File name patterns with `*` and `?`, case-insensitive.
+//! `*` also crosses `/`, as in Python's `fnmatch`.
 
 pub fn matches(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.to_uppercase().chars().collect();

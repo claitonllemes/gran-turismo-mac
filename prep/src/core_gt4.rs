@@ -1,15 +1,15 @@
-//! `CORE.GT4`: o programa principal do Gran Turismo 4, compactado. O `BOOT2`
-//! só descompacta este arquivo na memória e pula para ele, então o
-//! recompilador precisa dele como um ELF comum.
+//! `CORE.GT4`: Gran Turismo 4's main program, compressed. `BOOT2`
+//! only decompresses this file into memory and jumps to it, so the
+//! recompiler needs it as a plain ELF.
 //!
-//! Formato: `u16` flags, `u32` tamanho descompactado e um fluxo deflate cru.
-//! Descompactado: duas strings (`u16` tamanho + bytes), `i32` número de
-//! seções, `u32` ponto de entrada e as seções (`u32` endereço, `u32` tamanho,
-//! bytes). Todos os números em little-endian.
+//! Format: `u16` flags, `u32` decompressed size and a raw deflate stream.
+//! Decompressed: two strings (`u16` length + bytes), `i32` number of
+//! sections, `u32` entry point and the sections (`u32` address, `u32` size,
+//! bytes). All numbers little-endian.
 
 use crate::{Result, invalid};
 
-/// `e_flags` dos ELF do EE (R5900).
+/// `e_flags` of EE (R5900) ELFs.
 pub const R5900_FLAGS: u32 = 0x2092_4001;
 
 const ELF_HEADER: usize = 52;
@@ -24,7 +24,7 @@ pub struct Segment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Core {
     pub entry: u32,
-    /// Em ordem de endereço, sem sobreposição.
+    /// In address order, without overlap.
     pub segments: Vec<Segment>,
 }
 
@@ -38,7 +38,7 @@ impl Core {
         })
     }
 
-    /// ELF32 MIPS little-endian com um `PT_LOAD` por segmento.
+    /// Little-endian ELF32 MIPS with one `PT_LOAD` per segment.
     pub fn elf(&self) -> Vec<u8> {
         let count = self.segments.len();
         let start = (ELF_HEADER + PROGRAM_HEADER * count).next_multiple_of(0x1000);
@@ -146,7 +146,7 @@ fn sections(image: &[u8]) -> Result<(u32, Vec<Segment>)> {
     Ok((entry, result))
 }
 
-/// Junta seções que se sobrepõem, desde que os bytes em comum sejam iguais.
+/// Merges sections that overlap, as long as the bytes in common are equal.
 fn merge(mut parts: Vec<Segment>) -> Result<Vec<Segment>> {
     parts.sort_by_key(|part| (part.address, std::cmp::Reverse(part.data.len())));
     let mut segments: Vec<Segment> = Vec::new();

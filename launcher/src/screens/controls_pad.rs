@@ -1,8 +1,8 @@
-//! O controle na tela Controles, lido pelo `gilrs` numa thread própria.
+//! The controller on the Controls screen, read by `gilrs` on its own thread.
 //!
-//! O `gilrs` no macOS abre uma thread com o IOHIDManager que nunca termina,
-//! então há um só leitor, aberto na primeira vez que a tela abre. Ele só
-//! repassa o botão quando alguém espera por um ([`listen`]).
+//! `gilrs` on macOS opens a thread with the IOHIDManager that never ends,
+//! so there is a single reader, opened the first time the screen opens. It only
+//! forwards the button when someone is waiting for one ([`listen`]).
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -10,18 +10,18 @@ use std::thread;
 use gilrs::{Button, EventType, Gilrs};
 use smol::channel::{Receiver, Sender};
 
-/// Um botão apertado no controle.
+/// A button pressed on the controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-    /// O nome do SDL da entrada (`a`, `leftshoulder`, `dpup`…).
+    /// The input's SDL name (`a`, `leftshoulder`, `dpup`…).
     Input(&'static str),
-    /// Um botão que o `gilrs` não conhece ou que não tem nome no SDL.
+    /// A button `gilrs` does not know or that has no SDL name.
     Unknown,
 }
 
-/// Quem espera o próximo botão.
+/// Whoever is waiting for the next button.
 static WAITING: Mutex<Option<Sender<Press>>> = Mutex::new(None);
-/// Por que o leitor não abriu.
+/// Why the reader did not open.
 static ERROR: Mutex<Option<String>> = Mutex::new(None);
 static STARTED: OnceLock<()> = OnceLock::new();
 
@@ -31,8 +31,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Abre o leitor, uma vez só. Abrir antes de capturar deixa o `gilrs` ver
-/// os controles já ligados.
+/// Opens the reader, only once. Opening before capturing lets `gilrs` see
+/// the controllers already connected.
 pub fn start() {
     STARTED.get_or_init(|| {
         let spawned = thread::Builder::new().name("gamepad".into()).spawn(read);
@@ -45,8 +45,8 @@ pub fn start() {
     });
 }
 
-/// O próximo botão apertado em qualquer controle chega pelo canal. Um
-/// `listen` novo tira o anterior.
+/// The next button pressed on any controller arrives through the channel. A
+/// new `listen` removes the previous one.
 pub fn listen() -> Result<Receiver<Press>, String> {
     start();
     if let Some(error) = lock(&ERROR).clone() {
@@ -83,10 +83,10 @@ fn read() {
     }
 }
 
-/// Botão do `gilrs` → nome do SDL. O `gilrs` lê o mesmo banco de mapeamentos
-/// do SDL (`gamecontrollerdb`) e dá nomes próprios: `South` é o `a`,
-/// `LeftTrigger` é o ombro (`leftshoulder`) e `LeftTrigger2` é o gatilho
-/// (`lefttrigger`). `C` e `Z` não existem no SDL.
+/// `gilrs` button → SDL name. `gilrs` reads the same mapping database
+/// as SDL (`gamecontrollerdb`) and gives its own names: `South` is `a`,
+/// `LeftTrigger` is the shoulder (`leftshoulder`) and `LeftTrigger2` is the trigger
+/// (`lefttrigger`). `C` and `Z` do not exist in SDL.
 pub fn sdl_button(button: Button) -> Option<&'static str> {
     Some(match button {
         Button::South => "a",

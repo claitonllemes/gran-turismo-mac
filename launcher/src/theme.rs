@@ -27,7 +27,7 @@ pub struct Palette {
     pub warn: Hsla,
     pub error: Hsla,
     pub info: Hsla,
-    /// Fundo e borda das faixas de aviso: ok, warn, error, info.
+    /// Background and border of the notice banners: ok, warn, error, info.
     notes: [(Hsla, Hsla); 4],
 }
 
@@ -92,13 +92,13 @@ impl Palette {
         }
     }
 
-    /// Fundo e borda de uma faixa de aviso.
+    /// Background and border of a notice banner.
     pub fn note(&self, tone: Tone) -> (Hsla, Hsla) {
         self.notes[tone as usize]
     }
 }
 
-/// Segue a aparência da janela e põe as cores do launcher nos componentes.
+/// Follows the window's appearance and applies the launcher's colors to the components.
 pub fn sync(window: &mut Window, cx: &mut App) {
     Theme::change(window.appearance(), None, cx);
     let p = Palette::current(cx);

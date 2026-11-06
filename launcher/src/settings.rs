@@ -1,4 +1,4 @@
-//! Configurações do launcher em `launcher.json`, na pasta do GT4.
+//! Launcher settings in `launcher.json`, in the GT4 folder.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,11 +11,11 @@ pub const FILE: &str = "launcher.json";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// ISO escolhido pelo jogador.
+    /// ISO chosen by the player.
     pub iso: Option<PathBuf>,
-    /// Resolução interna do GS, de 1x a 3x: 1, 2, 2.5 ou 3 pela tela (`PS2_SCALE`).
+    /// Internal GS resolution, 1x to 3x: 1, 2, 2.5 or 3 from the screen (`PS2_SCALE`).
     pub scale: f32,
-    /// Amplia a imagem para a janela com o MetalFX (`gt4-run --upscale metalfx`).
+    /// Upscales the image to the window with MetalFX (`gt4-run --upscale metalfx`).
     pub metalfx: bool,
     pub widescreen: bool,
     /// Races in the game's own 480p mode, full 448-line frames (`gt4-run --progressive`, #65).
@@ -45,8 +45,8 @@ impl Default for Settings {
     }
 }
 
-/// Botão do PS2 → tecla (nome do SDL) e entrada do controle (nome do SDL).
-/// Um botão sem tecla ou sem entrada fica sem mapeamento.
+/// PS2 button → key (SDL name) and controller input (SDL name).
+/// A button without a key or without an input is left unmapped.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Controls {
@@ -54,8 +54,8 @@ pub struct Controls {
     pub pad: BTreeMap<String, String>,
 }
 
-/// Os botões do PS2, na ordem da tela, com a tecla e a entrada padrão do
-/// `gt4-run`.
+/// The PS2 buttons, in the screen's order, with `gt4-run`'s default key and
+/// input.
 pub const BUTTONS: [(&str, &str, &str); 16] = [
     ("up", "Up", "dpup"),
     ("down", "Down", "dpdown"),
@@ -93,7 +93,7 @@ impl Default for Controls {
 }
 
 impl Controls {
-    /// O arquivo de `gt4-run --controls`, na ordem de [`BUTTONS`].
+    /// The `gt4-run --controls` file, in the order of [`BUTTONS`].
     pub fn to_text(&self) -> String {
         let mut text = String::from("# Written by the launcher: key|pad <PS2 button> <SDL name>\n");
         for (kind, map) in [("key", &self.keys), ("pad", &self.pad)] {
@@ -122,7 +122,7 @@ impl Settings {
         fs::rename(partial, root.join(FILE))
     }
 
-    /// Limita os valores ao que o `gt4-run` aceita.
+    /// Limits the values to what `gt4-run` accepts.
     /// The settings in one line, for the log: "2x, MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let mut parts = vec![format!("{}x", self.scale)];

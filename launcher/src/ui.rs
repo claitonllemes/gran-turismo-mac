@@ -1,4 +1,4 @@
-//! Peças repetidas das telas: cartão, faixa de aviso e textos.
+//! Repeated screen pieces: card, notice banner and texts.
 
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
@@ -30,7 +30,7 @@ pub fn card(p: &Palette, title: &str, children: Vec<AnyElement>) -> Div {
         .children(children)
 }
 
-/// Faixa colorida de aviso.
+/// Colored notice banner.
 pub fn note(p: &Palette, tone: Tone, text: impl Into<SharedString>) -> Div {
     let (bg, border) = p.note(tone);
     div()
@@ -53,7 +53,7 @@ pub fn small(p: &Palette, text: impl Into<SharedString>) -> Div {
     muted(p, text).text_size(px(12.))
 }
 
-/// Uma linha de botões.
+/// A row of buttons.
 pub fn row() -> Div {
     div()
         .flex()
@@ -71,7 +71,7 @@ pub fn any(element: impl IntoElement) -> AnyElement {
 }
 
 /// A button with 7x14 px padding and 14 px text.
-/// O texto vai como filho: o `label` do gpui-component fixa o tamanho em
+/// The text goes in as a child: gpui-component's `label` fixes the size at
 /// `text_sm`.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     sized_button(id, label.into(), px(14.), FontWeight::NORMAL)
@@ -79,7 +79,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .px(px(14.))
 }
 
-/// O botão vermelho grande do Jogar.
+/// The big red Play button.
 pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     sized_button(id, label.into(), px(16.), FontWeight::SEMIBOLD)
         .primary()

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use prep::kit::{self, Engine, Kit};
 use prep::stamp::{self, Freshness, Stamp};
 
-/// Um kit de mentira com todos os arquivos que `Kit::check` procura.
+/// A fake kit with all the files `Kit::check` looks for.
 fn fake_kit(name: &str, id: &str) -> PathBuf {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&base);
@@ -57,7 +57,7 @@ fn stamp_follows_kit_id() {
         stamp::check(&root, &engine, &iso).unwrap(),
         Freshness::Ready
     );
-    // Um app novo traz um kit de outras fontes.
+    // A new app brings a kit from different sources.
     fs::write(kit.join("id"), "2222\n").unwrap();
     assert_eq!(
         stamp::check(&root, &engine, &iso).unwrap(),

@@ -1,11 +1,11 @@
-//! Teclas da tela Controles: o nome que o GPUI dá à tecla vira o nome de
-//! scancode do SDL, que é o que o `gt4-run --controls` lê.
+//! Keys of the Controls screen: the name GPUI gives the key becomes the SDL
+//! scancode name, which is what `gt4-run --controls` reads.
 //!
-//! O GPUI entrega `Keystroke.key` ("a", "enter", "left"), não a posição da
-//! tecla; os nomes abaixo supõem o teclado americano, como os do SDL.
+//! GPUI delivers `Keystroke.key` ("a", "enter", "left"), not the key's
+//! position; the names below assume the American keyboard, like SDL's.
 
-/// Nome do GPUI → nome do SDL. Esc e F11 não entram: Esc cancela a captura e
-/// F11 fica para a tela cheia do jogo.
+/// GPUI name → SDL name. Esc and F11 are not included: Esc cancels the capture and
+/// F11 is kept for the game's full screen.
 pub fn sdl_key(key: &str) -> Option<String> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -40,8 +40,8 @@ pub fn sdl_key(key: &str) -> Option<String> {
     Some(name.into())
 }
 
-/// Os símbolos do teclado americano; com Shift o GPUI manda o caractere de
-/// cima ("!" no lugar de "1"), que volta para a tecla.
+/// The American keyboard symbols; with Shift GPUI sends the upper
+/// character ("!" instead of "1"), which goes back to the key.
 fn symbol(c: char) -> Option<&'static str> {
     Some(match c {
         '-' | '_' => "-",
@@ -69,8 +69,8 @@ fn symbol(c: char) -> Option<&'static str> {
     })
 }
 
-/// Uma tecla modificadora. Sozinha ela não gera `KeyDownEvent` no GPUI, só
-/// `ModifiersChangedEvent`, sem dizer o lado.
+/// A modifier key. Alone it does not generate `KeyDownEvent` in GPUI, only
+/// `ModifiersChangedEvent`, without saying which side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modifier {
     Shift,
@@ -80,7 +80,7 @@ pub enum Modifier {
     Function,
 }
 
-/// A modificadora que acabou de descer, comparando o antes e o depois.
+/// The modifier that just went down, comparing before and after.
 pub fn pressed_modifier(before: gpui::Modifiers, after: gpui::Modifiers) -> Option<Modifier> {
     [
         (before.shift, after.shift, Modifier::Shift),
@@ -94,7 +94,7 @@ pub fn pressed_modifier(before: gpui::Modifiers, after: gpui::Modifiers) -> Opti
     .map(|(.., modifier)| modifier)
 }
 
-// Bits de lado em `CGEventFlags` (`NX_DEVICE*KEYMASK`, em IOLLEvent.h).
+// Side bits in `CGEventFlags` (`NX_DEVICE*KEYMASK`, in IOLLEvent.h).
 const LEFT_CONTROL: u64 = 0x0001;
 const LEFT_SHIFT: u64 = 0x0002;
 const RIGHT_SHIFT: u64 = 0x0004;
@@ -104,8 +104,8 @@ const LEFT_ALT: u64 = 0x0020;
 const RIGHT_ALT: u64 = 0x0040;
 const RIGHT_CONTROL: u64 = 0x2000;
 
-/// O nome do SDL da modificadora; o lado vem dos bits de `flags`. Sem o bit
-/// do lado direito, fica o esquerdo. A tecla fn não tem nome no SDL.
+/// The SDL name of the modifier; the side comes from the `flags` bits. Without the
+/// right-side bit, the left one is used. The fn key has no SDL name.
 pub fn modifier_name(modifier: Modifier, flags: u64) -> Option<&'static str> {
     let (left, right, names) = match modifier {
         Modifier::Shift => (LEFT_SHIFT, RIGHT_SHIFT, ["Left Shift", "Right Shift"]),
@@ -123,13 +123,13 @@ unsafe extern "C" {
     fn CGEventSourceFlagsState(state_id: i32) -> u64;
 }
 
-/// As modificadoras apertadas agora, com o lado (`kCGEventSourceStateHIDSystemState`).
+/// The modifiers pressed now, with the side (`kCGEventSourceStateHIDSystemState`).
 pub fn device_flags() -> u64 {
-    // SAFETY: só lê o estado do teclado; não há ponteiros.
+    // SAFETY: only reads the keyboard state; there are no pointers.
     unsafe { CGEventSourceFlagsState(1) }
 }
 
-/// Como a tecla aparece na tela.
+/// How the key appears on the screen.
 pub fn key_label(name: Option<&str>) -> String {
     let Some(name) = name.filter(|name| !name.is_empty()) else {
         return "—".into();
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(key("up").as_deref(), Some("Up"));
         assert_eq!(key("pagedown").as_deref(), Some("PageDown"));
         assert_eq!(key("space").as_deref(), Some("Space"));
-        // As teclas padrão do `gt4-run` saem iguais.
+        // `gt4-run`'s default keys come out the same.
         for (_, default, _) in crate::settings::BUTTONS {
             if default.is_empty() {
                 continue;

@@ -1,42 +1,42 @@
-# Gran Turismo 4 para macOS
+# Gran Turismo 4 for macOS
 
-Gran Turismo 4 nativo no macOS (Apple Silicon) por recompilação estática: o código do jogo é traduzido para C++ e compilado no seu Mac, e o resto do PS2 é reimplementado por um runtime em C++ que desenha com Metal.
+Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game's code is translated to C++ and compiled on your Mac, and the rest of the PS2 is reimplemented by a C++ runtime that draws with Metal.
 
-> **Em construção.** O plano e o andamento estão no [epic](https://github.com/claitonllemes/gran-turismo-mac/issues/1).
+> **Work in progress.** The plan and its progress are in the [epic](https://github.com/claitonllemes/gran-turismo-mac/issues/1).
 
-## Você precisa do seu próprio jogo
+## You need your own game
 
-Este repositório não contém nenhum código ou dado do jogo. Você usa uma imagem ISO do **seu** disco de Gran Turismo 4. O C++ gerado e os builds são traduções do jogo, pertencem aos donos dele e ficam só na sua máquina: nunca publique.
+This repository contains no game code or data. You use an ISO image of **your own** Gran Turismo 4 disc. The generated C++ and the builds are translations of the game, they belong to its owners and stay only on your machine: never publish them.
 
-## Para jogar
+## To play
 
-- Mac com Apple Silicon e macOS 14 ou mais novo
-- Xcode Command Line Tools: `xcode-select --install` (o app oferece instalar)
-- `Gran Turismo 4.app`, do DMG
+- A Mac with Apple Silicon and macOS 14 or newer
+- Xcode Command Line Tools: `xcode-select --install` (the app offers to install them)
+- `Gran Turismo 4.app`, from the DMG
 
-O app traz o recompilador, o runtime, o SDL2 e o resto do motor prontos: a preparação traduz o jogo e o compila com o `clang` das Command Line Tools, sem Homebrew nem Rust.
+The app ships with the recompiler, the runtime, SDL2 and the rest of the engine ready to use: the preparation translates the game and compiles it with the Command Line Tools' `clang`, with no Homebrew or Rust.
 
-O app é assinado ad hoc, não pela Apple. Na primeira vez o macOS recusa abrir: em **Ajustes do Sistema > Privacidade e Segurança**, clique em **Abrir Mesmo Assim**. Ou, no Terminal:
+The app is ad hoc signed, not signed by Apple. The first time, macOS refuses to open it: in **System Settings > Privacy & Security**, click **Open Anyway**. Or, in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 ```
 
-## Para desenvolver
+## To develop
 
 - Xcode Command Line Tools
 - Homebrew: `brew install cmake ninja`
 - Rust: `curl https://sh.rustup.rs -sSf | sh`
 
-O CMake baixa e compila o SDL2, o Ninja e o wgpu-native nas versões fixadas no `CMakeLists.txt`.
+CMake downloads and builds SDL2, Ninja and wgpu-native at the versions pinned in `CMakeLists.txt`.
 
-## App e DMG
+## App and DMG
 
 ```bash
 cargo run --release --manifest-path package/Cargo.toml
 ```
 
-Compila o kit do motor e o launcher, monta o `Gran Turismo 4.app` (Info.plist, ícone e o kit em `Contents/Resources/kit`), assina ad hoc e monta o `Gran Turismo 4 <versão>.dmg`, tudo em `build/package/`. A versão vem do `launcher/Cargo.toml` e o número do build, da contagem de commits.
+Builds the engine kit and the launcher, assembles `Gran Turismo 4.app` (Info.plist, icon and the kit in `Contents/Resources/kit`), signs it ad hoc and builds `Gran Turismo 4 <version>.dmg`, all in `build/package/`. The version comes from `launcher/Cargo.toml` and the build number from the commit count.
 
 ## Launcher
 
@@ -44,69 +44,69 @@ Compila o kit do motor e o launcher, monta o `Gran Turismo 4.app` (Info.plist, �
 cd launcher && cargo run
 ```
 
-O launcher, em Rust com o [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (a interface do Zed, desenhada na GPU com Metal), faz tudo sem linha de comando:
+The launcher, written in Rust with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (Zed's UI, drawn on the GPU with Metal), does everything without a command line:
 
-- **Início:** escolhe o ISO, mostra o código e a região do disco, confere as ferramentas (Command Line Tools; no `cargo run`, também CMake e Ninja) e diz se o jogo está pronto ou por que precisa preparar de novo. **Jogar** abre o `gt4-run` e esconde o launcher até o jogo fechar.
-- **Preparar:** roda o `prep` como biblioteca, com o progresso de cada etapa e o log.
-- **Ajustes:** resolução interna 1x/2x/2.5x/3x, MetalFX, widescreen e tela cheia. O padrão é 2x com MetalFX e widescreen, a maior escala que segura 60 fps nas corridas num M3 Pro (#52).
-- **Controles:** cada botão do PS2 numa tecla e num botão do controle.
-- **Memory card:** saves do card, backup, importar e exportar no formato do PCSX2.
+- **Home:** picks the ISO, shows the disc's code and region, checks the tools (Command Line Tools; with `cargo run`, also CMake and Ninja) and says whether the game is ready or why it needs to be prepared again. **Play** opens `gt4-run` and hides the launcher until the game closes.
+- **Prepare:** runs `prep` as a library, with the progress of each step and the log.
+- **Settings:** internal resolution 1x/2x/2.5x/3x, MetalFX, widescreen and full screen. The default is 2x with MetalFX and widescreen, the largest scale that holds 60 fps in races on an M3 Pro (#52).
+- **Controls:** each PS2 button on a key and on a controller button.
+- **Memory card:** the card's saves, backup, import and export in PCSX2's format.
 
-As configurações ficam em `~/Library/Application Support/GT4/launcher.json`. O `prep` grava um `prep.stamp` no fim da preparação; quando o recompilador, o runtime, o runner ou o ISO mudam (um app novo, por exemplo), o launcher pede para preparar de novo.
+Settings live in `~/Library/Application Support/GT4/launcher.json`. At the end of the preparation `prep` writes a `prep.stamp`; when the recompiler, the runtime, the runner or the ISO change (a new app, for example), the launcher asks to prepare again.
 
-## Preparar e jogar pela linha de comando
+## Preparing and playing from the command line
 
 ```bash
 cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 ```
 
-O `prep` lê o disco, descompacta o `CORE.GT4`, traduz o código para C++, roda o jogo sem janela para achar funções e microprogramas da VU1 que a tradução estática não viu, e compila o `gt4-run`. Tudo fica em `~/Library/Application Support/GT4/` (`--out` muda a pasta). No fim ele mostra o comando para jogar.
+`prep` reads the disc, decompresses `CORE.GT4`, translates the code to C++, runs the game without a window to find functions and VU1 microprograms that static translation missed, and compiles `gt4-run`. Everything lives in `~/Library/Application Support/GT4/` (`--out` changes the folder). At the end it prints the command to play.
 
-O motor vem de um **kit**: `eerecomp`, `vurecomp`, `ninja`, as bibliotecas estáticas do runtime, do runner, dos ganchos do GT4, do SDL2 e do wgpu-native, os cabeçalhos do runtime e as listas de ganchos. A partir do repositório, o `prep` compila o kit com CMake em `engine/` e o instala em `kit/` na pasta de saída; `--kit <pasta>` usa um kit pronto, como o do app. O jogo é compilado por um `build.ninja` que o `prep` escreve em `build/`. `prep kit <pasta>` só compila o kit, em `<pasta>/kit`.
+The engine comes from a **kit**: `eerecomp`, `vurecomp`, `ninja`, the static libraries of the runtime, the runner, the GT4 hooks, SDL2 and wgpu-native, the runtime headers and the hook lists. From the repository, `prep` builds the kit with CMake in `engine/` and installs it in `kit/` in the output folder; `--kit <folder>` uses a ready-made kit, such as the app's. The game is compiled by a `build.ninja` that `prep` writes in `build/`. `prep kit <folder>` only builds the kit, in `<folder>/kit`.
 
-A exploração aperta start e depois X a cada 300 quadros. Com um memory card que tem save do GT4, esse roteiro chega a uma corrida em Nürburgring. O `prep` procura o save em `--memcard`, depois em `~/Library/Application Support/GT4/memcard.ps2` e depois no `save.ps2` que ele mesmo gerou antes. Sem nenhum, a primeira rodada parte de um card vazio, formata, digita o nome e grava o save, e guarda esse card em `save.ps2` para as rodadas e preparações seguintes. O `prep` só usa cópias e nunca altera o seu `memcard.ps2`.
+The exploration presses start and then X every 300 frames. With a memory card that has a GT4 save, this script reaches a race at the Nürburgring. `prep` looks for the save in `--memcard`, then in `~/Library/Application Support/GT4/memcard.ps2`, and then in the `save.ps2` it generated earlier. With none, the first round starts from an empty card, formats it, types the name and writes the save, and keeps that card as `save.ps2` for the following rounds and preparations. `prep` only uses copies and never changes your `memcard.ps2`.
 
-A exploração não passa por todas as pistas e carros. Ao jogar pelo launcher, o `gt4-run` grava o que faltar: funções do EE em `misses.txt` (`--misses`) e microprogramas da VU1 em `vu1/` (`PS2_VU_RECORD`), um arquivo por microprograma novo (cerca de 0,1 ms, uma vez cada). A tela Início mostra quantos foram gravados desde a preparação e o botão **Preparar rápido**, que é o `prep gt4 --quick`: pula a exploração, soma as funções ao `entries.txt`, traduz de novo, roda o `vurecomp` e recompila só o que mudou. A preparação completa também soma o `misses.txt`.
+The exploration does not go through every track and car. When playing through the launcher, `gt4-run` records what was missing: EE functions in `misses.txt` (`--misses`) and VU1 microprograms in `vu1/` (`PS2_VU_RECORD`), one file per new microprogram (about 0.1 ms, once each). The Home screen shows how many were recorded since the preparation and the **Prepare quickly** button, which is `prep gt4 --quick`: it skips the exploration, adds the functions to `entries.txt`, translates again, runs `vurecomp` and rebuilds only what changed. The full preparation also adds `misses.txt`.
 
 To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.
 
-## Ganchos nativos
+## Native hooks
 
-Mudanças no jogo são C++ em `gt4/`, não patches de memória: o código do EE já é C++ compilado, e escrever instruções na memória durante o jogo não teria efeito. `gt4/hooks/<código do disco>.txt` lista `endereço instrução nome`, e o `eerecomp --hooks` faz o código traduzido chamar `gt4::<nome>(c)` antes da instrução daquele endereço. O gancho vê os registradores do EE e a memória; devolve `false` para seguir com o jogo ou `true` para sair da função com `c.pc` já posto. Um gancho cuja instrução não bate com o disco (outra versão do jogo) fica de fora com um aviso. Como `gt4/` entra no carimbo, mudar um gancho pede preparar de novo.
+Changes to the game are C++ in `gt4/`, not memory patches: the EE code is already compiled C++, and writing instructions to memory while the game runs would have no effect. `gt4/hooks/<disc code>.txt` lists `address instruction name`, and `eerecomp --hooks` makes the translated code call `gt4::<name>(c)` before the instruction at that address. The hook sees the EE registers and the memory; it returns `false` to continue with the game or `true` to leave the function with `c.pc` already set. A hook whose instruction does not match the disc (another game version) is left out with a warning. Since `gt4/` goes into the stamp, changing a hook requires preparing again.
 
-- **Widescreen** (`widescreen.cpp`): com `gt4-run --widescreen` (a opção Widescreen do launcher), o GT4 fica no próprio modo 16:9 mesmo com o save em 4:3, então o HUD e os menus usam o layout de 16:9; o texto, que o jogo deixa esticado em 16:9, sai na proporção certa. A câmera 3D tira a razão da projeção do preset de vídeo corrente (4:3 ou 16:9), e o carregamento do save repunha o 4:3 por cima do 16:9; com `--widescreen` o preset 16:9 volta depois do carregamento e, ao gravar, o save recebe de volta o preset que tinha, então a corrida e as telas 3D saem em 16:9 sem mudar o save. Sem `--widescreen` vale a opção de tela do jogo.
+- **Widescreen** (`widescreen.cpp`): with `gt4-run --widescreen` (the launcher's Widescreen option), GT4 stays in its own 16:9 mode even with a 4:3 save, so the HUD and menus use the 16:9 layout; the text, which the game leaves stretched in 16:9, comes out at the right aspect ratio. The 3D camera takes the projection ratio from the current video preset (4:3 or 16:9), and loading the save put 4:3 back over 16:9; with `--widescreen` the 16:9 preset comes back after loading and, when saving, the save gets back the preset it had, so the race and the 3D screens come out in 16:9 without changing the save. Without `--widescreen` the game's own screen option applies.
 - **Metal backend** (`runtime/src/gs/hw/metal.mm`, #57, epic #63): `gt4-run --renderer hw` (or `PS2_GS_RENDERER=hw`) gives the hardware renderer its own `MTLDevice`, queue and `CAMetalLayer`, next to the wgpu compute renderer, which stays the default until #62. For now the pass is clear and display: the CPU rasteriser still draws, the picture goes through a Metal render pass (and MetalFX on the same command buffer with `--upscale metalfx`), and headless `--frames-dir` dumps are read back through it. GS local memory and the vertex ring are shared `MTLBuffer`s waiting for the draw passes (#58); the MSL is compiled at runtime on a worker thread and kept in an `MTLBinaryArchive` under `~/Library/Caches/GT4`. The launcher has no switch for it (`hardware_renderer` in the settings file).
 - **Hardware draw path, untextured** (`runtime/src/gs/hw/draw.mm`, #69, epic #63): colour (RGBA8) and Z (Depth32Float, R32Uint for Z32) render targets per (base, width, format) at a scale per axis, GS fixed-point vertices in the shared ring, sprites, lines and points expanded to quads in the vertex shader, pipelines specialised from the GS state with function constants, blending and masks exact through framebuffer fetch. `build/gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out tsv]` checks every untextured primitive against the CPU renderer at 1x; `--hw-selftest <n> [--hw-seed s]` does the same on random GS state. Textured draws are the next sub-issue of #58.
 - **Progressive** (`video.cpp`): GT4's Screen Settings has a Video Output option (Normal, Progressive 480p, HDTV 1080i) that applies only while racing. With `gt4-run --progressive` (the launcher's Progressive option, on by default) races run in 480p even when the save says Normal, so each race frame is a full 640x448 picture instead of two line-doubled 224-line fields. Menus stay 480i, as on a PS2. The save does not change.
 
-`--json` troca o texto por um evento JSON por linha (etapa, andamento da compilação, rodadas de exploração, pronto ou erro).
+`--json` replaces the text with one JSON event per line (step, build progress, exploration rounds, done or error).
 
-## Menu no jogo
+## In-game menu
 
-**Esc** (ou o botão central do controle, o Guide) abre o menu sobre o jogo e pausa a emulação; Esc ou B voltam. Setas e Enter (direcional e A no controle) escolhem:
+**Esc** (or the controller's center button, the Guide) opens the menu over the game and pauses the emulation; Esc or B go back. Arrows and Enter (the d-pad and A on the controller) choose:
 
-- **Slot** (1 a 4), **Salvar estado** e **Carregar estado**: estados rápidos em `~/Library/Application Support/GT4/states/slotN.state`, com o `prep.stamp` de quem os gravou ao lado (`slotN.stamp`). Um estado de outra preparação aparece como "de outra preparação" e não carrega, porque o runtime e o código gerado podem ter mudado.
-- **Tela cheia** e **Volume** (de 0 a 100%, de 10 em 10).
-- **Voltar ao launcher**, que fecha o jogo.
+- **Slot** (1 to 4), **Save state** and **Load state**: quick states in `~/Library/Application Support/GT4/states/slotN.state`, with the `prep.stamp` of whoever saved them next to it (`slotN.stamp`). A state from another preparation appears as "from another preparation" and does not load, because the runtime and the generated code may have changed.
+- **Full screen** and **Volume** (0 to 100%, in steps of 10).
+- **Back to the launcher**, which closes the game.
 
-Com o menu aberto o PS2 não recebe nada do teclado nem do controle, e o que estava apertado ao fechar fica mudo até soltar, para o Enter de "Continuar" não virar um Start no jogo. O menu é desenhado pelo passe de blit: o runner monta uma imagem RGBA com fonte de bitmap (`ps2::set_overlay`) e o shader a mistura sobre o quadro. O launcher passa `--states <pasta> --stamp <prep.stamp>`; sem `--states` o salvar e o carregar ficam desligados.
+With the menu open the PS2 receives nothing from the keyboard or the controller, and whatever was held when it closed stays muted until released, so the Enter of "Continue" does not become a Start in the game. The menu is drawn by the blit pass: the runner builds an RGBA image with a bitmap font (`ps2::set_overlay`) and the shader blends it over the frame. The launcher passes `--states <folder> --stamp <prep.stamp>`; without `--states`, saving and loading are disabled.
 
-`gt4-run --controls <arquivo>` troca o mapeamento padrão de teclado e controle. Uma linha por entrada, com os nomes do SDL: `key cross Z`, `pad l2 lefttrigger`. Um botão sem linha fica sem mapeamento.
+`gt4-run --controls <file>` replaces the default keyboard and controller mapping. One line per input, with SDL names: `key cross Z`, `pad l2 lefttrigger`. A button without a line is left unmapped.
 
 ## MetalFX
 
-Com `gt4-run --upscale metalfx` (a opção MetalFX do launcher), o quadro do GS não é esticado pelo shader até a janela: o passe de blit o desenha na resolução interna, com o antialiasing de bordas, e o `MTLFXSpatialScaler` da Apple o amplia para o tamanho da imagem na janela, onde o menu do jogo é desenhado por cima. Bordas e texto ficam mais definidos; detalhe novo só vem de 2x e 3x. Se o MetalFX recusar os tamanhos (a janela menor que a resolução interna, por exemplo), o quadro sai pelo caminho normal.
+With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the GS frame is not stretched by the shader up to the window: the blit pass draws it at the internal resolution, with edge antialiasing, and Apple's `MTLFXSpatialScaler` scales it up to the size of the image in the window, where the game menu is drawn on top. Edges and text come out sharper; new detail only comes from 2x and 3x. If MetalFX rejects the sizes (the window smaller than the internal resolution, for example), the frame goes out through the normal path.
 
-O MetalFX roda nas texturas do próprio wgpu-native e precisa da fila de comandos dele, para o Metal ordenar o trabalho. O wgpu-native v29 devolve NULL em `wgpuQueueGetNativeMetalCommandQueue`, então o runtime guarda a fila que o wgpu cria durante o `wgpuAdapterRequestDevice` (`runtime/src/gs/gpu/metalfx.mm`).
+MetalFX runs on wgpu-native's own textures and needs its command queue, so Metal orders the work. wgpu-native v29 returns NULL from `wgpuQueueGetNativeMetalCommandQueue`, so the runtime keeps the queue that wgpu creates during `wgpuAdapterRequestDevice` (`runtime/src/gs/gpu/metalfx.mm`).
 
-## Créditos
+## Credits
 
-O recompilador e o runtime vêm do [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) de Samir Nuri (MIT). As tabelas VLC do decodificador MPEG vêm do [Play!](https://github.com/jpd002/Play-) (BSD 2-clause).
+The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause).
 
-O app inclui o [SDL2](https://www.libsdl.org) (zlib), o [Ninja](https://ninja-build.org) (Apache 2.0) e o [wgpu-native](https://github.com/gfx-rs/wgpu-native) (MIT); as licenças vão em `Contents/Resources/kit/licenses`.
+The app includes [SDL2](https://www.libsdl.org) (zlib), [Ninja](https://ninja-build.org) (Apache 2.0) and [wgpu-native](https://github.com/gfx-rs/wgpu-native) (MIT); the licenses go in `Contents/Resources/kit/licenses`.
 
-Gran Turismo e PlayStation são marcas da Sony Interactive Entertainment. Este projeto não é afiliado nem endossado pela Sony ou pela Polyphony Digital.
+Gran Turismo and PlayStation are trademarks of Sony Interactive Entertainment. This project is not affiliated with or endorsed by Sony or Polyphony Digital.
 
-## Licença
+## License
 
-MIT, veja [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

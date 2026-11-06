@@ -5,7 +5,7 @@ use prep::kit::Engine;
 use prep::pipeline::{self, Pending};
 use prep::stamp::{self, Freshness, Stamp};
 
-/// Um repositório e uma pasta de saída de mentira, só com o que o carimbo lê.
+/// A fake repository and output folder, with only what the stamp reads.
 fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&base);

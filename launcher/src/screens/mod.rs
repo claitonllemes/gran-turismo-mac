@@ -1,5 +1,5 @@
-//! Uma tela por aba. Cada uma tem o próprio arquivo, com `on_enter` quando a
-//! aba abre, `render` e, se precisar, o estado em `State`.
+//! One screen per tab. Each has its own file, with `on_enter` when the
+//! tab opens, `render` and, if needed, the state in `State`.
 
 pub mod card;
 pub mod controls;

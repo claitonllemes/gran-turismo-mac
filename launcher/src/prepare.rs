@@ -1,5 +1,5 @@
-//! A preparação vista pela interface: o estado de cada etapa e o log,
-//! montados a partir dos `prep::events::Event` que chegam pelo canal.
+//! The preparation as the interface sees it: each step's state and the log,
+//! built from the `prep::events::Event`s that arrive through the channel.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -8,7 +8,7 @@ use prep::events::{Event, Step};
 use prep::i18n::t;
 use prep::tr;
 
-/// As etapas do `prep`, na ordem de [`Step::ALL`], com o nome da tela.
+/// The `prep` steps, in the order of [`Step::ALL`], with the screen's name.
 pub fn steps() -> [(Step, &'static str); 7] {
     [
         (Step::Disc, t("Ler o disco", "Read the disc")),
@@ -62,7 +62,7 @@ pub struct StepView {
     pub state: StepState,
     /// "gt4-run: 120 de 900", "rodada 2 de até 8, 7200 quadros".
     pub detail: String,
-    /// De 0 a 1, quando a etapa sabe quanto falta.
+    /// From 0 to 1, when the step knows how much is left.
     pub progress: Option<f32>,
 }
 
@@ -80,14 +80,14 @@ pub struct LogLine {
     pub text: String,
 }
 
-/// Como a preparação terminou.
+/// How the preparation ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finished {
     pub ok: bool,
     pub seconds: u64,
 }
 
-/// O que chega da thread do `prep`.
+/// What arrives from the `prep` thread.
 #[derive(Clone, Debug)]
 pub enum Message {
     Event(Event),
@@ -103,7 +103,7 @@ pub struct Prep {
 }
 
 impl Prep {
-    /// Uma preparação nova, começando agora.
+    /// A new preparation, starting now.
     pub fn start() -> Prep {
         Prep {
             started: Some(Instant::now()),

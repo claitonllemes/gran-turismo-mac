@@ -1,7 +1,7 @@
 use prep::Error;
 use prep::core_gt4::{Core, R5900_FLAGS, Segment};
 
-/// Monta um CORE.GT4 com as seções dadas, no mesmo formato do disco.
+/// Builds a CORE.GT4 with the given sections, in the same format as on the disc.
 fn core_file(entry: u32, sections: &[(u32, &[u8])]) -> Vec<u8> {
     let mut image = Vec::new();
     for text in [&b"gt4"[..], b"build"] {
@@ -43,7 +43,7 @@ fn sections_are_sorted_and_merged() {
             (0x0010_0020, &code[0x20..0x30]), // dentro da primeira, bytes iguais
             (0x0010_0000, &code[..0x30]),
             (0x0010_0028, &[&code[0x28..0x30], &[0xaa; 8][..]].concat()), // estende a primeira
-            (0x0020_0004, b"next"), // encostada, não sobreposta: fica separada
+            (0x0020_0004, b"next"), // touching, not overlapping: stays separate
         ],
     );
     let core = Core::parse(&file).unwrap();
@@ -132,7 +132,7 @@ fn not_deflate() {
 
 #[test]
 fn section_table_must_end_exactly() {
-    // Monta à mão: uma seção que diz ter mais bytes do que tem.
+    // Built by hand: a section that claims more bytes than it has.
     let mut raw = vec![0, 0, 0, 0];
     raw.extend_from_slice(&1i32.to_le_bytes());
     raw.extend_from_slice(&0u32.to_le_bytes());

@@ -28,7 +28,7 @@ fn lists_and_reads_files_in_folders() {
 
     let files = image.files().unwrap();
     let paths: Vec<&str> = files.iter().map(|e| e.path.as_str()).collect();
-    // Na ordem dos registros: o gerador grava as subpastas antes dos arquivos.
+    // In record order: the generator writes the subfolders before the files.
     assert_eq!(
         paths,
         ["DATA/SUB/B.BIN", "DATA/A.BIN", "SYSTEM.CNF", "SCUS_123.45"]
@@ -150,7 +150,7 @@ fn broken_directory_record_is_an_error() {
     let mut data = layer("TEST", &disc());
     let root =
         u32::from_le_bytes(data[16 * 2048 + 158..16 * 2048 + 162].try_into().unwrap()) as usize;
-    data[root * 2048 + 68] = 20; // terceiro registro com tamanho menor que o mínimo
+    data[root * 2048 + 68] = 20; // third record with a size smaller than the minimum
     let image = Image::open(write("broken.iso", &data)).unwrap();
     assert!(matches!(image.files(), Err(Error::Invalid(_))));
 }

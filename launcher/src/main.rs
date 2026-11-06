@@ -1,5 +1,5 @@
-//! Launcher do Gran Turismo 4 em GPUI: escolhe o ISO, prepara com o crate
-//! `prep`, ajusta e abre o `gt4-run`.
+//! GPUI launcher for Gran Turismo 4: picks the ISO, prepares with the
+//! `prep` crate, adjusts the settings and opens `gt4-run`.
 
 mod app;
 mod logs;

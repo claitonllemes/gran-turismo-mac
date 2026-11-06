@@ -1,15 +1,15 @@
 #pragma once
 
-// Ganchos nativos do GT4: funções C++ que o código traduzido chama antes de
-// uma instrução do jogo. A lista fica em `gt4/hooks/<código do disco>.txt`
-// (`endereço instrução nome`) e o `eerecomp --hooks` gera a chamada:
+// Native GT4 hooks: C++ functions that the translated code calls before
+// a game instruction. The list lives in `gt4/hooks/<disc code>.txt`
+// (`address instruction name`) and `eerecomp --hooks` generates the call:
 //
-//     if (gt4::<nome>(c)) return;
+//     if (gt4::<name>(c)) return;
 //
-// O gancho vê e muda os registradores do EE em `c` e a memória do PS2. Devolve
-// false para seguir com a instrução do jogo, ou true depois de pôr em `c.pc`
-// onde o jogo continua (em geral `c.r[31].w[0]`, o retorno da função), para
-// trocar o resto da função.
+// The hook sees and changes the EE registers in `c` and the PS2 memory. It returns
+// false to continue with the game's instruction, or true after setting `c.pc`
+// to where the game continues (usually `c.r[31].w[0]`, the function's return), to
+// replace the rest of the function.
 
 #include "ps2/generated.hpp"
 

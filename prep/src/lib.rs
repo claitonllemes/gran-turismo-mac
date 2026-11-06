@@ -1,5 +1,5 @@
-//! Preparação do Gran Turismo 4: lê o disco do jogador e gera o que o
-//! recompilador consome.
+//! Gran Turismo 4 preparation: reads the player's disc and generates what the
+//! recompiler consumes.
 
 pub mod cnf;
 pub mod core_gt4;
@@ -17,11 +17,11 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
-    /// O arquivo não começa como uma imagem ISO 9660.
+    /// The file does not start like an ISO 9660 image.
     NotIso,
-    /// O arquivo está no formato esperado, mas com conteúdo inválido.
+    /// The file is in the expected format but has invalid content.
     Invalid(String),
-    /// Uma ferramenta externa (CMake, Ninja, clang++, recompiladores) falhou.
+    /// An external tool (CMake, Ninja, clang++, recompilers) failed.
     Tool {
         tool: String,
         message: String,

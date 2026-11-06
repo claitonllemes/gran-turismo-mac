@@ -1,7 +1,7 @@
-//! A tela Memory card (#41): os saves do card do slot 1, backup, importar e
-//! exportar no formato do PCSX2, e a lista de backups com restaurar.
+//! The Memory card screen (#41): the saves on the slot 1 card, backup, import and
+//! export in PCSX2's format, and the list of backups with restore.
 //!
-//! O estado da tela fica em [`State`], guardado em `Launcher::card`.
+//! The screen's state is in [`State`], kept in `Launcher::card`.
 
 use std::path::PathBuf;
 
@@ -21,42 +21,42 @@ use crate::state::{Busy, CardState};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
-/// Os seriais do GT4 que ganham o selo na lista de saves.
+/// The GT4 serials that get the badge in the saves list.
 const GT4: [&str; 2] = ["SCUS-97328", "SCES-51719"];
 fn filter() -> &'static str {
     t("Memory card do PCSX2", "PCSX2 memory card")
 }
 
-/// O estado próprio da tela.
+/// The screen's own state.
 #[derive(Default)]
 pub struct State {
-    /// `None` até a primeira leitura: a tela mostra "Lendo…".
+    /// `None` until the first read: the screen shows a reading message.
     card: Option<CardState>,
     backups: Vec<Backup>,
-    /// O resultado da última ação que deu certo.
+    /// The result of the last action that succeeded.
     message: Option<SharedString>,
 }
 
-/// Chamado quando a aba abre.
+/// Called when the tab opens.
 pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     load(this);
     cx.notify();
 }
 
-/// Chamado quando o jogo fecha: o jogo pode ter gravado no card.
+/// Called when the game closes: the game may have written to the card.
 pub fn on_game_exit(this: &mut Launcher, cx: &mut Context<Launcher>) {
     load(this);
     cx.notify();
 }
 
-/// Relê o card e os backups.
+/// Re-reads the card and the backups.
 fn load(this: &mut Launcher) {
     this.card.card = Some(this.backend.card_status());
     this.card.backups = this.backend.card_backups();
 }
 
-/// Mostra o resultado de uma ação: a mensagem no cartão ou o erro na faixa
-/// vermelha. Depois relê o card.
+/// Shows the result of an action: the message on the card or the error on the red
+/// banner. Then re-reads the card.
 fn finish(this: &mut Launcher, result: Result<String, String>, cx: &mut Context<Launcher>) {
     this.card.message = None;
     let result = result.map(|message| this.card.message = Some(message.into()));
@@ -96,7 +96,7 @@ fn choose_import(cx: &mut Context<Launcher>) {
             return;
         };
         let path = file.path().to_path_buf();
-        // Sem card não há o que perder; com card, pergunta antes de trocar.
+        // Without a card there is nothing to lose; with a card, asks before swapping.
         let Ok(exists) = this.update(cx, |this, _| this.backend.layout().memcard().is_file())
         else {
             return;
@@ -122,7 +122,7 @@ fn choose_import(cx: &mut Context<Launcher>) {
     .detach();
 }
 
-/// Pergunta com os botões `ok` e Cancelar; `true` se escolheu `ok`.
+/// Asks with the `ok` and Cancel buttons; `true` if `ok` was chosen.
 async fn confirm(title: &str, question: String, ok: &str) -> bool {
     AsyncMessageDialog::new()
         .set_level(MessageLevel::Warning)
@@ -161,7 +161,7 @@ fn choose_export(cx: &mut Context<Launcher>) {
     .detach();
 }
 
-/// Pergunta antes de trocar o card pelo backup.
+/// Asks before swapping the card for the backup.
 fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
     let (name, path) = (backup.name.clone(), backup.path.clone());
     cx.spawn(async move |this, cx| {
@@ -288,7 +288,7 @@ pub fn render(
     ]
 }
 
-/// O que há no card: um aviso ou a tabela de saves.
+/// What is on the card: a notice or the table of saves.
 fn content(state: Option<&CardState>, p: &Palette) -> AnyElement {
     let Some(state) = state else {
         return any(muted(p, t("Lendo…", "Reading…")));
@@ -397,8 +397,8 @@ fn kib(value: u32) -> String {
     }
 }
 
-/// A data do save (ISO 8601, na hora do Japão) no formato curto pt-BR e na
-/// hora do Mac: `03/11/2026, 09:15`. Se não der para ler, mostra como veio.
+/// The save's date (ISO 8601, in Japan time) in the short pt-BR format and in the
+/// Mac's time: `03/11/2026, 09:15`. If it cannot be read, shows it as it came.
 fn short_date(iso: &str) -> String {
     match epoch(iso).and_then(local) {
         Some((year, month, day, hour, minute)) => {
@@ -411,7 +411,7 @@ fn short_date(iso: &str) -> String {
     }
 }
 
-/// `AAAA-MM-DDTHH:MM:SS±HH:MM` em segundos desde 1970.
+/// `YYYY-MM-DDTHH:MM:SS±HH:MM` to seconds since 1970.
 fn epoch(iso: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| iso.get(range)?.parse::<i64>().ok();
     let bytes = iso.as_bytes();
@@ -429,7 +429,7 @@ fn epoch(iso: &str) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    // Dias desde 1970-01-01 (o `days_from_civil` de Howard Hinnant).
+    // Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -440,7 +440,7 @@ fn epoch(iso: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
-/// O `struct tm` do macOS.
+/// macOS's `struct tm`.
 #[repr(C)]
 struct Tm {
     sec: std::ffi::c_int,
@@ -460,12 +460,12 @@ unsafe extern "C" {
     fn localtime_r(time: *const i64, result: *mut Tm) -> *mut Tm;
 }
 
-/// Segundos desde 1970 na hora local do Mac, com o horário de verão do dia:
-/// (ano, mês, dia, hora, minuto). Pela libc, para não trazer dependência.
+/// Seconds since 1970 in the Mac's local time, with the day's daylight saving time:
+/// (year, month, day, hour, minute). Through libc, to avoid adding a dependency.
 fn local(epoch: i64) -> Option<(i32, i32, i32, i32, i32)> {
     let mut tm = std::mem::MaybeUninit::<Tm>::uninit();
-    // SAFETY: `localtime_r` só lê `epoch` e preenche `tm`; devolve nulo se
-    // falhar, e aí `tm` não é lido.
+    // SAFETY: `localtime_r` only reads `epoch` and fills `tm`; it returns null if
+    // it fails, and then `tm` is not read.
     let tm = unsafe {
         if localtime_r(&epoch, tm.as_mut_ptr()).is_null() {
             return None;
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn local_round_trips() {
-        // 2026-11-03 12:15 UTC: em qualquer fuso ainda é 3 de novembro.
+        // 2026-11-03 12:15 UTC: in any time zone it is still November 3.
         let (year, month, day, _, _) = local(1_793_708_130).unwrap();
         assert_eq!((year, month, day), (2026, 11, 3));
         assert_eq!(short_date("sem data"), "sem data");

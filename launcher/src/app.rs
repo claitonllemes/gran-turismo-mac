@@ -1,4 +1,4 @@
-//! A janela: barra lateral com as abas e a tela da aba aberta.
+//! The window: sidebar with the tabs and the screen of the open tab.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -42,16 +42,16 @@ pub struct Launcher {
     pub backend: Backend,
     pub screen: Screen,
     pub status: Status,
-    /// A faixa vermelha no topo da tela.
+    /// The red banner at the top of the screen.
     pub error: Option<SharedString>,
-    /// A faixa verde no topo da tela, como "Logs exportados".
+    /// The green banner at the top of the screen, like "Logs exportados".
     pub notice: Option<SharedString>,
     pub last_exit: Option<GameExit>,
-    /// Mostra o fim do log do jogo.
+    /// Shows the end of the game's log.
     pub show_tail: bool,
-    /// A preparação em andamento ou a última.
+    /// The preparation in progress, or the last one.
     pub prep: Prep,
-    /// O estado próprio de cada tela, em `screens/`.
+    /// Each screen's own state, in `screens/`.
     pub prepare_screen: screens::prepare::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
@@ -101,7 +101,7 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Roda uma ação; um erro vira a faixa vermelha.
+    /// Runs an action; an error becomes the red banner.
     pub fn attempt(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = &result {
             log::warn!("error on {:?}: {error}", self.screen);
@@ -110,14 +110,14 @@ impl Launcher {
         self.refresh(cx);
     }
 
-    /// Abre a pasta dos logs no Finder.
+    /// Opens the logs folder in Finder.
     pub fn open_logs(&mut self, cx: &mut Context<Self>) {
         let result = crate::logs::open_folder(&self.backend.root);
         self.attempt(result, cx);
     }
 
-    /// Pergunta onde salvar e grava o `.zip` com os logs; depois mostra o
-    /// arquivo no Finder.
+    /// Asks where to save and writes the `.zip` with the logs; then shows the
+    /// file in Finder.
     pub fn export_logs(&mut self, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(t("Exportar logs", "Export Logs"))
@@ -152,7 +152,7 @@ impl Launcher {
         .detach();
     }
 
-    /// O que o launcher sabe agora, para o `system.txt` do pacote de logs.
+    /// What the launcher knows now, for the log bundle's `system.txt`.
     fn summary(&self) -> String {
         let s = &self.status;
         let disc = match (&s.disc, &s.disc_error) {
@@ -207,7 +207,7 @@ impl Launcher {
         )
     }
 
-    /// Abre o diálogo do macOS e troca o ISO.
+    /// Opens the macOS dialog and changes the ISO.
     pub fn choose_iso(&mut self, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(t(
@@ -231,9 +231,9 @@ impl Launcher {
         .detach();
     }
 
-    /// Começa a preparação e abre a tela Preparar. Cada evento do `prep`
-    /// chega pelo canal e redesenha a tela; não há polling. `quick` pula a
-    /// exploração.
+    /// Starts the preparation and opens the Prepare screen. Each `prep` event
+    /// arrives through the channel and redraws the screen; there is no polling. `quick` skips
+    /// the exploration.
     pub fn start_prepare(&mut self, quick: bool, cx: &mut Context<Self>) {
         let receiver = match self.backend.prepare(quick) {
             Ok(receiver) => receiver,
@@ -265,7 +265,7 @@ impl Launcher {
         self.refresh(cx);
     }
 
-    /// Abre o `gt4-run` e esconde o launcher até o jogo fechar.
+    /// Opens `gt4-run` and hides the launcher until the game closes.
     pub fn play(&mut self, cx: &mut Context<Self>) {
         let (child, log) = match self.backend.play() {
             Ok(game) => game,
@@ -402,12 +402,12 @@ impl Render for Launcher {
     }
 }
 
-/// O launcher para as ações do menu do app, que não têm janela.
+/// The launcher, for the app menu actions, which have no window.
 pub struct Handle(pub WeakEntity<Launcher>);
 
 impl Global for Handle {}
 
-/// Roda `f` no launcher, se a janela ainda existe.
+/// Runs `f` on the launcher, if the window still exists.
 pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<Launcher>)) {
     if let Some(handle) = cx.try_global::<Handle>() {
         let launcher = handle.0.clone();
@@ -415,7 +415,7 @@ pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<La
     }
 }
 
-/// O botão "Exportar logs…" das faixas de erro e dos Ajustes.
+/// The "Export logs…" button of the error banners and of Settings.
 pub fn export_logs_button(id: &'static str, cx: &mut Context<Launcher>) -> Button {
     ui::button(id, t("Exportar logs…", "Export Logs…"))
         .on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))

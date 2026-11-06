@@ -1,4 +1,4 @@
-# Dados do jogo: nunca vão para o repositório
+# Game data: never goes into the repository
 *.iso
 *.chd
 *.cue
@@ -8,7 +8,7 @@
 games/
 generated/
 
-# Builds e dependências baixadas
+# Builds and downloaded dependencies
 build/
 target/
 

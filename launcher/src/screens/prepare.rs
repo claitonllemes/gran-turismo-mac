@@ -1,8 +1,8 @@
-//! A tela Preparar (#38): o estado de cada etapa do `prep`, a barra de
-//! andamento, o tempo decorrido e o log.
+//! The Prepare screen (#38): the state of each `prep` step, the progress
+//! bar, the elapsed time and the log.
 //!
-//! O estado da tela fica em [`State`], guardado em `Launcher::prepare_screen`.
-//! O modelo das etapas e do log vem de `crate::prepare`.
+//! The screen's state is in [`State`], kept in `Launcher::prepare_screen`.
+//! The model of the steps and the log comes from `crate::prepare`.
 
 use std::time::Duration;
 
@@ -23,20 +23,20 @@ use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
-/// O estado próprio da tela.
+/// The screen's own state.
 #[derive(Default)]
 pub struct State {
-    /// A rolagem do log, que acompanha o fim enquanto ninguém sobe.
+    /// The log's scroll, which follows the end while nobody scrolls up.
     log: ScrollHandle,
 }
 
-/// Chamado quando a aba abre.
+/// Called when the tab opens.
 pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
     this.prepare_screen.log.scroll_to_bottom();
 }
 
-/// Chamado quando a preparação começa: redesenha a cada segundo para o tempo
-/// decorrido andar, até a preparação acabar.
+/// Called when the preparation starts: redraws every second so the elapsed
+/// time advances, until the preparation ends.
 pub fn on_start(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.prepare_screen.log = ScrollHandle::new();
     cx.spawn(async move |this, cx| {
@@ -56,8 +56,8 @@ pub fn on_start(this: &mut Launcher, cx: &mut Context<Launcher>) {
     .detach();
 }
 
-/// Chamado antes de cada mensagem do `prep` entrar no log: se o log estava
-/// no fim, continua no fim.
+/// Called before each `prep` message enters the log: if the log was
+/// at the end, it stays at the end.
 pub fn before_message(this: &mut Launcher) {
     let log = &this.prepare_screen.log;
     if log.offset().y <= -log.max_offset().y + px(8.) {
@@ -242,7 +242,7 @@ pub fn render(
     ]
 }
 
-/// O círculo de cada etapa: vazio, pulsando, ✓ ou ✗.
+/// Each step's circle: empty, pulsing, ✓ or ✗.
 fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
     let (border, symbol, color) = match state {
         StepState::Pending => (p.line, "", p.muted),
@@ -277,7 +277,7 @@ fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
     }
 }
 
-/// A barra de andamento de uma compilação, de 0 a 1.
+/// A build's progress bar, from 0 to 1.
 fn bar(p: &Palette, progress: f32) -> AnyElement {
     any(div()
         .h(px(4.))

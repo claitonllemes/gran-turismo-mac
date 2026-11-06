@@ -1,20 +1,20 @@
-//! O kit do motor: o que o `prep` usa para traduzir e compilar o jogo sem
-//! CMake nem Homebrew. Sai do `cmake --install --component kit` (veja o
-//! `CMakeLists.txt`) e vai pronto dentro do app:
+//! The engine kit: what `prep` uses to translate and build the game without
+//! CMake or Homebrew. It comes from `cmake --install --component kit` (see
+//! `CMakeLists.txt`) and goes ready-made inside the app:
 //!
 //! ```text
-//! bin/       eerecomp, vurecomp e ninja
-//! lib/       libps2runtime.a, libgt4runner.a, libgt4hooks.a, libSDL2.a e
+//! bin/       eerecomp, vurecomp and ninja
+//! lib/       libps2runtime.a, libgt4runner.a, libgt4hooks.a, libSDL2.a and
 //!            libwgpu_native.a
-//! hooks/     ganchos nativos de cada versão do jogo (`<código do disco>.txt`)
-//! include/   cabeçalhos do runtime, que o C++ gerado inclui
-//! licenses/  licenças do que vai no app
-//! id         hash das fontes do motor de onde o kit saiu (`stamp::sources_hash`)
+//! hooks/     native hooks for each game version (`<disc code>.txt`)
+//! include/   runtime headers, which the generated C++ includes
+//! licenses/  licenses for what goes in the app
+//! id         hash of the engine sources the kit came from (`stamp::sources_hash`)
 //! ```
 //!
-//! O jogo é o C++ gerado mais o kit: o `prep` escreve um `build.ninja` que
-//! compila o gerado com o `clang++` das Command Line Tools e liga o
-//! `gt4-run` com as bibliotecas do kit.
+//! The game is the generated C++ plus the kit: `prep` writes a `build.ninja` that
+//! builds the generated code with the Command Line Tools' `clang++` and links
+//! `gt4-run` with the kit's libraries.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::stamp;
 use crate::{Result, invalid};
 
-/// Alvos do CMake que entram no kit.
+/// CMake targets that go into the kit.
 pub const TARGETS: [&str; 7] = [
     "eerecomp",
     "vurecomp",
@@ -33,7 +33,7 @@ pub const TARGETS: [&str; 7] = [
     "SDL2-static",
 ];
 
-/// Arquivos que um kit completo tem.
+/// Files a complete kit has.
 const FILES: [&str; 10] = [
     "bin/eerecomp",
     "bin/vurecomp",
@@ -47,22 +47,22 @@ const FILES: [&str; 10] = [
     "id",
 ];
 
-/// macOS mínimo, o mesmo do `CMAKE_OSX_DEPLOYMENT_TARGET`.
+/// Minimum macOS, the same as `CMAKE_OSX_DEPLOYMENT_TARGET`.
 pub const MACOS: &str = "14.0";
 
-/// De onde vem o motor.
+/// Where the engine comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Engine {
-    /// O repositório, com o `CMakeLists.txt`: o `prep` compila o kit com
-    /// CMake e Ninja na pasta de saída.
+    /// The repository, with `CMakeLists.txt`: `prep` builds the kit with
+    /// CMake and Ninja in the output folder.
     Source(PathBuf),
-    /// Um kit pronto, o que vai dentro do app.
+    /// A ready-made kit, the one that goes inside the app.
     Kit(PathBuf),
 }
 
 impl Engine {
-    /// O que identifica o motor no carimbo: o hash das fontes do repositório
-    /// ou o `id` do kit.
+    /// What identifies the engine in the stamp: the hash of the repository sources
+    /// or the kit's `id`.
     pub fn id(&self) -> Result<String> {
         match self {
             Engine::Source(source) => stamp::sources_hash(source),
@@ -89,7 +89,7 @@ impl Kit {
     pub fn ninja(&self) -> PathBuf {
         self.root.join("bin/ninja")
     }
-    /// Os ganchos nativos de uma versão do jogo; pode não existir.
+    /// The native hooks of a game version; may not exist.
     pub fn hooks(&self, serial: &str) -> PathBuf {
         self.root.join("hooks").join(format!("{serial}.txt"))
     }
@@ -102,7 +102,7 @@ impl Kit {
         Ok(text.trim().to_string())
     }
 
-    /// Erro com o primeiro arquivo que falta.
+    /// Error with the first missing file.
     pub fn check(&self) -> Result<()> {
         match FILES.iter().find(|file| !self.root.join(file).is_file()) {
             Some(file) => Err(self.incomplete(file)),
@@ -119,11 +119,11 @@ impl Kit {
     }
 }
 
-/// Opções do `clang++` para o C++ gerado; as mesmas do CMake em Release.
+/// `clang++` options for the generated C++; the same as CMake's in Release.
 const CXXFLAGS: &str = "-O3 -DNDEBUG -std=gnu++20 -arch arm64 \
                         -Wno-unused-label -Wno-unused-variable";
 
-/// Bibliotecas do kit, relativas a ele.
+/// The kit's libraries, relative to it.
 const LIBS: [&str; 5] = [
     "lib/libgt4runner.a",
     "lib/libgt4hooks.a",
@@ -132,17 +132,17 @@ const LIBS: [&str; 5] = [
     "lib/libwgpu_native.a",
 ];
 
-/// Frameworks do runtime (o `ps2runtime` no `CMakeLists.txt`) e do SDL2
-/// estático (o `Libs` do `sdl2.pc`).
+/// Runtime frameworks (`ps2runtime` in `CMakeLists.txt`) and static SDL2's
+/// (the `Libs` of `sdl2.pc`).
 const FRAMEWORKS: &str = "-framework Metal -framework MetalFX -framework QuartzCore -framework Foundation \
      -framework CoreFoundation -framework IOKit -framework IOSurface -framework CoreVideo \
      -framework Cocoa -framework ForceFeedback -framework Carbon -framework CoreAudio \
      -framework AudioToolbox -framework AVFoundation -framework GameController \
      -weak_framework CoreHaptics -lobjc";
 
-/// O `build.ninja` do jogo, rodado em `build/`: `kit` é um link para o kit e
-/// o C++ gerado fica em `../generated`, então nenhum caminho tem espaço. `units`
-/// são os nomes dos `.cpp` gerados.
+/// The game's `build.ninja`, run in `build/`: `kit` is a link to the kit and
+/// the generated C++ is in `../generated`, so no path has a space. `units`
+/// are the names of the generated `.cpp` files.
 pub fn build_ninja(units: &[String]) -> String {
     let mut out = format!(
         "# Gerado pelo prep: compila o C++ gerado do jogo e liga o gt4-run com o kit.\n\
@@ -181,7 +181,7 @@ pub fn build_ninja(units: &[String]) -> String {
     out
 }
 
-/// Caminho numa linha `build` do Ninja.
+/// A path on a Ninja `build` line.
 fn escape(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
@@ -193,7 +193,7 @@ fn escape(path: &str) -> String {
     out
 }
 
-/// Os `.cpp` gerados, em ordem.
+/// The generated `.cpp` files, in order.
 pub fn units(generated: &Path) -> Result<Vec<String>> {
     let mut units: Vec<String> = fs::read_dir(generated)?
         .flatten()

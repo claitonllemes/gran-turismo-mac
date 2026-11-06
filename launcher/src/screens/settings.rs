@@ -1,7 +1,7 @@
-//! A tela Ajustes: resolução interna, MetalFX, widescreen, tela cheia e logs.
+//! The Settings screen: internal resolution, MetalFX, widescreen, full screen and logs.
 //!
-//! Cada mudança grava o `launcher.json` na hora; o jogo lê os ajustes quando
-//! abre. A tela não tem estado próprio: os ajustes moram no `Backend`.
+//! Each change writes `launcher.json` right away; the game reads the settings when
+//! it opens. The screen has no state of its own: the settings live in `Backend`.
 
 use gpui::{
     AnyElement, Context, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder,
@@ -17,7 +17,7 @@ use crate::settings::Settings;
 use crate::theme::Palette;
 use crate::ui::{self, any, card, small};
 
-/// Chamado quando a aba abre.
+/// Called when the tab opens.
 pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}
 
 pub fn render(
@@ -150,7 +150,7 @@ pub fn render(
     ]
 }
 
-/// Muda uma cópia dos ajustes e grava; um erro vira a faixa vermelha.
+/// Changes a copy of the settings and writes it; an error becomes the red banner.
 fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Settings)) {
     let mut next = this.backend.settings.clone();
     edit(&mut next);
@@ -162,7 +162,7 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
 /// chosen one in red.
 fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div {
     const SCALES: [f32; 4] = [1.0, 2.0, 2.5, 3.0];
-    // O raio de dentro: 9 px da borda menos 1 px da linha.
+    // The inner radius: 9 px of the border minus 1 px of the line.
     let inner = px(8.);
     div()
         .flex()
@@ -199,8 +199,8 @@ fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div
         }))
 }
 
-/// O tamanho da imagem numa escala: 640×448 do PS2 vezes a escala, arredondado
-/// para cima como o `gt4-run` faz.
+/// The image size at a scale: the PS2's 640×448 times the scale, rounded
+/// up the way `gt4-run` does it.
 fn resolution(scale: f32) -> String {
     let side = |pixels: f32| (pixels * scale).ceil() as u32;
     format!("{}×{}", side(640.), side(448.))

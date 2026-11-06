@@ -1,6 +1,6 @@
-//! O estado do launcher sem a interface: o ISO, o carimbo do `prep`, as
-//! ferramentas e o `gt4-run`. Tudo roda na thread da interface, menos a
-//! espera pelo fim do jogo.
+//! The launcher's state without the interface: the ISO, the `prep` stamp, the
+//! tools and `gt4-run`. Everything runs on the interface thread, except the
+//! wait for the game to end.
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -34,27 +34,27 @@ pub struct Disc {
     pub path: PathBuf,
     pub serial: String,
     pub region: String,
-    /// Só a versão americana foi testada.
+    /// Only the American version was tested.
     pub tested: bool,
 }
 
-/// O que a tela Início mostra.
+/// What the Home screen shows.
 #[derive(Clone, Debug)]
 pub struct Status {
     pub tools: Tools,
     pub disc: Option<Disc>,
     pub disc_error: Option<String>,
-    /// Pronto para jogar.
+    /// Ready to play.
     pub ready: bool,
-    /// Por que preparar (de novo).
+    /// Why to prepare (again).
     pub reason: Option<String>,
-    /// Nunca preparou este disco: o botão diz Preparar, não Preparar de novo.
+    /// Never prepared this disc: the button says Prepare, not Prepare again.
     pub never_prepared: bool,
-    /// Funções e microprogramas que o jogo gravou desde a preparação.
+    /// Functions and microprograms the game recorded since the preparation.
     pub pending: Pending,
 }
 
-/// O memory card do slot 1.
+/// The memory card in slot 1.
 #[derive(Clone, Debug)]
 pub struct CardState {
     pub path: PathBuf,
@@ -63,11 +63,11 @@ pub struct CardState {
     pub error: Option<String>,
 }
 
-/// Como o jogo terminou.
+/// How the game ended.
 #[derive(Clone, Debug)]
 pub struct GameExit {
     pub code: Option<i32>,
-    /// O motivo da última linha `[ee] stopped after ...: <motivo>`.
+    /// The reason on the last `[ee] stopped after ...: <reason>` line.
     pub reason: Option<String>,
     pub seconds: u64,
     pub log: PathBuf,
@@ -75,7 +75,7 @@ pub struct GameExit {
 }
 
 impl GameExit {
-    /// Fechou a janela do jogo, sem erro.
+    /// Closed the game window, without error.
     pub fn normal(&self) -> bool {
         self.reason.as_deref() == Some("window closed") && self.code == Some(0)
     }
@@ -84,7 +84,7 @@ impl GameExit {
 pub struct Backend {
     /// `~/Library/Application Support/GT4`.
     pub root: PathBuf,
-    /// O kit dentro do app ou, sem ele, o repositório.
+    /// The kit inside the app or, without it, the repository.
     pub engine: Engine,
     pub settings: Settings,
     pub busy: Busy,
@@ -147,7 +147,7 @@ impl Backend {
         }
     }
 
-    /// Confere o disco antes de guardar o caminho.
+    /// Checks the disc before keeping the path.
     pub fn choose_iso(&mut self, path: PathBuf) -> Result<(), String> {
         let disc = inspect(&path).inspect_err(|error| {
             log::warn!("ISO rejected {}: {error}", path.display());
@@ -163,7 +163,7 @@ impl Backend {
         self.store(settings)
     }
 
-    /// Erro se a preparação ou o jogo estiverem rodando.
+    /// Error if the preparation or the game is running.
     fn idle(&self) -> Result<(), String> {
         match self.busy {
             Busy::Idle => Ok(()),
@@ -176,7 +176,7 @@ impl Backend {
         }
     }
 
-    /// Passa de livre para `next`.
+    /// Goes from free to `next`.
     fn claim(&mut self, next: Busy) -> Result<(), String> {
         self.idle()?;
         self.busy = next;
@@ -187,9 +187,9 @@ impl Backend {
         self.busy = Busy::Idle;
     }
 
-    /// Roda o pipeline do `prep` numa thread. Cada evento chega pelo canal
-    /// como [`Message::Event`] e, no fim, um [`Message::Finished`]; o canal
-    /// fecha depois dele. `quick` pula a exploração.
+    /// Runs the `prep` pipeline on a thread. Each event arrives through the channel
+    /// as a [`Message::Event`] and, at the end, a [`Message::Finished`]; the channel
+    /// closes after it. `quick` skips the exploration.
     pub fn prepare(&mut self, quick: bool) -> Result<smol::channel::Receiver<Message>, String> {
         let iso = self
             .settings
@@ -256,9 +256,9 @@ impl Backend {
         Ok(())
     }
 
-    /// Abre o `gt4-run` com os ajustes e o log em `logs/gt4-run.log`.
+    /// Opens `gt4-run` with the settings and the log in `logs/gt4-run.log`.
     pub fn play(&mut self) -> Result<(Child, PathBuf), String> {
-        // Antes de tudo: o jogo aberto ainda escreve no log.
+        // Before anything: the open game still writes to the log.
         self.idle()?;
         let settings = self.settings.clone();
         let iso = settings
@@ -277,8 +277,8 @@ impl Backend {
         fs::write(&controls, settings.controls.to_text()).map_err(|e| e.to_string())?;
         fs::create_dir_all(layout.logs()).map_err(|e| e.to_string())?;
         let log_path = layout.logs().join("gt4-run.log");
-        // O log do jogo anterior fica em `gt4-run.prev.log`: quem abre de novo
-        // depois de um crash não perde o que aconteceu.
+        // The previous game's log stays in `gt4-run.prev.log`: whoever opens it again
+        // after a crash does not lose what happened.
         crate::logs::rotate(&log_path);
         let log = fs::File::create(&log_path).map_err(|e| e.to_string())?;
 
@@ -295,7 +295,7 @@ impl Backend {
             .arg(self.root.join("states"))
             .arg("--stamp")
             .arg(self.root.join(stamp::FILE))
-            // O que faltar ao jogar fica gravado para a preparação rápida.
+            // What is missing when playing is recorded for the quick preparation.
             .arg("--misses")
             .arg(layout.misses())
             .env("PS2_VU_RECORD", layout.vu1())
@@ -336,10 +336,10 @@ impl Backend {
     }
 }
 
-/// O que as telas Ajustes, Controles e Memory card usam.
+/// What the Settings, Controls and Memory card screens use.
 impl Backend {
-    /// Grava os ajustes; o ISO muda só por [`Backend::choose_iso`], que
-    /// confere o disco.
+    /// Writes the settings; the ISO changes only through [`Backend::choose_iso`], which
+    /// checks the disc.
     pub fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
         let mut settings = settings.sanitize();
         settings.iso = self.settings.iso.clone();
@@ -380,8 +380,8 @@ impl Backend {
         memcard::backup(&self.layout().memcard(), &self.root)
     }
 
-    /// Troca o card do jogo por outro (um `.ps2` do PCSX2 ou um backup); o
-    /// atual vira backup antes.
+    /// Swaps the game's card for another (a PCSX2 `.ps2` or a backup); the
+    /// current one becomes a backup first.
     pub fn card_import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
         if self.busy == Busy::Playing {
             return Err(t(
@@ -417,7 +417,7 @@ fn inspect(path: &Path) -> Result<Disc, String> {
     })
 }
 
-/// Espera o jogo fechar; roda fora da thread da interface.
+/// Waits for the game to close; runs off the interface thread.
 pub fn wait(mut child: Child, log: PathBuf, started: Instant) -> GameExit {
     let status = child.wait();
     let (reason, tail) = game_log(&log);
@@ -445,7 +445,7 @@ pub fn wait(mut child: Child, log: PathBuf, started: Instant) -> GameExit {
     exit
 }
 
-/// O motivo da última linha `[ee] stopped after ...: <motivo>` e o fim do log.
+/// The reason on the last `[ee] stopped after ...: <reason>` line and the end of the log.
 fn game_log(path: &Path) -> (Option<String>, String) {
     let Ok(file) = fs::File::open(path) else {
         return (None, String::new());
@@ -460,8 +460,8 @@ fn game_log(path: &Path) -> (Option<String>, String) {
     (reason, tail)
 }
 
-/// O kit em `Contents/Resources/kit`, dentro do app; sem ele (`cargo run`),
-/// o repositório: `GT4_SOURCE` ou a pasta acima de `launcher/`.
+/// The kit in `Contents/Resources/kit`, inside the app; without it (`cargo run`),
+/// the repository: `GT4_SOURCE` or the folder above `launcher/`.
 fn engine() -> Engine {
     let bundled = std::env::current_exe()
         .ok()
@@ -475,7 +475,7 @@ fn engine() -> Engine {
     Engine::Source(fs::canonicalize(&path).unwrap_or(path))
 }
 
-/// `1 min 5 s` ou `42 s`.
+/// `1 min 5 s` or `42 s`.
 pub fn duration(seconds: u64) -> String {
     if seconds >= 60 {
         format!("{} min {} s", seconds / 60, seconds % 60)

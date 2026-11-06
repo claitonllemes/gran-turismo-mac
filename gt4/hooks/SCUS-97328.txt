@@ -1,9 +1,9 @@
-# Ganchos nativos do Gran Turismo 4 americano (SCUS-97328), lidos pelo
-# eerecomp --hooks: endereço, instrução que o jogo tem nele e função em gt4/.
-# Um gancho cuja instrução não bate (outra versão do jogo) fica de fora.
+# Native hooks for the American Gran Turismo 4 (SCUS-97328), read by
+# eerecomp --hooks: address, the instruction the game has there, and the function in gt4/.
+# A hook whose instruction does not match (another game version) is left out.
 
-# Widescreen (widescreen.cpp): o modo 16:9 do jogo com --widescreen e o texto
-# na proporção certa em 16:9
+# Widescreen (widescreen.cpp): the game's 16:9 mode with --widescreen and text
+# at the right aspect ratio in 16:9
 00439108 0005382B wide_mode    # sltu a3, zero, a1: a1 é o 16:9 pedido
 004390D0 C4810010 wide_query   # lwc1 f1, 0x10(a0): começo da pergunta "é 16:9?"
 00492A34 16020006 text_width   # bne s0, v0, depois de lwc1 f26, 0x24(s2)

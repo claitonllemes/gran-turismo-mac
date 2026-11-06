@@ -1,6 +1,6 @@
-//! Leitura de imagens ISO 9660 de DVD de PS2, incluindo as duas camadas de
-//! um DVD9: a segunda camada tem o próprio descritor de volume e os setores
-//! dela contam a partir do início dessa camada.
+//! Reading PS2 DVD ISO 9660 images, including the two layers of a
+//! DVD9: the second layer has its own volume descriptor and its sectors
+//! count from the start of that layer.
 
 use std::fs::File;
 use std::io::Write;
@@ -13,14 +13,14 @@ pub const SECTOR: u64 = 2048;
 
 const DESCRIPTOR: &[u8] = b"\x01CD001";
 const PVD_SECTOR: u64 = 16;
-/// Até onde depois do fim da primeira camada procurar o descritor da segunda.
+/// How far past the end of the first layer to look for the second one's descriptor.
 const LAYER_SEARCH: u64 = 64;
 const MAX_DEPTH: usize = 32;
 
 #[derive(Debug, Clone)]
 pub struct Layer {
     pub index: usize,
-    /// Setor da imagem onde a camada começa.
+    /// Image sector where the layer starts.
     pub base: u64,
     pub volume: String,
     pub sectors: u64,
@@ -41,10 +41,10 @@ impl Layer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// Caminho no disco, separado por `/`, sem a versão `;1`.
+    /// Path on the disc, separated by `/`, without the `;1` version.
     pub path: String,
     pub layer: usize,
-    /// Setor absoluto na imagem.
+    /// Absolute sector in the image.
     pub sector: u64,
     pub size: u64,
 }
@@ -88,7 +88,7 @@ impl Image {
         &self.layers
     }
 
-    /// Todos os arquivos das duas camadas, na ordem dos diretórios.
+    /// All files of both layers, in directory order.
     pub fn files(&self) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         for layer in &self.layers {
@@ -97,7 +97,7 @@ impl Image {
         Ok(out)
     }
 
-    /// Procura um arquivo sem diferenciar maiúsculas; aceita `\` e `/` no início.
+    /// Looks for a file case-insensitively; accepts `\` and `/` at the start.
     pub fn find(&self, path: &str) -> Result<Option<Entry>> {
         let wanted = path
             .replace('\\', "/")
@@ -115,7 +115,7 @@ impl Image {
         Ok(data)
     }
 
-    /// Copia o arquivo para `root/<caminho no disco>` e devolve o destino.
+    /// Copies the file to `root/<path on disc>` and returns the destination.
     pub fn extract(&self, entry: &Entry, root: &Path) -> Result<PathBuf> {
         let destination = root.join(&entry.path);
         if let Some(parent) = destination.parent() {

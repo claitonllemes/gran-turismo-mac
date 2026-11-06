@@ -1,9 +1,9 @@
-//! O log do launcher e o pacote de logs para relatar um problema.
+//! The launcher's log and the log bundle for reporting a problem.
 //!
-//! `logs/launcher.log` recebe tudo o que o launcher registra (e os panics);
-//! a abertura anterior fica em `launcher.prev.log`. O pacote é um `.zip` com
-//! os logs, os ajustes, o carimbo do `prep`, um resumo do Mac e os relatórios
-//! de crash recentes do macOS.
+//! `logs/launcher.log` receives everything the launcher records (and panics);
+//! the previous run is kept in `launcher.prev.log`. The bundle is a `.zip` with
+//! the logs, the settings, the `prep` stamp, a summary of the Mac and the recent
+//! macOS crash reports.
 
 use std::fs;
 use std::io::{self, Write};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-/// Grava cada linha no arquivo e também no stderr (o `cargo run` vê).
+/// Writes each line to the file and also to stderr (`cargo run` sees it).
 struct Tee(fs::File);
 
 impl Write for Tee {
@@ -30,8 +30,8 @@ pub fn dir(root: &Path) -> PathBuf {
     root.join("logs")
 }
 
-/// Liga o log em `logs/launcher.log`. `RUST_LOG` ainda manda no filtro.
-/// Sem a pasta, o log fica só no stderr.
+/// Hooks the log up to `logs/launcher.log`. `RUST_LOG` still controls the filter.
+/// Without the folder, the log goes only to stderr.
 pub fn init(root: &Path) {
     let mut builder = env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("warn,gt4_launcher=info"),
@@ -52,7 +52,7 @@ pub fn init(root: &Path) {
         return;
     }
 
-    // Um panic vai para o log com o backtrace antes da mensagem padrão.
+    // A panic goes to the log with the backtrace before the default message.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!(
@@ -70,7 +70,7 @@ pub fn rotate(path: &Path) {
     }
 }
 
-/// A primeira linha do log: versão, Mac e onde estão os dados.
+/// The first log line: version, Mac and where the data is.
 pub fn startup(root: &Path, engine: &str) {
     log::info!(
         "gt4-launcher {} | {} | {} | language {:?} | data in {} | {engine}",
@@ -82,7 +82,7 @@ pub fn startup(root: &Path, engine: &str) {
     );
 }
 
-/// Abre a pasta dos logs no Finder.
+/// Opens the logs folder in Finder.
 pub fn open_folder(root: &Path) -> Result<(), String> {
     let dir = dir(root);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -93,13 +93,13 @@ pub fn open_folder(root: &Path) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// O nome que o diálogo de exportar sugere.
+/// The name the export dialog suggests.
 pub fn file_name() -> String {
     format!("GT4-logs-{}.zip", crate::memcard::timestamp())
 }
 
-/// Monta o pacote numa pasta temporária e compacta com o `ditto` em `dest`.
-/// `summary`: o que o launcher sabe agora (disco, ajustes, ferramentas).
+/// Builds the bundle in a temporary folder and compresses it with `ditto` into `dest`.
+/// `summary`: what the launcher knows now (disc, settings, tools).
 pub fn export(root: &Path, summary: &str, dest: &Path) -> Result<(), String> {
     let name = dest
         .file_stem()
@@ -131,7 +131,7 @@ fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
             copy(file, &logs.join("prep"))?;
         }
     }
-    // A última exploração da preparação completa.
+    // The last exploration of the full preparation.
     let explore = root.join("explore/run.log");
     if explore.is_file() {
         fs::copy(&explore, logs.join("explore.log")).map_err(|e| e.to_string())?;
@@ -181,7 +181,7 @@ fn copy(file: &Path, dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Os arquivos `*.ext` de uma pasta, sem descer.
+/// The `*.ext` files of a folder, without descending.
 fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -194,7 +194,7 @@ fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     files
 }
 
-/// Os relatórios de crash do jogo e do launcher dos últimos 7 dias.
+/// The game's and the launcher's crash reports from the last 7 days.
 fn recent_crashes() -> Vec<PathBuf> {
     const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
     let Some(home) = std::env::var_os("HOME") else {
@@ -259,7 +259,7 @@ fn memory() -> String {
         .unwrap_or_else(|_| "?".into())
 }
 
-/// A saída de um comando numa linha, ou `?`.
+/// A command's output on one line, or `?`.
 fn command(program: &str, args: &[&str]) -> String {
     Command::new(program)
         .args(args)

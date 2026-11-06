@@ -159,7 +159,7 @@ fn core(source: &str, output: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// O repositório deste `prep`.
+/// This `prep`'s repository.
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -253,7 +253,7 @@ fn parse_gt4(args: &[&str], json: &mut bool) -> Result<Config, Error> {
     Ok(config)
 }
 
-/// `decile`: último décimo de compilação mostrado, para não imprimir cada arquivo.
+/// `decile`: last tenth of the build shown, so as not to print every file.
 fn print_event(event: &Event, decile: &mut Option<(String, u32)>) {
     match event {
         Event::Step { step } => {
@@ -315,7 +315,7 @@ fn print_event(event: &Event, decile: &mut Option<(String, u32)>) {
     }
 }
 
-/// Aspas simples para colar no terminal.
+/// Single quotes for pasting into the terminal.
 fn shell(path: &Path) -> String {
     let text = path.to_string_lossy();
     if text

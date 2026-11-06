@@ -1,4 +1,4 @@
-//! A tela Início: ferramentas, disco e jogo.
+//! The Home screen: tools, disc and game.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, ParentElement,

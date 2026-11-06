@@ -12,11 +12,11 @@ path = "src/main.rs"
 
 [dependencies]
 prep = { path = "../prep" }
-# O gpui-component 0.9 usa o gpui-pre, um snapshot do GPUI do Zed publicado
-# no crates.io; o `gpui` 0.2.x de lá é de 2025 e não serve para ele.
+# gpui-component 0.9 uses gpui-pre, a snapshot of Zed's GPUI published
+# on crates.io; the `gpui` 0.2.x there is from 2025 and does not fit it.
 gpui = { package = "gpui-pre", version = "=0.3.11" }
-# `runtime_shaders`: sem o compilador `metal` (só as Command Line Tools), os
-# shaders compilam quando a janela abre. `font-kit`: sem ele não sai texto.
+# `runtime_shaders`: without the `metal` compiler (only the Command Line Tools), the
+# shaders compile when the window opens. `font-kit`: without it no text is drawn.
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", features = ["font-kit", "runtime_shaders"] }
 gpui-component = "=0.9.0"
 rfd = "0.17.2"

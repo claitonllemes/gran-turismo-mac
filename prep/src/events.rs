@@ -1,25 +1,25 @@
-//! Progresso da preparação em eventos estruturados: o launcher lê uma linha
-//! JSON por evento (`prep gt4 --json`) e o terminal mostra texto.
+//! Preparation progress as structured events: the launcher reads one
+//! JSON line per event (`prep gt4 --json`) and the terminal shows text.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::i18n::t;
 
-/// As etapas, na ordem em que rodam.
+/// The steps, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Lê o SYSTEM.CNF e confere que o disco é o GT4.
+    /// Reads SYSTEM.CNF and checks that the disc is GT4.
     Disc,
-    /// Descompacta o CORE.GT4 no `core.elf`.
+    /// Decompresses CORE.GT4 into `core.elf`.
     Core,
-    /// Compila o kit do motor (repositório) ou confere o do app.
+    /// Builds the engine kit (repository) or checks the app's.
     Tools,
-    /// Traduz o código do EE para C++.
+    /// Translates the EE code to C++.
     Translate,
-    /// Roda o jogo sem janela para achar código e microprogramas que faltam.
+    /// Runs the game without a window to find missing code and microprograms.
     Explore,
-    /// Traduz os microprogramas da VU1 gravados.
+    /// Translates the recorded VU1 microprograms.
     Vu,
     /// Compila o `gt4-run` final.
     Build,
@@ -60,7 +60,7 @@ impl Step {
         }
     }
 
-    /// Posição a partir de 1.
+    /// Position starting from 1.
     pub fn number(self) -> usize {
         Step::ALL.iter().position(|&s| s == self).unwrap() + 1
     }
@@ -68,49 +68,49 @@ impl Step {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Uma etapa começou.
+    /// A step started.
     Step { step: Step },
-    /// Linha informativa da etapa atual.
+    /// Informational line for the current step.
     Info { message: String },
-    /// Algo que não impede a preparação mas piora o resultado.
+    /// Something that does not stop the preparation but worsens the result.
     Warning { message: String },
-    /// Andamento de uma compilação do Ninja.
+    /// Progress of a Ninja build.
     Compile {
         target: String,
         done: u32,
         total: u32,
     },
-    /// Uma rodada de exploração começou.
+    /// An exploration round started.
     RoundStart {
         round: u32,
         rounds: u32,
         frames: u32,
     },
-    /// Uma rodada de exploração terminou.
+    /// An exploration round finished.
     RoundEnd {
         round: u32,
-        /// Por que o jogo parou: "frame limit reached", "missing code at ...".
+        /// Why the game stopped: "frame limit reached", "missing code at ...".
         reason: String,
-        /// Quadros que o jogo chegou a rodar.
+        /// Frames the game managed to run.
         frames: Option<u64>,
-        /// Funções novas somadas ao `entries.txt`.
+        /// New functions added to `entries.txt`.
         added: usize,
-        /// Microprogramas da VU1 gravados até agora.
+        /// VU1 microprograms recorded so far.
         vu_programs: usize,
     },
-    /// Pronto: como rodar o jogo.
+    /// Done: how to run the game.
     Done {
         runner: PathBuf,
         elf: PathBuf,
         disc: PathBuf,
         memcard: PathBuf,
     },
-    /// A preparação falhou.
+    /// The preparation failed.
     Error { message: String },
 }
 
 impl Event {
-    /// Uma linha JSON, sem quebras de linha dentro.
+    /// A JSON line, with no line breaks inside.
     pub fn to_json(&self) -> String {
         let mut o = Json::new(self.name());
         match self {

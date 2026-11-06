@@ -1,12 +1,12 @@
-// Widescreen do GT4. Com `gt4-run --widescreen`, o jogo entra no próprio modo
-// 16:9 (wide_mode), e o texto, que o GT4 deixa esticado em 16:9, sai na
-// proporção certa (text_width e text_scale), e o preset de vídeo 16:9 volta
-// depois de o jogo carregar as configurações do save (screen_preset), o que
-// leva a câmera 3D da corrida a 16:9.
+// GT4 widescreen. With `gt4-run --widescreen`, the game enters its own
+// 16:9 mode (wide_mode), and the text, which GT4 leaves stretched in 16:9, comes out at the
+// right aspect ratio (text_width and text_scale), and the 16:9 video preset comes back
+// after the game loads the save's settings (screen_preset), which
+// takes the race's 3D camera to 16:9.
 //
-// A correção do texto vem da pesquisa do Aero_ no patch "Widescreen 16:9" do
-// SCUS-97328 no PCSX2/pcsx2_patches; aqui vira C++ chamado pelo código
-// traduzido, sem escrever instruções na memória.
+// The text fix comes from Aero_'s research on the "Widescreen 16:9" patch for
+// SCUS-97328 in PCSX2/pcsx2_patches; here it becomes C++ called by the translated
+// code, without writing instructions to memory.
 
 #include "gt4/hooks.hpp"
 
@@ -16,25 +16,25 @@ namespace gt4 {
 
 namespace {
 
-// Byte do modo de tela do jogo: diferente de zero em 16:9.
+// The game's screen mode byte: nonzero in 16:9.
 constexpr std::uint32_t kWideMode = 0x006184F0u;
 
 bool wide() { return ps2::ld8(kWideMode) != 0; }
 
-// Tabela de presets de vídeo do jogo, 48 bytes por modo, preenchida na
-// inicialização: 0 = 4:3, 1 = 16:9, 2 = 4:3 progressivo, 3 = 16:9 progressivo.
+// The game's video preset table, 48 bytes per mode, filled in at
+// initialization: 0 = 4:3, 1 = 16:9, 2 = 4:3 progressive, 3 = 16:9 progressive.
 constexpr std::uint32_t kPresets = 0x00622E90u;
-constexpr std::uint32_t kPresetWords = 11;        // 44 bytes: o que 0x00439108 copia
-constexpr std::uint32_t kAppScreen = 0x00622F4Cu; // ponteiro para o objeto da aplicação
-constexpr std::uint32_t kScreenObject = 0x38CB0u; // objeto de tela dentro do objeto da aplicação
+constexpr std::uint32_t kPresetWords = 11;        // 44 bytes: what 0x00439108 copies
+constexpr std::uint32_t kAppScreen = 0x00622F4Cu; // pointer to the application object
+constexpr std::uint32_t kScreenObject = 0x38CB0u; // screen object inside the application object
 constexpr std::uint32_t kScreenPreset = 36;       // preset corrente dentro do objeto de tela
 
-// Preset de vídeo que veio do save, guardado para devolvê-lo ao gravar. Num
-// card sem save (o primeiro) nada é carregado e não há o que devolver.
+// Video preset that came from the save, kept to give it back on saving. On a
+// card without a save (the first one) nothing is loaded and there is nothing to give back.
 std::uint32_t g_saved_preset[kPresetWords];
 bool g_have_saved_preset = false;
 
-// Índice (0 a 3) do preset da tabela igual ao de `at`, ou 4 se nenhum for.
+// Index (0 to 3) of the table preset equal to the one at `at`, or 4 if none is.
 std::uint32_t preset_mode(std::uint32_t at) {
     for (std::uint32_t i = 0; i < 4; ++i) {
         bool same = true;
@@ -47,18 +47,18 @@ std::uint32_t preset_mode(std::uint32_t at) {
 
 }
 
-// 0x00439108 copia para a estrutura da tela (a0) o modo de vídeo pedido:
-// a1 diferente de zero é 16:9 e a2 é progressivo. É por aqui que passam o
-// boot e a opção de tela do jogo, então pedir 16:9 aqui põe o jogo inteiro em
-// 16:9 sem mudar o save. Sem --widescreen vale a opção do jogo.
+// 0x00439108 copies the requested video mode into the screen structure (a0):
+// a1 nonzero is 16:9 and a2 is progressive. Both the boot and the game's screen
+// option go through here, so requesting 16:9 here puts the whole game in
+// 16:9 without changing the save. Without --widescreen the game's option applies.
 bool wide_mode(ps2::Cpu &c) {
     if (ps2::g_options.widescreen) ps2::set32(c.r[5], 1);
     return false;
 }
 
-// 0x004390D0 responde se a estrutura da tela (a0) está em 16:9 (largura /
-// altura >= 1,5). O save traz a estrutura pronta e a copia sem passar por
-// 0x00439108, então com --widescreen a resposta é sempre sim.
+// 0x004390D0 answers whether the screen structure (a0) is in 16:9 (width /
+// height >= 1.5). The save brings the structure ready-made and copies it without going through
+// 0x00439108, so with --widescreen the answer is always yes.
 bool wide_query(ps2::Cpu &c) {
     if (!ps2::g_options.widescreen) return false;
     ps2::set32(c.r[2], 1);
@@ -66,21 +66,21 @@ bool wide_query(ps2::Cpu &c) {
     return true;
 }
 
-// Desenho do texto: f26 acabou de receber a largura do caractere
-// (`lwc1 f26, 0x24(s2)` em 0x00492A30). Em 16:9 ela vira 3/4: 640 de 4:3
-// ocupam a largura de 16:9.
+// Text drawing: f26 has just received the character's width
+// (`lwc1 f26, 0x24(s2)` at 0x00492A30). In 16:9 it becomes 3/4: 640 pixels of 4:3
+// take up the width of 16:9.
 bool text_width(ps2::Cpu &c) {
     if (wide()) c.f[26] = ps2::fp::mul(c.f[26], 0x3F400000u); // 0.75
     return false;
 }
 
-// 0x0043ABE4 vem logo depois de 0x00437608, que na thread 19 copia as
-// configurações do save por cima do objeto de tela, inclusive o preset de
-// vídeo corrente. A câmera 3D tira a razão da projeção desse preset
-// (275 x 0,97 / 205 = 1,3012 em 4:3, 425 x 0,98 / 240 = 1,735 em 16:9), e o
-// save traz o 4:3, que desfazia o 16:9 que 0x00439108 pôs na inicialização.
-// Com --widescreen o preset 16:9 (interlaçado ou progressivo, como o do save)
-// volta, como se a opção de tela do jogo estivesse em 16:9.
+// 0x0043ABE4 comes right after 0x00437608, which on thread 19 copies the
+// save's settings over the screen object, including the current video
+// preset. The 3D camera takes the projection ratio from that preset
+// (275 x 0.97 / 205 = 1.3012 in 4:3, 425 x 0.98 / 240 = 1.735 in 16:9), and the
+// save carries the 4:3 one, which undid the 16:9 that 0x00439108 set at initialization.
+// With --widescreen the 16:9 preset (interlaced or progressive, like the save's)
+// comes back, as if the game's screen option were set to 16:9.
 bool screen_preset(ps2::Cpu &c) {
     if (!ps2::g_options.widescreen) return false;
     const std::uint32_t dst = c.r[16].w[0] + kScreenObject + kScreenPreset;
@@ -94,12 +94,12 @@ bool screen_preset(ps2::Cpu &c) {
     return false;
 }
 
-// 0x00437580 é o fim da cópia do bloco de configurações (4544 bytes a partir
-// de objeto + 8) para o buffer do save, que está em a0 (r4). O preset 16:9
-// de cima é do jogo ao vivo, não uma escolha do jogador; no buffer volta o do
-// save (o preset fica em buffer + 28), para --widescreen não mudar o save.
-// Sem nada carregado (primeiro save de um card vazio), vai o 4:3 da mesma
-// variante, interlaçada ou progressiva.
+// 0x00437580 is the end of the copy of the settings block (4544 bytes from
+// object + 8) to the save buffer, which is in a0 (r4). The 16:9 preset
+// above belongs to the live game, not to a player's choice; the save's own
+// goes back into the buffer (the preset is at buffer + 28), so --widescreen does not change the save.
+// With nothing loaded (first save on an empty card), the 4:3 of the same
+// variant goes in, interlaced or progressive.
 bool screen_save(ps2::Cpu &c) {
     if (!ps2::g_options.widescreen) return false;
     const std::uint32_t screen = ps2::ld32(kAppScreen) + kScreenObject;
@@ -115,10 +115,10 @@ bool screen_save(ps2::Cpu &c) {
     return false;
 }
 
-// 0x0044DBC0 recebe a escala do texto (f12, f13), copia o f12 de entrada
-// para f2 e multiplica f2 pelo fator horizontal do objeto, que lê em
-// `lwc1 f12, 0x18(v0)` (0x0044DBD8). O patch original apaga essa leitura;
-// aqui, logo depois dela, f12 volta a ser o de entrada. Em 4:3 nada muda.
+// 0x0044DBC0 receives the text scale (f12, f13), copies the input f12
+// to f2 and multiplies f2 by the object's horizontal factor, which it reads with
+// `lwc1 f12, 0x18(v0)` (0x0044DBD8). The original patch erases that read;
+// here, right after it, f12 goes back to being the input one. In 4:3 nothing changes.
 bool text_scale(ps2::Cpu &c) {
     if (wide()) c.f[12] = c.f[2];
     return false;

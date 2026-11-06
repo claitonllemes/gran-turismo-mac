@@ -1,34 +1,34 @@
-//! Partes do laço de exploração que não rodam nada: o roteiro de botões, a
-//! soma das funções que faltaram ao `entries.txt` e a leitura do log do jogo.
+//! Parts of the exploration loop that run nothing: the button script, the
+//! adding of the missing functions to `entries.txt` and reading the game's log.
 
 use std::collections::BTreeSet;
 
-/// Roteiro padrão: start no quadro 300 e X a cada 300 quadros depois disso.
-/// Com um memory card que já tem save do GT4, isso leva de Arcade a uma
-/// corrida em Nürburgring em uns 6.000 quadros.
+/// Default script: start at frame 300 and X every 300 frames after that.
+/// With a memory card that already has a GT4 save, this takes the game from Arcade to a
+/// race at the Nürburgring in about 6,000 frames.
 pub fn default_presses(frames: u32) -> Vec<String> {
     let mut presses = vec!["300:start".to_string()];
     presses.extend((600..frames).step_by(300).map(|f| format!("{f}:cross")));
     presses
 }
 
-/// Quadros da rodada que grava o save: ele termina por volta do quadro 2.250 e
-/// o runtime escreve o card uns 50 quadros depois.
+/// Frames of the round that writes the save: it ends around frame 2,250 and
+/// the runtime writes the card about 50 frames later.
 pub const SAVE_FRAMES: u32 = 3000;
 
-/// Roteiro que cria o save do GT4 num memory card vazio (um arquivo que ainda
-/// não existe). Os botões ficam 100 a 150 quadros depois de cada tela
-/// aparecer, e a ordem importa: um X a mais no teclado digita uma letra, e na
-/// tela de formatar o cursor começa em Cancel.
+/// Script that creates the GT4 save on an empty memory card (a file that does not
+/// exist yet). The buttons come 100 to 150 frames after each screen
+/// appears, and the order matters: an extra X on the keyboard types a letter, and on
+/// the format screen the cursor starts on Cancel.
 pub fn save_presses() -> Vec<String> {
     [
-        // Logo da Sony; com card vazio não pula nada, mas é o mesmo início do
-        // roteiro padrão.
+        // Sony logo; with an empty card it skips nothing, but it is the same start as the
+        // default script.
         "300:start",
         // "No GT4 game data found ... create game data?": OK.
         "600:cross",
-        // Teclado do nome, com o cursor em Enter: esquerda vai para o L,
-        // X digita "L", direita volta ao Enter, X confirma.
+        // Name keyboard, with the cursor on Enter: left goes to the L,
+        // X types "L", right goes back to Enter, X confirms.
         "900:left",
         "1000:cross",
         "1100:right",
@@ -39,8 +39,8 @@ pub fn save_presses() -> Vec<String> {
         "1500:cross",
         // "... will now be created on the memory card in slot 1 ...": OK.
         "1650:cross",
-        // "The memory card is currently unformatted. Format?": de Cancel
-        // para OK e confirma. Formata, grava e mostra "Save successful".
+        // "The memory card is currently unformatted. Format?": from Cancel
+        // to OK and confirms. Formats, writes and shows "Save successful".
         "1800:right",
         "1900:cross",
     ]
@@ -48,20 +48,20 @@ pub fn save_presses() -> Vec<String> {
     .to_vec()
 }
 
-/// O que o laço de exploração faz depois de uma rodada.
+/// What the exploration loop does after a round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// Traduz as funções novas e roda de novo.
+    /// Translates the new functions and runs again.
     Translate,
-    /// A rodada gravou o save: a próxima explora com ele.
+    /// The round wrote the save: the next one explores with it.
     Explore,
-    /// Nada de novo: a exploração acabou.
+    /// Nothing new: the exploration is over.
     Stop,
-    /// A rodada do save não gravou o save nem achou funções novas.
+    /// The save round neither wrote the save nor found new functions.
     NoSave,
 }
 
-/// `saving`: a rodada usou o roteiro do save; `saved`: o card saiu com save.
+/// `saving`: the round used the save script; `saved`: the card came out with a save.
 pub fn after_round(saving: bool, saved: bool, added: usize) -> Next {
     match (saving, saved, added) {
         (_, _, 1..) => Next::Translate,
@@ -71,8 +71,8 @@ pub fn after_round(saving: bool, saved: bool, added: usize) -> Next {
     }
 }
 
-/// Endereços de um arquivo de entradas ou de faltas: um hexadecimal por
-/// palavra, `#` comenta até o fim da linha. Palavras inválidas são ignoradas.
+/// Addresses from an entries or misses file: one hexadecimal per
+/// word, `#` comments to the end of the line. Invalid words are ignored.
 pub fn parse_addresses(text: &str) -> BTreeSet<u32> {
     text.lines()
         .map(|line| line.split('#').next().unwrap_or(""))
@@ -84,7 +84,7 @@ pub fn parse_addresses(text: &str) -> BTreeSet<u32> {
         .collect()
 }
 
-/// Endereços em `misses` que ainda não estão em `entries`, em ordem.
+/// Addresses in `misses` that are not yet in `entries`, in order.
 pub fn new_entries(entries: &str, misses: &str) -> Vec<u32> {
     let known = parse_addresses(entries);
     parse_addresses(misses)
@@ -93,8 +93,8 @@ pub fn new_entries(entries: &str, misses: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Texto a acrescentar ao `entries.txt` para somar `added`. Começa numa linha
-/// nova se o arquivo não terminar com uma.
+/// Text to append to `entries.txt` to add `added`. Starts on a new
+/// line if the file does not end with one.
 pub fn append_text(entries: &str, added: &[u32]) -> String {
     let mut text = String::new();
     if !entries.is_empty() && !entries.ends_with('\n') {
@@ -106,12 +106,12 @@ pub fn append_text(entries: &str, added: &[u32]) -> String {
     text
 }
 
-/// Como uma rodada terminou, lido do log do `gt4-run`.
+/// How a round ended, read from the `gt4-run` log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
-    /// Primeiro motivo de parada: "frame limit reached", "missing code at ...".
+    /// First reason for stopping: "frame limit reached", "missing code at ...".
     pub reason: Option<String>,
-    /// Quadros que o jogo rodou, da linha `[ee] stopped after N frames`.
+    /// Frames the game ran, from the `[ee] stopped after N frames` line.
     pub frames: Option<u64>,
 }
 
@@ -134,7 +134,7 @@ pub fn outcome(log: &str) -> Outcome {
     result
 }
 
-/// Andamento de uma linha de status do Ninja: `[12/345] Building CXX ...`.
+/// Progress of a Ninja status line: `[12/345] Building CXX ...`.
 pub fn ninja_progress(line: &str) -> Option<(u32, u32)> {
     let inner = line.strip_prefix('[')?;
     let (status, _) = inner.split_once(']')?;
@@ -142,8 +142,8 @@ pub fn ninja_progress(line: &str) -> Option<(u32, u32)> {
     Some((done.trim().parse().ok()?, total.trim().parse().ok()?))
 }
 
-/// Se o memory card tem um save do jogo: as pastas de save do PS2 levam o
-/// código do disco no nome (`BASCUS-97328GAMEDATA`).
+/// Whether the memory card has a game save: PS2 save folders carry the
+/// disc code in their name (`BASCUS-97328GAMEDATA`).
 pub fn card_has_save(card: &[u8], serial: &str) -> bool {
     let serial = serial.as_bytes();
     !serial.is_empty() && card.windows(serial.len()).any(|window| window == serial)
