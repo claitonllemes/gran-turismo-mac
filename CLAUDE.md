@@ -1,5 +1,26 @@
 # Gran Turismo 4 static recompilation: working notes
 
+Native GT4 for macOS (Apple Silicon) by static recompilation: the game's R5900 code is translated to C++ and compiled on
+the player's Mac; the rest of the PS2 is a C++ runtime that draws with Metal. The GitHub repo is
+`claitonllemes/gran-turismo-mac`. Reference numbers and decisions live in issues, not here: epic #63 (hardware GS
+renderer) is the current one, #17 and #45 hold the speed numbers.
+
+## Workflow
+
+- Solo project: commit straight to `main`. No branches, no PRs, and do not offer one. Push only when asked.
+- Language: only the chat replies to the user are in Brazilian Portuguese. Everything else is in English, with no
+  exceptions: GitHub issues and comments, code and comments, commit messages, README and docs, CLAUDE.md files. When
+  touching a file or issue that still has Portuguese text, write the new text in English.
+- Every finished change gets a closed GitHub issue (labels by area: `runtime`, `recomp`, `runner`, `prep`, `launcher`,
+  `packaging`) with the commits and what was verified. If the work had no issue, open one and close it.
+- Link sub-issues only through the API (`gh api repos/{owner}/{repo}/issues/<epic>/sub_issues`). Never write a
+  "Sub-issues" list in the body of an epic or issue: GitHub already shows it.
+- A change that touches a file another session is editing waits for that session to commit. Check `git status` for
+  unknown modifications before editing shared files such as `runtime/src/gs/hw/draw.mm`.
+- Report outcomes as: improves / does not improve / still undecided. Do not run test after test; read the issues that
+  already hold numbers before measuring. Before opening a game window on the user's screen, say which configuration
+  each run is.
+
 ## Engineering rules
 
 - Architecture and performance are decided up front, not patched after. Before a refactor or a new subsystem, say what it
@@ -9,21 +30,53 @@
   readback in the hot path, work batched on the GPU) and keep going. Measure only at decision points (an issue whose
   goal is speed, a go/no-go such as #56) or when about to claim a gain. Without a measurement, do not claim a
   gain: say "expected, not measured". Reference numbers live in issues #17 and #45; read them before measuring.
-- A change that touches a file another session is editing waits for that session to commit. Check
-  `git status` for unknown modifications before editing shared files such as `runtime/src/gs/hw/draw.mm`.
-- Every finished change gets a closed GitHub issue with the commits and what was verified.
+- Do not propose rewriting languages or the build system. C++ for recomp/runtime/runner, Rust for `prep/`, `package/`
+  and the GPUI `launcher/`, CMake for the C++ build.
+- Quality target on the user's M3 Pro: 1080p locked 60 fps as the floor (GPU <= 8 ms per frame), 4K60 as the ceiling.
+  Nothing above that is a target; do not mention 120 Hz / 120 fps in issues.
 
-## GS renderer on Metal: facts that decide design choices
+## Layout
 
-- The host code is Objective-C++ (`.mm`, ARC) because the Metal API only has Objective-C and Swift interfaces. It
-  stays C++/Objective-C++; it is not rewritten in Rust.
-- Rust is `launcher/` (GPUI), `prep/` and `package/`. It was never the GS compute: the compute renderer is C++
-  (`gpu.cpp`) over the prebuilt wgpu-native, with WGSL shaders. wgpu-native, WGSL and the compute renderer are removed
-  together in #62; the Rust programs stay.
-- Shaders are MSL, compiled at run time with `newLibraryWithSource` on a worker thread, and the pipelines are cached in
-  a `MTLBinaryArchive` keyed by the source hash (`runtime/src/gs/hw/metal.mm`), so the compile cost is paid once per
-  source change. This is decided in epic #63: the player's Mac needs only the Command Line Tools, which have no
-  `metal` compiler, so there is no offline `.metallib`.
-- MSL stays in raw strings inside the `.mm` files. Moving it to `.metal` files embedded by CMake (like the WGSL) was
-  considered on 2026-11-05 and judged an editing convenience only, with no performance gain. Revisit for `draw.mm`
-  once its MSL has grown with textures (#58).
+- `recomp/`: `eerecomp` (EE/R5900 to C++) and `vurecomp` (VU1 microprograms to C++).
+- `runtime/`: the simulated PS2. `runtime/src/gs/` is the GS: `raster.cpp` (CPU reference), `gpu/` (wgpu compute
+  renderer, to be removed in #62), `hw/` (Metal hardware renderer, see its own CLAUDE.md). `runtime/tools/gs_replay.cpp`
+  is `gs-replay`.
+- `runner/`: `gt4-run` window, audio, controller and the in-game menu (SDL2 + CAMetalLayer).
+- `gt4/`: native hooks in C++ (`widescreen.cpp`, `video.cpp`) listed by address in `gt4/hooks/<disc code>.txt`.
+- `prep/` (Rust): reads the ISO, translates, explores, compiles the game. `package/` (Rust): builds the `.app` and DMG.
+  `launcher/` (Rust, GPUI): the player-facing UI.
+
+## Build and run
+
+```bash
+cmake -S . -B build -G Ninja && cmake --build build      # eerecomp, vurecomp, gs-replay, static libs
+cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"   # translate + compile the game, ~3-4 min
+cargo test --manifest-path prep/Cargo.toml
+cargo run --release --manifest-path package/Cargo.toml   # .app and DMG under build/package/
+(cd launcher && cargo run)
+```
+
+The installed game lives in `~/Library/Application Support/GT4/` (`build/`, `kit/`, `states/`, `captures/`,
+`memcard.ps2`, `launcher.json`). `PS2_SPEED_LOG=1` prints fps/CPU/GPU once a second with a window.
+
+## Pitfalls that already cost time
+
+- The repo path has a space. To test a new runtime, relink the installed game objects against copies of `build/lib*.a`
+  placed in a path without spaces (in the scratchpad), instead of touching the install.
+- Changes to the game are hooks in `gt4/` plus a `prep` run. `--patches` does not affect recompiled code (constants are
+  baked in). Temporary diagnostic hooks need a rebuild each time; revert them with `git checkout -- gt4/ runtime/` and
+  rebuild so the installed game is clean.
+- Reverse engineering GT4 code: REA/Ghidra cannot read R5900 (removed 2026-11-05, do not suggest it again). Use the
+  recompiler's decoding, `PS2_DUMP`, `PS2_WATCH=hexaddr,hexlen` (inside callees the pc is stale, use ra) and diagnostic
+  hooks.
+- Speed measurements: a game launched from a shell is not frontmost and runs slow (App Nap, occluded surface skips
+  presents), so windowed fps is unreliable. Use a save state at frame 5300 (about 35 s per run) with
+  `--load-state`, or headless GPU profiling with `PS2_GPU_PROFILE`. Runs are deterministic, so `cmp` of dumped frames
+  proves "no visible change". `--frames-dir` needs an existing directory.
+- zsh treats `$f:cross` as a modifier: write `${f}:cross`.
+
+## Never commit or publish
+
+ISO/CHD images, memory cards, `generated/` C++, builds and anything translated from the game: it belongs to the game's
+owners and stays on the user's machine (`.gitignore` covers it; do not work around it). `bloodborne-runtime` (a PS4
+Metal renderer, GPL-2.0-or-later) is a source of ideas only; never copy its code into this MIT repo.
