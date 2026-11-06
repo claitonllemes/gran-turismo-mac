@@ -9,8 +9,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -22,8 +24,7 @@ namespace {
 
 // One MSL source. The discrete GS state is function constants (a specialised pipeline per key), the
 // values (offset, scale, reference alpha, masks) are in the `Draw` uniforms.
-NSString *const kSource = @R"MSL(
-#include <metal_stdlib>
+NSString *const kSource = @R"MSL(#include <metal_stdlib>
 using namespace metal;
 
 constant uint kPrim     [[function_constant(0)]];   // 0 point, 1 line, 2 triangle, 3 sprite
@@ -44,6 +45,13 @@ constant bool kZ32      [[function_constant(14)]];  // exact slow path: integer 
 constant uint kZtst     [[function_constant(15)]];  // Z32 path only (the others test in the depth state)
 constant bool kZwrite   [[function_constant(16)]];  // Z32 path only
 constant bool kRgbOnly  [[function_constant(17)]];  // alpha is not written (AFAIL RGB_ONLY)
+constant bool kTme      [[function_constant(18)]];  // textured
+constant uint kTfx      [[function_constant(19)]];  // MODULATE, DECAL, HIGHLIGHT, HIGHLIGHT2
+constant bool kTcc      [[function_constant(20)]];
+constant bool kBilinear [[function_constant(21)]];
+constant bool kFst      [[function_constant(22)]];  // UV (12.4) instead of ST/Q
+constant uint kWms      [[function_constant(23)]];  // CLAMP: 0 repeat, 1 clamp, 2 region clamp, 3 region repeat
+constant uint kWmt      [[function_constant(24)]];
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -51,7 +59,9 @@ struct Draw {
     float sx, sy, tw, th;
     int ofx, ofy;
     float zmul;
-    uint fogcol, aref, fix, fbmsk, scanmsk, zmax, pad0, pad1, pad2;
+    uint fogcol, aref, fix, fbmsk, scanmsk, zmax;
+    uint texw, texh, minu, maxu, minv, maxv;   // 2^TW, 2^TH and the region of CLAMP
+    float mx, my;                              // the viewport reaches this many pixels past the target on each side
 };
 
 struct VOut {
@@ -60,21 +70,26 @@ struct VOut {
     float4 fcolor [[flat]];
     float fog [[center_no_perspective]];
     float zraw [[center_no_perspective]];
+    float3 stq [[center_no_perspective]];   // S, T, Q or U, V, 1: linear in screen space, divided per pixel
 };
 
 inline float2 gs_xy(GsVertex v, constant Draw &d) {
     return float2(float(v.x) - float(d.ofx), float(v.y) - float(d.ofy)) / 16.0;
 }
 
+inline float3 vstq(GsVertex v) { return kFst ? float3(float(v.u), float(v.v), 1.0) : float3(v.s, v.t, v.q); }
+
 inline float4 unpack_rgba(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
 
 vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]], constant Draw &d [[buffer(1)]]) {
     float2 g;
     GsVertex src, last;
+    float3 stq = float3(0.0);
     if (kPrim == 2) {
         src = verts[vid];
         last = verts[(vid / 3) * 3 + 2];
         g = gs_xy(src, d);
+        stq = vstq(src);
     } else if (kPrim == 3) {
         // Sprite: the rectangle between the two vertices, colour, Z and fog of the second.
         const uint p = vid / 6, c = vid % 6;
@@ -84,6 +99,10 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         g = float2((k & 1) ? max(pa.x, pb.x) : min(pa.x, pb.x), (k & 2) ? max(pa.y, pb.y) : min(pa.y, pb.y));
         src = b;
         last = b;
+        // S and T run from the first vertex to the second across the rectangle; Q is the second's.
+        const float3 sa = vstq(a), sb = vstq(b);
+        const bool xa = (k & 1) ? pa.x >= pb.x : pa.x <= pb.x, ya = (k & 2) ? pa.y >= pb.y : pa.y <= pb.y;
+        stq = float3(xa ? sa.x : sb.x, ya ? sa.y : sb.y, sb.z);
     } else if (kPrim == 1) {
         // Line: the samples of the CPU renderer's DDA, a pixel wide, as a quad along the major axis.
         const uint p = vid / 6, c = vid % 6;
@@ -106,6 +125,7 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         g = xmajor ? float2(m, n) : float2(n, m);
         src = at_end ? b : a;
         last = b;
+        stq = vstq(src);
     } else {
         const uint p = vid / 6, c = vid % 6;
         const GsVertex a = verts[p];
@@ -114,14 +134,16 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         g = pa + float2((k & 1) ? 0.5 : -0.5, (k & 2) ? 0.5 : -0.5);
         src = a;
         last = a;
+        stq = vstq(src);
     }
     VOut o;
-    const float2 px = (g + 0.5) * float2(d.sx, d.sy);
+    const float2 px = (g + 0.5) * float2(d.sx, d.sy) + float2(d.mx, d.my);
     o.position = float4(px.x / d.tw * 2.0 - 1.0, 1.0 - px.y / d.th * 2.0, float(src.z) * d.zmul, 1.0);
     o.color = unpack_rgba(src.rgba);
     o.fcolor = unpack_rgba(last.rgba);
     o.fog = float(src.f);
     o.zraw = float(src.z);
+    o.stq = stq;
     return o;
 }
 
@@ -147,9 +169,36 @@ inline bool compare(uint test, uint v, uint ref) {
     }
 }
 
+inline int wrap_coord(int v, int size, uint mode, uint mn, uint mx) {
+    switch (mode) {
+    case 0: return v & (size - 1);
+    case 1: return clamp(v, 0, size - 1);
+    case 2: return min(max(v, int(mn)), int(mx));
+    default: return int((uint(v) & mn) | mx);
+    }
+}
+
+inline uint4 tex_fetch(texture2d<uint> tex, int x, int y, constant Draw &d) {
+    return tex.read(uint2(uint(wrap_coord(x, int(d.texw), kWms, d.minu, d.maxu)), uint(wrap_coord(y, int(d.texh), kWmt, d.minv, d.maxv))));
+}
+
+// The GS's point and bilinear rules, as the CPU renderer does them. A point sample is the texel under (u, v); the interpolated u of a 1:1 sprite
+// lands within a few millionths of the integer, so a 256th is added before the floor (a texel boundary is not decided finer than that).
+inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d) {
+    if (!kBilinear) return int4(tex_fetch(tex, int(floor(u + 0.00390625)), int(floor(v + 0.00390625)), d));
+    u -= 0.5;
+    v -= 0.5;
+    const int x0 = int(floor(u)), y0 = int(floor(v));
+    const float fx = u - float(x0), fy = v - float(y0);
+    const float4 c00 = float4(tex_fetch(tex, x0, y0, d)), c10 = float4(tex_fetch(tex, x0 + 1, y0, d));
+    const float4 c01 = float4(tex_fetch(tex, x0, y0 + 1, d)), c11 = float4(tex_fetch(tex, x0 + 1, y0 + 1, d));
+    const float4 top = c00 + (c10 - c00) * fx, bottom = c01 + (c11 - c01) * fx;
+    return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
+}
+
 // The whole of the GS's per-pixel path for an untextured fragment. `dstf` is the framebuffer fetch (only
 // meaningful when `fetch`); returns the colour to store, discards when the GS would not write anything.
-inline float4 shade(VOut in, constant Draw &d, float4 dstf, bool fetch) {
+inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch) {
     const int gy = int(floor(in.position.y / d.sy));
     if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
     if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
@@ -159,6 +208,32 @@ inline float4 shade(VOut in, constant Draw &d, float4 dstf, bool fetch) {
     // can come out a few millionths under the integer, so a thousandth is added first.
     const float bias = 0.001;
     int r = int(c.r + bias), g = int(c.g + bias), b = int(c.b + bias), a = int(c.a + bias);
+    if (kTme) {
+        float u, v;
+        if (kFst) {
+            u = in.stq.x / 16.0;
+            v = in.stq.y / 16.0;
+        } else {
+            const float q = in.stq.z != 0.0 ? in.stq.z : 1.0;
+            u = in.stq.x / q * float(d.texw);
+            v = in.stq.y / q * float(d.texh);
+        }
+        const int4 t = tex_sample(tex, u, v, d);
+        if (kTfx == 0) {
+            r = clamp255((t.r * r) >> 7);
+            g = clamp255((t.g * g) >> 7);
+            b = clamp255((t.b * b) >> 7);
+            a = kTcc ? clamp255((t.a * a) >> 7) : a;
+        } else if (kTfx == 1) {
+            r = t.r, g = t.g, b = t.b;
+            a = kTcc ? t.a : a;
+        } else {
+            r = clamp255(((t.r * r) >> 7) + a);
+            g = clamp255(((t.g * g) >> 7) + a);
+            b = clamp255(((t.b * b) >> 7) + a);
+            a = kTfx == 2 ? (kTcc ? clamp255(t.a + a) : a) : (kTcc ? t.a : a);
+        }
+    }
     if (kFge) {
         const int f = int(in.fog + bias);
         const int fr = int(d.fogcol & 255u), fg = int((d.fogcol >> 8) & 255u), fb = int((d.fogcol >> 16) & 255u);
@@ -223,7 +298,7 @@ inline float4 shade(VOut in, constant Draw &d, float4 dstf, bool fetch) {
     return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)) / 255.0;
 }
 
-fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]],
+fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
@@ -237,14 +312,14 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]],
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, float4(0.0), false);
+        const float4 r = shade(in, d, tex, float4(0.0), false);
         if (kZwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, float4(0.0), false);
+    return shade(in, d, tex, float4(0.0), false);
 }
 
-fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], float4 dst [[color(0)]],
+fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], float4 dst [[color(0)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
@@ -258,11 +333,11 @@ fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], f
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, dst, true);
+        const float4 r = shade(in, d, tex, dst, true);
         if (kZwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, dst, true);
+    return shade(in, d, tex, dst, true);
 }
 )MSL";
 
@@ -277,9 +352,11 @@ struct DrawUniforms {
     float sx, sy, tw, th;
     std::int32_t ofx, ofy;
     float zmul;
-    std::uint32_t fogcol, aref, fix, fbmsk, scanmsk, zmax, pad0, pad1, pad2;
+    std::uint32_t fogcol, aref, fix, fbmsk, scanmsk, zmax;
+    std::uint32_t texw, texh, minu, maxu, minv, maxv;
+    float mx, my;
 };
-static_assert(sizeof(DrawUniforms) == 64);
+static_assert(sizeof(DrawUniforms) == 84);
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
 struct Cfg {
@@ -295,6 +372,10 @@ struct Cfg {
     int scax0, scax1, scay0, scay1, ofx, ofy;
     std::uint32_t fogcol;
     int scanmsk;
+    // Texture (TEX0, TEX1, CLAMP, TEXA).
+    std::uint32_t tbp, tbw, tpsm, tw, th, cpsm, csa, minu, maxu, minv, maxv, ta0, ta1;
+    bool tcc, bilinear, aem;
+    int tfx, wms, wmt;
 };
 
 Cfg decode(const State &st) {
@@ -339,6 +420,25 @@ Cfg decode(const State &st) {
     s.ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
     s.fogcol = static_cast<std::uint32_t>(st.fogcol) & 0xFFFFFFu;
     s.scanmsk = static_cast<int>(st.scanmsk) & 3;
+    s.tbp = static_cast<std::uint32_t>(c.tex0) & 0x3FFFu;
+    s.tbw = static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu;
+    s.tpsm = static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu;
+    s.tw = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex0 >> 26) & 0xFu, 10u);
+    s.th = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex0 >> 30) & 0xFu, 10u);
+    s.tcc = (c.tex0 >> 34) & 1u;
+    s.tfx = static_cast<int>(c.tex0 >> 35) & 3;
+    s.cpsm = static_cast<std::uint32_t>(c.tex0 >> 51) & 0xFu;
+    s.csa = static_cast<std::uint32_t>(c.tex0 >> 56) & 0x1Fu;
+    s.bilinear = (c.tex1 >> 5) & 1u;
+    s.wms = static_cast<int>(c.clamp) & 3;
+    s.wmt = static_cast<int>(c.clamp >> 2) & 3;
+    s.minu = static_cast<std::uint32_t>(c.clamp >> 4) & 0x3FFu;
+    s.maxu = static_cast<std::uint32_t>(c.clamp >> 14) & 0x3FFu;
+    s.minv = static_cast<std::uint32_t>(c.clamp >> 24) & 0x3FFu;
+    s.maxv = static_cast<std::uint32_t>(c.clamp >> 34) & 0x3FFu;
+    s.ta0 = static_cast<std::uint32_t>(st.texa) & 0xFFu;
+    s.aem = (st.texa >> 15) & 1u;
+    s.ta1 = static_cast<std::uint32_t>(st.texa >> 32) & 0xFFu;
     return s;
 }
 
@@ -377,6 +477,8 @@ struct PipeKey {
     bool z32 = false;
     std::uint32_t ztst = 0;
     bool zwrite = false, rgb_only = false, fetch = false, depth = false, color_write = true;
+    bool tme = false, tcc = false, bilinear = false, fst = false;
+    std::uint32_t tfx = 0, wms = 0, wmt = 0;
 
     std::uint64_t pack() const {
         std::uint64_t k = 0;
@@ -384,6 +486,7 @@ struct PipeKey {
         const auto put = [&](std::uint64_t v, int bits) { k |= v << at; at += bits; };
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
+        put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
         return k;
     }
 };
@@ -405,6 +508,9 @@ struct Pending {
     std::uint64_t index = 0, frame = 0;
     double gpu_ms = 0.0;
     Vertex verts[3]{};
+    // The texture as decoded for this draw (checked runs only), for the exact model.
+    std::shared_ptr<const std::vector<std::uint32_t>> tex_pixels;
+    std::uint32_t tex_w = 0, tex_h = 0;
 };
 
 struct Totals {
@@ -417,6 +523,9 @@ struct Totals {
     double gpu_ms = 0.0;
     std::uint64_t pipelines = 0;
     // How many drawn primitives used each piece of state, so the report says what the check covered.
+    std::uint64_t f_tex = 0, f_bilinear = 0, f_fst = 0, f_tcc = 0, f_tfx[4] = {}, f_wms[4] = {}, f_wmt[4] = {};
+    std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
+    std::map<std::uint32_t, std::uint64_t> by_tpsm;
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
 };
 
@@ -429,6 +538,14 @@ struct Draws {
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>> pipelines;
     std::map<int, id<MTLDepthStencilState>> depth_states;
     std::unordered_map<std::uint64_t, Target> colors, depths;
+    struct TexEntry {
+        id<MTLTexture> tex = nil;
+        std::shared_ptr<const std::vector<std::uint32_t>> pixels;
+        std::uint32_t w = 0, h = 0;
+    };
+    std::unordered_map<std::uint64_t, TexEntry> textures;
+    std::size_t texture_bytes = 0;
+    id<MTLTexture> dummy_tex = nil;
     id<MTLBuffer> stage = nil, stage_z = nil, back = nil, back_z = nil;
     Pending pending;
     Totals totals;
@@ -445,6 +562,154 @@ Draws *g = nullptr;
 id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
     if (!buf || buf.length < bytes) buf = [g->device newBufferWithLength:std::max<std::size_t>(bytes, 1 << 20) options:MTLResourceStorageModeShared];
     return buf;
+}
+
+
+std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    h ^= h >> 31;
+    h *= 0xBF58476D1CE4E5B9ull;
+    return h ^ (h >> 29);
+}
+
+bool indexed(std::uint32_t psm) { return psm == PSMT8 || psm == PSMT4 || psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH; }
+
+std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bool aem) {
+    const std::uint32_t r = (c & 0x1Fu) << 3, g = ((c >> 5) & 0x1Fu) << 3, b = ((c >> 10) & 0x1Fu) << 3;
+    const std::uint32_t a = (c & 0x8000u) ? ta1 : (aem && !(c & 0x7FFFu)) ? 0u : ta0;
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+// The size of a page in pixels for a pixel format (the H formats live in 32-bit pages).
+void page_dims(std::uint32_t psm, std::uint32_t &pw, std::uint32_t &ph) {
+    switch (psm) {
+    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: pw = 64, ph = 64; break;
+    case PSMT8: pw = 128, ph = 64; break;
+    case PSMT4: pw = 128, ph = 128; break;
+    default: pw = 64, ph = 32; break;
+    }
+}
+
+// The byte range of the pages a w x h area from (0, 0) covers, as read_pixel addresses them (a page is 8 KiB; the range may run past the end of GS memory and wrap).
+void footprint(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t w, std::uint32_t h, std::uint64_t &start, std::uint64_t &end) {
+    std::uint32_t pw, ph;
+    page_dims(psm, pw, ph);
+    const std::uint32_t per_row = std::max<std::uint32_t>(1, bw * 64 / pw);
+    const std::uint64_t last = (std::max<std::uint32_t>(w, 1) - 1) / pw + static_cast<std::uint64_t>((std::max<std::uint32_t>(h, 1) - 1) / ph) * per_row;
+    start = static_cast<std::uint64_t>(bp) * 256;
+    end = start + (last + 1) * 8192;
+}
+
+bool overlaps(std::uint64_t a0, std::uint64_t a1, std::uint64_t b0, std::uint64_t b1) {
+    if (a1 - a0 >= kMemorySize || b1 - b0 >= kMemorySize) return true;
+    const auto wrapped = [](std::uint64_t x0, std::uint64_t x1, std::uint64_t y0, std::uint64_t y1) { return x0 < y1 && y0 < x1; };
+    for (std::uint64_t shift : {0ull, static_cast<std::uint64_t>(kMemorySize)})
+        if (wrapped(a0, a1, b0 + shift, b1 + shift) || wrapped(a0 + shift, a1 + shift, b0, b1)) return true;
+    return false;
+}
+
+std::uint64_t hash_memory(std::uint64_t start, std::uint64_t end) {
+    const std::uint8_t *m = memory();
+    std::uint64_t h = 0x84222325CBF29CE4ull;
+    const std::uint64_t n = std::min<std::uint64_t>(end - start, kMemorySize) / 8;
+    for (std::uint64_t i = 0; i < n; ++i) {
+        std::uint64_t v;
+        std::memcpy(&v, m + ((start + i * 8) & (kMemorySize - 1)), 8);
+        h = (h ^ v) * 0x100000001B3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+// The part of the texture the CLAMP modes can reach: the whole 2^TW x 2^TH, or the region (which may run past it).
+std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std::uint32_t mx) {
+    switch (mode) {
+    case 2: return std::min<std::uint32_t>(mx + 1, 1024u);
+    case 3: return std::min<std::uint32_t>((mn | mx) + 1, 1024u);
+    default: return 1u << log2;
+    }
+}
+
+// The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by TEX0, TEXA, the CLUT and the contents of its pages.
+// Returns null when the texture could not be made.
+Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
+    Draws &D = *g;
+    const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
+    std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
+                            c.ta0 | (c.aem ? 0x100u : 0u) | (static_cast<std::uint64_t>(c.ta1) << 9));
+    const bool idx = indexed(c.tpsm);
+    if (idx) {
+        key = mix(key, c.cpsm | (c.csa << 8));
+        const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
+        const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
+        for (std::uint32_t i = lo; i < lo + n; ++i) key = mix(key, st.clut[i & 511u]);
+    }
+    std::uint64_t fs, fe;
+    footprint(c.tpsm, c.tbp, c.tbw, w, h, fs, fe);
+    key = mix(key, hash_memory(fs, fe));
+    auto it = D.textures.find(key);
+    if (it != D.textures.end() && (!keep_pixels || it->second.pixels)) {
+        ++D.totals.tex_hits;
+        return &it->second;
+    }
+    ++D.totals.tex_misses;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(w) * h);
+    const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t raw = read_pixel(c.tpsm, c.tbp, c.tbw, x, y);
+            std::uint32_t out;
+            switch (c.tpsm) {
+            case PSMCT32: case PSMZ32: out = raw; break;
+            case PSMCT24: case PSMZ24: out = (raw & 0xFFFFFFu) | (((c.aem && !(raw & 0xFFFFFFu)) ? 0u : c.ta0) << 24); break;
+            case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: out = expand16(raw, c.ta0, c.ta1, c.aem); break;
+            case PSMT8: case PSMT8H: {
+                const std::uint32_t e = st.clut[raw & 255u];
+                out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
+                break;
+            }
+            case PSMT4: case PSMT4HL: case PSMT4HH: {
+                const std::uint32_t e = st.clut[((c.csa & 15u) * 16u + (raw & 15u)) & 511u];
+                out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
+                break;
+            }
+            default: out = raw; break;
+            }
+            (*pixels)[static_cast<std::size_t>(y) * w + x] = out;
+        }
+    // Private, shader-read only, filled by a blit: the GPU keeps it compressed (#63).
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
+    td.usage = MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> t = [D.device newTextureWithDescriptor:td];
+    id<MTLBuffer> up = [D.device newBufferWithBytes:pixels->data() length:pixels->size() * 4 options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> cb = [D.queue commandBuffer];
+    cb.label = @"Texture upload";
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    [blit copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:w * 4 sourceBytesPerImage:static_cast<NSUInteger>(w) * h * 4 sourceSize:MTLSizeMake(w, h, 1)
+                toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    if (cb.status == MTLCommandBufferStatusError || !t) {
+        std::fprintf(stderr, "[hw] texture upload: %s\n", cb.error ? cb.error.localizedDescription.UTF8String : "no texture");
+        D.failed = true;
+        return nullptr;
+    }
+    if (D.texture_bytes > (512u << 20)) {
+        D.textures.clear();
+        D.texture_bytes = 0;
+    }
+    D.texture_bytes += static_cast<std::size_t>(w) * h * 4;
+    D.totals.tex_bytes_max = std::max<std::uint64_t>(D.totals.tex_bytes_max, D.texture_bytes);
+    Draws::TexEntry &e = D.textures[key];
+    e.tex = t;
+    e.w = w;
+    e.h = h;
+    if (keep_pixels) e.pixels = pixels;
+    D.totals.tex_decode_us += static_cast<std::uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+    return &e;
 }
 
 std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil(n * s))); }
@@ -527,6 +792,7 @@ id<MTLRenderPipelineState> pipeline(const PipeKey &k) {
     const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
     u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
     b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
+    b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24);
     NSError *error = nil;
     id<MTLFunction> vs = [g->lib newFunctionWithName:@"vs" constantValues:fc error:&error];
     id<MTLFunction> fs = vs ? [g->lib newFunctionWithName:k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
@@ -578,16 +844,31 @@ bool start(const Options &o) {
         d->queue = hwmetal::queue();
         d->ring = hwmetal::vertex_ring_buffer();
         NSError *error = nil;
-        d->lib = [d->device newLibraryWithSource:kSource options:[[MTLCompileOptions alloc] init] error:&error];
+        // Exact maths: the GS's rules are integer and the reference is float, so no reciprocal approximations or reassociation.
+        MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+        if (@available(macOS 15.0, *)) opts.mathMode = MTLMathModeSafe;
+        else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+        }
+        d->lib = [d->device newLibraryWithSource:kSource options:opts error:&error];
         if (!d->lib) {
             std::fprintf(stderr, "[hw] MSL: %s\n", error.localizedDescription.UTF8String);
             delete d;
             return false;
         }
+        {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:1 height:1 mipmapped:false];
+            td.usage = MTLTextureUsageShaderRead;
+            td.storageMode = MTLStorageModePrivate;
+            d->dummy_tex = [d->device newTextureWithDescriptor:td];  // bound to untextured draws, never read
+        }
         if (!o.out.empty()) {
             d->tsv = std::fopen(o.out.c_str(), "w");
             if (d->tsv)
-                std::fputs("draw\tframe\tprim\tx0\ty0\tx1\ty1\tfpsm\tabe\tate\tzte\tchanged\tany\tnoise\tdefect\tline\tmax\tz_noise\tz_defect\tz_max\n", d->tsv);
+                std::fputs("draw\tframe\tprim\tx0\ty0\tx1\ty1\tfpsm\tabe\tate\tzte\tchanged\tany\tnoise\tdefect\tline\tmax\tz_noise\tz_defect\tz_max\ttme\ttpsm\tuv_edge\n", d->tsv);
         }
         g = d;
         g_on = true;
@@ -603,10 +884,7 @@ bool before(const State &st, const Vertex *v, int count) {
     ++T.draws;
     D.pending.active = false;
     const Cfg c = decode(st);
-    if (c.tme) {
-        ++T.textured;
-        return false;
-    }
+    if (c.tme) ++T.textured;
     const int fclass = frame_class(c.fpsm);
     if (fclass < 0 || (c.zte && !z_supported(c.zpsm)) || !c.fbw || c.prim == 7 || (c.prim >= 3 && c.prim <= 5 && count < 3)) {
         ++T.unsupported;
@@ -637,10 +915,30 @@ bool before(const State &st, const Vertex *v, int count) {
                std::min({c.scax1, static_cast<int>(w1) - 1, static_cast<int>(std::ceil(fx1)) + 1}), std::min({c.scay1, 4095, static_cast<int>(std::ceil(fy1)) + 1})};
         r.x0 = std::max(r.x0, 0), r.y0 = std::max(r.y0, 0);
         if (r.empty()) return false;
+        if (c.tme) {
+            // A texture that shares pages with the frame or the Z buffer it is drawn into is read while it changes: the CPU renderer sees the pixels it just wrote, a
+            // pipeline sees the target as it was. That is a render-to-texture feedback loop, which is #59's; it is counted and left to the CPU renderer.
+            std::uint64_t ts, te, ws, we;
+            footprint(c.tpsm, c.tbp, c.tbw, texture_extent(c.tw, c.wms, c.minu, c.maxu), texture_extent(c.th, c.wmt, c.minv, c.maxv), ts, te);
+            footprint(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x1 + 1), static_cast<std::uint32_t>(r.y1 + 1), ws, we);
+            bool loop = overlaps(ts, te, ws, we);
+            if (c.zte && !c.zmsk) {
+                footprint(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x1 + 1), static_cast<std::uint32_t>(r.y1 + 1), ws, we);
+                loop = loop || overlaps(ts, te, ws, we);
+            }
+            if (loop) {
+                ++T.feedback;
+                return false;
+            }
+        }
         ++T.drawn;
         T.f_abe += c.abe, T.f_pabe += c.abe && c.pabe, T.f_fog += c.fge, T.f_ate += c.ate, T.f_afail += c.ate && c.afail != 0, T.f_date += c.date;
         T.f_mask += c.fbmsk != 0, T.f_z += c.zte, T.f_z32 += c.zte && c.zpsm == PSMZ32, T.f_zlt += c.zte && c.ztst >= 2 && !c.zmsk, T.f_ct16 += fclass == 2;
         T.f_ct24 += fclass == 1, T.f_fba += c.fba, T.f_noclamp += !c.colclamp, T.f_scanmsk += c.scanmsk >= 2, T.f_flat += !c.iip;
+        if (c.tme) {
+            ++T.f_tex, T.f_bilinear += c.bilinear, T.f_fst += c.fst, T.f_tcc += c.tcc, ++T.f_tfx[c.tfx], ++T.f_wms[c.wms], ++T.f_wmt[c.wmt];
+            ++T.by_tpsm[c.tpsm];
+        }
         ++T.by_prim[klass];
 
         const bool z32 = c.zte && c.zpsm == PSMZ32;
@@ -667,9 +965,20 @@ bool before(const State &st, const Vertex *v, int count) {
         p.index = T.draws - 1;
         p.frame = D.frame;
         p.checked = D.options.scale_x == 1.0 && D.options.scale_y == 1.0;
+        Draws::TexEntry *tex = nullptr;
+        if (c.tme) {
+            tex = texture_for(st, c, p.checked);
+            if (!tex) {
+                p.active = false;
+                return false;
+            }
+            p.tex_pixels = tex->pixels;
+            p.tex_w = tex->w;
+            p.tex_h = tex->h;
+        }
 
         id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-        cb.label = @"GS untextured draw";
+        cb.label = c.tme ? @"GS textured draw" : @"GS untextured draw";
         const std::size_t npx = static_cast<std::size_t>(r.w()) * r.h();
         if (p.checked) {
             // The targets start from GS memory as the CPU renderer has it before the primitive.
@@ -722,9 +1031,13 @@ bool before(const State &st, const Vertex *v, int count) {
             pass.depthAttachment.storeAction = MTLStoreActionStore;
         }
         id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
-        enc.label = @"Untextured draw";
+        enc.label = c.tme ? @"Textured draw" : @"Untextured draw";
         const double sx = D.options.scale_x, sy = D.options.scale_y;
-        [enc setViewport:MTLViewport{0, 0, double(color.tex.width), double(color.tex.height), 0.0, 1.0}];
+        // The viewport reaches past the target by a margin (GS vertices lie anywhere in +-2048 and a triangle half off the screen is common: UI quads, floors). The rasteriser clips
+        // a triangle that leaves its viewport and rebuilds edges and attributes in float on the cut, which moves an edge pixel and the Z (by thousands of units on a long thin one).
+        // With the margin those triangles stay whole. Metal's limit is 16384 a side.
+        const double mgx = std::max(0.0, std::min(std::ceil(1024 * sx), std::floor((16384.0 - color.tex.width) / 2))), mgy = std::max(0.0, std::min(std::ceil(1024 * sy), std::floor((16384.0 - color.tex.height) / 2)));
+        [enc setViewport:MTLViewport{-mgx, -mgy, double(color.tex.width) + 2 * mgx, double(color.tex.height) + 2 * mgy, 0.0, 1.0}];
         [enc setDepthClipMode:MTLDepthClipModeClamp];
         const std::uint32_t sc_x0 = static_cast<std::uint32_t>(std::floor(c.scax0 * sx)), sc_y0 = static_cast<std::uint32_t>(std::floor(c.scay0 * sy));
         const std::uint32_t sc_x1 = std::min<std::uint32_t>(static_cast<std::uint32_t>(color.tex.width), static_cast<std::uint32_t>(std::ceil((c.scax1 + 1) * sx)));
@@ -737,14 +1050,17 @@ bool before(const State &st, const Vertex *v, int count) {
         [enc setScissorRect:MTLScissorRect{sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0}];
         DrawUniforms u{};
         u.sx = static_cast<float>(sx), u.sy = static_cast<float>(sy);
-        u.tw = static_cast<float>(color.tex.width), u.th = static_cast<float>(color.tex.height);
+        u.tw = static_cast<float>(color.tex.width + 2 * mgx), u.th = static_cast<float>(color.tex.height + 2 * mgy);
+        u.mx = static_cast<float>(mgx), u.my = static_cast<float>(mgy);
         u.ofx = c.ofx, u.ofy = c.ofy;
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
         u.fogcol = c.fogcol, u.aref = c.aref, u.fix = c.fix, u.fbmsk = c.fbmsk, u.scanmsk = static_cast<std::uint32_t>(c.scanmsk), u.zmax = z_max(c.zpsm);
+        u.texw = 1u << c.tw, u.texh = 1u << c.th, u.minu = c.minu, u.maxu = c.maxu, u.minv = c.minv, u.maxv = c.maxv;
         [enc setVertexBuffer:D.ring offset:0 atIndex:0];
         [enc setVertexBytes:&u length:sizeof u atIndex:1];
         [enc setFragmentBytes:&u length:sizeof u atIndex:1];
         if (z32) [enc setFragmentTexture:zt->tex atIndex:0];
+        [enc setFragmentTexture:tex ? tex->tex : D.dummy_tex atIndex:1];
         for (const Variant &var : variants) {
             PipeKey k;
             k.prim = static_cast<std::uint32_t>(klass == 1 ? 2 : klass == 2 ? 2 : klass == 3 ? 3 : 0);
@@ -762,6 +1078,15 @@ bool before(const State &st, const Vertex *v, int count) {
             k.fetch = (var.color && (c.abe || partial_mask || var.rgb_only)) || c.date;
             k.depth = depth;
             k.color_write = var.color;
+            if (c.tme) {
+                k.tme = true;
+                k.tfx = static_cast<std::uint32_t>(c.tfx);
+                k.tcc = c.tcc;
+                k.bilinear = c.bilinear;
+                k.fst = c.fst;
+                k.wms = static_cast<std::uint32_t>(c.wms);
+                k.wmt = static_cast<std::uint32_t>(c.wmt);
+            }
             if (!k.abe) k.abcd = 0;
             if (!k.ate) k.atst = 0;
             id<MTLRenderPipelineState> pso = pipeline(k);
@@ -789,10 +1114,14 @@ struct Model {
     bool covered = false, wrote_fb = false, wrote_z = false;
     // The Z test was decided by one unit or less: the hardware depth keeps the fraction of the interpolated Z, the GS (and the CPU renderer) truncate it.
     bool z_edge = false;
+    // A point-sampled texel decided within a 64th of a texel of its boundary, or an alpha test decided by a value within 1 of its threshold: the hardware path and the model
+    // may take neighbouring texels or a neighbouring alpha, and the GS's own interpolation is not exact at that scale either.
+    bool uv_edge = false;
     std::uint32_t color = 0, z = 0;
 };
 
-Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32_t pre_z) {
+// `biased`: colour, alpha and fog are interpolated as the shader does, truncating after a thousandth is added (a value within a thousandth under an integer rounds up).
+Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32_t pre_z, bool biased = false) {
     using i64 = std::int64_t;
     using i128 = __int128;
     const Cfg &c = p.cfg;
@@ -803,6 +1132,12 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
     const Vertex *V = p.verts;
     // Source attributes at the pixel: {r, g, b, a, f, z}.
     i64 at[6];
+    double stq[3] = {0.0, 0.0, 1.0};  // S, T, Q (or U, V, 1), interpolated exactly
+    const auto vertex_st = [&](const Vertex &v, double *o) {
+        o[0] = c.fst ? static_cast<double>(v.u) : static_cast<double>(v.s);
+        o[1] = c.fst ? static_cast<double>(v.v) : static_cast<double>(v.t);
+        o[2] = c.fst ? 1.0 : static_cast<double>(v.q);
+    };
     const auto vertex_attrs = [&](const Vertex &v, i64 *out) { out[0] = v.r, out[1] = v.g, out[2] = v.b, out[3] = v.a, out[4] = v.f, out[5] = v.z; };
     if (c.prim == 3 || c.prim == 4 || c.prim == 5) {
         i64 X[3], Y[3];
@@ -821,17 +1156,35 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
         for (int k = 0; k < 6; ++k) {
             const i128 num = static_cast<i128>(a0[k]) * e[0] + static_cast<i128>(a1[k]) * e[1] + static_cast<i128>(a2[k]) * e[2];
             at[k] = static_cast<i64>(num / area);
+            if (biased && k < 5) {
+                i128 n = num * 1000 + area, d = static_cast<i128>(area) * 1000;
+                if (d < 0) n = -n, d = -d;
+                at[k] = static_cast<i64>(n >= 0 ? n / d : -((-n + d - 1) / d));
+            }
         }
         if (!c.iip) at[0] = a2[0], at[1] = a2[1], at[2] = a2[2], at[3] = a2[3];
+        double s0[3], s1[3], s2[3];
+        vertex_st(V[0], s0), vertex_st(V[1], s1), vertex_st(V[2], s2);
+        for (int k = 0; k < 3; ++k)
+            stq[k] = (s0[k] * static_cast<double>(e[0]) + s1[k] * static_cast<double>(e[1]) + s2[k] * static_cast<double>(e[2])) / static_cast<double>(area);
     } else if (c.prim == 6) {
         const i64 x0 = static_cast<i64>(V[0].x) - c.ofx, x1 = static_cast<i64>(V[1].x) - c.ofx, y0 = static_cast<i64>(V[0].y) - c.ofy, y1 = static_cast<i64>(V[1].y) - c.ofy;
         const i64 px = static_cast<i64>(x) * 16, py = static_cast<i64>(y) * 16;
         if (px < std::min(x0, x1) || px >= std::max(x0, x1) || py < std::min(y0, y1) || py >= std::max(y0, y1)) return m;
         vertex_attrs(V[1], at);
+        // S and T run from the first vertex to the second over the rectangle (the CPU renderer's tx, ty); Q is the second's.
+        double sa[3], sb[3];
+        vertex_st(V[0], sa), vertex_st(V[1], sb);
+        const double fx0 = static_cast<double>(x0) / 16.0, fy0 = static_cast<double>(y0) / 16.0, dx = static_cast<double>(x1 - x0) / 16.0, dy = static_cast<double>(y1 - y0) / 16.0;
+        const double tx = dx != 0.0 ? (x - fx0) / dx : 0.0, ty = dy != 0.0 ? (y - fy0) / dy : 0.0;
+        stq[0] = sa[0] + (sb[0] - sa[0]) * tx;
+        stq[1] = sa[1] + (sb[1] - sa[1]) * ty;
+        stq[2] = sb[2];
     } else if (c.prim == 0) {
         const i64 px = (static_cast<i64>(V[0].x) - c.ofx) / 16, py = (static_cast<i64>(V[0].y) - c.ofy) / 16;
         if (px != x || py != y) return m;
         vertex_attrs(V[0], at);
+        vertex_st(V[0], stq);
     } else {
         return m;
     }
@@ -841,6 +1194,59 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
     if (c.scanmsk == 2 && !(y & 1)) return m;
     if (c.scanmsk == 3 && (y & 1)) return m;
     int r = static_cast<int>(at[0]), g = static_cast<int>(at[1]), b = static_cast<int>(at[2]), a = static_cast<int>(at[3]);
+    if (c.tme && p.tex_pixels) {
+        double u, v;
+        if (c.fst) {
+            u = stq[0] / 16.0;
+            v = stq[1] / 16.0;
+        } else {
+            const double q = stq[2] != 0.0 ? stq[2] : 1.0;
+            u = stq[0] / q * static_cast<double>(1u << c.tw);
+            v = stq[1] / q * static_cast<double>(1u << c.th);
+        }
+        const auto wrap = [](long long coord, long long size, int mode, std::uint32_t mn, std::uint32_t mx) -> long long {
+            switch (mode) {
+            case 0: return coord & (size - 1);
+            case 1: return std::clamp<long long>(coord, 0, size - 1);
+            case 2: return std::clamp<long long>(coord, mn, mx);
+            default: return static_cast<long long>((static_cast<std::uint32_t>(coord) & mn) | mx);
+            }
+        };
+        const auto texel = [&](long long x, long long y) {
+            x = std::min<long long>(wrap(x, 1ll << c.tw, c.wms, c.minu, c.maxu), p.tex_w - 1);
+            y = std::min<long long>(wrap(y, 1ll << c.th, c.wmt, c.minv, c.maxv), p.tex_h - 1);
+            return (*p.tex_pixels)[static_cast<std::size_t>(y) * p.tex_w + static_cast<std::size_t>(x)];
+        };
+        std::uint32_t t;
+        if (!c.bilinear) {
+            const double fu = std::floor(u), fv = std::floor(v);
+            const double eu = u - fu, ev = v - fv;
+            m.uv_edge = eu < 1.0 / 64 || eu > 1.0 - 1.0 / 64 || ev < 1.0 / 64 || ev > 1.0 - 1.0 / 64;
+            t = texel(static_cast<long long>(fu), static_cast<long long>(fv));
+        } else {
+            u -= 0.5;
+            v -= 0.5;
+            const double fu = std::floor(u), fv = std::floor(v);
+            const double fx = u - fu, fy = v - fv;
+            const std::uint32_t c00 = texel(static_cast<long long>(fu), static_cast<long long>(fv)), c10 = texel(static_cast<long long>(fu) + 1, static_cast<long long>(fv));
+            const std::uint32_t c01 = texel(static_cast<long long>(fu), static_cast<long long>(fv) + 1), c11 = texel(static_cast<long long>(fu) + 1, static_cast<long long>(fv) + 1);
+            t = 0;
+            for (int ch = 0; ch < 32; ch += 8) {
+                const double ca = (c00 >> ch) & 0xFFu, cb = (c10 >> ch) & 0xFFu, cc = (c01 >> ch) & 0xFFu, cd = (c11 >> ch) & 0xFFu;
+                const double top = ca + (cb - ca) * fx, bottom = cc + (cd - cc) * fx;
+                t |= static_cast<std::uint32_t>(std::clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0)) << ch;
+            }
+        }
+        const int tr = static_cast<int>(t & 0xFFu), tg = static_cast<int>((t >> 8) & 0xFFu), tb = static_cast<int>((t >> 16) & 0xFFu), ta = static_cast<int>(t >> 24);
+        const auto cl = [](int x) { return std::clamp(x, 0, 255); };
+        switch (c.tfx) {
+        case 0: r = cl((tr * r) >> 7), g = cl((tg * g) >> 7), b = cl((tb * b) >> 7), a = c.tcc ? cl((ta * a) >> 7) : a; break;
+        case 1: r = tr, g = tg, b = tb, a = c.tcc ? ta : a; break;
+        case 2: r = cl(((tr * r) >> 7) + a), g = cl(((tg * g) >> 7) + a), b = cl(((tb * b) >> 7) + a), a = c.tcc ? cl(ta + a) : a; break;
+        default: r = cl(((tr * r) >> 7) + a), g = cl(((tg * g) >> 7) + a), b = cl(((tb * b) >> 7) + a), a = c.tcc ? ta : a; break;
+        }
+    }
+    if (c.ate && c.tme && std::abs(a - static_cast<int>(c.aref)) <= 1) m.uv_edge = true;
     if (c.fge) {
         const int f = static_cast<int>(at[4]);
         const int fr = c.fogcol & 255, fg = (c.fogcol >> 8) & 255, fb = (c.fogcol >> 16) & 255;
@@ -958,6 +1364,13 @@ void after() {
         const bool z_alias = p.has_z && c.zbp < c.fbp + frame_blocks && c.fbp < c.zbp + frame_blocks;
         if (z_alias) ++D.totals.z_aliased;
         const bool use_z = p.has_z && !z_alias;
+        std::uint32_t z_range = 0;
+        {
+            const int nv = c.prim == 0 ? 1 : (c.prim == 1 || c.prim == 2 || c.prim == 6) ? 2 : 3;
+            std::uint32_t lo = ~0u, hi = 0;
+            for (int i = 0; i < nv; ++i) lo = std::min(lo, p.verts[i].z), hi = std::max(hi, p.verts[i].z);
+            z_range = hi - lo;
+        }
         const float *hz = use_z ? static_cast<const float *>(D.back_z.contents) : nullptr;
         const std::uint32_t *hzi = use_z ? static_cast<const std::uint32_t *>(D.back_z.contents) : nullptr;
         const std::uint32_t zmax = z_max(c.zpsm);
@@ -974,7 +1387,7 @@ void after() {
             }
             return m;
         };
-        std::uint64_t changed = 0, any = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0, z_defect = 0, z_noise = 0, z_diff1 = 0, line_z = 0;
+        std::uint64_t interp_edge = 0, z_uv = 0, z_interp = 0, uv_edge = 0, changed = 0, any = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0, z_defect = 0, z_noise = 0, z_diff1 = 0, line_z = 0;
         int worst = 0;
         std::uint32_t z_worst = 0;
         int bad_x = -1, bad_y = -1;
@@ -995,6 +1408,11 @@ void after() {
                 const std::uint32_t pre_z = use_z ? p.pre_z[i] : 0;
                 Model mod;
                 if (!line && (m > tolerance || use_z)) mod = model(p, x, y, pre, pre_z);
+                bool biased_agrees = false;
+                if (!line && m > tolerance) {
+                    int unused_b;
+                    if (distance(mod.color, h, unused_b) > tolerance) biased_agrees = distance(model(p, x, y, pre, pre_z, true).color, h, unused_b) <= tolerance;
+                }
                 if (m > tolerance) {
                     if (line) {
                         ++line_bad;
@@ -1004,6 +1422,10 @@ void after() {
                             ++noise;
                         } else if (mod.z_edge) {
                             ++zlsb;
+                        } else if (mod.uv_edge) {
+                            ++uv_edge;
+                        } else if (biased_agrees) {
+                            ++interp_edge;
                         } else {
                             ++defect;
                             (m_rgb <= 2 ? defect_rgb : cpu_changed != hw_changed ? defect_cover : defect_rgb) += 1;
@@ -1025,6 +1447,13 @@ void after() {
                             const std::uint32_t dm = mod.z > zh ? mod.z - zh : zh - mod.z;
                             if (dm <= z_tolerance) {
                                 ++z_noise;
+                            } else if (mod.uv_edge) {
+                                // The alpha test decided by a texel at its boundary (the same cause as in colour): the pixel is written by one path and not the other.
+                                ++z_uv;
+                            } else if (dm <= std::max<std::uint32_t>(z_tolerance * 4, z_range / 1000)) {
+                                // The rasteriser evaluates Z with its own precision, which is relative to the span of Z across the triangle: on a sliver taller than the screen (a tall UI quad, a floor) it is off
+                                // by up to a thousandth of that span.
+                                ++z_interp;
                             } else {
                                 ++z_defect;
                                 if (zb_x < 0) zb_x = x, zb_y = y, zb_cpu = zc, zb_hw = zh, zb_pre = pre_z, zb_model = mod.z;
@@ -1036,24 +1465,32 @@ void after() {
         Totals &T = D.totals;
         ++T.checked;
         T.pixels += npx;
-        T.changed += changed, T.any_diff += any, T.noise += noise, T.defect += defect, T.defect_cover += defect_cover, T.defect_rgb += defect_rgb, T.line_bad += line_bad, T.zlsb += zlsb;
+        T.changed += changed, T.any_diff += any, T.noise += noise, T.uv_edge += uv_edge, T.z_interp += z_interp, T.z_uv += z_uv, T.interp_edge += interp_edge, T.defect += defect, T.defect_cover += defect_cover, T.defect_rgb += defect_rgb, T.line_bad += line_bad, T.zlsb += zlsb;
         T.worst = std::max(T.worst, worst);
         if (use_z) T.z_pixels += npx, T.z_diff1 += z_diff1, T.z_defect += z_defect, T.z_noise += z_noise, T.line_z += line_z, T.zworst = std::max(T.zworst, z_worst), T.draws_z_bad += z_defect != 0;
         T.draws_bad += defect != 0;
         if (D.tsv)
-            std::fprintf(D.tsv, "%llu\t%llu\t%u\t%d\t%d\t%d\t%d\t%02X\t%d\t%d\t%d\t%llu\t%llu\t%llu\t%llu\t%llu\t%d\t%llu\t%llu\t%u\n", static_cast<unsigned long long>(p.index),
+            std::fprintf(D.tsv, "%llu\t%llu\t%u\t%d\t%d\t%d\t%d\t%02X\t%d\t%d\t%d\t%llu\t%llu\t%llu\t%llu\t%llu\t%d\t%llu\t%llu\t%u\t%d\t%02X\t%llu\n", static_cast<unsigned long long>(p.index),
                          static_cast<unsigned long long>(p.frame), c.prim, r.x0, r.y0, r.x1, r.y1, c.fpsm, c.abe, c.ate, c.zte, static_cast<unsigned long long>(changed),
                          static_cast<unsigned long long>(any), static_cast<unsigned long long>(noise), static_cast<unsigned long long>(defect), static_cast<unsigned long long>(line_bad), worst,
-                         static_cast<unsigned long long>(z_noise), static_cast<unsigned long long>(z_defect), z_worst);
+                         static_cast<unsigned long long>(z_noise), static_cast<unsigned long long>(z_defect), z_worst, c.tme, c.tme ? c.tpsm : 0u,
+                         static_cast<unsigned long long>(uv_edge));
         if ((defect || z_defect) && D.samples.size() < 40) {
-            char text[640];
+            char text[800];
             std::snprintf(text, sizeof text,
-                          "draw %llu frame %llu prim %u fpsm %02X abe %d (A%d B%d C%d D%d) ate %d (ATST %d AFAIL %d) zte %d (ZTST %d zmsk %d psm %02X) fge %d date %d fbmsk %08X iip %d: %llu defects "
+                          "draw %llu frame %llu prim %u fpsm %02X tex %d (psm %02X tfx %d tcc %d bilinear %d fst %d wrap %d/%d) abe %d (A%d B%d C%d D%d) ate %d (ATST %d AFAIL %d) zte %d (ZTST %d zmsk %d psm %02X) fge %d date %d fbmsk %08X iip %d: %llu defects "
                           "(%llu coverage, %llu colour), first at %d,%d cpu %08X hw %08X model %08X pre %08X; Z defects %llu (first at %d,%d cpu %08X hw %08X model %08X pre %08X)",
-                          static_cast<unsigned long long>(p.index), static_cast<unsigned long long>(p.frame), c.prim, c.fpsm, c.abe, c.a, c.b, c.c, c.d, c.ate, c.atst, c.afail, c.zte, c.ztst, c.zmsk,
+                          static_cast<unsigned long long>(p.index), static_cast<unsigned long long>(p.frame), c.prim, c.fpsm, c.tme, c.tpsm, c.tfx, c.tcc, c.bilinear, c.fst, c.wms, c.wmt, c.abe, c.a, c.b, c.c, c.d, c.ate, c.atst, c.afail, c.zte, c.ztst, c.zmsk,
                           c.zpsm, c.fge, c.date, c.fbmsk, c.iip, static_cast<unsigned long long>(defect), static_cast<unsigned long long>(defect_cover), static_cast<unsigned long long>(defect_rgb), bad_x,
                           bad_y, bad_cpu, bad_hw, bad_model, bad_pre, static_cast<unsigned long long>(z_defect), zb_x, zb_y, zb_cpu, zb_hw, zb_model, zb_pre);
-            D.samples.push_back(text);
+            std::string line = text;
+            const int nv = c.prim == 0 ? 1 : (c.prim == 1 || c.prim == 2 || c.prim == 6) ? 2 : 3;
+            for (int i = 0; i < nv; ++i) {
+                char vb[96];
+                std::snprintf(vb, sizeof vb, " v%d (%.4f, %.4f z %X)", i, (static_cast<double>(p.verts[i].x) - c.ofx) / 16.0, (static_cast<double>(p.verts[i].y) - c.ofy) / 16.0, p.verts[i].z);
+                line += vb;
+            }
+            D.samples.push_back(line);
         }
     }
 }
@@ -1066,10 +1503,22 @@ int finish() {
     if (!g) return 1;
     Totals &T = g->totals;
     if (g->tsv) std::fclose(g->tsv);
-    std::fprintf(stderr, "[hw] %llu primitives: %llu drawn with Metal (%llu points, %llu lines, %llu triangles, %llu sprites), %llu textured (not here), %llu unsupported\n",
+    std::fprintf(stderr, "[hw] %llu primitives: %llu drawn with Metal (%llu points, %llu lines, %llu triangles, %llu sprites), %llu textured (%llu left to the CPU renderer: the texture shares pages with the target it is drawn into, #59), %llu unsupported\n",
                  static_cast<unsigned long long>(T.draws), static_cast<unsigned long long>(T.drawn), static_cast<unsigned long long>(T.by_prim[0]),
                  static_cast<unsigned long long>(T.by_prim[1]), static_cast<unsigned long long>(T.by_prim[2]), static_cast<unsigned long long>(T.by_prim[3]),
-                 static_cast<unsigned long long>(T.textured), static_cast<unsigned long long>(T.unsupported));
+                 static_cast<unsigned long long>(T.textured), static_cast<unsigned long long>(T.feedback), static_cast<unsigned long long>(T.unsupported));
+    if (T.f_tex) {
+        std::fprintf(stderr, "[hw] textured draws drawn: %llu (bilinear %llu, UV %llu, TCC %llu); TFX modulate/decal/highlight/highlight2 %llu/%llu/%llu/%llu; CLAMP S repeat/clamp/region clamp/region repeat %llu/%llu/%llu/%llu, T %llu/%llu/%llu/%llu\n",
+                     static_cast<unsigned long long>(T.f_tex), static_cast<unsigned long long>(T.f_bilinear), static_cast<unsigned long long>(T.f_fst), static_cast<unsigned long long>(T.f_tcc),
+                     static_cast<unsigned long long>(T.f_tfx[0]), static_cast<unsigned long long>(T.f_tfx[1]), static_cast<unsigned long long>(T.f_tfx[2]), static_cast<unsigned long long>(T.f_tfx[3]),
+                     static_cast<unsigned long long>(T.f_wms[0]), static_cast<unsigned long long>(T.f_wms[1]), static_cast<unsigned long long>(T.f_wms[2]), static_cast<unsigned long long>(T.f_wms[3]),
+                     static_cast<unsigned long long>(T.f_wmt[0]), static_cast<unsigned long long>(T.f_wmt[1]), static_cast<unsigned long long>(T.f_wmt[2]), static_cast<unsigned long long>(T.f_wmt[3]));
+        std::string formats;
+        for (const auto &kv : T.by_tpsm) formats += (formats.empty() ? "" : ", ") + std::string("PSM ") + [&] { char b[16]; std::snprintf(b, sizeof b, "%02X", kv.first); return std::string(b); }() + " " + std::to_string(kv.second);
+        std::fprintf(stderr, "[hw] texture formats: %s\n", formats.c_str());
+        std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits), static_cast<unsigned long long>(T.tex_misses),
+                     T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
+    }
     std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in the draw command buffers (one wait per draw, not a frame time)%s\n", static_cast<unsigned long long>(T.pipelines),
                  T.gpu_ms, g->failed ? ", WITH ERRORS" : "");
     std::fprintf(stderr,
@@ -1082,15 +1531,15 @@ int finish() {
     if (T.checked) {
         std::fprintf(stderr,
                      "[hw] checked %llu draws at 1x: %llu pixels in the rectangles, %llu changed by the CPU renderer; %llu pixels differ at all, %llu beyond 2 per channel (8 on CT16): "
-                     "%llu where the hardware path agrees with the exact integer model (the CPU renderer's float rounding), %llu where the Z test is decided by a unit of Z (listed cause), %llu DEFECTS (%llu coverage, %llu colour) in %llu draws; worst %d\n",
+                     "%llu where the hardware path agrees with the exact integer model (the CPU renderer's float rounding), %llu where the Z test is decided by a unit of Z (listed cause), %llu where a point-sampled texel is decided within 1/64 texel of its boundary, or the alpha test by a value within 1 of its threshold (listed cause), %llu where an interpolated colour, alpha or fog value sits within a thousandth under an integer and the shader's rounding takes the next one (listed cause), %llu DEFECTS (%llu coverage, %llu colour) in %llu draws; worst %d\n",
                      static_cast<unsigned long long>(T.checked), static_cast<unsigned long long>(T.pixels), static_cast<unsigned long long>(T.changed), static_cast<unsigned long long>(T.any_diff),
-                     static_cast<unsigned long long>(T.noise + T.zlsb + T.defect), static_cast<unsigned long long>(T.noise), static_cast<unsigned long long>(T.zlsb), static_cast<unsigned long long>(T.defect),
+                     static_cast<unsigned long long>(T.noise + T.zlsb + T.uv_edge + T.interp_edge + T.defect), static_cast<unsigned long long>(T.noise), static_cast<unsigned long long>(T.zlsb), static_cast<unsigned long long>(T.uv_edge), static_cast<unsigned long long>(T.interp_edge), static_cast<unsigned long long>(T.defect),
                      static_cast<unsigned long long>(T.defect_cover), static_cast<unsigned long long>(T.defect_rgb), static_cast<unsigned long long>(T.draws_bad), T.worst);
         std::fprintf(stderr, "[hw] lines (a quad per line against the CPU renderer's DDA, no model): %llu pixels beyond the tolerance, %llu Z values\n", static_cast<unsigned long long>(T.line_bad),
                      static_cast<unsigned long long>(T.line_z));
-        std::fprintf(stderr, "[hw] Z: %llu draws with the Z buffer on the frame, not compared; %llu pixels compared, %llu differ from the CPU renderer, beyond the tolerance (1; 512 for Z32): %llu agree with the model, %llu DEFECTS in %llu draws; worst %u\n",
+        std::fprintf(stderr, "[hw] Z: %llu draws with the Z buffer on the frame, not compared; %llu pixels compared, %llu differ from the CPU renderer, beyond the tolerance (1; 512 for Z32): %llu agree with the model, %llu within 4 units, or a thousandth of the Z span of the triangle (rasteriser Z precision on slivers, listed cause), %llu decided by a texel at its boundary or the alpha test at its threshold (listed cause), %llu DEFECTS in %llu draws; worst %u\n",
                      static_cast<unsigned long long>(T.z_aliased), static_cast<unsigned long long>(T.z_pixels), static_cast<unsigned long long>(T.z_diff1), static_cast<unsigned long long>(T.z_noise),
-                     static_cast<unsigned long long>(T.z_defect), static_cast<unsigned long long>(T.draws_z_bad), T.zworst);
+                     static_cast<unsigned long long>(T.z_interp), static_cast<unsigned long long>(T.z_uv), static_cast<unsigned long long>(T.z_defect), static_cast<unsigned long long>(T.draws_z_bad), T.zworst);
         for (const std::string &s : g->samples) std::fprintf(stderr, "[hw]   %s\n", s.c_str());
     } else {
         std::fprintf(stderr, "[hw] scale %gx%g: no comparison (the targets are not synced from GS memory off 1x)\n", g->options.scale_x, g->options.scale_y);
@@ -1141,7 +1590,36 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
         const std::uint32_t prims[] = {0, 1, 1, 3, 3, 3, 4, 5, 6, 6};
         const std::uint32_t prim = prims[pick(10)];
         const bool iip = pick(2), fge = pick(3) == 0, abe = pick(3) != 0;
-        gs::write(0x00, prim | (iip ? 0x8u : 0u) | (fge ? 0x20u : 0u) | (abe ? 0x40u : 0u));
+        // Textures: every format (and the Z formats read back as colour), all four CLAMP modes, point and bilinear, all TFX, TCC, TEXA and AEM, ST/Q and UV.
+        const bool tme = pick(5) < 3, fst = pick(3) == 0;
+        std::uint32_t tw_log = 3 + pick(6), th_log = 3 + pick(6);
+        if (tme) {
+            static const std::uint32_t psms[] = {PSMCT32, PSMCT24, PSMCT16, PSMCT16S, PSMT8, PSMT4, PSMT8H, PSMT4HL, PSMT4HH, PSMZ32, PSMZ24, PSMZ16, PSMZ16S};
+            static const std::uint32_t cpsms[] = {PSMCT32, PSMCT24, PSMCT16, PSMCT16S};
+            const std::uint32_t tpsm = psms[pick(13)];
+            const std::uint64_t tbp = 1024 + pick(4096);
+            const std::uint64_t tex0 = tbp | (static_cast<std::uint64_t>(1 + pick(8)) << 14) | (static_cast<std::uint64_t>(tpsm) << 20) | (static_cast<std::uint64_t>(tw_log) << 26) |
+                                       (static_cast<std::uint64_t>(th_log) << 30) | (static_cast<std::uint64_t>(pick(2)) << 34) | (static_cast<std::uint64_t>(pick(4)) << 35) |
+                                       (static_cast<std::uint64_t>(cpsms[pick(4)]) << 51) | (static_cast<std::uint64_t>(pick(32)) << 56);
+            gs::write(0x06, tex0);
+            const std::uint32_t wms = pick(4), wmt = pick(4);
+            const auto region = [&](std::uint32_t mode, std::uint32_t log2, std::uint64_t &mn, std::uint64_t &mx) {
+                const std::uint32_t size = 1u << log2;
+                if (mode == 2) {
+                    mn = pick(size), mx = mn + pick(size - mn);
+                } else {
+                    mn = (size - 1) & ~static_cast<std::uint32_t>(pick(size)), mx = pick(size) & ~static_cast<std::uint32_t>(mn);
+                }
+            };
+            std::uint64_t minu = 0, maxu = 0, minv = 0, maxv = 0;
+            region(wms, tw_log, minu, maxu);
+            region(wmt, th_log, minv, maxv);
+            gs::write(0x08, wms | (static_cast<std::uint64_t>(wmt) << 2) | (minu << 4) | (maxu << 14) | (minv << 24) | (maxv << 34));
+            gs::write(0x14, pick(2) ? 0x20ull : 0ull);
+            gs::write(0x3B, pick(256) | (static_cast<std::uint64_t>(pick(2)) << 15) | (static_cast<std::uint64_t>(pick(256)) << 32));
+            for (std::uint32_t &e : g_state.clut) e = static_cast<std::uint32_t>(next() >> 20);
+        }
+        gs::write(0x00, prim | (iip ? 0x8u : 0u) | (tme ? 0x10u : 0u) | (fge ? 0x20u : 0u) | (abe ? 0x40u : 0u) | (fst ? 0x100u : 0u));
         const int need = prim == 0 ? 1 : (prim == 1 || prim == 6) ? 2 : 3;
         const int sends = (prim == 4 || prim == 5) ? 4 : need;
         const std::uint32_t zmax = zfmt == 0 ? 0xFFFFFFFFu : zfmt == 1 ? 0xFFFFFFu : 0xFFFFu;
@@ -1150,7 +1628,19 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
         const std::uint32_t span_x = prim == 6 || prim == 1 || pick(2) ? 40 + pick(kWidth) : 8 + pick(30), span_y = prim == 6 || prim == 1 || pick(2) ? 20 + pick(kRows - 16) : 8 + pick(20);
         const std::uint32_t ox = pick(kWidth - 20), oy = pick(kRows - 8);
         for (int i = 0; i < sends; ++i) {
-            gs::write(0x01, next());
+            // RGBAQ: a random colour, and Q a float in [0.25, 4) (the divisor of S and T).
+            const float qf = 0.25f + static_cast<float>(pick(3750)) / 1000.0f;
+            std::uint32_t qbits;
+            std::memcpy(&qbits, &qf, 4);
+            gs::write(0x01, (next() & 0xFFFFFFFFull) | (static_cast<std::uint64_t>(qbits) << 32));
+            if (tme) {
+                const float sf = -0.5f + static_cast<float>(pick(3000)) / 1000.0f, tf = -0.5f + static_cast<float>(pick(3000)) / 1000.0f;
+                std::uint32_t sb, tb;
+                std::memcpy(&sb, &sf, 4);
+                std::memcpy(&tb, &tf, 4);
+                gs::write(0x02, sb | (static_cast<std::uint64_t>(tb) << 32));
+                gs::write(0x03, pick((1u << tw_log) * 16 + 64) | (static_cast<std::uint64_t>(pick((1u << th_log) * 16 + 64)) << 16));
+            }
             gs::write(0x0A, static_cast<std::uint64_t>(pick(256)) << 56);
             const std::uint32_t x = std::min<std::uint32_t>(ox + pick(span_x) + margin, 0xFFFFu / 16 - 1), y = std::min<std::uint32_t>(oy + pick(span_y), 0xFFFFu / 16 - 1);
             // Z gradients of a real scene (tens per pixel), around a base that sometimes needs the clamp.
