@@ -8,6 +8,11 @@ namespace ps2::gs::raster {
 
 namespace {
 
+// One mipmap level of the texture: where it lives and how it wraps (the region of CLAMP shifts with the level).
+struct Level {
+    std::uint32_t tbp, tbw, tw, th, minu, maxu, minv, maxv;
+};
+
 struct Setup {
     bool iip, tme, fge, abe, fst;
     std::uint32_t fbp, fbw, fpsm, fbmsk;
@@ -23,6 +28,12 @@ struct Setup {
     int ofx, ofy;
     std::uint32_t tbp, tbw, tpsm, tw, th, cpsm, csa;
     bool tcc, bilinear;
+    // Mipmaps (TEX1.MXL > 0 with MIPTBP1/2): lv[0] is the base level, lv[n] level n; mxl 0 means the base level only. MMAG is `bilinear`.
+    // LOD = -log2(|Q|) * 2^L + K / 16 (the fixed K / 16 with LCM), per pixel from the interpolated Q (Q = 1 with UV).
+    std::uint32_t mxl, mmin, lshift;
+    bool lcm;
+    int k;
+    Level lv[7];
     int tfx, wms, wmt;
     std::uint32_t minu, maxu, minv, maxv;
     std::uint32_t ta0, ta1;
@@ -47,7 +58,7 @@ std::uint32_t expand16(std::uint32_t c, const Setup &s) {
     return r | (g << 8) | (b << 16) | (a << 24);
 }
 
-std::uint32_t fetch(const Setup &s, int x, int y) {
+std::uint32_t fetch(const Setup &s, const Level &lv, int x, int y) {
     const auto wrap = [](int v, int size, int mode, std::uint32_t min, std::uint32_t max) {
         switch (mode) {
         case 0: return v & (size - 1);
@@ -56,9 +67,9 @@ std::uint32_t fetch(const Setup &s, int x, int y) {
         default: return static_cast<int>((static_cast<std::uint32_t>(v) & min) | max);
         }
     };
-    x = wrap(x, 1 << s.tw, s.wms, s.minu, s.maxu);
-    y = wrap(y, 1 << s.th, s.wmt, s.minv, s.maxv);
-    const std::uint32_t raw = read_pixel(s.tpsm, s.tbp, s.tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+    x = wrap(x, 1 << lv.tw, s.wms, lv.minu, lv.maxu);
+    y = wrap(y, 1 << lv.th, s.wmt, lv.minv, lv.maxv);
+    const std::uint32_t raw = read_pixel(s.tpsm, lv.tbp, lv.tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
     switch (s.tpsm) {
     case PSMCT32: case PSMZ32: return raw;
     case PSMCT24: case PSMZ24: return (raw & 0xFFFFFFu) | (((s.aem && !(raw & 0xFFFFFFu)) ? 0u : s.ta0) << 24);
@@ -75,13 +86,13 @@ std::uint32_t fetch(const Setup &s, int x, int y) {
     }
 }
 
-std::uint32_t sample(const Setup &s, float u, float v) {
-    if (!s.bilinear) return fetch(s, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)));
+std::uint32_t sample(const Setup &s, const Level &lv, bool bilinear, float u, float v) {
+    if (!bilinear) return fetch(s, lv, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)));
     u -= 0.5f;
     v -= 0.5f;
     const int x0 = static_cast<int>(std::floor(u)), y0 = static_cast<int>(std::floor(v));
     const float fx = u - static_cast<float>(x0), fy = v - static_cast<float>(y0);
-    const std::uint32_t c00 = fetch(s, x0, y0), c10 = fetch(s, x0 + 1, y0), c01 = fetch(s, x0, y0 + 1), c11 = fetch(s, x0 + 1, y0 + 1);
+    const std::uint32_t c00 = fetch(s, lv, x0, y0), c10 = fetch(s, lv, x0 + 1, y0), c01 = fetch(s, lv, x0, y0 + 1), c11 = fetch(s, lv, x0 + 1, y0 + 1);
     std::uint32_t out = 0;
     for (int ch = 0; ch < 32; ch += 8) {
         const float a = static_cast<float>((c00 >> ch) & 0xFFu), b = static_cast<float>((c10 >> ch) & 0xFFu);
@@ -90,6 +101,41 @@ std::uint32_t sample(const Setup &s, float u, float v) {
         out |= static_cast<std::uint32_t>(std::clamp(top + (bottom - top) * fy + 0.5f, 0.0f, 255.0f)) << ch;
     }
     return out;
+}
+
+// A sample of level `n` for (u, v) given in texels of the base level: the coordinates of a level are the base's halved n times (a power of two, exact).
+std::uint32_t sample_level(const Setup &s, std::uint32_t n, bool bilinear, float u, float v) {
+    const Level &lv = s.lv[n];
+    return sample(s, lv, bilinear, std::ldexp(u, static_cast<int>(lv.tw) - static_cast<int>(s.lv[0].tw)), std::ldexp(v, static_cast<int>(lv.th) - static_cast<int>(s.lv[0].th)));
+}
+
+std::uint32_t blend_levels(std::uint32_t a, std::uint32_t b, float f) {
+    std::uint32_t out = 0;
+    for (int ch = 0; ch < 32; ch += 8) {
+        const float x = static_cast<float>((a >> ch) & 0xFFu), y = static_cast<float>((b >> ch) & 0xFFu);
+        out |= static_cast<std::uint32_t>(std::clamp(x + (y - x) * f + 0.5f, 0.0f, 255.0f)) << ch;
+    }
+    return out;
+}
+
+// The GS's texture read with mipmaps. LOD below 0 magnifies the base level with MMAG; otherwise MMIN picks: 0 and 1 the base level (point, linear), 2 and 4 the
+// nearest level (point, linear), 3 and 5 the two levels around LOD blended by its fraction (point, linear). The level is clamped to MXL. The nearest level is the
+// rounded LOD (decided in #73: the GS manual does not say, and the three renderers must agree).
+std::uint32_t sample_mip(const Setup &s, float u, float v, float q) {
+    const float lod = s.lcm ? static_cast<float>(s.k) * 0.0625f : -std::log2(std::fabs(q)) * static_cast<float>(1u << s.lshift) + static_cast<float>(s.k) * 0.0625f;
+    if (!(lod >= 0.0f)) return sample_level(s, 0, s.bilinear, u, v);
+    const float l = std::min(lod, static_cast<float>(s.mxl));
+    switch (s.mmin) {
+    case 1: return sample_level(s, 0, true, u, v);
+    case 2: case 4: return sample_level(s, static_cast<std::uint32_t>(std::floor(l + 0.5f)), s.mmin == 4, u, v);
+    case 3: case 5: {
+        const std::uint32_t n = static_cast<std::uint32_t>(std::floor(l));
+        const bool linear = s.mmin == 5;
+        if (n >= s.mxl) return sample_level(s, s.mxl, linear, u, v);
+        return blend_levels(sample_level(s, n, linear, u, v), sample_level(s, n + 1, linear, u, v), l - static_cast<float>(n));
+    }
+    default: return sample_level(s, 0, false, u, v);
+    }
 }
 
 std::uint32_t read_frame(const Setup &s, int x, int y) {
@@ -149,16 +195,16 @@ void plot(const Setup &s, int x, int y, const Attr &at) {
 
     int r = static_cast<int>(at.r), g = static_cast<int>(at.g), b = static_cast<int>(at.b), a = static_cast<int>(at.a);
     if (s.tme) {
-        float u, v;
+        float u, v, q = 1.0f;
         if (s.fst) {
             u = at.s / 16.0f;
             v = at.t / 16.0f;
         } else {
-            const float q = at.q != 0.0f ? at.q : 1.0f;
+            q = at.q != 0.0f ? at.q : 1.0f;
             u = at.s / q * static_cast<float>(1 << s.tw);
             v = at.t / q * static_cast<float>(1 << s.th);
         }
-        const std::uint32_t t = sample(s, u, v);
+        const std::uint32_t t = s.mxl ? sample_mip(s, u, v, q) : sample(s, s.lv[0], s.bilinear, u, v);
         const int tr = static_cast<int>(t & 0xFFu), tg = static_cast<int>((t >> 8) & 0xFFu), tb = static_cast<int>((t >> 16) & 0xFFu), ta = static_cast<int>(t >> 24);
         switch (s.tfx) {
         case 0:
@@ -325,12 +371,33 @@ Setup make_setup(const State &st) {
     s.cpsm = static_cast<std::uint32_t>(c.tex0 >> 51) & 0xFu;
     s.csa = static_cast<std::uint32_t>(c.tex0 >> 56) & 0x1Fu;
     s.bilinear = (c.tex1 >> 5) & 1u;
+    s.lv[0] = {s.tbp, s.tbw, s.tw, s.th, 0, 0, 0, 0};
+    {
+        // MXL > 0 reads the levels from MIPTBP1 (1 to 3) and MIPTBP2 (4 to 6). MTBA (addresses worked out from TBP0) is not implemented: GT4 never sets it, so such a draw reads the base level.
+        const std::uint32_t mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u);
+        s.mxl = (mxl && !((c.tex1 >> 9) & 1u)) ? mxl : 0u;
+        s.mmin = static_cast<std::uint32_t>(c.tex1 >> 6) & 7u;
+        s.lcm = c.tex1 & 1u;
+        s.lshift = static_cast<std::uint32_t>(c.tex1 >> 19) & 3u;
+        s.k = static_cast<int>(static_cast<std::int16_t>(static_cast<std::uint16_t>((c.tex1 >> 32) & 0xFFFu) << 4) >> 4);
+        for (std::uint32_t n = 1; n <= s.mxl; ++n) {
+            const std::uint64_t reg = n <= 3 ? c.miptbp1 : c.miptbp2;
+            const std::uint32_t at = ((n - 1) % 3) * 20;
+            s.lv[n] = {static_cast<std::uint32_t>(reg >> at) & 0x3FFFu, static_cast<std::uint32_t>(reg >> (at + 14)) & 0x3Fu, 0, 0, 0, 0, 0, 0};
+        }
+    }
     s.wms = static_cast<int>(c.clamp) & 3;
     s.wmt = static_cast<int>(c.clamp >> 2) & 3;
     s.minu = static_cast<std::uint32_t>(c.clamp >> 4) & 0x3FFu;
     s.maxu = static_cast<std::uint32_t>(c.clamp >> 14) & 0x3FFu;
     s.minv = static_cast<std::uint32_t>(c.clamp >> 24) & 0x3FFu;
     s.maxv = static_cast<std::uint32_t>(c.clamp >> 34) & 0x3FFu;
+    for (std::uint32_t n = 0; n <= s.mxl; ++n) {
+        Level &lv = s.lv[n];
+        lv.tw = s.tw > n ? s.tw - n : 0u;
+        lv.th = s.th > n ? s.th - n : 0u;
+        lv.minu = s.minu >> n, lv.maxu = s.maxu >> n, lv.minv = s.minv >> n, lv.maxv = s.maxv >> n;
+    }
     s.ta0 = static_cast<std::uint32_t>(st.texa) & 0xFFu;
     s.aem = (st.texa >> 15) & 1u;
     s.ta1 = static_cast<std::uint32_t>(st.texa >> 32) & 0xFFu;

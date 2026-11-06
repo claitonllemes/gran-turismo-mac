@@ -56,6 +56,7 @@ constant uint kWms      [[function_constant(23)]];  // CLAMP: 0 repeat, 1 clamp,
 constant uint kWmt      [[function_constant(24)]];
 constant bool kFixed    [[function_constant(25)]];  // the blend is the pipeline's (dual-source): the shader returns the colour and C = As or FIX over 128
 constant bool kUber     [[function_constant(26)]];  // the ubershader: the discrete state above is read from the `Draw` uniforms (the constants are given dummy values)
+constant bool kMip      [[function_constant(27)]];  // the texture has mipmaps (TEX1.MXL > 0): the level is chosen per pixel from Q
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -69,6 +70,8 @@ struct Draw {
     // The discrete state, read only by the ubershader (kUber); a specialised pipeline has it in the function constants.
     uint prim, fpsm, atst, abcd, tfx, wms, wmt, ztst, flags;
     uint blend;   // the pipeline blend a specialised pipeline would use (operation, source and destination factor), for kFlagEmuFixed
+    uint mip;     // MXL | MMIN << 3 | LCM << 6 | L << 7 (0 without mipmaps)
+    int mipk;     // TEX1.K, signed, in sixteenths
 };
 
 constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
@@ -80,7 +83,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
 // uniforms in the ubershader. The ubershader's pipelines give every constant a value (zero), which `kUber` then ignores.
 struct St {
     uint prim, fpsm, atst, abcd, tfx, wms, wmt, ztst;
-    bool iip, fge, abe, pabe, colclamp, ate, fail_draw, date, datm, fba, zwrite, rgb_only, tme, tcc, bilinear, fst, colorwrite;
+    bool iip, fge, abe, pabe, colclamp, ate, fail_draw, date, datm, fba, zwrite, rgb_only, tme, tcc, bilinear, fst, colorwrite, mip;
 };
 
 inline St gs_state(constant Draw &d) {
@@ -112,6 +115,7 @@ inline St gs_state(constant Draw &d) {
     s.fst = kUber ? (f & kFlagFst) != 0 : kFst;
     // A specialised pipeline that writes no colour has an empty colour write mask; the ubershader's has all four channels, so it hands the destination back.
     s.colorwrite = kUber ? (f & kFlagColorWrite) != 0 : true;
+    s.mip = kUber ? (d.mip & 7u) != 0 : kMip;
     return s;
 }
 
@@ -248,11 +252,64 @@ inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, 
     return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
 }
 
+// One level of a mipmapped texture (the texture's level `lv`): the wrap size and the CLAMP region halve with the level, as in the CPU renderer's Level.
+inline uint4 tex_fetch_l(texture2d<uint> tex, int x, int y, uint lv, constant Draw &d, St s) {
+    const int w = max(int(d.texw) >> lv, 1), h = max(int(d.texh) >> lv, 1);
+    return tex.read(uint2(uint(wrap_coord(x, w, s.wms, d.minu >> lv, d.maxu >> lv)), uint(wrap_coord(y, h, s.wmt, d.minv >> lv, d.maxv >> lv))), lv);
+}
+
+// (u, v) are in texels of the base level; those of a level are halved (a power of two, exact).
+inline int4 tex_sample_l(texture2d<uint> tex, uint lv, bool linear, float u, float v, constant Draw &d, St s) {
+    const int tw = int(ctz(d.texw)), th = int(ctz(d.texh));
+    u = ldexp(u, max(tw - int(lv), 0) - tw);
+    v = ldexp(v, max(th - int(lv), 0) - th);
+    if (!linear) return int4(tex_fetch_l(tex, int(floor(u)), int(floor(v)), lv, d, s));
+    u -= 0.5;
+    v -= 0.5;
+    const int x0 = int(floor(u)), y0 = int(floor(v));
+    const float fx = u - float(x0), fy = v - float(y0);
+    const float4 c00 = float4(tex_fetch_l(tex, x0, y0, lv, d, s)), c10 = float4(tex_fetch_l(tex, x0 + 1, y0, lv, d, s));
+    const float4 c01 = float4(tex_fetch_l(tex, x0, y0 + 1, lv, d, s)), c11 = float4(tex_fetch_l(tex, x0 + 1, y0 + 1, lv, d, s));
+    const float4 top = c00 + (c10 - c00) * fx, bottom = c01 + (c11 - c01) * fx;
+    return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
+}
+
+// The GS's texture read with mipmaps, as the CPU renderer's sample_mip: `q` is Q at the PS2 pixel (1 with UV).
+inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, constant Draw &d, St s) {
+    const uint mxl = d.mip & 7u, mmin = (d.mip >> 3) & 7u;
+    const float kf = float(d.mipk) * 0.0625;
+    const float lod = ((d.mip >> 6) & 1u) ? kf : -log2(abs(q)) * float(1u << ((d.mip >> 7) & 3u)) + kf;
+    if (!(lod >= 0.0)) return tex_sample_l(tex, 0, s.bilinear, u, v, d, s);
+    const float l = min(lod, float(mxl));
+    switch (mmin) {
+    case 1: return tex_sample_l(tex, 0, true, u, v, d, s);
+    case 2: case 4: return tex_sample_l(tex, uint(floor(l + 0.5)), mmin == 4, u, v, d, s);
+    case 3: case 5: {
+        const uint n = uint(floor(l));
+        const bool linear = mmin == 5;
+        if (n >= mxl) return tex_sample_l(tex, mxl, linear, u, v, d, s);
+        const float4 a = float4(tex_sample_l(tex, n, linear, u, v, d, s)), b = float4(tex_sample_l(tex, n + 1, linear, u, v, d, s));
+        return int4(clamp(a + (b - a) * (l - float(n)) + 0.5, 0.0, 255.0));
+    }
+    default: return tex_sample_l(tex, 0, false, u, v, d, s);
+    }
+}
+
 // The whole of the GS's per-pixel path for a fragment. `dstf` is the framebuffer fetch (only meaningful when `fetch`); returns
 // the colour to store, discards when the GS would not write anything. With kFixed the blend and the frame mask are the pipeline's
 // (blend equation and colour write mask): the colour is the source colour and `cf` is C.
 inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch, thread float &cf) {
     const St s = gs_state(d);
+    // Q at the PS2 pixel itself, not at the fragment, so that the level does not change with the scale: Q is linear on the screen, so the screen derivatives carry it from the
+    // fragment centre (GS coordinate position / scale - 0.5) to the integer GS pixel the CPU renderer evaluates at. Taken before any discard (derivatives need every lane).
+    float lq = 1.0;
+    if (s.tme && s.mip && !s.fst) {
+        const float q = in.stq.z;
+        const float2 gc = in.position.xy / float2(d.sx, d.sy) - 0.5;
+        const float2 dg = floor(in.position.xy / float2(d.sx, d.sy)) - gc;
+        lq = q + dfdx(q) * d.sx * dg.x + dfdy(q) * d.sy * dg.y;
+        if (lq == 0.0) lq = 1.0;
+    }
     const int gy = int(floor(in.position.y / d.sy));
     if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
     if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
@@ -272,7 +329,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             u = in.stq.x / q * float(d.texw);
             v = in.stq.y / q * float(d.texh);
         }
-        const int4 t = tex_sample(tex, u, v, d, s);
+        const int4 t = s.mip ? tex_sample_mip(tex, u, v, lq, d, s) : tex_sample(tex, u, v, d, s);
         if (s.tfx == 0) {
             r = clamp255((t.r * r) >> 7);
             g = clamp255((t.g * g) >> 7);
@@ -464,8 +521,10 @@ struct DrawUniforms {
     // The discrete state for the ubershader (kUber), see the MSL's St.
     std::uint32_t prim, fpsm, atst, abcd, tfx, wms, wmt, ztst, flags;
     std::uint32_t blend;
+    std::uint32_t mip;
+    std::int32_t mipk;
 };
-static_assert(sizeof(DrawUniforms) == 124);
+static_assert(sizeof(DrawUniforms) == 132);
 
 enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
@@ -491,6 +550,11 @@ struct Cfg {
     std::uint32_t tbp, tbw, tpsm, tw, th, cpsm, csa, minu, maxu, minv, maxv, ta0, ta1;
     bool tcc, bilinear, aem;
     int tfx, wms, wmt;
+    // Mipmaps, as the CPU renderer reads them (raster.cpp make_setup): MXL 0 is the base level only.
+    std::uint32_t mxl, mmin, lshift;
+    bool lcm;
+    int k;
+    std::uint32_t lvtbp[7], lvtbw[7];
 };
 
 Cfg decode(const State &st) {
@@ -545,6 +609,21 @@ Cfg decode(const State &st) {
     s.cpsm = static_cast<std::uint32_t>(c.tex0 >> 51) & 0xFu;
     s.csa = static_cast<std::uint32_t>(c.tex0 >> 56) & 0x1Fu;
     s.bilinear = (c.tex1 >> 5) & 1u;
+    {
+        const std::uint32_t mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u);
+        s.mxl = (mxl && !((c.tex1 >> 9) & 1u)) ? mxl : 0u;
+        s.mmin = static_cast<std::uint32_t>(c.tex1 >> 6) & 7u;
+        s.lcm = c.tex1 & 1u;
+        s.lshift = static_cast<std::uint32_t>(c.tex1 >> 19) & 3u;
+        s.k = static_cast<int>(static_cast<std::int16_t>(static_cast<std::uint16_t>((c.tex1 >> 32) & 0xFFFu) << 4) >> 4);
+        s.lvtbp[0] = s.tbp, s.lvtbw[0] = s.tbw;
+        for (std::uint32_t n = 1; n <= s.mxl; ++n) {
+            const std::uint64_t reg = n <= 3 ? c.miptbp1 : c.miptbp2;
+            const std::uint32_t at = ((n - 1) % 3) * 20;
+            s.lvtbp[n] = static_cast<std::uint32_t>(reg >> at) & 0x3FFFu;
+            s.lvtbw[n] = static_cast<std::uint32_t>(reg >> (at + 14)) & 0x3Fu;
+        }
+    }
     s.wms = static_cast<int>(c.clamp) & 3;
     s.wmt = static_cast<int>(c.clamp >> 2) & 3;
     s.minu = static_cast<std::uint32_t>(c.clamp >> 4) & 0x3FFu;
@@ -592,7 +671,7 @@ struct PipeKey {
     bool z32 = false;
     std::uint32_t ztst = 0;
     bool zwrite = false, rgb_only = false, fetch = false, depth = false, color_write = true;
-    bool tme = false, tcc = false, bilinear = false, fst = false;
+    bool tme = false, tcc = false, bilinear = false, fst = false, mip = false;
     std::uint32_t tfx = 0, wms = 0, wmt = 0;
     // The blend in the pipeline (dual-source, #71): the equation as a blend operation and two factors (0 zero, 1 one, 2 C, 3 1 - C), and the colour write mask (R, G, B, A bits).
     bool fixed = false;
@@ -607,7 +686,7 @@ struct PipeKey {
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
-        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1);
+        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1);
         return k;
     }
 };
@@ -652,6 +731,9 @@ struct Totals {
     int ab_worst[2] = {};
     // How many drawn primitives used each piece of state, so the report says what the check covered.
     std::uint64_t f_tex = 0, f_bilinear = 0, f_fst = 0, f_tcc = 0, f_tfx[4] = {}, f_wms[4] = {}, f_wmt[4] = {};
+    // Mipmapped draws (#73): drawn, left to the CPU renderer (levels that are not an MTLTexture's), and against the CPU renderer's pixels (the exact model reads the base level only).
+    std::uint64_t mip_draws = 0, mip_left = 0, mip_pixels = 0, mip_changed = 0, mip_over = 0, mip_aref = 0, mip_z_over = 0;
+    int mip_worst = 0;
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
     std::map<std::uint32_t, std::uint64_t> by_tpsm;
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
@@ -783,10 +865,24 @@ std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std
     }
 }
 
+// A mipmapped texture is drawn when its levels are what an MTLTexture's are: level n is the base halved n times (CLAMP regions included) and the texture has that many levels.
+// The draws that are not (a region that does not halve, a small texture with a deep MXL) are left to the CPU renderer and counted.
+bool mip_supported(const Cfg &c) {
+    const std::uint32_t w0 = texture_extent(c.tw, c.wms, c.minu, c.maxu), h0 = texture_extent(c.th, c.wmt, c.minv, c.maxv);
+    for (std::uint32_t n = 1; n <= c.mxl; ++n) {
+        const std::uint32_t wn = texture_extent(c.tw > n ? c.tw - n : 0u, c.wms, c.minu >> n, c.maxu >> n), hn = texture_extent(c.th > n ? c.th - n : 0u, c.wmt, c.minv >> n, c.maxv >> n);
+        if (wn != std::max(w0 >> n, 1u) || hn != std::max(h0 >> n, 1u)) return false;
+    }
+    std::uint32_t natural = 1;
+    for (std::uint32_t m = std::max(w0, h0); m > 1; m >>= 1) ++natural;
+    return c.mxl < natural;
+}
+
 // The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by TEX0, TEXA, the CLUT and the contents of its pages.
-// Returns null when the texture could not be made.
+// With mipmaps (c.mxl > 0) every level is decoded from its own place (MIPTBP1/2) into the texture's levels. Returns null when the texture could not be made.
 Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     Draws &D = *g;
+    const std::uint32_t levels = c.mxl + 1;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
     std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
                             c.ta0 | (c.aem ? 0x100u : 0u) | (static_cast<std::uint64_t>(c.ta1) << 9));
@@ -797,9 +893,14 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
         const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
         for (std::uint32_t i = lo; i < lo + n; ++i) key = mix(key, st.clut[i & 511u]);
     }
-    std::uint64_t fs, fe;
-    footprint(c.tpsm, c.tbp, c.tbw, w, h, fs, fe);
-    key = mix(key, hash_memory(fs, fe));
+    const auto level_w = [&](std::uint32_t n) { return std::max(w >> n, 1u); };
+    const auto level_h = [&](std::uint32_t n) { return std::max(h >> n, 1u); };
+    for (std::uint32_t n = 0; n < levels; ++n) {
+        if (n) key = mix(key, c.lvtbp[n] | (static_cast<std::uint64_t>(c.lvtbw[n]) << 16) | (static_cast<std::uint64_t>(n) << 24));
+        std::uint64_t fs, fe;
+        footprint(c.tpsm, c.lvtbp[n], c.lvtbw[n], level_w(n), level_h(n), fs, fe);
+        key = mix(key, hash_memory(fs, fe));
+    }
     auto it = D.textures.find(key);
     if (it != D.textures.end() && (!keep_pixels || it->second.pixels)) {
         ++D.totals.tex_hits;
@@ -807,43 +908,54 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
     }
     ++D.totals.tex_misses;
     const auto t0 = std::chrono::steady_clock::now();
-    auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(w) * h);
     const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
     std::uint32_t max_alpha = 0;
-    for (std::uint32_t y = 0; y < h; ++y)
-        for (std::uint32_t x = 0; x < w; ++x) {
-            const std::uint32_t raw = read_pixel(c.tpsm, c.tbp, c.tbw, x, y);
-            std::uint32_t out;
-            switch (c.tpsm) {
-            case PSMCT32: case PSMZ32: out = raw; break;
-            case PSMCT24: case PSMZ24: out = (raw & 0xFFFFFFu) | (((c.aem && !(raw & 0xFFFFFFu)) ? 0u : c.ta0) << 24); break;
-            case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: out = expand16(raw, c.ta0, c.ta1, c.aem); break;
-            case PSMT8: case PSMT8H: {
-                const std::uint32_t e = st.clut[raw & 255u];
-                out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
-                break;
+    std::vector<std::shared_ptr<std::vector<std::uint32_t>>> level_pixels;
+    for (std::uint32_t n = 0; n < levels; ++n) {
+        const std::uint32_t lw = level_w(n), lh = level_h(n), tbp = c.lvtbp[n], tbw = c.lvtbw[n];
+        auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(lw) * lh);
+        for (std::uint32_t y = 0; y < lh; ++y)
+            for (std::uint32_t x = 0; x < lw; ++x) {
+                const std::uint32_t raw = read_pixel(c.tpsm, tbp, tbw, x, y);
+                std::uint32_t out;
+                switch (c.tpsm) {
+                case PSMCT32: case PSMZ32: out = raw; break;
+                case PSMCT24: case PSMZ24: out = (raw & 0xFFFFFFu) | (((c.aem && !(raw & 0xFFFFFFu)) ? 0u : c.ta0) << 24); break;
+                case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: out = expand16(raw, c.ta0, c.ta1, c.aem); break;
+                case PSMT8: case PSMT8H: {
+                    const std::uint32_t e = st.clut[raw & 255u];
+                    out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
+                    break;
+                }
+                case PSMT4: case PSMT4HL: case PSMT4HH: {
+                    const std::uint32_t e = st.clut[((c.csa & 15u) * 16u + (raw & 15u)) & 511u];
+                    out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
+                    break;
+                }
+                default: out = raw; break;
+                }
+                (*pixels)[static_cast<std::size_t>(y) * lw + x] = out;
+                max_alpha = std::max(max_alpha, out >> 24);
             }
-            case PSMT4: case PSMT4HL: case PSMT4HH: {
-                const std::uint32_t e = st.clut[((c.csa & 15u) * 16u + (raw & 15u)) & 511u];
-                out = clut16 ? expand16(e, c.ta0, c.ta1, c.aem) : e;
-                break;
-            }
-            default: out = raw; break;
-            }
-            (*pixels)[static_cast<std::size_t>(y) * w + x] = out;
-            max_alpha = std::max(max_alpha, out >> 24);
-        }
-    // Private, shader-read only, filled by a blit: the GPU keeps it compressed (#63).
+        level_pixels.push_back(std::move(pixels));
+    }
+    // Private, shader-read only, filled by blits: the GPU keeps it compressed (#63).
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
+    td.mipmapLevelCount = levels;
     td.usage = MTLTextureUsageShaderRead;
     td.storageMode = MTLStorageModePrivate;
     id<MTLTexture> t = [D.device newTextureWithDescriptor:td];
-    id<MTLBuffer> up = [D.device newBufferWithBytes:pixels->data() length:pixels->size() * 4 options:MTLResourceStorageModeShared];
+    std::size_t bytes = 0;
+    for (std::uint32_t n = 0; n < levels; ++n) bytes += static_cast<std::size_t>(level_w(n)) * level_h(n) * 4;
     id<MTLCommandBuffer> cb = [D.queue commandBuffer];
     cb.label = @"Texture upload";
     id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-    [blit copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:w * 4 sourceBytesPerImage:static_cast<NSUInteger>(w) * h * 4 sourceSize:MTLSizeMake(w, h, 1)
-                toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+    for (std::uint32_t n = 0; n < levels; ++n) {
+        const std::uint32_t lw = level_w(n), lh = level_h(n);
+        id<MTLBuffer> up = [D.device newBufferWithBytes:level_pixels[n]->data() length:level_pixels[n]->size() * 4 options:MTLResourceStorageModeShared];
+        [blit copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
+                    toTexture:t destinationSlice:0 destinationLevel:n destinationOrigin:MTLOriginMake(0, 0, 0)];
+    }
     [blit endEncoding];
     [cb commit];
     [cb waitUntilCompleted];
@@ -856,14 +968,14 @@ Draws::TexEntry *texture_for(const State &st, const Cfg &c, bool keep_pixels) {
         D.textures.clear();
         D.texture_bytes = 0;
     }
-    D.texture_bytes += static_cast<std::size_t>(w) * h * 4;
+    D.texture_bytes += bytes;
     D.totals.tex_bytes_max = std::max<std::uint64_t>(D.totals.tex_bytes_max, D.texture_bytes);
     Draws::TexEntry &e = D.textures[key];
     e.tex = t;
     e.w = w;
     e.h = h;
     e.max_alpha = max_alpha;
-    if (keep_pixels) e.pixels = pixels;
+    if (keep_pixels) e.pixels = level_pixels[0];
     D.totals.tex_decode_us += static_cast<std::uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
     return &e;
 }
@@ -958,10 +1070,11 @@ id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit
                 else u(0, i);
             }
             b(true, 26);
+            b(false, 27);
         } else {
             u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
             b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
-            b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26);
+            b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26), b(k.mip, 27);
         }
         NSError *error = nil;
         id<MTLFunction> vs = [D.lib newFunctionWithName:@"vs" constantValues:fc error:&error];
@@ -1228,6 +1341,10 @@ bool before(const State &st, const Vertex *v, int count) {
                std::min({c.scax1, static_cast<int>(w1) - 1, static_cast<int>(std::ceil(fx1)) + 1}), std::min({c.scay1, 4095, static_cast<int>(std::ceil(fy1)) + 1})};
         r.x0 = std::max(r.x0, 0), r.y0 = std::max(r.y0, 0);
         if (r.empty()) return false;
+        if (c.tme && c.mxl && !mip_supported(c)) {
+            ++T.mip_left;
+            return false;
+        }
         if (c.tme) {
             // A texture that shares pages with the frame or the Z buffer it is drawn into is read while it changes: the CPU renderer sees the pixels it just wrote, a
             // pipeline sees the target as it was. That is a render-to-texture feedback loop, which is #59's; it is counted and left to the CPU renderer.
@@ -1287,7 +1404,7 @@ bool before(const State &st, const Vertex *v, int count) {
                 p.active = false;
                 return false;
             }
-            p.tex_pixels = tex->pixels;
+            p.tex_pixels = c.mxl ? nullptr : tex->pixels;  // the exact model reads the base level only: mipmapped draws are counted apart
             p.tex_w = tex->w;
             p.tex_h = tex->h;
         }
@@ -1355,6 +1472,7 @@ bool before(const State &st, const Vertex *v, int count) {
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
         u.fogcol = c.fogcol, u.aref = c.aref, u.fix = c.fix, u.fbmsk = c.fbmsk, u.scanmsk = static_cast<std::uint32_t>(c.scanmsk), u.zmax = z_max(c.zpsm);
         u.texw = 1u << c.tw, u.texh = 1u << c.th, u.minu = c.minu, u.maxu = c.maxu, u.minv = c.minv, u.maxv = c.maxv;
+        if (c.tme && c.mxl) u.mip = c.mxl | (c.mmin << 3) | ((c.lcm ? 1u : 0u) << 6) | (c.lshift << 7), u.mipk = c.k;
 
         // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
         std::vector<PipeKey> keys;
@@ -1408,6 +1526,7 @@ bool before(const State &st, const Vertex *v, int count) {
                 k.fst = c.fst;
                 k.wms = static_cast<std::uint32_t>(c.wms);
                 k.wmt = static_cast<std::uint32_t>(c.wmt);
+                k.mip = c.mxl != 0;
             }
             if (!k.abe) k.abcd = 0;
             if (k.fixed) k.abcd = static_cast<std::uint32_t>((c.c == 0 ? 0 : 2) << 4);  // only the source of C reaches the shader
@@ -1811,6 +1930,9 @@ void after() {
             }
             return m;
         };
+        const bool mip_draw = c.tme && c.mxl;
+        std::uint64_t mip_changed = 0, mip_over = 0, mip_aref = 0, mip_z_over = 0;
+        int mip_worst = 0;
         std::uint64_t interp_edge = 0, z_uv = 0, z_interp = 0, uv_edge = 0, changed = 0, any = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0, z_defect = 0, z_noise = 0, z_diff1 = 0, line_z = 0;
         int worst = 0;
         std::uint32_t z_worst = 0;
@@ -1837,7 +1959,17 @@ void after() {
                     int unused_b;
                     if (distance(mod.color, h, unused_b) > tolerance) biased_agrees = distance(model(p, x, y, pre, pre_z, true).color, h, unused_b) <= tolerance;
                 }
-                if (m > tolerance) {
+                if (mip_draw) {
+                    mip_changed += cpu_changed;
+                    mip_worst = std::max(mip_worst, m);
+                    if (m > tolerance) {
+                        // One path wrote the pixel and the other did not, and the alpha that was written is within 1 of AREF: the alpha test was decided by a rounding unit of the
+                        // filtered texel alpha (the CPU renderer filters in float, the shader fuses the multiply-add). Anything else is counted as over.
+                        const std::uint32_t written = hw_changed ? h : cpu;
+                        if (c.ate && cpu_changed != hw_changed && std::abs(static_cast<int>(written >> 24) - static_cast<int>(c.aref)) <= 1) ++mip_aref;
+                        else ++mip_over;
+                    }
+                } else if (m > tolerance) {
                     if (line) {
                         ++line_bad;
                     } else {
@@ -1864,7 +1996,11 @@ void after() {
                     const std::uint32_t dz = zc > zh ? zc - zh : zh - zc;
                     if (dz) ++z_diff1;
                     z_worst = std::max(z_worst, dz);
-                    if (dz > z_tolerance) {
+                    if (dz > z_tolerance && mip_draw) {
+                        // The same pixels as above (a written pixel moves its Z): counted with them when the colour is the alpha test's threshold.
+                        const bool at_aref = c.ate && std::abs(static_cast<int>(h >> 24) - static_cast<int>(c.aref)) <= 1;
+                        if (!at_aref) ++mip_z_over;
+                    } else if (dz > z_tolerance) {
                         if (line) {
                             ++line_z;
                         } else {
@@ -1887,6 +2023,7 @@ void after() {
                 }
             }
         Totals &T = D.totals;
+        if (mip_draw) ++T.mip_draws, T.mip_pixels += npx, T.mip_changed += mip_changed, T.mip_over += mip_over, T.mip_aref += mip_aref, T.mip_z_over += mip_z_over, T.mip_worst = std::max(T.mip_worst, mip_worst);
         ++T.checked;
         T.pixels += npx;
         T.changed += changed, T.any_diff += any, T.noise += noise, T.uv_edge += uv_edge, T.z_interp += z_interp, T.z_uv += z_uv, T.interp_edge += interp_edge, T.defect += defect, T.defect_cover += defect_cover, T.defect_rgb += defect_rgb, T.line_bad += line_bad, T.zlsb += zlsb;
@@ -1999,6 +2136,11 @@ int finish() {
         std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits), static_cast<unsigned long long>(T.tex_misses),
                      T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
     }
+    if (T.mip_draws || T.mip_left)
+        std::fprintf(stderr, "[hw] mipmapped draws (#73): %llu drawn, %llu left to the CPU renderer (levels that are not an MTLTexture's); of %llu pixels in their rectangles the CPU renderer changed %llu, "
+                             "%llu differ by more than the tolerance, all but %llu of them at the alpha test's threshold (listed cause); worst %d; %llu Z values differ by more than 1 away from it\n",
+                     static_cast<unsigned long long>(T.mip_draws), static_cast<unsigned long long>(T.mip_left), static_cast<unsigned long long>(T.mip_pixels), static_cast<unsigned long long>(T.mip_changed),
+                     static_cast<unsigned long long>(T.mip_over + T.mip_aref), static_cast<unsigned long long>(T.mip_over), T.mip_worst, static_cast<unsigned long long>(T.mip_z_over));
     std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in the draw command buffers (one wait per draw, not a frame time)%s\n", static_cast<unsigned long long>(T.pipelines),
                  T.gpu_ms, g->failed ? ", WITH ERRORS" : "");
     std::fprintf(stderr,

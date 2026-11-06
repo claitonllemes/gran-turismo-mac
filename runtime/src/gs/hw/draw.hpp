@@ -30,6 +30,7 @@
 // T8, T4 and the H variants, CLUT, TEXA and AEM applied) into RGBA8 textures, private and filled by a blit so
 // the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and a hash of the pages they cover. The fragment
 // shader does the GS's sampling (point and bilinear, the four CLAMP modes, region clamp and repeat), TFX and TCC.
+// Mipmaps (TEX1.MXL > 0, #73): the texture has its levels (each decoded from MIPTBP1/2) and the shader picks the level from Q at the PS2 pixel, as the CPU renderer does.
 // A texture that shares pages with the target it is drawn into is left to the CPU renderer (render to texture is
 // #59). The viewport reaches 1024 GS pixels past the target on every side, so that a triangle half off the
 // screen is not clipped by the rasteriser, which would rebuild its edges and Z in float on the cut.

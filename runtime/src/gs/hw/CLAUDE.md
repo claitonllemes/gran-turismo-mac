@@ -38,3 +38,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   (`Caches/GT4/hw-draw-<hash>.archive`, `PS2_HW_NO_ARCHIVE=1` skips it). `gs-replay --renderer hw --hw-pipelines async|uber|sync|compare` and `--hw-keys <file>` (keys seen, for
   the precompile of #62). Metal's own shader cache keys on the compiled code, so a comment edit in the MSL does not make a run cold; a real change does. `compare` is slow
   (every draw twice, one wait each): about 20 minutes for the six captures.
+- Mipmaps (#73): LOD = -log2(|Q|) * 2^L + K / 16 (K / 16 alone with LCM, Q = 1 with UV), taken per PS2 pixel (the shader carries Q from the fragment to the integer GS pixel with the screen derivatives, so a higher scale
+  keeps the level). LOD below 0 magnifies the base level with MMAG; otherwise MMIN: 0/1 base level, 2/4 the level of the rounded LOD (the GS manual does not say round or truncate: decided as round, the same in all three
+  renderers), 3/5 the two levels around LOD blended by its fraction; the level is clamped to MXL. Levels come from MIPTBP1/2 and the CLAMP region halves with the level. The texture is an `MTLTexture` with levels,
+  `kMip` is a function constant; draws whose levels are not a halving (region clamp that does not halve, MXL deeper than the texture) stay on the CPU renderer and are counted. MTBA (levels addressed from TBP0) is not
+  implemented anywhere: GT4 never sets it. `gs-replay --renderer hw` prints the mipmapped draws against the CPU renderer; the exact model reads the base level only, so they are counted apart.

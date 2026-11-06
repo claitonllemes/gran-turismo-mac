@@ -38,7 +38,7 @@ constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
 constexpr std::uint32_t kClutEntries = 512;
 constexpr std::uint32_t kPrimWords = 28;
-constexpr std::uint32_t kSetupWords = 25;
+constexpr std::uint32_t kSetupWords = 33;
 constexpr std::uint32_t kDecodedWords = 4u << 20;
 
 Mode g_mode = Mode::off;
@@ -107,14 +107,14 @@ WGPUPipelineLayout g_pipeline_layout = nullptr;
 WGPUBindGroup g_group = nullptr;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
 // `raster` compiled once per combination of the TEX, BILINEAR and LINES overrides in gs.wgsl; see raster_variant().
-constexpr std::uint32_t kRasterVariants = 12;
+constexpr std::uint32_t kRasterVariants = 16;
 WGPUComputePipeline g_raster[kRasterVariants] = {};
 
 struct Command {
     Pipeline pipeline;
     std::uint32_t x, y;
     std::uint32_t param;
-    std::uint32_t variant = kRasterVariants - 1;
+    std::uint32_t variant = 11;  // TEX 2, BILINEAR, LINES: the general one (TEX 3 adds mipmaps)
 };
 
 WGPUComputePipeline pipeline_of(const Command &c) { return c.pipeline == kRaster ? g_raster[c.variant] : g_pipelines[c.pipeline]; }
@@ -579,7 +579,7 @@ void plan_decodes() {
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
-        if (!(w[0] & 2u)) continue;
+        if (!(w[0] & 2u) || (w[25] & 7u)) continue;  // a mipmapped texture is read from memory, level by level, not decoded
         std::uint32_t key[kDecodeKeyWords];
         decode_key(w, key);
         const auto known = std::find_if(g_decoded_textures.begin(), g_decoded_textures.end(), [&](const DecodedTexture &d) { return std::memcmp(d.key, key, sizeof key) == 0; });
@@ -675,7 +675,7 @@ std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32
 }
 
 // The smallest raster variant that draws this batch exactly like the full one: TEX 0 when nothing is textured, 1 when
-// every texture was decoded, 2 otherwise; BILINEAR when a textured setup filters; LINES when a line or point is drawn.
+// every texture was decoded, 2 otherwise, 3 when a texture has mipmaps; BILINEAR when a textured setup filters; LINES when a line or point is drawn.
 std::uint32_t raster_variant(std::uint32_t prims) {
     const Batch &b = g_batch;
     std::uint32_t tex = 0;
@@ -683,8 +683,8 @@ std::uint32_t raster_variant(std::uint32_t prims) {
     for (std::size_t i = 0; i < b.setups.size(); i += kSetupWords) {
         const std::uint32_t *w = b.setups.data() + i;
         if (!(w[0] & 2u)) continue;
-        tex = std::max(tex, w[24] == 0xFFFFFFFFu ? 2u : 1u);
-        bilinear = bilinear || (w[0] & 16384u);
+        tex = std::max(tex, (w[25] & 7u) ? 3u : w[24] == 0xFFFFFFFFu ? 2u : 1u);
+        bilinear = bilinear || (w[0] & 16384u) || (w[25] & 7u);
     }
     for (std::uint32_t i = 0; i < prims && !lines; ++i) lines = b.prims[i * kPrimWords + 1] >= 2;
     return tex * 4 + (bilinear ? 2 : 0) + (lines ? 1 : 0);
@@ -1214,6 +1214,16 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     w[22] = g_clut_slot;
     w[23] = z_max(zpsm);
     w[24] = 0xFFFFFFFFu;
+    // Mipmaps (as raster.cpp's make_setup): w[25] holds MXL (0 without mipmaps, or with MTBA, which GT4 never sets), MMIN, LCM and L; w[26] K; w[27..32] the TBP | TBW << 16 of levels 1 to 6.
+    const std::uint32_t mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u);
+    const bool mip = mxl && !((c.tex1 >> 9) & 1u);
+    w[25] = mip ? mxl | ((static_cast<std::uint32_t>(c.tex1 >> 6) & 7u) << 3) | ((static_cast<std::uint32_t>(c.tex1) & 1u) << 6) | ((static_cast<std::uint32_t>(c.tex1 >> 19) & 3u) << 7) : 0u;
+    w[26] = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(static_cast<std::uint16_t>((c.tex1 >> 32) & 0xFFFu) << 4) >> 4));
+    for (std::uint32_t n = 1; n <= 6; ++n) {
+        const std::uint64_t reg = n <= 3 ? c.miptbp1 : c.miptbp2;
+        const std::uint32_t at = ((n - 1) % 3) * 20;
+        w[26 + n] = mip ? (static_cast<std::uint32_t>(reg >> at) & 0x3FFFu) | ((static_cast<std::uint32_t>(reg >> (at + 14)) & 0x3Fu) << 16) : 0u;
+    }
     return flags;
 }
 
@@ -1470,7 +1480,7 @@ bool init(Mode m) {
         if (i != kRaster && !(g_pipelines[i] = make_pipeline(i, 0))) return false;
     for (std::uint32_t v = 0; v < kRasterVariants; ++v)
         if (!(g_raster[v] = make_pipeline(kRaster, v))) return false;
-    g_pipelines[kRaster] = g_raster[kRasterVariants - 1];
+    g_pipelines[kRaster] = g_raster[11];
     wgpuShaderModuleRelease(module);
     ensure_capacity();
     g_mode = m;

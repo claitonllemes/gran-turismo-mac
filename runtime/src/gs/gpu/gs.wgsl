@@ -21,7 +21,7 @@ override SCALE_N: u32 = 1u;
 override SCALE_D: u32 = 1u;
 // Raster variants. The CPU picks the smallest one a batch needs (raster_variant in gpu.cpp), so the paths the batch never
 // takes are compiled out: a smaller shader keeps more threads in flight and hides more memory latency.
-// TEX: 0 no texture, 1 only textures decoded by `decode`, 2 any texture (read from VRAM through the swizzle and CLUT).
+// TEX: 0 no texture, 1 only textures decoded by `decode`, 2 any texture (read from VRAM through the swizzle and CLUT), 3 as 2 and mipmaps (TEX1.MXL > 0).
 override TEX: u32 = 2u;
 override BILINEAR: bool = true;
 override LINES: bool = true;
@@ -474,6 +474,9 @@ struct Setup {
     clut: u32,
     zmax: u32,
     dec: u32,
+    mip: u32,
+    mipk: i32,
+    lvl: array<u32, 7>,
     tf: Fmt,
     ff: Fmt,
     zf: Fmt,
@@ -529,6 +532,16 @@ fn load_setup(at: u32) -> Setup {
     s.clut = data[at + 22u];
     s.zmax = data[at + 23u];
     s.dec = data[at + 24u];
+    s.mip = 0u;
+    s.mipk = 0;
+    if (TEX == 3u) {
+        // MXL | MMIN << 3 | LCM << 6 | L << 7, K, and TBP | TBW << 16 of levels 1 to 6 (lvl[0] is unused).
+        s.mip = data[at + 25u];
+        s.mipk = bitcast<i32>(data[at + 26u]);
+        for (var n = 1u; n <= 6u; n = n + 1u) {
+            s.lvl[n] = data[at + 26u + n];
+        }
+    }
     s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
     s.ff = fmt_of(s.fpsm, s.fbp, s.fbw);
     s.zf = fmt_of(s.zpsm, s.zbp, s.fbw);
@@ -641,8 +654,8 @@ fn convert(s: Setup, raw: u32) -> u32 {
     }
 }
 
-fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
-    if (!BILINEAR || !has(s, F_BILINEAR)) {
+fn sample_l(s: Setup, linear: bool, uin: f32, vin: f32, k: u32) -> u32 {
+    if (!linear) {
         return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
     }
     let u = uin - 0.5;
@@ -650,6 +663,79 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     let x0 = i32(floor(u));
     let y0 = i32(floor(v));
     return blend4(fetch(s, x0, y0, k), fetch(s, x0 + 1, y0, k), fetch(s, x0, y0 + 1, k), fetch(s, x0 + 1, y0 + 1, k), u - f32(x0), v - f32(y0));
+}
+
+fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
+    return sample_l(s, BILINEAR && has(s, F_BILINEAR), uin, vin, k);
+}
+
+// Level `n` of a mipmapped texture: its own place, the size and the CLAMP region halved n times. A level is never a decoded texture.
+fn level_of(s: Setup, n: u32) -> Setup {
+    var l = s;
+    if (n > 0u) {
+        l.tbp = s.lvl[n] & 0xFFFFu;
+        l.tbw = s.lvl[n] >> 16u;
+        l.tf = fmt_of(s.tpsm, l.tbp, l.tbw);
+    }
+    l.tw = select(0u, s.tw - n, s.tw > n);
+    l.th = select(0u, s.th - n, s.th > n);
+    l.minu = s.minu >> n;
+    l.maxu = s.maxu >> n;
+    l.minv = s.minv >> n;
+    l.maxv = s.maxv >> n;
+    l.dec = 0xFFFFFFFFu;
+    return l;
+}
+
+// (u, v) are in texels of the base level; those of a level are halved n times (a power of two, exact).
+fn sample_level(s: Setup, n: u32, linear: bool, u: f32, v: f32, k: u32) -> u32 {
+    let l = level_of(s, n);
+    return sample_l(l, linear, ldexp(u, i32(l.tw) - i32(s.tw)), ldexp(v, i32(l.th) - i32(s.th)), k);
+}
+
+fn blend_levels(a: u32, b: u32, f: f32) -> u32 {
+    var out = 0u;
+    for (var ch = 0u; ch < 32u; ch = ch + 8u) {
+        let x = f32((a >> ch) & 0xFFu);
+        let y = f32((b >> ch) & 0xFFu);
+        out = out | (u32(clamp(x + (y - x) * f + 0.5, 0.0, 255.0)) << ch);
+    }
+    return out;
+}
+
+// The GS's texture read with mipmaps, as raster.cpp's sample_mip: `q` is the interpolated Q at the PS2 pixel (1 with UV).
+fn sample_mip(s: Setup, u: f32, v: f32, q: f32, k: u32) -> u32 {
+    let mxl = s.mip & 7u;
+    let mmin = (s.mip >> 3u) & 7u;
+    let kf = f32(s.mipk) * 0.0625;
+    var lod = kf;
+    if (((s.mip >> 6u) & 1u) == 0u) {
+        lod = -log2(abs(q)) * f32(1u << ((s.mip >> 7u) & 3u)) + kf;
+    }
+    let mag = has(s, F_BILINEAR);
+    if (!(lod >= 0.0)) {
+        return sample_level(s, 0u, mag, u, v, k);
+    }
+    let l = min(lod, f32(mxl));
+    switch mmin {
+        case 1u {
+            return sample_level(s, 0u, true, u, v, k);
+        }
+        case 2u, 4u {
+            return sample_level(s, u32(floor(l + 0.5)), mmin == 4u, u, v, k);
+        }
+        case 3u, 5u {
+            let n = u32(floor(l));
+            let linear = mmin == 5u;
+            if (n >= mxl) {
+                return sample_level(s, mxl, linear, u, v, k);
+            }
+            return blend_levels(sample_level(s, n, linear, u, v, k), sample_level(s, n + 1u, linear, u, v, k), l - f32(n));
+        }
+        default {
+            return sample_level(s, 0u, false, u, v, k);
+        }
+    }
 }
 
 fn blend4(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
@@ -730,6 +816,7 @@ struct Attr {
     q: f32,
     f: f32,
     z: u32,
+    lq: f32,
 }
 
 fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
@@ -781,6 +868,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
     if (TEX != 0u && has(s, F_TME)) {
         var u: f32;
         var v: f32;
+        var lq = 1.0;
         if (has(s, F_FST)) {
             u = at.s / 16.0;
             v = at.t / 16.0;
@@ -791,8 +879,17 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
             }
             u = at.s / q * f32(1u << s.tw);
             v = at.t / q * f32(1u << s.th);
+            lq = at.lq;
+            if (lq == 0.0) {
+                lq = 1.0;
+            }
         }
-        let t = sample(s, u, v, k);
+        var t: u32;
+        if (TEX == 3u && (s.mip & 7u) != 0u) {
+            t = sample_mip(s, u, v, lq, k);
+        } else {
+            t = sample(s, u, v, k);
+        }
         let tr = i32(t & 0xFFu);
         let tg = i32((t >> 8u) & 0xFFu);
         let tb = i32((t >> 16u) & 0xFFu);
@@ -961,7 +1058,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
 }
 
 const PRIM_WORDS: u32 = 28u;
-const SETUP_WORDS: u32 = 25u;
+const SETUP_WORDS: u32 = 33u;
 
 fn fat(i: u32) -> f32 {
     return bitcast<f32>(data[i]);
@@ -1011,7 +1108,16 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let w2 = 1.0 - w0 - w1;
             let c = vertex_attr(p, 0u) * w0 + vertex_attr(p, 1u) * w1 + vertex_attr(p, 2u) * w2;
             let t = vertex_tex(p, 0u) * w0 + vertex_tex(p, 1u) * w1 + vertex_tex(p, 2u) * w2;
-            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, fat(p + 25u) * w1 + fat(p + 26u) * w2));
+            var lq = t.z;
+            if (TEX == 3u) {
+                // The level comes from Q at the PS2 pixel itself, not at the sample, so a higher scale does not change it.
+                let gx = f32(x);
+                let gy = f32(y);
+                let l0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) * inv;
+                let l1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) * inv;
+                lq = vertex_tex(p, 0u).z * l0 + vertex_tex(p, 1u).z * l1 + vertex_tex(p, 2u).z * (1.0 - l0 - l1);
+            }
+            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, fat(p + 25u) * w1 + fat(p + 26u) * w2), lq);
         }
         case 1u {
             let x0 = fat(p + 4u);
@@ -1057,7 +1163,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 ty = (uy - y0) / dy;
             }
             let c = vertex_attr(p, 1u);
-            at = Attr(c.x, c.y, c.z, c.w, a.x + (b.x - a.x) * tx, a.y + (b.y - a.y) * ty, b.z, b.w, data[p + 24u]);
+            at = Attr(c.x, c.y, c.z, c.w, a.x + (b.x - a.x) * tx, a.y + (b.y - a.y) * ty, b.z, b.w, data[p + 24u], b.z);
         }
         case 2u {
             if (!LINES) {
@@ -1099,7 +1205,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             }
             let c = vertex_attr(p, 0u) * (1.0 - t) + vertex_attr(p, 1u) * t;
             let tex = vertex_tex(p, 0u) * (1.0 - t) + vertex_tex(p, 1u) * t;
-            at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, tex.w, z_at(p, fat(p + 25u) * t));
+            at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, tex.w, z_at(p, fat(p + 25u) * t), tex.z);
         }
         default {
             if (!LINES || x != i32(data[p + 4u]) || y != i32(data[p + 5u])) {
@@ -1107,7 +1213,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             }
             let c = vertex_attr(p, 0u);
             let t = vertex_tex(p, 0u);
-            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
+            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u], t.z);
         }
     }
     plot(s, x, y, k, at);
