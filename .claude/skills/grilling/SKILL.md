@@ -64,11 +64,11 @@ The interview ends when the frontier is empty: every branch visited, nothing ass
 For a new epic, after the confirmation, draft it in English following #63's structure:
 
 - Title: `Epic: <outcome> - <key number or target>`.
-- Body sections: **Goal** (the outcome with numbers), **Why** (what earlier issues measured, with links), **Decisions** (each settled decision and its reason), **Plan** (order, parallel steps, the go / no-go step first), **Measuring** (method and conditions), **Done when** (checkboxes), **Sub-issues** (checkboxes, filled in after creation).
+- Body sections: **Goal** (the outcome with numbers), **Why** (what earlier issues measured, with links), **Decisions** (each settled decision and its reason), **Plan** (order, parallel steps, the go / no-go step first), **Measuring** (method and conditions), **Done when** (checkboxes). No **Sub-issues** list: GitHub already shows the linked sub-issues under the parent, so a list in the body only duplicates it.
 - Each sub-issue starts with `Part of #<epic>.`, then **Goal**, the work in parts, and its own done criteria.
 - Labels: `epic` plus the area labels (`runtime`, `recomp`, `runner`, `prep`, `launcher`, `packaging`); sub-issues get only their area labels.
 
-Show the full draft in the chat and ask with a card before creating anything on GitHub. After the yes: create the epic, create the sub-issues, link each one as a GitHub sub-issue (`gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<sub-issue id, from gh api repos/{owner}/{repo}/issues/<n> --jq .id>`), then edit the epic body so the Sub-issues list carries the real numbers. Reply with the links.
+Show the full draft in the chat and ask with a card before creating anything on GitHub. After the yes: create the epic, create the sub-issues, link each one as a GitHub sub-issue (`gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<sub-issue id, from gh api repos/{owner}/{repo}/issues/<n> --jq .id>`). Do not edit the epic body to list them. Reply with the links.
 
 ## Recording
 
