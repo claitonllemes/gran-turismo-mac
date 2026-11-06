@@ -33,3 +33,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
 - Blend (#71): the pipeline blends (dual-source, `Source1Color` = C) when the GS equation is exact in fixed function; whole-channel FBMSK and RGB_ONLY are the colour write
   mask. Framebuffer fetch stays for DATE, C = Ad, bit-partial FBMSK (GT4 writes single alpha bits: 6 masks `7FFFFFFF`..`FBFFFFFF` in carselect), CT16, PABE, wrap, As above 0x80
   and the equations that need a factor above 1. `gs-replay --renderer hw` prints how many colour draws took each path and why.
+- Pipelines (#72): the drawing thread never compiles. Three ubershaders (`kUber`, GS state in the `Draw` uniforms, framebuffer fetch, one per depth attachment) exist before the first
+  draw; a key's specialised pipeline is built on a worker the first time the key is seen and replaces the ubershader when ready. Both go through a `MTLBinaryArchive`
+  (`Caches/GT4/hw-draw-<hash>.archive`, `PS2_HW_NO_ARCHIVE=1` skips it). `gs-replay --renderer hw --hw-pipelines async|uber|sync|compare` and `--hw-keys <file>` (keys seen, for
+  the precompile of #62). Metal's own shader cache keys on the compiled code, so a comment edit in the MSL does not make a run cold; a real change does. `compare` is slow
+  (every draw twice, one wait each): about 20 minutes for the six captures.

@@ -19,6 +19,13 @@
 // not CT16. A frame mask of whole channels (and RGB_ONLY) is the colour write mask. Framebuffer fetch is left for C = Ad, DATE, bits of a channel in FBMSK, CT16 (5-bit
 // packing in the shader), wrap, PABE, the equations with 1 + C (Cs + (Cs - Cd) * C) and As above 0x80.
 //
+// Pipelines (#72): one MSL source, two ways to use it. The ubershader reads the discrete GS state from the `Draw` uniforms (every function constant is given a dummy value and
+// `kUber` selects the uniforms) and always uses framebuffer fetch, so it draws any key at once; there are three, by depth attachment (none, Depth32Float, the integer Z texture of Z32),
+// made before the first draw and kept in the binary archive. The first time a key is seen its specialised pipeline (function constants, fixed-function blend) is built on a worker
+// thread, and the key draws with the ubershader until the pipeline is ready; the drawing thread never compiles. The archive (Caches/GT4/hw-draw-<source hash>.archive) makes the
+// next run's builds a lookup. When the key's pipeline blends in fixed function the ubershader rounds the blend the way that hardware blend does, so the swap changes nothing visible.
+// `Options::pipelines` picks async (default), uber, sync (the old stall, as a baseline) or compare (every checked draw run with both, bit for bit); `keys_out` lists the keys seen.
+//
 // Textures are decoded on the CPU from GS memory the way the CPU renderer's fetch() reads them (formats CT32/24/16,
 // T8, T4 and the H variants, CLUT, TEXA and AEM applied) into RGBA8 textures, private and filled by a blit so
 // the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and a hash of the pages they cover. The fragment
@@ -39,6 +46,14 @@ struct Options {
     double scale_x = 1.0, scale_y = 1.0;
     // One line per draw (index, frame, primitive, rectangle, differences); empty for none.
     std::string out;
+    // How a draw gets its pipeline (#72). A key's specialised pipeline (function constants) is built the first time the key is seen:
+    //   Async    on a worker thread; until it is ready the key draws with the ubershader (GS state as uniforms), which exists before the first draw. The default.
+    //   Uber     the ubershader only, no specialisation.
+    //   Sync     the specialised pipeline is built on the drawing thread and waited for (the stall Async avoids; the baseline).
+    //   Compare  every checked draw runs twice from the same input, ubershader then specialised pipeline, and the two results are compared bit for bit.
+    enum class Pipelines { Async, Uber, Sync, Compare } pipelines = Pipelines::Async;
+    // The keys of the drawn primitives with their draw counts and build times, written at the end (the list the precompile of #62 starts from); empty for none.
+    std::string keys_out;
 };
 
 // After hwmetal::init(). False means the device or the MSL did not come up.

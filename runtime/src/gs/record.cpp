@@ -275,6 +275,23 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
 
 namespace ps2 {
 
+namespace {
+
+bool apply_pipelines(const GsReplay &options, gs::hwdraw::Options &o) {
+    o.keys_out = options.hw_keys;
+    if (options.hw_pipelines.empty() || options.hw_pipelines == "async") o.pipelines = gs::hwdraw::Options::Pipelines::Async;
+    else if (options.hw_pipelines == "uber") o.pipelines = gs::hwdraw::Options::Pipelines::Uber;
+    else if (options.hw_pipelines == "sync") o.pipelines = gs::hwdraw::Options::Pipelines::Sync;
+    else if (options.hw_pipelines == "compare") o.pipelines = gs::hwdraw::Options::Pipelines::Compare;
+    else {
+        std::fprintf(stderr, "gs-replay: --hw-pipelines is async, uber, sync or compare\n");
+        return false;
+    }
+    return true;
+}
+
+}
+
 int replay_gs(const GsReplay &options) {
     using namespace ps2::gs;
     if (options.hw_selftest) {
@@ -282,6 +299,7 @@ int replay_gs(const GsReplay &options) {
         o.scale_x = options.hw_scale_x;
         o.scale_y = options.hw_scale_y;
         o.out = options.hw_out;
+        if (!apply_pipelines(options, o)) return 64;
         return hwdraw::selftest(options.hw_selftest, options.hw_seed, o);
     }
     std::FILE *f = std::fopen(options.capture.c_str(), "rb");
@@ -320,6 +338,7 @@ int replay_gs(const GsReplay &options) {
         o.scale_x = options.hw_scale_x;
         o.scale_y = options.hw_scale_y;
         o.out = options.hw_out;
+        if (!apply_pipelines(options, o)) return 64;
         if (!hwdraw::start(o)) {
             std::fprintf(stderr, "gs-replay: the Metal draw path did not start\n");
             return 1;

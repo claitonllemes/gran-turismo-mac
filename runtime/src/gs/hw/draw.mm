@@ -6,6 +6,7 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -53,6 +55,7 @@ constant bool kFst      [[function_constant(22)]];  // UV (12.4) instead of ST/Q
 constant uint kWms      [[function_constant(23)]];  // CLAMP: 0 repeat, 1 clamp, 2 region clamp, 3 region repeat
 constant uint kWmt      [[function_constant(24)]];
 constant bool kFixed    [[function_constant(25)]];  // the blend is the pipeline's (dual-source): the shader returns the colour and C = As or FIX over 128
+constant bool kUber     [[function_constant(26)]];  // the ubershader: the discrete state above is read from the `Draw` uniforms (the constants are given dummy values)
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -63,7 +66,54 @@ struct Draw {
     uint fogcol, aref, fix, fbmsk, scanmsk, zmax;
     uint texw, texh, minu, maxu, minv, maxv;   // 2^TW, 2^TH and the region of CLAMP
     float mx, my;                              // the viewport reaches this many pixels past the target on each side
+    // The discrete state, read only by the ubershader (kUber); a specialised pipeline has it in the function constants.
+    uint prim, fpsm, atst, abcd, tfx, wms, wmt, ztst, flags;
+    uint blend;   // the pipeline blend a specialised pipeline would use (operation, source and destination factor), for kFlagEmuFixed
 };
+
+constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
+              kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
+              kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16,
+              kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
+
+// The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
+// uniforms in the ubershader. The ubershader's pipelines give every constant a value (zero), which `kUber` then ignores.
+struct St {
+    uint prim, fpsm, atst, abcd, tfx, wms, wmt, ztst;
+    bool iip, fge, abe, pabe, colclamp, ate, fail_draw, date, datm, fba, zwrite, rgb_only, tme, tcc, bilinear, fst, colorwrite;
+};
+
+inline St gs_state(constant Draw &d) {
+    St s;
+    const uint f = d.flags;
+    s.prim = kUber ? d.prim : kPrim;
+    s.fpsm = kUber ? d.fpsm : kFpsm;
+    s.atst = kUber ? d.atst : kAtst;
+    s.abcd = kUber ? d.abcd : kAbcd;
+    s.tfx = kUber ? d.tfx : kTfx;
+    s.wms = kUber ? d.wms : kWms;
+    s.wmt = kUber ? d.wmt : kWmt;
+    s.ztst = kUber ? d.ztst : kZtst;
+    s.iip = kUber ? (f & kFlagIip) != 0 : kIip;
+    s.fge = kUber ? (f & kFlagFge) != 0 : kFge;
+    s.abe = kUber ? (f & kFlagAbe) != 0 : kAbe;
+    s.pabe = kUber ? (f & kFlagPabe) != 0 : kPabe;
+    s.colclamp = kUber ? (f & kFlagColclamp) != 0 : kColclamp;
+    s.ate = kUber ? (f & kFlagAte) != 0 : kAte;
+    s.fail_draw = kUber ? (f & kFlagFailDraw) != 0 : kFailDraw;
+    s.date = kUber ? (f & kFlagDate) != 0 : kDate;
+    s.datm = kUber ? (f & kFlagDatm) != 0 : kDatm;
+    s.fba = kUber ? (f & kFlagFba) != 0 : kFba;
+    s.zwrite = kUber ? (f & kFlagZwrite) != 0 : kZwrite;
+    s.rgb_only = kUber ? (f & kFlagRgbOnly) != 0 : kRgbOnly;
+    s.tme = kUber ? (f & kFlagTme) != 0 : kTme;
+    s.tcc = kUber ? (f & kFlagTcc) != 0 : kTcc;
+    s.bilinear = kUber ? (f & kFlagBilinear) != 0 : kBilinear;
+    s.fst = kUber ? (f & kFlagFst) != 0 : kFst;
+    // A specialised pipeline that writes no colour has an empty colour write mask; the ubershader's has all four channels, so it hands the destination back.
+    s.colorwrite = kUber ? (f & kFlagColorWrite) != 0 : true;
+    return s;
+}
 
 struct VOut {
     float4 position [[position]];
@@ -78,20 +128,21 @@ inline float2 gs_xy(GsVertex v, constant Draw &d) {
     return float2(float(v.x) - float(d.ofx), float(v.y) - float(d.ofy)) / 16.0;
 }
 
-inline float3 vstq(GsVertex v) { return kFst ? float3(float(v.u), float(v.v), 1.0) : float3(v.s, v.t, v.q); }
+inline float3 vstq(GsVertex v, St s) { return s.fst ? float3(float(v.u), float(v.v), 1.0) : float3(v.s, v.t, v.q); }
 
 inline float4 unpack_rgba(uint c) { return float4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)); }
 
 vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]], constant Draw &d [[buffer(1)]]) {
+    const St s = gs_state(d);
     float2 g;
     GsVertex src, last;
     float3 stq = float3(0.0);
-    if (kPrim == 2) {
+    if (s.prim == 2) {
         src = verts[vid];
         last = verts[(vid / 3) * 3 + 2];
         g = gs_xy(src, d);
-        stq = vstq(src);
-    } else if (kPrim == 3) {
+        stq = vstq(src, s);
+    } else if (s.prim == 3) {
         // Sprite: the rectangle between the two vertices, colour, Z and fog of the second.
         const uint p = vid / 6, c = vid % 6;
         const GsVertex a = verts[2 * p], b = verts[2 * p + 1];
@@ -101,10 +152,10 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         src = b;
         last = b;
         // S and T run from the first vertex to the second across the rectangle; Q is the second's.
-        const float3 sa = vstq(a), sb = vstq(b);
+        const float3 sa = vstq(a, s), sb = vstq(b, s);
         const bool xa = (k & 1) ? pa.x >= pb.x : pa.x <= pb.x, ya = (k & 2) ? pa.y >= pb.y : pa.y <= pb.y;
         stq = float3(xa ? sa.x : sb.x, ya ? sa.y : sb.y, sb.z);
-    } else if (kPrim == 1) {
+    } else if (s.prim == 1) {
         // Line: the samples of the CPU renderer's DDA, a pixel wide, as a quad along the major axis.
         const uint p = vid / 6, c = vid % 6;
         const GsVertex a = verts[2 * p], b = verts[2 * p + 1];
@@ -126,7 +177,7 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         g = xmajor ? float2(m, n) : float2(n, m);
         src = at_end ? b : a;
         last = b;
-        stq = vstq(src);
+        stq = vstq(src, s);
     } else {
         const uint p = vid / 6, c = vid % 6;
         const GsVertex a = verts[p];
@@ -135,7 +186,7 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         g = pa + float2((k & 1) ? 0.5 : -0.5, (k & 2) ? 0.5 : -0.5);
         src = a;
         last = a;
-        stq = vstq(src);
+        stq = vstq(src, s);
     }
     VOut o;
     const float2 px = (g + 0.5) * float2(d.sx, d.sy) + float2(d.mx, d.my);
@@ -179,20 +230,20 @@ inline int wrap_coord(int v, int size, uint mode, uint mn, uint mx) {
     }
 }
 
-inline uint4 tex_fetch(texture2d<uint> tex, int x, int y, constant Draw &d) {
-    return tex.read(uint2(uint(wrap_coord(x, int(d.texw), kWms, d.minu, d.maxu)), uint(wrap_coord(y, int(d.texh), kWmt, d.minv, d.maxv))));
+inline uint4 tex_fetch(texture2d<uint> tex, int x, int y, constant Draw &d, St s) {
+    return tex.read(uint2(uint(wrap_coord(x, int(d.texw), s.wms, d.minu, d.maxu)), uint(wrap_coord(y, int(d.texh), s.wmt, d.minv, d.maxv))));
 }
 
 // The GS's point and bilinear rules, as the CPU renderer does them. A point sample is the texel under (u, v); the interpolated u of a 1:1 sprite
 // lands within a few millionths of the integer, so a 256th is added before the floor (a texel boundary is not decided finer than that).
-inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d) {
-    if (!kBilinear) return int4(tex_fetch(tex, int(floor(u + 0.00390625)), int(floor(v + 0.00390625)), d));
+inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, St s) {
+    if (!s.bilinear) return int4(tex_fetch(tex, int(floor(u + 0.00390625)), int(floor(v + 0.00390625)), d, s));
     u -= 0.5;
     v -= 0.5;
     const int x0 = int(floor(u)), y0 = int(floor(v));
     const float fx = u - float(x0), fy = v - float(y0);
-    const float4 c00 = float4(tex_fetch(tex, x0, y0, d)), c10 = float4(tex_fetch(tex, x0 + 1, y0, d));
-    const float4 c01 = float4(tex_fetch(tex, x0, y0 + 1, d)), c11 = float4(tex_fetch(tex, x0 + 1, y0 + 1, d));
+    const float4 c00 = float4(tex_fetch(tex, x0, y0, d, s)), c10 = float4(tex_fetch(tex, x0 + 1, y0, d, s));
+    const float4 c01 = float4(tex_fetch(tex, x0, y0 + 1, d, s)), c11 = float4(tex_fetch(tex, x0 + 1, y0 + 1, d, s));
     const float4 top = c00 + (c10 - c00) * fx, bottom = c01 + (c11 - c01) * fx;
     return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
 }
@@ -201,18 +252,19 @@ inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d) 
 // the colour to store, discards when the GS would not write anything. With kFixed the blend and the frame mask are the pipeline's
 // (blend equation and colour write mask): the colour is the source colour and `cf` is C.
 inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch, thread float &cf) {
+    const St s = gs_state(d);
     const int gy = int(floor(in.position.y / d.sy));
     if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
     if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
 
-    const float4 c = kIip ? in.color : in.fcolor;
+    const float4 c = s.iip ? in.color : in.fcolor;
     // The GS truncates the interpolated value. The rasteriser's float interpolation of equal values (a flat colour on a Gouraud triangle, a sprite)
     // can come out a few millionths under the integer, so a thousandth is added first.
     const float bias = 0.001;
     int r = int(c.r + bias), g = int(c.g + bias), b = int(c.b + bias), a = int(c.a + bias);
-    if (kTme) {
+    if (s.tme) {
         float u, v;
-        if (kFst) {
+        if (s.fst) {
             u = in.stq.x / 16.0;
             v = in.stq.y / 16.0;
         } else {
@@ -220,87 +272,100 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             u = in.stq.x / q * float(d.texw);
             v = in.stq.y / q * float(d.texh);
         }
-        const int4 t = tex_sample(tex, u, v, d);
-        if (kTfx == 0) {
+        const int4 t = tex_sample(tex, u, v, d, s);
+        if (s.tfx == 0) {
             r = clamp255((t.r * r) >> 7);
             g = clamp255((t.g * g) >> 7);
             b = clamp255((t.b * b) >> 7);
-            a = kTcc ? clamp255((t.a * a) >> 7) : a;
-        } else if (kTfx == 1) {
+            a = s.tcc ? clamp255((t.a * a) >> 7) : a;
+        } else if (s.tfx == 1) {
             r = t.r, g = t.g, b = t.b;
-            a = kTcc ? t.a : a;
+            a = s.tcc ? t.a : a;
         } else {
             r = clamp255(((t.r * r) >> 7) + a);
             g = clamp255(((t.g * g) >> 7) + a);
             b = clamp255(((t.b * b) >> 7) + a);
-            a = kTfx == 2 ? (kTcc ? clamp255(t.a + a) : a) : (kTcc ? t.a : a);
+            a = s.tfx == 2 ? (s.tcc ? clamp255(t.a + a) : a) : (s.tcc ? t.a : a);
         }
     }
-    if (kFge) {
+    if (s.fge) {
         const int f = int(in.fog + bias);
         const int fr = int(d.fogcol & 255u), fg = int((d.fogcol >> 8) & 255u), fb = int((d.fogcol >> 16) & 255u);
         r = (f * r + (255 - f) * fr) >> 8;
         g = (f * g + (255 - f) * fg) >> 8;
         b = (f * b + (255 - f) * fb) >> 8;
     }
-    if (kAte) {
-        const bool pass = compare(kAtst, uint(a), d.aref);
-        if (kFailDraw) { if (pass) discard_fragment(); }
+    if (s.ate) {
+        const bool pass = compare(s.atst, uint(a), d.aref);
+        if (s.fail_draw) { if (pass) discard_fragment(); }
         else if (!pass) discard_fragment();
     }
 
-    if (kFixed) cf = float(((kAbcd >> 4) & 3u) == 0u ? uint(a) : d.fix) / 128.0;
+    if (kFixed) cf = float(((s.abcd >> 4) & 3u) == 0u ? uint(a) : d.fix) / 128.0;
     uint4 dst = uint4(0);
     uint dstw = 0;
     if (fetch) {
         dst = uint4(dstf * 255.0 + 0.5);
-        if (kFpsm == 1) dst.a = 128;
+        if (s.fpsm == 1) dst.a = 128;
         dstw = dst.r | (dst.g << 8) | (dst.b << 16) | (dst.a << 24);
     }
-    if (kDate) {
+    if (s.date) {
         const bool bit = (dst.a & 0x80u) != 0;
-        if (bit != kDatm) discard_fragment();
+        if (bit != s.datm) discard_fragment();
     }
 
     if (kFixed) {
         // The pipeline blends: As and FIX are at most 0x80 here (the host checked), the colour is already in range.
-    } else if (kAbe && (!kPabe || (a & 0x80))) {
+    } else if (s.abe && (!s.pabe || (a & 0x80))) {
         const int cd[3] = {int(dst.r), int(dst.g), int(dst.b)};
         const int cs[3] = {r, g, b};
-        const uint ka = kAbcd & 3u, kb = (kAbcd >> 2) & 3u, kc = (kAbcd >> 4) & 3u, kd = (kAbcd >> 6) & 3u;
+        const uint ka = s.abcd & 3u, kb = (s.abcd >> 2) & 3u, kc = (s.abcd >> 4) & 3u, kd = (s.abcd >> 6) & 3u;
         const int cc = kc == 0 ? a : kc == 1 ? int(dst.a) : int(d.fix);
         int out[3];
+        const bool emu = kUber && (d.flags & kFlagEmuFixed) != 0;
+        const float cfl = float(cc) / 128.0;
+        const uint bop = d.blend & 3u, bsf = (d.blend >> 2) & 3u, bdf = (d.blend >> 4) & 3u;
+        const float fs = bsf == 0 ? 0.0 : bsf == 1 ? 1.0 : bsf == 2 ? cfl : 1.0 - cfl;
+        const float fd = bdf == 0 ? 0.0 : bdf == 1 ? 1.0 : bdf == 2 ? cfl : 1.0 - cfl;
         for (int i = 0; i < 3; ++i) {
+            if (emu) {
+                // What the pipeline's blend does: source * fs and destination * fd in float, summed or subtracted, saturated and rounded to the nearest of 255.
+                const float sc = float(cs[i]) * (1.0 / 255.0), dc = float(cd[i]) * (1.0 / 255.0);
+                const float res = bop == 0 ? fma(dc, fd, sc * fs) : bop == 1 ? fma(-dc, fd, sc * fs) : fma(-sc, fs, dc * fd);
+                out[i] = int(floor(clamp(res, 0.0, 1.0) * 255.0 + 0.5));
+                continue;
+            }
             const int av = ka == 0 ? cs[i] : ka == 1 ? cd[i] : 0;
             const int bv = kb == 0 ? cs[i] : kb == 1 ? cd[i] : 0;
             const int dv = kd == 0 ? cs[i] : kd == 1 ? cd[i] : 0;
             const int v = (((av - bv) * cc) >> 7) + dv;
-            out[i] = kColclamp ? clamp255(v) : (v & 0xFF);
+            out[i] = s.colclamp ? clamp255(v) : (v & 0xFF);
         }
         r = out[0];
         g = out[1];
         b = out[2];
-    } else if (!kColclamp) {
+    } else if (!s.colclamp) {
         r &= 0xFF;
         g &= 0xFF;
         b &= 0xFF;
     }
     uint out_a = uint(a & 0xFF);
-    if (kFba) out_a |= 0x80u;
+    if (s.fba) out_a |= 0x80u;
     uint v = uint(r) | (uint(g) << 8) | (uint(b) << 16) | (out_a << 24);
     // Without fetch the masks that remain are whole channels, in the colour write mask.
     uint mask = fetch ? d.fbmsk : 0u;
-    if (kRgbOnly && fetch) mask |= 0xFF000000u;
-    if (kFpsm == 1) {
+    if (s.rgb_only && fetch) mask |= 0xFF000000u;
+    if (s.fpsm == 1) {
         mask |= 0xFF000000u;
         v = (v & ~mask) | (dstw & mask);
-    } else if (kFpsm == 2) {
+    } else if (s.fpsm == 2) {
         const uint m16 = pack16(mask) | ((mask & 0x80000000u) ? 0x8000u : 0u);
         v = unpack16((pack16(v) & ~m16) | (pack16(dstw) & m16));
     } else {
         v = (v & ~mask) | (dstw & mask);
     }
-    if (kFpsm == 1) v = (v & 0x00FFFFFFu) | 0x80000000u;
+    if (s.fpsm == 1) v = (v & 0x00FFFFFFu) | 0x80000000u;
+    if (!s.colorwrite) return dstf;
     return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)) / 255.0;
 }
 
@@ -313,12 +378,13 @@ fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     float cf = 0.0;
     DualOut o;
+    const St s = gs_state(d);
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
         const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
         const uint old = zt.read(p).r;
         bool pass;
-        switch (kZtst) {
+        switch (s.ztst) {
         case 0: pass = false; break;
         case 1: pass = true; break;
         case 2: pass = z >= old; break;
@@ -326,7 +392,7 @@ fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         }
         if (!pass) discard_fragment();
         o.color = shade(in, d, tex, float4(0.0), false, cf);
-        if (kZwrite) zt.write(uint4(z), p);
+        if (s.zwrite) zt.write(uint4(z), p);
     } else {
         o.color = shade(in, d, tex, float4(0.0), false, cf);
     }
@@ -337,12 +403,13 @@ fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
 fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     float unused = 0.0;
+    const St s = gs_state(d);
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
         const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
         const uint old = zt.read(p).r;
         bool pass;
-        switch (kZtst) {
+        switch (s.ztst) {
         case 0: pass = false; break;
         case 1: pass = true; break;
         case 2: pass = z >= old; break;
@@ -350,7 +417,7 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         }
         if (!pass) discard_fragment();
         const float4 r = shade(in, d, tex, float4(0.0), false, unused);
-        if (kZwrite) zt.write(uint4(z), p);
+        if (s.zwrite) zt.write(uint4(z), p);
         return r;
     }
     return shade(in, d, tex, float4(0.0), false, unused);
@@ -359,12 +426,13 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
 fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], float4 dst [[color(0)]],
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     float unused = 0.0;
+    const St s = gs_state(d);
     if (kZ32) {
         const uint2 p = uint2(in.position.xy);
         const uint z = uint(clamp(in.zraw, 0.0, 4294967040.0));
         const uint old = zt.read(p).r;
         bool pass;
-        switch (kZtst) {
+        switch (s.ztst) {
         case 0: pass = false; break;
         case 1: pass = true; break;
         case 2: pass = z >= old; break;
@@ -372,7 +440,7 @@ fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         }
         if (!pass) discard_fragment();
         const float4 r = shade(in, d, tex, dst, true, unused);
-        if (kZwrite) zt.write(uint4(z), p);
+        if (s.zwrite) zt.write(uint4(z), p);
         return r;
     }
     return shade(in, d, tex, dst, true, unused);
@@ -393,8 +461,17 @@ struct DrawUniforms {
     std::uint32_t fogcol, aref, fix, fbmsk, scanmsk, zmax;
     std::uint32_t texw, texh, minu, maxu, minv, maxv;
     float mx, my;
+    // The discrete state for the ubershader (kUber), see the MSL's St.
+    std::uint32_t prim, fpsm, atst, abcd, tfx, wms, wmt, ztst, flags;
+    std::uint32_t blend;
 };
-static_assert(sizeof(DrawUniforms) == 84);
+static_assert(sizeof(DrawUniforms) == 124);
+
+enum : std::uint32_t {
+    kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
+    kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
+    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17,
+};
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
 struct Cfg {
@@ -520,6 +597,8 @@ struct PipeKey {
     // The blend in the pipeline (dual-source, #71): the equation as a blend operation and two factors (0 zero, 1 one, 2 C, 3 1 - C), and the colour write mask (R, G, B, A bits).
     bool fixed = false;
     std::uint32_t bop = 0, bsf = 0, bdf = 0, wmask = 15;
+    // The ubershader (#72): only what the pipeline state cannot take from the uniforms is in the key (z32 and depth: the attachments); everything else is zero.
+    bool uber = false;
 
     std::uint64_t pack() const {
         std::uint64_t k = 0;
@@ -528,7 +607,7 @@ struct PipeKey {
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
-        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4);
+        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1);
         return k;
     }
 };
@@ -564,6 +643,13 @@ struct Totals {
     std::uint32_t zworst = 0;
     double gpu_ms = 0.0;
     std::uint64_t pipelines = 0;
+    // Pipelines (#72): the draws that used the ubershader because the key's specialised pipeline was not ready, the ones that used it, and the draws (and time) that had to wait for a
+    // compile on the drawing thread (only the `sync` mode does that).
+    std::uint64_t draws_uber = 0, draws_spec = 0, stalls = 0;
+    double stall_ms = 0.0, uber_build_ms = 0.0;
+    // The A/B check (compare mode): pixels and Z values that differ between the ubershader and the specialised pipeline of the same draw, by whether that pipeline blends in fixed function.
+    std::uint64_t ab_draws = 0, ab_pixels = 0, ab_diff[2] = {}, ab_draws_diff[2] = {}, ab_z_diff = 0, ab_draws_z_diff = 0;
+    int ab_worst[2] = {};
     // How many drawn primitives used each piece of state, so the report says what the check covered.
     std::uint64_t f_tex = 0, f_bilinear = 0, f_fst = 0, f_tcc = 0, f_tfx[4] = {}, f_wms[4] = {}, f_wmt[4] = {};
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
@@ -580,7 +666,28 @@ struct Draws {
     id<MTLBuffer> ring = nil;
     id<MTLLibrary> lib = nil;
     Options options;
-    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>> pipelines;
+    // Specialised pipelines (#72): built on worker threads, looked up by the drawing thread. state: 0 building, 1 ready, 2 failed.
+    struct Spec {
+        id<MTLRenderPipelineState> pso = nil;
+        int state = 0;
+        double ms = 0.0;
+        bool archive_hit = false;
+    };
+    std::mutex spec_mutex;
+    std::unordered_map<std::uint64_t, Spec> specs;
+    dispatch_group_t building = nullptr;
+    dispatch_queue_t build_queue = nullptr;
+    id<MTLRenderPipelineState> uber[3] = {nil, nil, nil};  // by depth kind: none, Depth32Float, Z32 (an integer texture)
+    struct Seen {
+        PipeKey key;
+        std::uint64_t draws = 0;
+    };
+    std::map<std::uint64_t, Seen> seen;  // the keys of the drawn primitives, for the precompile (#62)
+    id<MTLBinaryArchive> archive = nil;
+    NSURL *archive_url = nil;
+    std::mutex archive_mutex;
+    std::atomic<int> archive_added{0};
+    std::atomic<int> archive_hits{0};
     std::map<int, id<MTLDepthStencilState>> depth_states;
     std::unordered_map<std::uint64_t, Target> colors, depths;
     struct TexEntry {
@@ -832,52 +939,119 @@ id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write) {
     return s;
 }
 
-id<MTLRenderPipelineState> pipeline(const PipeKey &k) {
-    const std::uint64_t key = k.pack();
-    auto it = g->pipelines.find(key);
-    if (it != g->pipelines.end()) return it->second;
-    MTLFunctionConstantValues *fc = [[MTLFunctionConstantValues alloc] init];
-    const auto u = [&](std::uint32_t v, int at) { [fc setConstantValue:&v type:MTLDataTypeUInt atIndex:at]; };
-    const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
-    u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
-    b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
-    b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25);
-    NSError *error = nil;
-    id<MTLFunction> vs = [g->lib newFunctionWithName:@"vs" constantValues:fc error:&error];
-    id<MTLFunction> fs = vs ? [g->lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
+// The pipeline for a key, made on whatever thread calls this. The binary archive is asked first (a hit costs no compile); a miss compiles and adds the result to the archive.
+// The ubershader (`k.uber`) gives every discrete-state constant a dummy value and sets kUber: the shader then reads the state from the uniforms.
+id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit) {
+    Draws &D = *g;
     id<MTLRenderPipelineState> pso = nil;
-    if (vs && fs) {
-        MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
-        d.vertexFunction = vs;
-        d.fragmentFunction = fs;
-        d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-        d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
-                                                                                           ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
-                                                          : MTLColorWriteMaskNone;
-        if (k.fixed) {
-            // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
-            const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
-            const MTLBlendOperation ops[3] = {MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract};
-            MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
-            ca.blendingEnabled = YES;
-            ca.rgbBlendOperation = ops[k.bop];
-            ca.sourceRGBBlendFactor = factors[k.bsf];
-            ca.destinationRGBBlendFactor = factors[k.bdf];
-            ca.alphaBlendOperation = MTLBlendOperationAdd;
-            ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
-            ca.destinationAlphaBlendFactor = MTLBlendFactorZero;
+    @autoreleasepool {
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::uint64_t key = k.pack();
+        MTLFunctionConstantValues *fc = [[MTLFunctionConstantValues alloc] init];
+        const auto u = [&](std::uint32_t v, int at) { [fc setConstantValue:&v type:MTLDataTypeUInt atIndex:at]; };
+        const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
+        if (k.uber) {
+            for (int i = 0; i < 26; ++i) {
+                // The constants of the bool kind are 2..7, 9..12, 16..18, 20..22; the others are uints.
+                const bool is_bool = (i >= 2 && i <= 7) || (i >= 9 && i <= 12) || (i >= 16 && i <= 18) || (i >= 20 && i <= 22) || i == 14 || i == 25;
+                if (is_bool) b(i == 14 ? k.z32 : false, i);
+                else u(0, i);
+            }
+            b(true, 26);
+        } else {
+            u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
+            b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
+            b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26);
         }
-        if (k.depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        d.label = [NSString stringWithFormat:@"GS draw %016llx", static_cast<unsigned long long>(key)];
-        pso = [g->device newRenderPipelineStateWithDescriptor:d error:&error];
+        NSError *error = nil;
+        id<MTLFunction> vs = [D.lib newFunctionWithName:@"vs" constantValues:fc error:&error];
+        id<MTLFunction> fs = vs ? [D.lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
+        if (vs && fs) {
+            MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
+            d.vertexFunction = vs;
+            d.fragmentFunction = fs;
+            d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+            d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
+                                                                                               ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
+                                                              : MTLColorWriteMaskNone;
+            if (k.fixed) {
+                // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
+                const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
+                const MTLBlendOperation ops[3] = {MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract};
+                MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
+                ca.blendingEnabled = YES;
+                ca.rgbBlendOperation = ops[k.bop];
+                ca.sourceRGBBlendFactor = factors[k.bsf];
+                ca.destinationRGBBlendFactor = factors[k.bdf];
+                ca.alphaBlendOperation = MTLBlendOperationAdd;
+                ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
+                ca.destinationAlphaBlendFactor = MTLBlendFactorZero;
+            }
+            if (k.depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            d.label = [NSString stringWithFormat:@"GS %@ %016llx", k.uber ? @"uber" : @"draw", static_cast<unsigned long long>(key)];
+            bool from_archive = false;
+            if (D.archive) {
+                d.binaryArchives = @[ D.archive ];
+                std::lock_guard<std::mutex> lock(D.archive_mutex);
+                pso = [D.device newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:&error];
+                from_archive = pso != nil;
+            }
+            if (!pso) {
+                error = nil;
+                pso = [D.device newRenderPipelineStateWithDescriptor:d error:&error];
+                if (pso && D.archive) {
+                    std::lock_guard<std::mutex> lock(D.archive_mutex);
+                    NSError *add_error = nil;
+                    if ([D.archive addRenderPipelineFunctionsWithDescriptor:d error:&add_error]) ++D.archive_added;
+                    else std::fprintf(stderr, "[hw] archive add %016llx: %s\n", static_cast<unsigned long long>(key), add_error.localizedDescription.UTF8String);
+                }
+            }
+            if (from_archive) ++D.archive_hits;
+            if (hit) *hit = from_archive;
+        }
+        if (!pso) std::fprintf(stderr, "[hw] pipeline %016llx: %s\n", static_cast<unsigned long long>(key), error ? error.localizedDescription.UTF8String : "no function");
+        if (ms) *ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
-    if (!pso) {
-        std::fprintf(stderr, "[hw] pipeline %016llx: %s\n", static_cast<unsigned long long>(key), error ? error.localizedDescription.UTF8String : "no function");
-        g->failed = true;
-    }
-    g->pipelines[key] = pso;
-    ++g->totals.pipelines;
     return pso;
+}
+
+void store_spec(std::uint64_t key, id<MTLRenderPipelineState> pso, double ms, bool hit) {
+    std::lock_guard<std::mutex> lock(g->spec_mutex);
+    Draws::Spec &sp = g->specs[key];
+    sp.pso = pso;
+    sp.state = pso ? 1 : 2;
+    sp.ms = ms;
+    sp.archive_hit = hit;
+}
+
+// The specialised pipeline of a key. It is not there the first time the key is seen: `block` false starts its build on a worker thread and returns null (the caller draws with the
+// ubershader and asks again on the next draw); `block` true builds it on this thread and waits (the old behaviour, a stall in a frame).
+id<MTLRenderPipelineState> specialised(const PipeKey &k, bool block) {
+    Draws &D = *g;
+    const std::uint64_t key = k.pack();
+    {
+        std::lock_guard<std::mutex> lock(D.spec_mutex);
+        auto [it, fresh] = D.specs.try_emplace(key);
+        if (!fresh) return it->second.state == 1 ? it->second.pso : nil;  // building or failed: the ubershader
+        ++D.totals.pipelines;
+    }
+    if (block) {
+        double ms = 0.0;
+        bool hit = false;
+        id<MTLRenderPipelineState> pso = make_pipeline(k, &ms, &hit);
+        store_spec(key, pso, ms, hit);
+        ++D.totals.stalls;
+        D.totals.stall_ms += ms;
+        return pso;
+    }
+    const PipeKey kc = k;
+    dispatch_group_async(D.building, D.build_queue, ^{
+        double ms = 0.0;
+        bool hit = false;
+        id<MTLRenderPipelineState> pso = make_pipeline(kc, &ms, &hit);
+        store_spec(key, pso, ms, hit);
+    });
+    return nil;
 }
 
 // The GS blend (A - B) * C + D with A, B, D one of Cs (0), Cd (1) or zero, as a fixed-function blend. Each of Cs and Cd gets a coefficient k0 + k1 * C; one that is 0, 1, C,
@@ -960,6 +1134,43 @@ bool start(const Options &o) {
             std::fprintf(stderr, "[hw] MSL: %s\n", error.localizedDescription.UTF8String);
             delete d;
             return false;
+        }
+        g = d;
+        d->building = dispatch_group_create();
+        d->build_queue = dispatch_queue_create("ps2.gs.pipelines", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0));
+        if (!std::getenv("PS2_HW_NO_ARCHIVE")) {
+            // The pipelines' binary archive, named by a hash of the MSL source: a changed shader never meets an archive built from the old one (metal.mm does the same).
+            std::uint64_t h = 0xCBF29CE484222325ull;
+            for (const char *c = kSource.UTF8String; *c; ++c) h = (h ^ static_cast<unsigned char>(*c)) * 0x100000001B3ull;
+            NSArray<NSURL *> *dirs = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask];
+            if (dirs.count) {
+                NSURL *dir = [dirs.firstObject URLByAppendingPathComponent:@"GT4" isDirectory:true];
+                [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:true attributes:nil error:nil];
+                d->archive_url = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"hw-draw-%016llx.archive", static_cast<unsigned long long>(h)]];
+                const bool existed = [[NSFileManager defaultManager] fileExistsAtPath:d->archive_url.path];
+                MTLBinaryArchiveDescriptor *ad = [[MTLBinaryArchiveDescriptor alloc] init];
+                if (existed) ad.url = d->archive_url;
+                d->archive = [d->device newBinaryArchiveWithDescriptor:ad error:&error];
+                if (!d->archive && existed) {
+                    ad.url = nil;
+                    d->archive = [d->device newBinaryArchiveWithDescriptor:ad error:&error];
+                }
+            }
+        }
+        {
+            // The ubershaders, one per depth attachment (none, Depth32Float, an integer Z texture): they draw any key at once, so they are made before the first draw, not on demand.
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int kind = 0; kind < 3; ++kind) {
+                PipeKey k;
+                k.uber = true, k.fetch = true, k.z32 = kind == 2, k.depth = kind == 1;
+                d->uber[kind] = make_pipeline(k, nullptr, nullptr);
+                if (!d->uber[kind]) {
+                    g = nullptr;
+                    delete d;
+                    return false;
+                }
+            }
+            d->totals.uber_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         }
         {
             MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:1 height:1 mipmapped:false];
@@ -1081,8 +1292,6 @@ bool before(const State &st, const Vertex *v, int count) {
             p.tex_h = tex->h;
         }
 
-        id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-        cb.label = c.tme ? @"GS textured draw" : @"GS untextured draw";
         const std::size_t npx = static_cast<std::size_t>(r.w()) * r.h();
         if (p.checked) {
             // The targets start from GS memory as the CPU renderer has it before the primitive.
@@ -1090,9 +1299,6 @@ bool before(const State &st, const Vertex *v, int count) {
             std::uint32_t *dst = static_cast<std::uint32_t *>(scratch(D.stage, npx * 4).contents);
             for (int y = r.y0; y <= r.y1; ++y)
                 for (int x = r.x0; x <= r.x1; ++x) dst[static_cast<std::size_t>(y - r.y0) * r.w() + (x - r.x0)] = p.pre[static_cast<std::size_t>(y - r.y0) * r.w() + (x - r.x0)] = frame_rgba(c.fpsm, c.fbp, c.fbw, x, y);
-            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-            [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                       toTexture:color.tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
             if (zt) {
                 p.pre_z.resize(npx);
                 float *zf = static_cast<float *>(scratch(D.stage_z, npx * 4).contents);
@@ -1106,11 +1312,18 @@ bool before(const State &st, const Vertex *v, int count) {
                         if (z32) zi[i] = z;
                         else zf[i] = static_cast<float>(z / z_div(c.zpsm));
                     }
+            }
+        }
+        // The staged rectangle into the targets (a draw can be run twice on the same input: the A/B check).
+        const auto blit_stage = [&](id<MTLCommandBuffer> cb) {
+            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+            [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
+                       toTexture:color.tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
+            if (zt)
                 [blit copyFromBuffer:D.stage_z sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                            toTexture:zt->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
-            }
             [blit endEncoding];
-        }
+        };
 
         // The draws: one, or two when an alpha test fail still writes something.
         struct Variant { bool fail_draw, color, zwrite, rgb_only; };
@@ -1125,33 +1338,15 @@ bool before(const State &st, const Vertex *v, int count) {
             }
         }
 
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = color.tex;
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        if (depth) {
-            pass.depthAttachment.texture = zt->tex;
-            pass.depthAttachment.loadAction = MTLLoadActionLoad;
-            pass.depthAttachment.storeAction = MTLStoreActionStore;
-        }
-        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
-        enc.label = c.tme ? @"Textured draw" : @"Untextured draw";
         const double sx = D.options.scale_x, sy = D.options.scale_y;
         // The viewport reaches past the target by a margin (GS vertices lie anywhere in +-2048 and a triangle half off the screen is common: UI quads, floors). The rasteriser clips
         // a triangle that leaves its viewport and rebuilds edges and attributes in float on the cut, which moves an edge pixel and the Z (by thousands of units on a long thin one).
         // With the margin those triangles stay whole. Metal's limit is 16384 a side.
         const double mgx = std::max(0.0, std::min(std::ceil(1024 * sx), std::floor((16384.0 - color.tex.width) / 2))), mgy = std::max(0.0, std::min(std::ceil(1024 * sy), std::floor((16384.0 - color.tex.height) / 2)));
-        [enc setViewport:MTLViewport{-mgx, -mgy, double(color.tex.width) + 2 * mgx, double(color.tex.height) + 2 * mgy, 0.0, 1.0}];
-        [enc setDepthClipMode:MTLDepthClipModeClamp];
         const std::uint32_t sc_x0 = static_cast<std::uint32_t>(std::floor(c.scax0 * sx)), sc_y0 = static_cast<std::uint32_t>(std::floor(c.scay0 * sy));
         const std::uint32_t sc_x1 = std::min<std::uint32_t>(static_cast<std::uint32_t>(color.tex.width), static_cast<std::uint32_t>(std::ceil((c.scax1 + 1) * sx)));
         const std::uint32_t sc_y1 = std::min<std::uint32_t>(static_cast<std::uint32_t>(color.tex.height), static_cast<std::uint32_t>(std::ceil((c.scay1 + 1) * sy)));
-        if (sc_x1 <= sc_x0 || sc_y1 <= sc_y0) {
-            [enc endEncoding];
-            wait(cb);
-            return true;
-        }
-        [enc setScissorRect:MTLScissorRect{sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0}];
+        if (sc_x1 <= sc_x0 || sc_y1 <= sc_y0) return true;
         DrawUniforms u{};
         u.sx = static_cast<float>(sx), u.sy = static_cast<float>(sy);
         u.tw = static_cast<float>(color.tex.width + 2 * mgx), u.th = static_cast<float>(color.tex.height + 2 * mgy);
@@ -1160,14 +1355,11 @@ bool before(const State &st, const Vertex *v, int count) {
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
         u.fogcol = c.fogcol, u.aref = c.aref, u.fix = c.fix, u.fbmsk = c.fbmsk, u.scanmsk = static_cast<std::uint32_t>(c.scanmsk), u.zmax = z_max(c.zpsm);
         u.texw = 1u << c.tw, u.texh = 1u << c.th, u.minu = c.minu, u.maxu = c.maxu, u.minv = c.minv, u.maxv = c.maxv;
-        [enc setVertexBuffer:D.ring offset:0 atIndex:0];
-        [enc setVertexBytes:&u length:sizeof u atIndex:1];
-        [enc setFragmentBytes:&u length:sizeof u atIndex:1];
-        if (z32) [enc setFragmentTexture:zt->tex atIndex:0];
-        [enc setFragmentTexture:tex ? tex->tex : D.dummy_tex atIndex:1];
+
+        // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
+        std::vector<PipeKey> keys;
         for (const Variant &var : variants) {
             PipeKey k;
-            k.prim = static_cast<std::uint32_t>(klass == 1 ? 2 : klass == 2 ? 2 : klass == 3 ? 3 : 0);
             k.prim = c.prim == 0 ? 0 : c.prim == 1 || c.prim == 2 ? 1 : c.prim == 6 ? 3 : 2;
             k.fpsm = static_cast<std::uint32_t>(fclass);
             k.iip = c.iip, k.fge = c.fge, k.abe = c.abe, k.pabe = c.pabe, k.colclamp = c.colclamp;
@@ -1220,18 +1412,119 @@ bool before(const State &st, const Vertex *v, int count) {
             if (!k.abe) k.abcd = 0;
             if (k.fixed) k.abcd = static_cast<std::uint32_t>((c.c == 0 ? 0 : 2) << 4);  // only the source of C reaches the shader
             if (!k.ate) k.atst = 0;
-            id<MTLRenderPipelineState> pso = pipeline(k);
-            if (!pso) {
-                [enc endEncoding];
-                wait(cb);
-                return true;
-            }
-            [enc setRenderPipelineState:pso];
-            if (depth) [enc setDepthStencilState:depth_state(depth_compare(c.ztst), var.zwrite)];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6];
+            keys.push_back(k);
+            ++D.seen[k.pack()].draws;
+            D.seen[k.pack()].key = k;
         }
-        [enc endEncoding];
-        wait(cb);
+
+        // `how`: which pipelines draw the primitive. Auto is the configured mode: the specialised pipeline when it is ready, else the ubershader (async); the specialised one built on
+        // this thread (sync); the ubershader only (uber).
+        enum class How { Auto, Uber, Specialised };
+        const auto encode = [&](How how) -> bool {
+            id<MTLCommandBuffer> cb = [D.queue commandBuffer];
+            cb.label = c.tme ? @"GS textured draw" : @"GS untextured draw";
+            blit_stage(cb);
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = color.tex;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            if (depth) {
+                pass.depthAttachment.texture = zt->tex;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+            }
+            id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+            enc.label = c.tme ? @"Textured draw" : @"Untextured draw";
+            [enc setViewport:MTLViewport{-mgx, -mgy, double(color.tex.width) + 2 * mgx, double(color.tex.height) + 2 * mgy, 0.0, 1.0}];
+            [enc setDepthClipMode:MTLDepthClipModeClamp];
+            [enc setScissorRect:MTLScissorRect{sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0}];
+            [enc setVertexBuffer:D.ring offset:0 atIndex:0];
+            if (z32) [enc setFragmentTexture:zt->tex atIndex:0];
+            [enc setFragmentTexture:tex ? tex->tex : D.dummy_tex atIndex:1];
+            bool ok = true;
+            for (std::size_t vi = 0; vi < variants.size() && ok; ++vi) {
+                const Variant &var = variants[vi];
+                const PipeKey &k = keys[vi];
+                id<MTLRenderPipelineState> pso = nil;
+                bool uber = how == How::Uber || (how == How::Auto && D.options.pipelines == Options::Pipelines::Uber);
+                if (how == How::Specialised) {
+                    pso = specialised(k, true);
+                } else if (how == How::Auto && !uber) {
+                    pso = specialised(k, D.options.pipelines == Options::Pipelines::Sync);
+                    uber = !pso;
+                }
+                if (uber) pso = D.uber[z32 ? 2 : depth ? 1 : 0];
+                if (!pso) {
+                    ok = false;
+                    break;
+                }
+                if (how == How::Auto) ++(uber ? D.totals.draws_uber : D.totals.draws_spec);
+                // The discrete state, for the ubershader (a specialised pipeline has it in its function constants and ignores these).
+                DrawUniforms v = u;
+                v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = static_cast<std::uint32_t>(c.atst);
+                v.abcd = static_cast<std::uint32_t>(c.a | (c.b << 2) | (c.c << 4) | (c.d << 6));
+                v.tfx = static_cast<std::uint32_t>(c.tfx), v.wms = static_cast<std::uint32_t>(c.wms), v.wmt = static_cast<std::uint32_t>(c.wmt), v.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
+                v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
+                          (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
+                          (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
+                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u);
+                v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
+                [enc setVertexBytes:&v length:sizeof v atIndex:1];
+                [enc setFragmentBytes:&v length:sizeof v atIndex:1];
+                [enc setRenderPipelineState:pso];
+                if (depth) [enc setDepthStencilState:depth_state(depth_compare(c.ztst), var.zwrite)];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6];
+            }
+            [enc endEncoding];
+            wait(cb);
+            return ok;
+        };
+
+        if (p.checked && D.options.pipelines == Options::Pipelines::Compare) {
+            // The same draw twice from the same input, ubershader then the specialised pipeline (built here, waited for), and the two results compared bit for bit. The second stays in the
+            // targets, for the comparison with the CPU renderer.
+            const auto read_rect = [&](std::vector<std::uint32_t> &col, std::vector<std::uint32_t> &zv) {
+                id<MTLCommandBuffer> rb = [D.queue commandBuffer];
+                id<MTLBlitCommandEncoder> blit = [rb blitCommandEncoder];
+                [blit copyFromTexture:color.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
+                             toBuffer:scratch(D.back, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                if (zt)
+                    [blit copyFromTexture:zt->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
+                                 toBuffer:scratch(D.back_z, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                [blit endEncoding];
+                wait(rb);
+                col.assign(static_cast<const std::uint32_t *>(D.back.contents), static_cast<const std::uint32_t *>(D.back.contents) + npx);
+                if (zt) zv.assign(static_cast<const std::uint32_t *>(D.back_z.contents), static_cast<const std::uint32_t *>(D.back_z.contents) + npx);
+            };
+            std::vector<std::uint32_t> ca, za, cb2, zb;
+            if (!encode(How::Uber)) return true;
+            read_rect(ca, za);
+            if (!encode(How::Specialised)) return true;
+            read_rect(cb2, zb);
+            Totals &V = D.totals;
+            // The pipeline blends in fixed function (rounds to nearest where the ubershader truncates, as the GS does) in the draws whose key says so.
+            bool fixed = false;
+            for (const PipeKey &k : keys) fixed = fixed || k.fixed;
+            const int kind = fixed ? 1 : 0;
+            ++V.ab_draws;
+            V.ab_pixels += npx;
+            int worst = 0;
+            std::uint64_t diff = 0, zdiff = 0;
+            for (std::size_t i = 0; i < npx; ++i) {
+                if (ca[i] != cb2[i]) {
+                    ++diff;
+                    for (int ch = 0; ch < 32; ch += 8) worst = std::max(worst, std::abs(static_cast<int>((ca[i] >> ch) & 255u) - static_cast<int>((cb2[i] >> ch) & 255u)));
+                }
+                if (zt && za[i] != zb[i]) ++zdiff;
+            }
+            V.ab_diff[kind] += diff;
+            V.ab_draws_diff[kind] += diff != 0;
+            V.ab_worst[kind] = std::max(V.ab_worst[kind], worst);
+            V.ab_z_diff += zdiff;
+            V.ab_draws_z_diff += zdiff != 0;
+            return true;
+        }
+        if (!encode(How::Auto)) return true;
     }
     return true;
 }
@@ -1630,10 +1923,66 @@ void vblank(std::uint64_t frame) {
     if (g) g->frame = frame;
 }
 
+// One line per key seen: the packed key, the draws that used it, how long its specialised pipeline took to be ready and the decoded state.
+void write_keys(const char *path) {
+    std::FILE *f = std::fopen(path, "w");
+    if (!f) {
+        std::fprintf(stderr, "[hw] cannot write %s\n", path);
+        return;
+    }
+    std::fputs("# key\tdraws\tbuild_ms\tarchive\tstate\n", f);
+    std::vector<std::pair<std::uint64_t, const Draws::Seen *>> order;
+    for (const auto &kv : g->seen) order.push_back({kv.first, &kv.second});
+    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.second->draws > b.second->draws; });
+    for (const auto &[key, seen] : order) {
+        const PipeKey &k = seen->key;
+        const auto it = g->specs.find(key);
+        const double ms = it != g->specs.end() ? it->second.ms : 0.0;
+        const bool hit = it != g->specs.end() && it->second.archive_hit;
+        const char *kind = k.fixed ? "dual-source blend" : k.fetch ? "fetch" : "plain";
+        std::fprintf(f, "%016llx\t%llu\t%.1f\t%s\t%s prim %u fpsm %u iip %d fge %d abe %d pabe %d colclamp %d ate %d atst %u fail_draw %d date %d datm %d fba %d abcd %02X z32 %d ztst %u zwrite %d rgb_only %d "
+                     "depth %d color_write %d wmask %X tme %d tcc %d bilinear %d fst %d tfx %u wms %u wmt %u blend op %u sf %u df %u\n",
+                     static_cast<unsigned long long>(key), static_cast<unsigned long long>(seen->draws), ms, hit ? "hit" : "compiled", kind, k.prim, k.fpsm, k.iip, k.fge, k.abe, k.pabe, k.colclamp,
+                     k.ate, k.atst, k.fail_draw, k.date, k.datm, k.fba, k.abcd, k.z32, k.ztst, k.zwrite, k.rgb_only, k.depth, k.color_write, k.wmask, k.tme, k.tcc, k.bilinear, k.fst, k.tfx, k.wms, k.wmt,
+                     k.bop, k.bsf, k.bdf);
+    }
+    std::fclose(f);
+}
+
 int finish() {
     if (!g) return 1;
     Totals &T = g->totals;
     if (g->tsv) std::fclose(g->tsv);
+    // The pipelines still building: the replay is over, so this is no frame's wait.
+    if (g->building) dispatch_group_wait(g->building, DISPATCH_TIME_FOREVER);
+    {
+        std::uint64_t ready = 0, failed = 0, hits = 0;
+        double total_ms = 0.0, max_ms = 0.0;
+        for (const auto &kv : g->specs) {
+            ready += kv.second.state == 1, failed += kv.second.state == 2, hits += kv.second.archive_hit;
+            total_ms += kv.second.ms, max_ms = std::max(max_ms, kv.second.ms);
+        }
+        const char *mode = g->options.pipelines == Options::Pipelines::Uber ? "uber" : g->options.pipelines == Options::Pipelines::Sync ? "sync" : g->options.pipelines == Options::Pipelines::Compare ? "compare" : "async";
+        std::fprintf(stderr, "[hw] pipelines (%s): ubershaders ready before the first draw in %.0f ms; %llu keys seen, %llu specialised pipelines built (%llu from the archive, %llu failed), %.0f ms of compile in all, "
+                             "longest %.0f ms\n",
+                     mode, T.uber_build_ms, static_cast<unsigned long long>(g->seen.size()), static_cast<unsigned long long>(ready), static_cast<unsigned long long>(hits), static_cast<unsigned long long>(failed),
+                     total_ms, max_ms);
+        std::fprintf(stderr, "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
+                     static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
+        if (T.ab_draws) {
+            std::fprintf(stderr,
+                         "[hw] ubershader against the specialised pipeline, same input, %llu draws, %llu pixels: pipeline blends in the colour output: %llu pixels differ (%llu draws, worst %d per channel); "
+                         "pipeline blends in fixed function: %llu pixels differ (%llu draws, worst %d); Z values that differ: %llu (%llu draws)\n",
+                         static_cast<unsigned long long>(T.ab_draws), static_cast<unsigned long long>(T.ab_pixels), static_cast<unsigned long long>(T.ab_diff[0]), static_cast<unsigned long long>(T.ab_draws_diff[0]),
+                         T.ab_worst[0], static_cast<unsigned long long>(T.ab_diff[1]), static_cast<unsigned long long>(T.ab_draws_diff[1]), T.ab_worst[1], static_cast<unsigned long long>(T.ab_z_diff),
+                         static_cast<unsigned long long>(T.ab_draws_z_diff));
+        }
+        if (g->archive && g->archive_added > 0 && g->archive_url) {
+            NSError *error = nil;
+            if (![g->archive serializeToURL:g->archive_url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
+        }
+        if (!g->options.keys_out.empty()) write_keys(g->options.keys_out.c_str());
+    }
     std::fprintf(stderr, "[hw] %llu primitives: %llu drawn with Metal (%llu points, %llu lines, %llu triangles, %llu sprites), %llu textured (%llu left to the CPU renderer: the texture shares pages with the target it is drawn into, #59), %llu unsupported\n",
                  static_cast<unsigned long long>(T.draws), static_cast<unsigned long long>(T.drawn), static_cast<unsigned long long>(T.by_prim[0]),
                  static_cast<unsigned long long>(T.by_prim[1]), static_cast<unsigned long long>(T.by_prim[2]), static_cast<unsigned long long>(T.by_prim[3]),

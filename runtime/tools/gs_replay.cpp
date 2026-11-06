@@ -3,7 +3,7 @@
 //   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>]
 //             [--snapshot <file> [--stop-after <step>]]
 //   gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]
-//   gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>]
+//   gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>]
 //   gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>]
 //                  [--b-exe <gs-replay>] [--work <dir>]
 //
@@ -33,7 +33,7 @@ namespace {
 const char *kUsage =
     "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>] [--snapshot <file> [--stop-after <step>]]\n"
     "       gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]\n"
-    "       gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>]\n"
+    "       gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>]\n"
     "       gs-replay --renderer hw --hw-selftest <primitives> [--hw-seed <n>] [--hw-scale ...]\n"
     "       gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>] [--b-exe <gs-replay>] [--work <dir>]\n";
 
@@ -102,6 +102,8 @@ int main(int argc, char **argv) {
             }
         }
         else if (a == "--hw-out" && i + 1 < argc) options.hw_out = argv[++i];
+        else if (a == "--hw-pipelines" && i + 1 < argc) options.hw_pipelines = argv[++i];
+        else if (a == "--hw-keys" && i + 1 < argc) options.hw_keys = argv[++i];
         else if (a == "--hw-selftest" && i + 1 < argc) options.hw_selftest = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--hw-seed" && i + 1 < argc) options.hw_seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--metal-scales" && i + 1 < argc) {
