@@ -1553,7 +1553,7 @@ bool before(const State &st, const Vertex *v, int count) {
         const auto encode = [&](How how) -> bool {
             id<MTLCommandBuffer> cb = [D.queue commandBuffer];
             cb.label = c.tme ? @"GS textured draw" : @"GS untextured draw";
-            blit_stage(cb);
+            if (p.checked) blit_stage(cb);  // the staged rectangle is 1x data from GS memory: only checked runs have it (D.stage is null at other scales)
             MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
             pass.colorAttachments[0].texture = color.tex;
             pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
