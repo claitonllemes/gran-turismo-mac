@@ -98,6 +98,36 @@ inline Result div(std::uint32_t a, std::uint32_t b) {
     return {from_double(to_double(a) / to_double(b)), false};
 }
 
+// DIV.S of the EE FPU. Unlike MUL.S and ADD.S, which truncate, it rounds the 24-bit quotient to nearest
+// (ties to even). GT4's replay files depend on it: the license replays are encrypted with a float
+// recurrence (0x579E00) whose state runs into the exponent-255 clamp, and with a truncated quotient the
+// decrypted data is garbage from the third byte (#68). Not exact yet: the CRC that function checks
+// still fails on usl0b0001, so the hardware has one more quirk. The VU divider (`div`) keeps its own rule.
+inline Result div_nearest(std::uint32_t a, std::uint32_t b) {
+    a = flush(a);
+    b = flush(b);
+    const std::uint32_t sign = (a ^ b) & kSign;
+    if (!(b & kAbs)) return {sign | kAbs, true};
+    if (!(a & kAbs)) return {sign, false};
+    const std::uint64_t ma = mantissa(a), mb = mantissa(b);
+    int e = static_cast<int>(exponent(a)) - static_cast<int>(exponent(b)) + 127;
+    std::uint64_t num;
+    if (ma >= mb) {
+        num = ma << 23;
+    } else {
+        num = ma << 24;
+        --e;
+    }
+    std::uint64_t q = num / mb;
+    const std::uint64_t twice = (num % mb) * 2;
+    if (twice > mb || (twice == mb && (q & 1))) ++q;
+    if (q >> 24) {
+        q >>= 1;
+        ++e;
+    }
+    return {pack(sign, e, static_cast<std::uint32_t>(q)), false};
+}
+
 inline std::uint32_t sqrt(std::uint32_t a) {
     a = flush(a) & kAbs;
     if (!a) return 0;
