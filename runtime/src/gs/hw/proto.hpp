@@ -19,6 +19,9 @@
 //   scratch) each take a slot of one atlas texture, so they share one pass. This needs the whole
 //   frame recorded before it is encoded.
 //
+// On the way it checks GT4's colour LUT loop on its own (#75): from GS memory as the CPU renderer had it when the loop began, only the loop's batches are encoded in the atlas schedule and each strip is
+// compared with the CPU renderer's memory right after it, at 1x. A fifth schedule, atlas_lut, times the loop alone. The recording cost on the GS thread is printed per frame.
+//
 // It is a timing prototype, not the renderer of #58: render targets are RGBA8 (also for CT16), Z is
 // Depth32Float, mipmaps use the base level, dithering is not drawn and region repeat only on the
 // address path. Textures read from render targets are drawn: in their own layout by sampling the

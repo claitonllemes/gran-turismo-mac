@@ -203,6 +203,8 @@ struct Batch {
     Pages r, w;
     int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
     int pass = -1;
+    // A strip of the colour LUT loop: the pixels of its box in the CPU renderer's memory right after the batch (the answer the Metal chain is checked against).
+    std::vector<std::uint32_t> post;
 };
 
 struct Pass {
@@ -218,6 +220,9 @@ struct Frame {
     std::vector<Batch> b;
     std::vector<Pass> p;
     std::vector<std::uint32_t> clut;
+    // GS memory as the CPU renderer had it when the colour LUT loop started (empty when the frame has none), and the scene target the loop works on.
+    std::vector<std::uint8_t> pre_lut;
+    int lut_scene = -1;
 };
 
 std::vector<Frame> g_frames;
@@ -236,10 +241,6 @@ struct Open {
 } g_open;
 
 int g_pass = -1;  // the open pass of g_cur, or -1
-// GS memory as the CPU renderer had it when the colour LUT loop started, in the latest frame that has one.
-std::vector<std::uint8_t> g_pre_lut;
-std::uint64_t g_pre_lut_frame = ~0ull;
-
 struct Clut {
     std::uint64_t serial = 0;
     bool rendered = false;
@@ -255,6 +256,14 @@ struct Decoded {
 std::vector<Decoded> g_decoded;
 std::unordered_map<std::uint64_t, int> g_decoded_of;
 std::uint64_t g_decode_ms_us = 0;
+// CPU time spent recording (the entry points the GS thread calls) and, apart, the part that only the checks need (the pre-LUT memory snapshot, the CPU renderer's answer per strip).
+double g_record_us = 0, g_check_us = 0;
+struct Timed {
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    double &sink;
+    explicit Timed(double &s) : sink(s) {}
+    ~Timed() { sink += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); }
+};
 
 std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bool aem) {
     const std::uint32_t r = (c & 0x1Fu) << 3, g = ((c >> 5) & 0x1Fu) << 3, b = ((c >> 10) & 0x1Fu) << 3;
@@ -431,11 +440,12 @@ void flush() {
                 b.oy = static_cast<int>((delta / st.bw) * 32);
             } else if (st.kind == kColor32 && (tpsm == PSMCT32 || tpsm == PSMCT24 || tpsm == PSMT8 || tpsm == PSMT4)) {
                 b.src = kSrcView;
-                if (g_pre_lut_frame != f.number) {
+                if (f.pre_lut.empty()) {
+                    Timed check(g_check_us);
                     // The batch's own prims are already drawn by the CPU renderer, but they write the
                     // scratch target, not the scene.
-                    g_pre_lut.assign(memory(), memory() + kMemorySize);
-                    g_pre_lut_frame = f.number;
+                    f.pre_lut.assign(memory(), memory() + kMemorySize);
+                    f.lut_scene = source;
                 }
                 b.view = tpsm == PSMCT32 ? 0 : tpsm == PSMCT24 ? 1 : tpsm == PSMT8 ? 2 : 3;
                 if (indexed(tpsm)) {
@@ -463,6 +473,14 @@ void flush() {
             b.clut_target = g_clut.target;
             b.clut_offset = static_cast<std::uint32_t>(f.clut.size());
             f.clut.insert(f.clut.end(), std::begin(g_clut.coords), std::end(g_clut.coords));
+            if (!f.pre_lut.empty()) {
+                Timed check(g_check_us);
+                const Target &ct = g_targets[static_cast<std::size_t>(b.color)];
+                const int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
+                b.post.resize(static_cast<std::size_t>(w) * h);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) b.post[static_cast<std::size_t>(y) * w + x] = read_pixel(PSMCT32, ct.page * 32, ct.bw, static_cast<std::uint32_t>(b.x0 + x), static_cast<std::uint32_t>(b.y0 + y));
+            }
         } else {
             b.src = kSrcDecoded;
             b.tex = decode(c, b.texa, tex_pages);
@@ -511,6 +529,7 @@ void start(std::uint64_t frame) {
 
 void draw(const State &s, const Vertex *v, int n) {
     if (!g_started) return;
+    Timed timed(g_record_us);
     const std::uint64_t prim = (s.prmodecont & 1u) ? s.prim : ((s.prim & 7u) | (s.prmode & ~7ull));
     const int ci = static_cast<int>(prim >> 9) & 1;
     const Context &x = s.ctx[ci];
@@ -602,6 +621,7 @@ void draw(const State &s, const Vertex *v, int n) {
 
 void transfer(const State &s, std::uint64_t trxdir) {
     if (!g_started) return;
+    Timed timed(g_record_us);
     flush();
     const std::uint32_t dir = static_cast<std::uint32_t>(trxdir) & 3u;
     if (dir == 3) return;
@@ -625,6 +645,7 @@ void transfer(const State &s, std::uint64_t trxdir) {
 
 void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     if (!g_started) return;
+    Timed timed(g_record_us);
     flush();
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu, cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
@@ -677,6 +698,7 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
 
 void vblank(std::uint64_t frame) {
     if (!g_on) return;
+    Timed timed(g_record_us);
     flush();
     close_pass();
     if (g_started) g_frames.push_back(std::move(g_cur));
@@ -1355,7 +1377,9 @@ struct Stats {
 
 // Encodes one recorded frame in the given schedule into `cb`. `skip_view` leaves out the batches
 // that read a target through GS addresses (GT4's colour LUT loop), to see what that loop costs.
-Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &order, Textures &tx, bool rename, bool skip_view) {
+// `lut_only` encodes nothing but that loop (the batches that read a target through GS addresses, and the strips that use a palette drawn by them), in the groups the schedule
+// made of them: the loop on its own, to time it and to check it from the same input as the CPU renderer had.
+Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &order, Textures &tx, bool rename, bool skip_view, bool lut_only = false) {
     Stats st;
     if (f.b.empty()) return st;
     id<MTLBuffer> vb = [g_device newBufferWithBytes:f.v.data() length:std::max<std::size_t>(f.v.size() * sizeof(Vtx), 16) options:MTLResourceStorageModeShared];
@@ -1390,7 +1414,14 @@ Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &
         return texture_of(tx, t, 0);
     };
     const simd_float2 scale = {static_cast<float>(tx.scale), static_cast<float>(tx.scale)};
+    const auto in_loop = [](const Batch &b) { return b.src == kSrcView || b.src == kSrcIndexed; };
     for (const Group &g : order) {
+        if (lut_only) {
+            bool any = false;
+            for (int p : g.passes)
+                for (int bi : f.p[static_cast<std::size_t>(p)].batches) any = any || in_loop(f.b[static_cast<std::size_t>(bi)]);
+            if (!any) continue;
+        }
         const int t = g.color;
         const int first = g.passes.front();
         // Renaming: a reader earlier in capture order that has not run yet needs what is there now.
@@ -1424,8 +1455,8 @@ Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &
                 id<MTLTexture> fresh = texture_of(tx, t, version[static_cast<std::size_t>(t)]);
                 const Target &tt = g_targets[static_cast<std::size_t>(t)];
                 const bool covers = g.x0 <= 0 && g.y0 <= 0 && g.x1 >= static_cast<int>(cols_of(tt)) - 1 && g.y1 >= static_cast<int>(rows_of(tt)) - 1;
-                fresh_covered = covers;
-                if (!covers) {
+                fresh_covered = covers && !lut_only;  // the LUT loop alone keeps what was seeded under the draws it leaves out
+                if (!fresh_covered) {
                     id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
                     [bl copyFromTexture:old toTexture:fresh];
                     [bl endEncoding];
@@ -1481,10 +1512,11 @@ Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &
             const simd_uint2 slot = slot_of(member);
             for (int bi : f.p[static_cast<std::size_t>(p)].batches) {
                 const Batch &b = f.b[static_cast<std::size_t>(bi)];
-                if (skip_view && (b.src == kSrcView || b.src == kSrcIndexed)) {
+                if (skip_view && in_loop(b)) {
                     ++st.skipped;
                     continue;
                 }
+                if (lut_only && !in_loop(b)) continue;
                 const Cached &cached = plan_of(b, depth != nil);
                 const Plan &pl = cached.pl;
                 if (!pl.n) continue;
@@ -1724,6 +1756,113 @@ void write_ppm(const std::string &path, std::uint32_t w, std::uint32_t h, const 
 
 }
 
+// The colour LUT loop on its own, from the input the CPU renderer had and against the answer it got (#75). Each frame that has the loop: the 1x scene target is seeded with GS memory as it was
+// when the loop began, only the loop's batches are encoded (in the groups of the atlas schedule: the 64x32 scratch tiles in one atlas pass, the strips into the scene in one pass), and each
+// strip's box is compared with the CPU renderer's memory right after that strip. Seeding the loop's input removes the scene's own differences from the comparison (they spread through the
+// palettes: 76% of pixels within 2 at the end of a whole frame in #56).
+void lut_check(const Options &opt, const std::vector<std::vector<Group>> &atlas_order) {
+    std::uint64_t frames = 0, strips = 0, pixels = 0, within = 0, over = 0;
+    int worst = 0;
+    std::uint64_t per_channel_over[3] = {}, changed_by_loop = 0, kept_seed = 0;
+    for (std::size_t fi = 0; fi < g_frames.size(); ++fi) {
+        const Frame &f = g_frames[fi];
+        if (f.pre_lut.empty() || f.lut_scene < 0) continue;
+        Textures tx;
+        tx.scale = 1.0;
+        const Target &st = g_targets[static_cast<std::size_t>(f.lut_scene)];
+        id<MTLTexture> scene = texture_of(tx, f.lut_scene, 0);
+        std::vector<std::uint32_t> seed;
+        {
+            const std::uint32_t w = cols_of(st), h = rows_of(st);
+            std::vector<std::uint8_t> now(memory(), memory() + kMemorySize);
+            std::memcpy(memory(), f.pre_lut.data(), kMemorySize);
+            std::vector<std::uint32_t> px(static_cast<std::size_t>(w) * h);
+            for (std::uint32_t y = 0; y < h; ++y)
+                for (std::uint32_t x = 0; x < w; ++x) px[static_cast<std::size_t>(y) * w + x] = read_pixel(PSMCT32, st.page * 32, st.bw, x, y);
+            std::memcpy(memory(), now.data(), kMemorySize);
+            seed = px;
+            id<MTLBuffer> up = [g_device newBufferWithBytes:px.data() length:px.size() * 4 options:MTLResourceStorageModeShared];
+            id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+            id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+            [bl copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:w * 4 sourceBytesPerImage:px.size() * 4 sourceSize:MTLSizeMake(w, h, 1) toTexture:scene destinationSlice:0 destinationLevel:0
+                  destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [bl endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+        }
+        id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+        encode(cb, f, atlas_order[fi], tx, true, false, true);
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.error) std::fprintf(stderr, "[metal] LUT check, frame %llu: %s\n", static_cast<unsigned long long>(f.number), cb.error.localizedDescription.UTF8String);
+        auto it = tx.last.find(f.lut_scene);
+        if (it == tx.last.end()) {
+            std::fprintf(stderr, "[metal] LUT check, frame %llu: the loop wrote nothing\n", static_cast<unsigned long long>(f.number));
+            continue;
+        }
+        id<MTLTexture> out = it->second;
+        const NSUInteger w = out.width, h = out.height;
+        id<MTLBuffer> rb = [g_device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+        id<MTLCommandBuffer> c2 = [g_queue commandBuffer];
+        id<MTLBlitCommandEncoder> bl = [c2 blitCommandEncoder];
+        [bl copyFromTexture:out sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb destinationOffset:0 destinationBytesPerRow:w * 4
+             destinationBytesPerImage:w * h * 4];
+        [bl endEncoding];
+        [c2 commit];
+        [c2 waitUntilCompleted];
+        const std::uint32_t *px = static_cast<const std::uint32_t *>(rb.contents);
+        ++frames;
+        const std::size_t st_cols = cols_of(st);
+        std::uint64_t f_over = 0, f_pixels = 0;
+        int shown = 0;
+        for (const Batch &b : f.b) {
+            if (b.post.empty()) continue;
+            ++strips;
+            const int bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1;
+            for (int y = 0; y < bh; ++y)
+                for (int x = 0; x < bw; ++x) {
+                    const std::uint32_t a = px[static_cast<std::size_t>(b.y0 + y) * w + static_cast<std::size_t>(b.x0 + x)], r = b.post[static_cast<std::size_t>(y) * bw + x];
+                    int d = 0;
+                    for (int ch = 0; ch < 3; ++ch) {
+                        const int dc = std::abs(static_cast<int>((a >> (8 * ch)) & 255u) - static_cast<int>((r >> (8 * ch)) & 255u));
+                        per_channel_over[ch] += dc > 2;
+                        d = std::max(d, dc);
+                    }
+                    {
+                        const std::uint32_t s0 = seed[static_cast<std::size_t>(b.y0 + y) * st_cols + static_cast<std::size_t>(b.x0 + x)];
+                        int ds = 0;
+                        for (int ch = 0; ch < 3; ++ch) ds = std::max(ds, std::abs(static_cast<int>((s0 >> (8 * ch)) & 255u) - static_cast<int>((r >> (8 * ch)) & 255u)));
+                        if (ds > 2) {
+                            ++changed_by_loop;
+                            int da = 0;
+                            for (int ch = 0; ch < 3; ++ch) da = std::max(da, std::abs(static_cast<int>((s0 >> (8 * ch)) & 255u) - static_cast<int>((a >> (8 * ch)) & 255u)));
+                            kept_seed += da <= 2;
+                        }
+                    }
+                    ++pixels, ++f_pixels;
+                    within += d <= 2;
+                    over += d > 2, f_over += d > 2;
+                    worst = std::max(worst, d);
+                    if (d > 2 && shown++ < 4)
+                        std::fprintf(stderr, "    frame %llu (%d,%d): metal %06X cpu %06X\n", static_cast<unsigned long long>(f.number), b.x0 + x, b.y0 + y, a & 0xFFFFFFu, r & 0xFFFFFFu);
+                }
+        }
+        std::fprintf(stderr, "  LUT loop, frame %llu: %llu pixels in the strips, %llu beyond 2 per channel\n", static_cast<unsigned long long>(f.number), static_cast<unsigned long long>(f_pixels),
+                     static_cast<unsigned long long>(f_over));
+    }
+    (void)opt;
+    if (!frames) {
+        std::fprintf(stderr, "[metal] LUT check: no frame with the colour LUT loop\n");
+        return;
+    }
+    std::fprintf(stderr, "[metal] LUT check control: the loop changes %llu of those pixels by more than 2 (%.1f%%); Metal left %llu of them as the seeded scene had them\n", static_cast<unsigned long long>(changed_by_loop),
+                 100.0 * static_cast<double>(changed_by_loop) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)), static_cast<unsigned long long>(kept_seed));
+    std::fprintf(stderr, "[metal] LUT check at 1x, %llu frames, %llu strips, %llu pixels: %llu within 2 per channel (%.4f%%), %llu beyond (R %llu, G %llu, B %llu), largest difference %d\n",
+                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(strips), static_cast<unsigned long long>(pixels), static_cast<unsigned long long>(within),
+                 100.0 * static_cast<double>(within) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)), static_cast<unsigned long long>(over),
+                 static_cast<unsigned long long>(per_channel_over[0]), static_cast<unsigned long long>(per_channel_over[1]), static_cast<unsigned long long>(per_channel_over[2]), worst);
+}
+
 int run(const Options &opt) {
     if (g_frames.empty()) {
         std::fprintf(stderr, "[metal] no frames recorded\n");
@@ -1762,8 +1901,9 @@ int run(const Options &opt) {
             const char *name;
             int reorder;
             bool skip_view;
+            bool lut_only;
         };
-        const Schedule schedules[] = {{"direct", 0, false}, {"reordered", 1, false}, {"atlas", 2, false}, {"atlas_nolut", 2, true}};
+        const Schedule schedules[] = {{"direct", 0, false, false}, {"reordered", 1, false, false}, {"atlas", 2, false, false}, {"atlas_nolut", 2, true, false}, {"atlas_lut", 2, false, true}};
         std::vector<std::vector<Group>> orders[3];
         int cycles = 0;
         for (const Frame &f : g_frames) {
@@ -1774,6 +1914,10 @@ int run(const Options &opt) {
             cycles += cycle + cycle2;
         }
         if (cycles) std::fprintf(stderr, "[metal] %d frames had a cycle in the reordered schedule (kept capture order)\n", cycles);
+        lut_check(opt, orders[2]);
+        std::fprintf(stderr, "[metal] recording on the GS thread: %.2f ms per frame (%.2f ms of it decoding textures on the CPU, as the renderer must; the checks' own snapshots, %.2f ms per frame, left out)\n",
+                     (g_record_us - g_check_us) / 1000.0 / static_cast<double>(g_frames.size()), g_decode_ms_us / 1000.0 / static_cast<double>(g_frames.size()),
+                     g_check_us / 1000.0 / static_cast<double>(g_frames.size()));
         // Frames after the first: the first one starts from pages drawn before the capture.
         const std::size_t from = g_frames.size() > 1 ? 1 : 0;
         std::fprintf(stderr, "\n  scale  schedule          GPU ms/frame alone (min-max)  in a row  CPU enc  passes  draws  renames\n");
@@ -1785,7 +1929,7 @@ int run(const Options &opt) {
                 // Warm-up: compiles pipelines, allocates targets.
                 for (std::size_t i = 0; i < g_frames.size(); ++i) {
                     id<MTLCommandBuffer> cb = [g_queue commandBuffer];
-                    encode(cb, g_frames[i], order[i], tx, sch.reorder != 0, sch.skip_view);
+                    encode(cb, g_frames[i], order[i], tx, sch.reorder != 0, sch.skip_view, sch.lut_only);
                     [cb commit];
                     [cb waitUntilCompleted];
                 }
@@ -1809,7 +1953,7 @@ int run(const Options &opt) {
                                 dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
                                 const auto t0 = std::chrono::steady_clock::now();
                                 id<MTLCommandBuffer> cb = [g_queue commandBuffer];
-                                stats[i] = encode(cb, g_frames[i], order[i], tx, sch.reorder != 0, sch.skip_view);
+                                stats[i] = encode(cb, g_frames[i], order[i], tx, sch.reorder != 0, sch.skip_view, sch.lut_only);
                                 encode_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                                 std::vector<double> *slot = depth == 1 ? &times[i] : nullptr;
                                 std::mutex *mx = &lock;
@@ -1906,57 +2050,6 @@ int run(const Options &opt) {
                                          100.0 * static_cast<double>(close) / static_cast<double>(total), worst);
                         }
                     }
-                }
-                if (s == 1.0 && g_pre_lut_frame == g_frames[last].number) {
-                    // The 3D scene before the colour LUT: Metal without the LUT batches, against the
-                    // CPU renderer's memory when the loop began.
-                    tx.last.clear();
-                    id<MTLCommandBuffer> cb = [g_queue commandBuffer];
-                    encode(cb, g_frames[last], orders[2][last], tx, true, true);
-                    [cb commit];
-                    [cb waitUntilCompleted];
-                    std::vector<std::uint8_t> now(memory(), memory() + kMemorySize);
-                    std::memcpy(memory(), g_pre_lut.data(), kMemorySize);
-                    for (std::size_t ti = 0; ti < g_targets.size(); ++ti) {
-                        const Target &t = g_targets[ti];
-                        if (t.kind != kColor32 || t.bw * 64 < 640 || !tx.last.count(static_cast<int>(ti))) continue;
-                        id<MTLTexture> tex = tx.last[static_cast<int>(ti)];
-                        const NSUInteger w = tex.width, h = tex.height;
-                        id<MTLBuffer> rb = [g_device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
-                        id<MTLCommandBuffer> c2 = [g_queue commandBuffer];
-                        id<MTLBlitCommandEncoder> bl = [c2 blitCommandEncoder];
-                        [bl copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb
-                             destinationOffset:0 destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
-                        [bl endEncoding];
-                        [c2 commit];
-                        [c2 waitUntilCompleted];
-                        const std::uint32_t *px = static_cast<const std::uint32_t *>(rb.contents);
-                        const std::uint32_t rw = cols_of(t), rh = rows_of(t);
-                        std::vector<std::uint32_t> mine(px, px + w * h), ref(static_cast<std::size_t>(rw) * rh), diff(static_cast<std::size_t>(rw) * rh);
-                        std::uint64_t close = 0, total = 0;
-                        int worst = 0;
-                        for (std::uint32_t y = 0; y < rh; ++y)
-                            for (std::uint32_t x = 0; x < rw; ++x) {
-                                const std::uint32_t r = read_pixel(PSMCT32, t.page * 32, t.bw, x, y), a = px[static_cast<std::size_t>(y) * w + x];
-                                ref[static_cast<std::size_t>(y) * rw + x] = r;
-                                int d = 0;
-                                for (int ch = 0; ch < 24; ch += 8) d = std::max(d, std::abs(static_cast<int>((a >> ch) & 255u) - static_cast<int>((r >> ch) & 255u)));
-                                diff[static_cast<std::size_t>(y) * rw + x] = d <= 2 ? 0u : 0xFFFFFFu;
-                                close += d <= 2;
-                                ++total;
-                                worst = std::max(worst, d);
-                            }
-                        char name[256];
-                        std::snprintf(name, sizeof name, "%s/prelut_metal_%03X.ppm", opt.dump_dir.c_str(), t.page);
-                        write_ppm(name, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h), mine);
-                        std::snprintf(name, sizeof name, "%s/prelut_cpu_%03X.ppm", opt.dump_dir.c_str(), t.page);
-                        write_ppm(name, rw, rh, ref);
-                        std::snprintf(name, sizeof name, "%s/prelut_diff_%03X.ppm", opt.dump_dir.c_str(), t.page);
-                        write_ppm(name, rw, rh, diff);
-                        std::fprintf(stderr, "  scene before the LUT, target %03X/%u: %.2f%% of pixels within 2 of the CPU renderer (largest difference %d)\n", t.page, t.bw,
-                                     100.0 * static_cast<double>(close) / static_cast<double>(total), worst);
-                    }
-                    std::memcpy(memory(), now.data(), kMemorySize);
                 }
             }
         }
