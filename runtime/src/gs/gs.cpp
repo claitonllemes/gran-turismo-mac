@@ -317,6 +317,7 @@ void load_clut(std::uint64_t tex0) {
     }
     if (census::g_on) census::clut_load(tex0, g_state.texclut);
     if (hwproto::g_on) hwproto::clut_load(tex0, g_state.texclut);
+    if (hwdraw::g_on) hwdraw::clut_load(tex0, g_state.texclut);
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;

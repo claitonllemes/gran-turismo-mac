@@ -30,9 +30,14 @@
 // next run's builds a lookup. When the key's pipeline blends in fixed function the ubershader rounds the blend the way that hardware blend does, so the swap changes nothing visible.
 // `Options::pipelines` picks async (default), uber, sync (the old stall, as a baseline) or compare (every checked draw run with both, bit for bit); `keys_out` lists the keys seen.
 //
-// Textures are decoded on the CPU from GS memory the way the CPU renderer's fetch() reads them (formats CT32/24/16,
+// Textures in pages GS memory has (uploads) are decoded on the CPU the way the CPU renderer's fetch() reads them (formats CT32/24/16,
 // T8, T4 and the H variants, CLUT, TEXA and AEM applied) into RGBA8 textures, private and filled by a blit so
 // the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and the version of the pages they cover (below).
+// Textures in pages a target owns (#81) are read there by the shader: in place when the texture has the target's layout, else through GS addresses (the texture's swizzle, the
+// target's inverse swizzle) with the format's conversion (32 to 16 bits, the bytes and nibbles of the indexed formats, TEXA) and the palette, from up to two targets. A draw
+// that reads the target it draws into reads a copy of the region, made before its pass. A CLUT loaded from pages a target owns (#82) keeps its entries' GS addresses there and
+// the shader reads them; they are copied into a snapshot only when that target is about to be drawn over. Pages a draw needs that another target owns are converted from it on
+// the GPU. A CT24 target keeps GS memory's byte above each pixel as its alpha (the GS reads it as 0x80), for 32-bit and indexed views of it.
 //
 // Target table (#80): every target knows the GS pages it covers and which of them it holds (`valid`); each page has an
 // owner, the target a GPU draw last wrote it in, or GS memory, and a write serial. A GPU draw takes its pages from
@@ -43,8 +48,7 @@
 // elsewhere, or that own nothing and were not drawn for a while, are dropped at vblank. The fragment
 // shader does the GS's sampling (point and bilinear, the four CLAMP modes, region clamp and repeat), TFX and TCC.
 // Mipmaps (TEX1.MXL > 0, #73): the texture has its levels (each decoded from MIPTBP1/2) and the shader picks the level from Q at the PS2 pixel, as the CPU renderer does.
-// A texture that shares pages with the target it is drawn into is left to the CPU renderer (render to texture is
-// #59). The viewport reaches 1024 GS pixels past the target on every side, so that a triangle half off the
+// The viewport reaches 1024 GS pixels past the target on every side, so that a triangle half off the
 // screen is not clipped by the rasteriser, which would rebuild its edges and Z in float on the cut.
 //
 // `gs-replay --renderer hw` checks it draw by draw: the CPU renderer replays the capture as usual, and
@@ -107,6 +111,8 @@ void save_memory();
 void compare_memory();
 // The synchronous readbacks so far (downloads and state saves), for the speed line.
 std::uint64_t readbacks();
+// A CLUT load (CLD) that gs.cpp decided to do (#82): entries from pages a target owns are read there by the shader, the others are GS memory's values.
+void clut_load(std::uint64_t tex0, std::uint64_t texclut);
 // A seeded random walk over the GS state space (no capture): each primitive is drawn and checked as in a replay.
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.
