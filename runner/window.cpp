@@ -389,8 +389,8 @@ void show_speed() {
         if (used > 0 && static_cast<std::size_t>(used) < sizeof title) used += std::snprintf(title + used, sizeof title - used, format, args...);
     };
     if (w1.state_ms > w0.state_ms) append(" state %.0f", pct(w0.state_ms, w1.state_ms));
-    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
-           rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), resident_mb(), queued);
+    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
+           rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(), queued);
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
     SDL_SetWindowTitle(g_window, title);
     // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run

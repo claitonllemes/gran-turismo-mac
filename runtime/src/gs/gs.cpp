@@ -186,6 +186,8 @@ void forget(const DownloadKey &key) {
 }
 
 std::vector<std::pair<std::uint32_t, std::uint32_t>> g_seen_ranges;
+// Downloads the compute renderer read back from the GPU synchronously (the hardware renderer counts its own: hwdraw::readbacks).
+std::atomic<std::uint64_t> g_gpu_readbacks{0};
 std::uint32_t g_transfer_serial = 0, g_stale_first = 0, g_stale_bytes = 0;
 bool g_transfer_stale = false;
 
@@ -202,6 +204,7 @@ void download_source(const State &s) {
     g_transfer_stale = false;
     if (!w || !h || x + w > 2048 || y + h > 2048 || end > kMemorySize) {
         gpu::download(g_memory);
+        g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
@@ -213,6 +216,7 @@ void download_source(const State &s) {
         return;
     }
     gpu::download(g_memory, first, end - first);
+    g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
     g_seen_ranges.push_back(range);
     if (g_seen_ranges.size() > 8) g_seen_ranges.erase(g_seen_ranges.begin());
 }
@@ -220,7 +224,10 @@ void download_source(const State &s) {
 void exact_download() {
     if (!g_transfer_stale) return;
     g_transfer_stale = false;
-    if (!gpu::finish_download(g_transfer_serial)) gpu::download(g_memory, g_stale_first, g_stale_bytes);
+    if (!gpu::finish_download(g_transfer_serial)) {
+        gpu::download(g_memory, g_stale_first, g_stale_bytes);
+        g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 void transfer_pixel(std::uint32_t value) {
@@ -893,9 +900,10 @@ void write_image(const std::uint8_t *data, std::uint32_t qwords) { feed_image(da
 std::atomic<std::uint32_t> g_downloads{0};
 std::atomic<std::uint64_t> g_download_misses{0}, g_download_hits{0};
 
-void download_counts(std::uint64_t &misses, std::uint64_t &hits) {
+void download_counts(std::uint64_t &misses, std::uint64_t &hits, std::uint64_t &readbacks) {
     misses = g_download_misses.load(std::memory_order_relaxed);
     hits = g_download_hits.load(std::memory_order_relaxed);
+    readbacks = g_gpu_readbacks.load(std::memory_order_relaxed) + hwdraw::readbacks();
 }
 
 void read_image(std::uint8_t *data, std::uint32_t qwords) {
@@ -1343,6 +1351,8 @@ void render_state(ps2::state::Stream &s) {
         gpu::download(g_memory);
         gpu::read_state(vram, scale, clut);
     }
+    // The hardware renderer's targets hold the newest contents of the pages they drew: written back at 1x first, so the state is GS memory as every renderer writes it (#88).
+    if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.bytes(g_memory, kMemorySize);
     if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded();
     s.pod(scale);

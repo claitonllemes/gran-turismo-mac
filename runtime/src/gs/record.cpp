@@ -403,6 +403,16 @@ int replay_gs(const GsReplay &options) {
                 if (census::g_on && !warm) census::vblank(frame);
                 if (hwproto::g_on && !warm) hwproto::vblank(frame);
                 hwdraw::vblank(frame);
+                if (options.hw && options.hw_states && !warm && (frame - first) % options.hw_states == 0) {
+                    // A state round trip (#88): what a save writes back from the targets is first compared with the CPU renderer's memory, then saved and loaded.
+                    hwdraw::compare_memory();
+                    ps2::state::Writer out;
+                    out.set_version(record::kStateVersion);
+                    render_state(out);
+                    ps2::state::Reader in(out.out.data(), out.out.size());
+                    in.set_version(record::kStateVersion);
+                    render_state(in);
+                }
                 if (gpu::mode() != gpu::Mode::off) gpu::flush();
                 if (!warm) ++frames;
                 break;

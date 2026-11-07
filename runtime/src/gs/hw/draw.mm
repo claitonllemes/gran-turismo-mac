@@ -782,6 +782,11 @@ struct Totals {
     std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0, t_tex_from = 0;
     // Texture contents (#80): versions recomputed because a page changed, by kind (a content hash of pages that only GS memory wrote, or the write serial of pages a target drew).
     std::uint64_t v_hashes = 0, v_hash_pages = 0, v_serials = 0;
+    // Pages written back from the targets into GS memory (#84, #88): for downloads and state saves (times, pages), the time in all; gs-replay --hw-states's comparisons with the
+    // CPU renderer's memory (colour pixels exact / within after()'s tolerance / beyond, the worst channel; the same for Z).
+    std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0;
+    std::uint64_t b_px = 0, b_exact = 0, b_near = 0, b_far = 0, b_z_px = 0, b_z_exact = 0, b_z_near = 0, b_z_far = 0;
+    int b_worst = 0;
     // --hw-check-targets: GS memory compared page by page with a shadow copy at every event (draw, transfer, vblank). Pages the reference changed, the ones no event marked
     // (MISSED), marked but unchanged, and the changed pages whose owner afterwards is not what the event says (a draw on the GPU: its target; anything else: GS memory, in no
     // target's valid set). Before each 1x draw, the target is read back over the rectangle where GS memory is current and compared with it exactly. Each texture cache hit is
@@ -825,6 +830,10 @@ struct Draws {
     Target *owner[kPages] = {};
     std::uint64_t serial[kPages] = {};
     std::uint64_t clock = 0;
+    // Pages a target owns whose GS memory copy is current too: written back at 1x for a download or a state save (#84, #88). The owner keeps them (its texture holds them at
+    // the scale); the next write anywhere takes them out of this set.
+    PageSet synced;
+    id<MTLBuffer> back_pages = nil;  // the write-back's staging buffer
     std::uint32_t next_target = 1;
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
     // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
@@ -1265,6 +1274,7 @@ void drawn(Target &t, const PageSet &pages) {
     });
     t.valid |= pages;
     pages.each([&](std::uint32_t p) { D.owner[p] = &t; });
+    D.synced.remove(pages);
     bump(pages);
     D.totals.t_draw_pages += pages.count();
     if (D.options.check_targets) {
@@ -1284,6 +1294,7 @@ std::uint64_t memory_write(const PageSet &pages) {
         u.valid.remove(pages);
     });
     pages.each([&](std::uint32_t p) { D.owner[p] = nullptr; });
+    D.synced.remove(pages);
     bump(pages);
     D.totals.t_invalidated += lost;
     if (D.options.check_targets) {
@@ -1395,6 +1406,136 @@ void ensure(Target &t, const PageSet &touched) {
     need.each([&](std::uint32_t p) { D.totals.t_loaded_other += D.owner[p] && D.owner[p] != &t; });
     load_pages(t, need);
     t.valid |= need;
+}
+
+// ---- Pages back into GS memory (#84, #88) ----
+
+std::atomic<std::uint64_t> g_readbacks{0};
+
+// What a write-back is for: a download reads the pages (#84), a state save takes all of GS memory (#88), gs-replay --hw-states compares them with the CPU renderer's memory.
+enum class Back { Download, State, Compare };
+
+// The target pixel GS pixel x is read back from at scale s: the one at its centre, floor((x + 0.5) * s). load_pages maps that pixel back to x, so a page loaded from GS memory
+// and written back unchanged comes out the same at any scale. At 1x and odd scales it is the GS pixel's own sample; at 2x and 2.5x no target pixel samples the centre, so
+// textures and edges differ from what the GS draws at 1x whatever is read back (gs-replay --hw-states, pixels beyond the tolerance: menu 2x 41%, 2.5x 21%, 3x 0.9%; a bilinear
+// value at the centre gave 31%, 20% and 0.9% on the menu but 13% against 12% on the race at 2.5x, and the average of the pixels 30% at 3x, so neither was kept).
+std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) {
+    return std::min<std::uint32_t>(size - 1, static_cast<std::uint32_t>(std::floor((x + 0.5) * s)));
+}
+
+// The value GS memory holds for a target texel, as write_pixel takes it: the inverse of frame_rgba (CT24 drops the alpha, write_pixel keeps the byte above; CT16 packs the 5-bit
+// values) and of load_pages's Z (Depth32Float is Z / z_div, rounded down the way after() compares it; Z32 is the integer itself).
+std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
+    if (!t.depth) {
+        switch (t.psm) {
+        case PSMCT16: case PSMCT16S:
+            return ((texel >> 3) & 0x1Fu) | (((texel >> 11) & 0x1Fu) << 5) | (((texel >> 19) & 0x1Fu) << 10) | ((texel & 0x80000000u) ? 0x8000u : 0u);
+        case PSMCT24: return texel & 0xFFFFFFu;
+        default: return texel;
+        }
+    }
+    if (t.psm == PSMZ32) return texel;
+    float f;
+    std::memcpy(&f, &texel, 4);
+    return std::min<std::uint32_t>(z_max(t.psm), static_cast<std::uint32_t>(std::max(0.0, std::floor(static_cast<double>(f) * z_div(t.psm) + 0.001))));
+}
+
+// Writes the pages of `want` that a target owns, and that GS memory does not have yet, back into GS memory at 1x. One blit per page from the target's texture at the scale into a
+// shared buffer, one wait, then each GS pixel takes the target pixel at its centre (back_at) through write_pixel. The owner keeps the pages (its texture still has them at the
+// scale; #81/#83 read them there) and they become `synced`: the next download of them reads GS memory with no GPU wait until a draw writes them again. Compare writes nothing and
+// counts how the pixels differ from GS memory (in gs-replay the CPU renderer keeps it current). Returns the pages read back.
+std::uint32_t write_back(const PageSet &want, Back why) {
+    Draws &D = *g;
+    Totals &T = D.totals;
+    std::vector<Target *> owners;
+    want.each([&](std::uint32_t p) {
+        Target *t = D.owner[p];
+        if (t && !D.synced.test(p) && std::find(owners.begin(), owners.end(), t) == owners.end()) owners.push_back(t);
+    });
+    if (owners.empty()) return 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    struct Piece {
+        Target *t;
+        std::uint32_t x0, y0, x1, y1;  // GS pixels, inclusive
+        std::uint32_t X0, Y0, W, H;    // the texture's rectangle
+        std::size_t at;
+    };
+    std::vector<Piece> pieces;
+    std::size_t bytes = 0;
+    PageSet done;
+    for (Target *t : owners) {
+        std::uint32_t pw, ph;
+        page_dims(t->psm, pw, ph);
+        const std::uint32_t pr = hwpages::per_row(t->bw, pw), tw = static_cast<std::uint32_t>(t->tex.width), th = static_cast<std::uint32_t>(t->tex.height);
+        hwpages::each_logical(t->psm, t->bw, t->bp, 0, 0, t->w1 - 1, t->h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+            if (!want.test(p) || D.owner[p] != t || D.synced.test(p)) return;
+            Piece c{t, (logical % pr) * pw, (logical / pr) * ph, 0, 0, 0, 0, 0, 0, bytes};
+            c.x1 = std::min(c.x0 + pw, t->w1) - 1, c.y1 = std::min(c.y0 + ph, t->h1) - 1;
+            c.X0 = back_at(c.x0, sx, tw), c.Y0 = back_at(c.y0, sy, th);
+            c.W = back_at(c.x1, sx, tw) - c.X0 + 1, c.H = back_at(c.y1, sy, th) - c.Y0 + 1;
+            bytes += static_cast<std::size_t>(c.W) * c.H * 4;
+            pieces.push_back(c);
+            done.set(p);
+        });
+    }
+    if (pieces.empty()) return 0;
+    @autoreleasepool {
+        id<MTLBuffer> buf = scratch(D.back_pages, bytes);
+        id<MTLCommandBuffer> cb = [D.queue commandBuffer];
+        cb.label = @"Write back";
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        for (const Piece &c : pieces)
+            [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
+                destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
+        [blit endEncoding];
+        wait(cb);
+    }
+    const std::uint8_t *base = static_cast<const std::uint8_t *>(D.back_pages.contents);
+    for (const Piece &c : pieces) {
+        const Target &t = *c.t;
+        const std::uint32_t tw = static_cast<std::uint32_t>(t.tex.width), th = static_cast<std::uint32_t>(t.tex.height);
+        const bool ct16 = !t.depth && (t.psm == PSMCT16 || t.psm == PSMCT16S), z32 = t.depth && t.psm == PSMZ32;
+        const std::uint32_t *px = reinterpret_cast<const std::uint32_t *>(base + c.at);
+        for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
+            const std::uint32_t *row = px + static_cast<std::size_t>(back_at(y, sy, th) - c.Y0) * c.W;
+            for (std::uint32_t x = c.x0; x <= c.x1; ++x) {
+                const std::uint32_t texel = row[back_at(x, sx, tw) - c.X0];
+                if (why != Back::Compare) {
+                    write_pixel(t.psm, t.bp, t.bw, x, y, memory_value(t, texel));
+                    continue;
+                }
+                // Against the CPU renderer's GS memory, with after()'s tolerances: 2 per channel (8 for CT16's 5-bit channels, alpha not for CT24), Z within 1 (512 for Z32).
+                int d = 0;
+                if (!t.depth) {
+                    const std::uint32_t ref = frame_rgba(t.psm, t.bp, t.bw, x, y);
+                    for (int ch = 0; ch < (t.psm == PSMCT24 ? 24 : 32); ch += 8)
+                        d = std::max(d, std::abs(static_cast<int>((texel >> ch) & 255u) - static_cast<int>((ref >> ch) & 255u)));
+                    ++T.b_px;
+                    T.b_exact += d == 0, T.b_near += d > 0 && d <= (ct16 ? 8 : 2), T.b_far += d > (ct16 ? 8 : 2);
+                    T.b_worst = std::max(T.b_worst, d);
+                } else {
+                    const std::uint32_t ref = read_pixel(t.psm, t.bp, t.bw, x, y) & z_max(t.psm), v = memory_value(t, texel);
+                    const std::uint32_t dz = v > ref ? v - ref : ref - v;
+                    ++T.b_z_px;
+                    T.b_z_exact += dz == 0, T.b_z_near += dz && dz <= (z32 ? 512u : 1u), T.b_z_far += dz > (z32 ? 512u : 1u);
+                }
+            }
+        }
+    }
+    const std::uint32_t n = done.count();
+    T.b_ns += static_cast<std::uint64_t>(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count());
+    if (why == Back::Compare) {
+        ++T.b_compares, T.b_compare_pages += n;
+        return n;
+    }
+    D.synced |= done;
+    if (why == Back::Download) ++T.b_downloads, T.b_download_pages += n;
+    else ++T.b_states, T.b_state_pages += n;
+    g_readbacks.fetch_add(1, std::memory_order_relaxed);
+    // The pages changed by the write-back (the GPU's pixels where they differ from the CPU renderer's) are no event's for --hw-check-targets.
+    if (D.options.check_targets && !D.shadow.empty()) done.each([&](std::uint32_t p) { std::memcpy(D.shadow.data() + static_cast<std::size_t>(p) * 8192, memory() + static_cast<std::size_t>(p) * 8192, 8192); });
+    return n;
 }
 
 // At vblank: targets whose pages all went elsewhere (page overlap) and that were not drawn in the frame, and targets that own no page (GS memory has all they hold) and were not
@@ -2568,6 +2709,9 @@ void transfer(const State &s, std::uint64_t dir) {
         src.each([&](std::uint32_t p) { from = from || D.owner[p]; });
         if (dir == 1) ++T.t_downloads, T.t_downloads_from += from;
         else ++T.t_copies, T.t_copies_from += from;
+        // A download of pages a target drew since they were last written back (#84): the one synchronous readback, before render_read_image reads GS memory. The emulation
+        // thread waits for it only on a miss of the #48 cache; a hit's refresh runs it on this thread.
+        if (dir == 1 && from) write_back(src, Back::Download);
     }
     if (dir == 0 || dir == 2) {
         const PageSet dst = hwpages::transfer_pages(dpsm, dbp, dbw, dsax, dsay, rrw, rrh);
@@ -2582,12 +2726,29 @@ void memory_loaded() {
     Draws &D = *g;
     each_target([](Target &t) { t.valid = PageSet{}; });
     for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.serial[p] = ++D.clock;
+    D.synced = PageSet{};
     if (D.options.check_targets) {
         D.shadow.assign(memory(), memory() + kMemorySize);
         D.marked = PageSet{};
         D.marked_gpu = PageSet{};
     }
 }
+
+void save_memory() {
+    if (!g) return;
+    PageSet all;
+    for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
+    write_back(all, Back::State);
+}
+
+void compare_memory() {
+    if (!g) return;
+    PageSet all;
+    for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
+    write_back(all, Back::Compare);
+}
+
+std::uint64_t readbacks() { return g_readbacks.load(std::memory_order_relaxed); }
 
 // One line per key seen: the packed key, the draws that used it, how long its specialised pipeline took to be ready and the decoded state.
 void write_keys(const char *path) {
@@ -2685,6 +2846,13 @@ int finish() {
                      u(T.t_invalidated), u(T.t_loaded), u(T.t_loads), u(T.t_loaded_other));
         std::fprintf(stderr, "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",
                      u(T.t_copies_from), u(T.t_copies), u(T.t_downloads_from), u(T.t_downloads), u(T.t_tex_from), u(T.v_hashes), u(T.v_hash_pages), u(T.v_serials));
+        std::fprintf(stderr, "[hw] written back from the targets into GS memory (#84, #88): %llu downloads (%llu pages), %llu state saves (%llu pages), %.1f ms in all with %llu comparisons "
+                             "(%llu pages)\n",
+                     u(T.b_downloads), u(T.b_download_pages), u(T.b_states), u(T.b_state_pages), T.b_ns / 1e6, u(T.b_compares), u(T.b_compare_pages));
+        if (T.b_compares)
+            std::fprintf(stderr, "[hw] written-back pages against the CPU renderer's memory: colour %llu pixels, %llu exact, %llu within the tolerance, %llu beyond (worst %d per channel); "
+                                 "Z %llu values, %llu exact, %llu within the tolerance, %llu beyond\n",
+                         u(T.b_px), u(T.b_exact), u(T.b_near), u(T.b_far), T.b_worst, u(T.b_z_px), u(T.b_z_exact), u(T.b_z_near), u(T.b_z_far));
         Totals::TableFrame prev{};
         for (const auto &f : T.table_frames) {
             std::fprintf(stderr, "[hw]   frame %llu: %llu targets, %llu pages drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",

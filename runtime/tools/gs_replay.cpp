@@ -3,7 +3,7 @@
 //   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>]
 //             [--snapshot <file> [--stop-after <step>]]
 //   gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]
-//   gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets]
+//   gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets] [--hw-states <n>]
 //   gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>]
 //                  [--b-exe <gs-replay>] [--work <dir>]
 //
@@ -17,6 +17,8 @@
 // `--hw-check-targets` (#80) checks the target table against the CPU renderer's GS memory: every page it changes must be
 // marked by the event that changed it, with the right owner after; targets must equal GS memory before each 1x draw where
 // they do not hold their own drawing; every texture cache hit is decoded again. Slow.
+// `--hw-states <n>` (#84, #88) makes a GS state round trip every n frames: the pages the targets own are compared with the CPU
+// renderer's memory, written back into GS memory at 1x, saved and loaded again (the targets reload them at the scale as draws touch them).
 // `--metal` is the Metal prototype of #56 part 2: the CPU renderer replays the capture while every
 // batch is recorded, then the recorded frames are drawn with Metal render pipelines at each scale
 // and timed on the GPU (one line per frame, scale and schedule in <out.tsv>, a summary on stderr).
@@ -36,7 +38,7 @@ namespace {
 const char *kUsage =
     "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>] [--snapshot <file> [--stop-after <step>]]\n"
     "       gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]\n"
-    "       gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets]\n"
+    "       gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets] [--hw-states <n>]\n"
     "       gs-replay --renderer hw --hw-selftest <primitives> [--hw-seed <n>] [--hw-scale ...]\n"
     "       gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>] [--b-exe <gs-replay>] [--work <dir>]\n";
 
@@ -108,6 +110,7 @@ int main(int argc, char **argv) {
         else if (a == "--hw-pipelines" && i + 1 < argc) options.hw_pipelines = argv[++i];
         else if (a == "--hw-keys" && i + 1 < argc) options.hw_keys = argv[++i];
         else if (a == "--hw-check-targets") options.hw_check_targets = true;
+        else if (a == "--hw-states" && i + 1 < argc) options.hw_states = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--hw-selftest" && i + 1 < argc) options.hw_selftest = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--hw-seed" && i + 1 < argc) options.hw_seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--metal-scales" && i + 1 < argc) {

@@ -80,6 +80,14 @@ void vblank(std::uint64_t frame);
 void transfer(const State &s, std::uint64_t dir);
 // GS memory was replaced as a whole (a state load, a reset): every page is GS memory's and no target holds any.
 void memory_loaded();
+// Pages back into GS memory (#84, #88). A download of pages a target owns reads them back from the target at the scale, one GS pixel per target pixel at its centre, before GS
+// memory is read (in transfer()); the owner keeps them, and they are not read back again until a draw writes them. save_memory does it for every owned page before a state save,
+// so a state holds GS memory at 1x only, the same as the CPU and compute renderers write it: it loads at any scale and in any renderer, and a state from them loads here
+// (memory_loaded, pages reloaded at the scale as draws touch them). compare_memory (gs-replay --hw-states) compares the owned pages with GS memory and writes nothing.
+void save_memory();
+void compare_memory();
+// The synchronous readbacks so far (downloads and state saves), for the speed line.
+std::uint64_t readbacks();
 // A seeded random walk over the GS state space (no capture): each primitive is drawn and checked as in a replay.
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.

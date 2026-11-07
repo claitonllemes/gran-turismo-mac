@@ -42,6 +42,8 @@ struct GsReplay {
     std::string hw_keys;
     // Check the hardware renderer's target table against the CPU renderer's GS memory (#80): slow.
     bool hw_check_targets = false;
+    // Every this many frames, a GS state round trip through the hardware renderer (#88): its pages compared with the CPU renderer's memory, written back, saved and loaded again.
+    unsigned hw_states = 0;
     // Instead of a capture: this many seeded random primitives through the same check (--hw-selftest).
     unsigned hw_selftest = 0;
     std::uint32_t hw_seed = 1;

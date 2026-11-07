@@ -518,7 +518,7 @@ EmulationWaits emulation_waits() {
     w.vu_fence_ms = gs::queue::emulation_waited_ms(Why::VuFence);
     w.download_ms = gs::queue::emulation_waited_ms(Why::Download);
     w.state_ms = gs::queue::emulation_waited_ms(Why::State);
-    gs::download_counts(w.download_misses, w.download_hits);
+    gs::download_counts(w.download_misses, w.download_hits, w.readbacks);
     return w;
 }
 std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }
