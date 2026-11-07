@@ -20,6 +20,12 @@ renderer) is the current one, #17 and #45 hold the speed numbers.
 - Report outcomes as: improves / does not improve / still undecided. Do not run test after test; read the issues that
   already hold numbers before measuring. Before opening a game window on the user's screen, say which configuration
   each run is.
+- One game window or timing run at a time across all sessions. Parallel windowed `gt4-run`s, speed measurements and
+  `gs-replay` timing runs share the CPU and GPU: they make the Mac stutter and spoil each other's numbers. Take the lock
+  first with `mkdir "$HOME/Library/Application Support/GT4/run.lock"` (it fails while another session holds it), write
+  your PID to `run.lock/pid`, and remove the directory when the run ends; a lock whose PID is dead is stale. While it
+  is held, verify headless (`--frames-dir`, `gs-replay` correctness checks) or wait. Open a window only when the check
+  needs one (presentation, pacing, the user asked to see it); correctness is checked on dumped frames.
 
 ## Engineering rules
 
