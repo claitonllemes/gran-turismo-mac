@@ -28,7 +28,15 @@
 //
 // Textures are decoded on the CPU from GS memory the way the CPU renderer's fetch() reads them (formats CT32/24/16,
 // T8, T4 and the H variants, CLUT, TEXA and AEM applied) into RGBA8 textures, private and filled by a blit so
-// the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and a hash of the pages they cover. The fragment
+// the GPU keeps them compressed, cached by TEX0, TEXA, the CLUT and the version of the pages they cover (below).
+//
+// Target table (#80): every target knows the GS pages it covers and which of them it holds (`valid`); each page has an
+// owner, the target a GPU draw last wrote it in, or GS memory, and a write serial. A GPU draw takes its pages from
+// every other target; a host upload, a local copy or a draw left to the CPU renderer gives them back to GS memory and
+// invalidates them in every target; before a draw, the pages it touches that its target does not hold are loaded from
+// GS memory at the scale. A texture's pages are versioned by their serials (no per-draw hash): a content hash is taken
+// only when GS memory wrote them, and pages a target owns are versioned by serial. Targets whose pages all went
+// elsewhere, or that own nothing and were not drawn for a while, are dropped at vblank. The fragment
 // shader does the GS's sampling (point and bilinear, the four CLAMP modes, region clamp and repeat), TFX and TCC.
 // Mipmaps (TEX1.MXL > 0, #73): the texture has its levels (each decoded from MIPTBP1/2) and the shader picks the level from Q at the PS2 pixel, as the CPU renderer does.
 // A texture that shares pages with the target it is drawn into is left to the CPU renderer (render to texture is
@@ -55,6 +63,9 @@ struct Options {
     enum class Pipelines { Async, Uber, Sync, Compare } pipelines = Pipelines::Async;
     // The keys of the drawn primitives with their draw counts and build times, written at the end (the list the precompile of #62 starts from); empty for none.
     std::string keys_out;
+    // Checks the target table against the reference (#80): GS memory page by page at every event, the targets against GS memory before each 1x draw, every texture cache hit
+    // against a fresh decode. Slow (a 4 MiB compare per primitive).
+    bool check_targets = false;
 };
 
 // After hwmetal::init(). False means the device or the MSL did not come up.
@@ -65,6 +76,10 @@ bool before(const State &s, const Vertex *v, int count);
 // After the CPU renderer drew it: reads the Metal targets back and compares.
 void after();
 void vblank(std::uint64_t frame);
+// TRXDIR was written (#80): a host upload or a local copy is about to write GS memory over its destination, a download to read its source.
+void transfer(const State &s, std::uint64_t dir);
+// GS memory was replaced as a whole (a state load, a reset): every page is GS memory's and no target holds any.
+void memory_loaded();
 // A seeded random walk over the GS state space (no capture): each primitive is drawn and checked as in a replay.
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.

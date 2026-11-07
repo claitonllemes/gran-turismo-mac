@@ -460,6 +460,7 @@ void render_reset() {
     g_primitives = 0;
     raster::reset();
     if (census::g_on) census::reset();
+    if (hwdraw::g_on) hwdraw::memory_loaded();
 }
 
 // A reset through CSR clears the drawing environment, not just the vertex queue,
@@ -793,6 +794,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         capture::transfer(s, value);
         if (census::g_on) census::transfer(s, value);
         if (hwproto::g_on) hwproto::transfer(s, value);
+        if (hwdraw::g_on) hwdraw::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1342,6 +1344,7 @@ void render_state(ps2::state::Stream &s) {
         gpu::read_state(vram, scale, clut);
     }
     s.bytes(g_memory, kMemorySize);
+    if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded();
     s.pod(scale);
     s.vec(vram);
     s.vec(clut);

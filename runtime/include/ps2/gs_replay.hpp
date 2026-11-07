@@ -40,6 +40,8 @@ struct GsReplay {
     // How the draws get their pipelines (#72): async (default), uber, sync or compare; and where to write the list of keys seen.
     std::string hw_pipelines;
     std::string hw_keys;
+    // Check the hardware renderer's target table against the CPU renderer's GS memory (#80): slow.
+    bool hw_check_targets = false;
     // Instead of a capture: this many seeded random primitives through the same check (--hw-selftest).
     unsigned hw_selftest = 0;
     std::uint32_t hw_seed = 1;

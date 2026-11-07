@@ -279,6 +279,7 @@ namespace {
 
 bool apply_pipelines(const GsReplay &options, gs::hwdraw::Options &o) {
     o.keys_out = options.hw_keys;
+    o.check_targets = options.hw_check_targets;
     if (options.hw_pipelines.empty() || options.hw_pipelines == "async") o.pipelines = gs::hwdraw::Options::Pipelines::Async;
     else if (options.hw_pipelines == "uber") o.pipelines = gs::hwdraw::Options::Pipelines::Uber;
     else if (options.hw_pipelines == "sync") o.pipelines = gs::hwdraw::Options::Pipelines::Sync;
