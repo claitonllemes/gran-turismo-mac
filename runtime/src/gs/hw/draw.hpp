@@ -5,6 +5,10 @@
 #include <cstdint>
 #include <string>
 
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
+
 // Draws on Metal render pipelines (#69 untextured, #70 textured; sub-issues of #58, epic #63).
 //
 // Targets: a colour target (RGBA8, the same bytes for every GS frame format; CT16 holds the 5-bit values
@@ -66,7 +70,22 @@ struct Options {
     // Checks the target table against the reference (#80): GS memory page by page at every event, the targets against GS memory before each 1x draw, every texture cache hit
     // against a fresh decode. Slow (a 4 MiB compare per primitive).
     bool check_targets = false;
+    // gs-replay checks every 1x draw against the CPU renderer (the rectangle staged from GS memory, the result read back). A game run (#87) does not: false draws at 1x
+    // the way other scales do, from the target table alone.
+    bool check = true;
 };
+
+// The scale of the targets (1 before start()).
+void scale(double &x, double &y);
+
+#ifdef __OBJC__
+// The colour target that holds page `page`'s newest contents (#80's owner), for presenting from the targets (#87). False when GS memory has them or a Z target owns the page.
+struct PageTarget {
+    id<MTLTexture> tex = nil;
+    std::uint32_t bp = 0, bw = 0, psm = 0, w1 = 0, h1 = 0;  // base block, width in 64-pixel units, format, size in GS pixels
+};
+bool page_target(std::uint32_t page, PageTarget &out);
+#endif
 
 // After hwmetal::init(). False means the device or the MSL did not come up.
 bool start(const Options &o);

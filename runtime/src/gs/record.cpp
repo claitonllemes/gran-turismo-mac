@@ -4,6 +4,7 @@
 #include "gif.hpp"
 #include "gpu/gpu.hpp"
 #include "hw/draw.hpp"
+#include "hw/metal.hpp"
 #include "hw/proto.hpp"
 
 #include "../hw.hpp"
@@ -293,6 +294,66 @@ bool apply_pipelines(const GsReplay &options, gs::hwdraw::Options &o) {
 
 }
 
+namespace {
+
+// gs-replay --renderer hw (#87): at each vblank the picture is read out of the hardware renderer's targets, as the window shows it, and at 1x compared with the
+// CPU renderer's read-out of GS memory. With --frames-dir the dumped frames are that read-out.
+struct DisplayCheck {
+    std::uint64_t frames = 0, compared = 0, pixels = 0, over = 0, size_differs = 0;
+    int worst = 0;
+};
+
+void check_display(DisplayCheck &k, const gs::record::Video &video, const std::string &dir, std::uint64_t frame) {
+    using namespace ps2::gs;
+    record::show(video);
+    DisplaySource src;
+    std::vector<std::uint32_t> hw, cpu;
+    std::uint32_t w = 0, h = 0, cw = 0, ch = 0;
+    if (!display_source(video.regs, src) || !hwmetal::display(src, hw, w, h)) return;
+    ++k.frames;
+    if (display(video.regs, cpu, cw, ch)) {
+        if (cw == w && ch == h) {
+            ++k.compared;
+            for (std::size_t i = 0; i < hw.size(); ++i) {
+                int d = 0;
+                for (int c = 0; c < 24; c += 8) d = std::max(d, std::abs(static_cast<int>((hw[i] >> c) & 0xFFu) - static_cast<int>((cpu[i] >> c) & 0xFFu)));
+                k.over += d > 2;
+                k.worst = std::max(k.worst, d);
+            }
+            k.pixels += hw.size();
+        } else if (w == cw) {
+            ++k.size_differs;
+        }
+    }
+    if (dir.empty()) return;
+    char name[512];
+    std::snprintf(name, sizeof name, "%s/frame_%05llu.ppm", dir.c_str(), static_cast<unsigned long long>(frame));
+    std::FILE *f = std::fopen(name, "wb");
+    if (!f) return;
+    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+    std::vector<std::uint8_t> row(static_cast<std::size_t>(w) * 3);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t p = hw[static_cast<std::size_t>(y) * w + x];
+            row[x * 3] = static_cast<std::uint8_t>(p), row[x * 3 + 1] = static_cast<std::uint8_t>(p >> 8), row[x * 3 + 2] = static_cast<std::uint8_t>(p >> 16);
+        }
+        std::fwrite(row.data(), 1, row.size(), f);
+    }
+    std::fclose(f);
+}
+
+void report_display(const DisplayCheck &k) {
+    const gs::hwmetal::ReadoutStats r = gs::hwmetal::readout_stats();
+    std::fprintf(stderr, "[hw] display: %llu frames read out of the targets (pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu)\n",
+                 static_cast<unsigned long long>(k.frames), static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory),
+                 static_cast<unsigned long long>(r.unusable));
+    if (k.compared)
+        std::fprintf(stderr, "[hw] display: %llu frames against the CPU renderer's read-out at 1x: %llu pixels, %llu beyond 2 per channel, worst %d\n",
+                     static_cast<unsigned long long>(k.compared), static_cast<unsigned long long>(k.pixels), static_cast<unsigned long long>(k.over), k.worst);
+}
+
+}
+
 int replay_gs(const GsReplay &options) {
     using namespace ps2::gs;
     if (options.hw_selftest) {
@@ -339,6 +400,7 @@ int replay_gs(const GsReplay &options) {
         o.scale_x = options.hw_scale_x;
         o.scale_y = options.hw_scale_y;
         o.out = options.hw_out;
+        o.check = !options.hw_game;
         if (!apply_pipelines(options, o)) return 64;
         if (!hwdraw::start(o)) {
             std::fprintf(stderr, "gs-replay: the Metal draw path did not start\n");
@@ -353,6 +415,7 @@ int replay_gs(const GsReplay &options) {
     std::vector<std::uint8_t> scratch;
     double dump_ms = 0;
     bool failed = false;
+    DisplayCheck display_check;
 
     // One pass over the capture from its state; `warm` only fills the renderer's caches.
     auto play = [&](bool warm) {
@@ -370,7 +433,7 @@ int replay_gs(const GsReplay &options) {
         at = messages_at;
         frame = first;
         set_frame_count(frame);
-        if (dump && !warm) record::write_ppm(options.frames_dir, frame, video);
+        if (dump && !warm && !options.hw) record::write_ppm(options.frames_dir, frame, video);
         record::Header h;
         while (!record::g_stopped && take(&h, sizeof h)) {
             if (file.size() - at < h.bytes) {
@@ -395,11 +458,12 @@ int replay_gs(const GsReplay &options) {
                 frame = v.frame;
                 set_frame_count(frame);
                 // In this order, as the game dumps a frame (gt4-run --frames-dir) before the GS vblank.
-                if (dump && !warm && (frame - first) % every == 0) {
+                if (dump && !warm && (frame - first) % every == 0 && !options.hw) {
                     const auto t = std::chrono::steady_clock::now();
                     record::write_ppm(options.frames_dir, frame, v.video);
                     dump_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
                 }
+                if (options.hw && !warm) check_display(display_check, v.video, dump && (frame - first) % every == 0 ? options.frames_dir : std::string(), frame);
                 if (census::g_on && !warm) census::vblank(frame);
                 if (hwproto::g_on && !warm) hwproto::vblank(frame);
                 hwdraw::vblank(frame);
@@ -458,7 +522,10 @@ int replay_gs(const GsReplay &options) {
         }
     }
     if (snapshot) return 0;
-    if (options.hw) return hwdraw::finish();
+    if (options.hw) {
+        report_display(display_check);
+        return hwdraw::finish();
+    }
     if (metal) {
         hwproto::Options o;
         o.out = options.metal;

@@ -1138,11 +1138,13 @@ void wait(id<MTLCommandBuffer> cb) {
     if (ms > 0) g->totals.gpu_ms += ms;
 }
 
-// A render target at the scale, private and with only the usage a render target needs: the GPU keeps it
+// A render target at the scale, private and without ShaderWrite or PixelFormatView: the GPU keeps it
 // compressed. Cleared when made; a larger one copies the old contents.
 id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_t h1, id<MTLTexture> old, std::uint32_t old_w1, std::uint32_t old_h1, bool z32) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y) mipmapped:false];
-    d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : MTLTextureUsageRenderTarget;
+    // Colour targets are also read by a shader: presenting reads the picture out of them (#87). ShaderRead keeps the lossless compression; ShaderWrite would not.
+    d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)
+                  : format == MTLPixelFormatDepth32Float ? MTLTextureUsageRenderTarget : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
     d.storageMode = MTLStorageModePrivate;
     id<MTLTexture> t = [g->device newTextureWithDescriptor:d];
     id<MTLCommandBuffer> cb = [g->queue commandBuffer];
@@ -1960,7 +1962,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         for (int i = 0; i < nverts; ++i) p.verts[i] = v[i];
         p.index = T.draws - 1;
         p.frame = D.frame;
-        p.checked = D.options.scale_x == 1.0 && D.options.scale_y == 1.0;
+        p.checked = D.options.check && D.options.scale_x == 1.0 && D.options.scale_y == 1.0;
         Draws::TexEntry *tex = nullptr;
         if (c.tme) {
             tex = texture_for(st, c, p.checked);
@@ -2683,10 +2685,24 @@ void vblank(std::uint64_t frame) {
     checkpoint();
     if (g->options.check_targets) g->event = "vblank";
     drop_targets();
+    g->frame = frame;
+    if (!g->options.check) return;  // a game run keeps no per-frame report
     T.tex_frames.push_back({g->frame, T.tex_key_ns, T.tex_loop_ns, T.tex_up_ns, T.tex_hits, T.tex_misses, T.tex_loop_px});
     T.table_frames.push_back({g->frame, g->colors.size() + g->depths.size(), T.t_draw_pages, T.t_uploads, T.t_uploads_over, T.t_invalidated, T.t_loaded, T.t_cpu_pages, T.v_hashes,
                               T.v_serials, T.t_tex_from});
-    g->frame = frame;
+}
+
+void scale(double &x, double &y) {
+    x = g ? g->options.scale_x : 1.0;
+    y = g ? g->options.scale_y : 1.0;
+}
+
+bool page_target(std::uint32_t page, PageTarget &out) {
+    if (!g) return false;
+    const Target *t = g->owner[page % kPages];
+    if (!t || t->depth || !t->tex) return false;
+    out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1};
+    return true;
 }
 
 void transfer(const State &s, std::uint64_t dir) {

@@ -445,9 +445,10 @@ void init() {
     if (built) return;
     build_tables();
     built = true;
-    // PS2_GS_RENDERER=hw: the Metal backend (#57) owns the window; until the draw passes of #58 the CPU rasteriser draws.
+    // PS2_GS_RENDERER=hw: the Metal backend (#57) owns the window and presents from the hardware renderer's targets (#87). The draw path starts with
+    // the first primitive (start_hw_draws); the CPU rasteriser still draws every primitive too, so GS memory stays current for what reads it (#59).
     if (hwmetal::init()) {
-        std::fprintf(stderr, "[gs] hardware renderer: Metal backend, CPU rasteriser for the draw calls\n");
+        std::fprintf(stderr, "[gs] hardware renderer: Metal draws and presents, the CPU rasteriser keeps GS memory current\n");
         return;
     }
     const char *backend = std::getenv("PS2_GS");
@@ -670,6 +671,23 @@ void vblank() {
 
 }
 
+// A game run with PS2_GS_RENDERER=hw (#87): the Metal draw path at the internal scale (PS2_SCALE, "2.5" or "6x5", 1 to 6 per axis), without the
+// per-draw check gs-replay does. gs-replay starts its own before the first primitive, so this one is only the game's.
+void start_hw_draws() {
+    static bool tried = false;
+    if (tried) return;
+    tried = true;
+    hwdraw::Options o;
+    o.check = false;
+    if (const char *scale = std::getenv("PS2_SCALE")) {
+        char *end = nullptr;
+        o.scale_x = o.scale_y = std::strtod(scale, &end);
+        if (end && *end == 'x') o.scale_y = std::strtod(end + 1, nullptr);
+        o.scale_x = std::clamp(o.scale_x, 1.0, 6.0), o.scale_y = std::clamp(o.scale_y, 1.0, 6.0);
+    }
+    if (!hwdraw::start(o)) std::fprintf(stderr, "[gs] the Metal draw path did not start: the window shows GS memory\n");
+}
+
 void kick(bool draw) {
     State &s = g_state;
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
@@ -677,6 +695,7 @@ void kick(bool draw) {
     if (s.count < needed) return;
     if (draw) {
         if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
+        if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
         // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
         const bool hw_drawn = hwdraw::g_on && hwdraw::before(s, s.queue, needed);
         if (cpu_raster()) raster::draw(s, s.queue, needed);
@@ -1061,6 +1080,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
+            if (hwdraw::g_on) hwdraw::vblank(frame_count());
             if (gpu_on()) gpu::flush();
             record::vblank(frame_count(), regs);
         }
@@ -1100,13 +1120,35 @@ DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0],
 
 bool present() { return present(display_regs()); }
 
+bool display_source(const DisplayRegs &r, DisplaySource &out) {
+    const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
+    if (circuit < 0) return false;
+    const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
+    const std::uint32_t magh = (static_cast<std::uint32_t>(disp >> 23) & 0xFu) + 1, magv = (static_cast<std::uint32_t>(disp >> 27) & 3u) + 1;
+    out.width = ((static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1) / magh;
+    out.height = shown_lines((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1, static_cast<std::uint32_t>(disp >> 12) & 0x7FFu, r.smode2) / magv;
+    if (!out.width || !out.height || out.width > 2048 || out.height > 2048) return false;
+    out.bp = (static_cast<std::uint32_t>(fb) & 0x1FFu) * 32;
+    out.bw = static_cast<std::uint32_t>(fb >> 9) & 0x3Fu;
+    out.psm = static_cast<std::uint32_t>(fb >> 15) & 0x1Fu;
+    out.dbx = static_cast<std::uint32_t>(fb >> 32) & 0x7FFu;
+    out.dby = static_cast<std::uint32_t>(fb >> 43) & 0x7FFu;
+    out.halved = (r.smode2 & 3u) == 3u;
+    return true;
+}
+
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) {
+    if (hwmetal::active()) hwmetal::set_overlay(rgba, width, height);
+    else gpu::set_overlay(rgba, width, height);
+}
+
 bool present(const DisplayRegs &r) {
     if (hwmetal::active()) {
+        // From the hardware renderer's targets (#87); the CPU rasteriser's picture is not used.
         if (!hwmetal::has_surface()) return false;
-        std::vector<std::uint32_t> rgba;
-        std::uint32_t width = 0, height = 0;
-        if (!display(r, rgba, width, height)) return true;
-        return hwmetal::present(rgba.data(), width, height, ps2::g_options.widescreen, (ps2::video_options() & ps2::kVideoMetalFx) != 0);
+        DisplaySource src;
+        if (!display_source(r, src)) return true;
+        return hwmetal::present(src, ps2::g_options.widescreen, (ps2::video_options() & ps2::kVideoMetalFx) != 0);
     }
     if (!gpu::has_surface()) return false;
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
@@ -1121,9 +1163,13 @@ bool present(const DisplayRegs &r) {
 }
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
-    if (!display(display_regs(), rgba, width, height)) return false;
-    // Headless dumps go through the Metal pass too, so they show what the window would.
-    return !hwmetal::active() || hwmetal::display(rgba, width, height);
+    if (hwmetal::active()) {
+        // Dumps show what the window does: the read-out from the targets at the internal scale (#87). With the render thread running the dump is
+        // taken on another thread, so it is the picture last presented.
+        DisplaySource src;
+        return display_source(display_regs(), src) && hwmetal::display(src, rgba, width, height, !queue::active());
+    }
+    return display(display_regs(), rgba, width, height);
 }
 
 bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
@@ -1233,6 +1279,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank: {
             if (census::g_on) census::vblank(h.arg0);
+            if (hwdraw::g_on) hwdraw::vblank(h.arg0);
             if (gpu_on()) gpu::flush();
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);

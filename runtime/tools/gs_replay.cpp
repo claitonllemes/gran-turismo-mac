@@ -109,6 +109,7 @@ int main(int argc, char **argv) {
         else if (a == "--hw-out" && i + 1 < argc) options.hw_out = argv[++i];
         else if (a == "--hw-pipelines" && i + 1 < argc) options.hw_pipelines = argv[++i];
         else if (a == "--hw-keys" && i + 1 < argc) options.hw_keys = argv[++i];
+        else if (a == "--hw-game") options.hw_game = true;
         else if (a == "--hw-check-targets") options.hw_check_targets = true;
         else if (a == "--hw-states" && i + 1 < argc) options.hw_states = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--hw-selftest" && i + 1 < argc) options.hw_selftest = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));

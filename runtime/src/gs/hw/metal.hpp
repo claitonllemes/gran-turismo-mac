@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "../gs.hpp"
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -12,10 +14,11 @@
 // and presents to the window's CAMetalLayer itself; the wgpu compute renderer (gpu.cpp) stays as it is,
 // unchanged, until #62 removes both. Chosen at start with PS2_GS_RENDERER=hw (gt4-run --renderer hw).
 //
-// For now the pass is the minimal one: clear, then the displayed picture (decoded by the CPU rasteriser
-// until the draw passes of #58 exist), optionally scaled by MetalFX on the same command buffer. What
-// stays for the draw passes: the GS local memory and the vertex ring are shared MTLBuffers here, ready to
-// be written in place; the MSL is compiled at runtime on a worker thread and kept in an MTLBinaryArchive.
+// Presenting (#87): the picture is read out of the hardware renderer's targets, not decoded by the CPU rasteriser. Each page of the PCRTC
+// rectangle comes from the colour target that owns it (#80's table, sampled at the internal scale) or, when GS memory has its newest
+// contents, from GS memory at 1x. Then the interlace weave (the previous read-out blended in field mode), optionally MetalFX, and the
+// fit to the window with the menu overlay on top, all on one command buffer. The GS local memory and the vertex ring are shared
+// MTLBuffers here, ready to be written in place; the MSL is compiled at runtime on a worker thread and kept in an MTLBinaryArchive.
 namespace ps2::gs::hwmetal {
 
 // PS2_GS_RENDERER=hw and the device came up. False means the caller keeps the default renderer.
@@ -33,13 +36,24 @@ std::size_t gs_memory_bytes();
 std::uint8_t *vertex_ring();
 std::size_t vertex_ring_bytes();
 
-// Clears the window and draws the picture (RGBA bytes) fitted to the aspect ratio, through MetalFX when
-// `metalfx` is set and the scaler accepts the sizes. Returns once the command buffer is committed.
-bool present(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, bool widescreen, bool metalfx);
+// Reads the picture out of the targets (above) and presents it fitted to the aspect ratio, through MetalFX when `metalfx` is set and the
+// scaler accepts the sizes. Runs on the thread that draws (the targets are its). Returns once the command buffer is committed.
+bool present(const DisplaySource &src, bool widescreen, bool metalfx);
 
-// The same pass into an offscreen target at the picture's own size, read back through a shared buffer
-// (frame dumps, headless runs). Waits for the pipelines and the GPU.
-bool display(std::vector<std::uint32_t> &rgba, std::uint32_t width, std::uint32_t height);
+// The read-out at the internal scale, read back through a shared buffer (frame dumps, headless runs, gs-replay's check). With `compose`
+// it is read out now, on the drawing thread; without, it is the picture last presented (a dump taken from another thread while the
+// window runs). Waits for the pipelines and the GPU.
+bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height, bool compose = true);
+
+// The menu overlay (straight-alpha RGBA, stretched over the picture area); null or a zero size removes it. Any thread.
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
+
+// Where the pages of the read-outs since start came from: owned by a target and read from it, from GS memory, and owned by a target whose
+// layout the read-out cannot use (shown from GS memory, which a game run keeps current while the CPU rasteriser runs).
+struct ReadoutStats {
+    std::uint64_t readouts = 0, from_targets = 0, from_memory = 0, unusable = 0;
+};
+ReadoutStats readout_stats();
 
 // GPU time of the committed command buffers, milliseconds since the last call (the speed line).
 double busy_ms();

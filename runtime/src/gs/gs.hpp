@@ -82,6 +82,15 @@ struct DisplayRegs {
     std::uint64_t pmode, smode2, dispfb[2], display[2];
 };
 DisplayRegs display_regs();
+// What the PCRTC reads out for the picture (the read circuit's DISPFB and DISPLAY): a width x height rectangle at (dbx, dby) of the frame buffer at block bp. `halved`
+// (interlaced field mode, SMODE2 INT and FFMD) shows each buffer line twice. False when no circuit is on or the size is out of range.
+struct DisplaySource {
+    std::uint32_t bp = 0, bw = 0, psm = 0, dbx = 0, dby = 0, width = 0, height = 0;
+    bool halved = false;
+};
+bool display_source(const DisplayRegs &regs, DisplaySource &out);
+// The runner's in-game menu, drawn over the picture (RGBA, straight alpha); null or a zero size removes it.
+void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
