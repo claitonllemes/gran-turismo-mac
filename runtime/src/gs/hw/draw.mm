@@ -706,18 +706,21 @@ fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
 }
 
 // Pages of GS memory loaded into a target at its scale (#80): a triangle over the whole target, cut to each page by the scissor; every target pixel reads the 1x pixel it
-// belongs to (the GS pixel floor(position / scale)) from the staging texture, whose origin is `origin` in GS pixels.
-struct Load { float2 scale; uint2 origin; };
+// belongs to (the GS pixel floor(position / scale)) from the staging bytes (one uint per pixel, `stride` to a row, in the frame's arena), whose origin is `origin` in GS pixels.
+struct Load { float2 scale; uint2 origin; uint stride; uint pad; };
 struct LoadOut { float4 position [[position]]; };
 vertex LoadOut vs_load(uint vid [[vertex_id]]) {
     const float2 p = float2(float((vid << 1) & 2u), float(vid & 2u));
     return { float4(p * 2.0 - 1.0, 0.0, 1.0) };
 }
-inline uint2 load_at(LoadOut in, constant Load &l) { return uint2(floor(in.position.xy / l.scale)) - l.origin; }
-fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], texture2d<float> src [[texture(0)]]) { return src.read(load_at(in, l)); }
-fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], texture2d<uint> src [[texture(0)]]) { return src.read(load_at(in, l)); }
+inline uint load_at(LoadOut in, constant Load &l, device const uint *buf) {
+    const uint2 p = uint2(floor(in.position.xy / l.scale)) - l.origin;
+    return buf[p.y * l.stride + p.x];
+}
+fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return unpack_unorm4x8_to_float(load_at(in, l, buf)); }
+fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
 struct LoadDepth { float depth [[depth(any)]]; };
-fragment LoadDepth fs_load_depth(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], texture2d<float> src [[texture(0)]]) { return { src.read(load_at(in, l)).r }; }
+fragment LoadDepth fs_load_depth(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return { as_type<float>(load_at(in, l, buf)) }; }
 
 // Pages another target owns, converted into this one (#81): target pixel X belongs to GS pixel floor((X + 0.5) / scale), whose GS address in this target's format is read in
 // the source (the View's src[0]) and written in this target's representation. A source with this target's layout (base, width and pixel layout) is read at the same scaled
@@ -1139,7 +1142,6 @@ struct Draws {
     ClutSlot clut_slots[17];
     // Loading pages of GS memory into a target (#80): pipelines by attachment (colour, the integer Z of Z32, Depth32Float), the 1x staging texture of each, the staging buffer.
     id<MTLRenderPipelineState> load_pso[3] = {nil, nil, nil};
-    id<MTLTexture> load_src[3] = {nil, nil, nil};
     id<MTLBuffer> load_buf = nil;
     // --hw-check-targets: GS memory as of the last check, the pages marked since, which of them by a GPU draw and into which target.
     std::vector<std::uint8_t> shadow;
@@ -1178,7 +1180,8 @@ struct Draws {
     std::uint32_t clut_values[512] = {};   // the values of the value entries (for the CPU decode and its key)
     id<MTLRenderPipelineState> snap_pso = nil;
     id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
-    id<MTLTexture> hint_depth = nil;                                // the depth attachment of the draw being prepared, so that its page loads join its pass
+    id<MTLRenderPipelineState> load_pso_z = nil, conv_pso_z = nil;  // the depth kind inside a draw pass (a colour attachment with no write)
+    id<MTLTexture> hint_depth = nil, hint_color = nil;                                // the depth attachment of the draw being prepared, so that its page loads join its pass
     id<MTLRenderPipelineState> conv_pso[3] = {nil, nil, nil};  // converting pages from another target (#81), by attachment like load_pso
     id<MTLBuffer> stage = nil, stage_z = nil, back = nil, back_z = nil;
     Pending pending;
@@ -1749,6 +1752,7 @@ std::uint64_t memory_write(const PageSet &pages) {
 struct LoadArgs {
     float sx, sy;
     std::uint32_t ox, oy;
+    std::uint32_t stride, pad;
 };
 
 struct ConvArgs {
@@ -1815,24 +1819,15 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                 }
                 dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
             }
-    __strong id<MTLTexture> &src = D.load_src[kind];
-    if (!src || src.width < bw || src.height < bh) {
-        const MTLPixelFormat formats[3] = {MTLPixelFormatRGBA8Unorm, MTLPixelFormatR32Uint, MTLPixelFormatR32Float};
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:formats[kind] width:std::max<NSUInteger>(bw, src ? src.width : 0)
-                                                                                     height:std::max<NSUInteger>(bh, src ? src.height : 0) mipmapped:false];
-        td.usage = MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModePrivate;
-        src = [D.device newTextureWithDescriptor:td];
-    }
-    id<MTLBlitCommandEncoder> blit = blit_enc();
-    [blit copyFromBuffer:load.buf sourceOffset:load.off sourceBytesPerRow:bw * 4 sourceBytesPerImage:static_cast<NSUInteger>(bw) * bh * 4 sourceSize:MTLSizeMake(bw, bh, 1)
-               toTexture:src destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
     // A colour target's loads join the draw pass that follows them (same attachments); the others are passes of their own.
     id<MTLRenderCommandEncoder> enc;
     id<MTLRenderPipelineState> pso = D.load_pso[kind];
     if (kind == 0) {
         enc = draw_enc(t.tex, D.hint_depth);
         if (D.hint_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
+    } else if (kind == 2 && D.hint_depth == t.tex && D.hint_color) {
+        enc = draw_enc(D.hint_color, t.tex);  // the draw's own depth target: its pass has both attachments
+        pso = D.load_pso_z;
     } else {
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         if (kind == 2) {
@@ -1850,9 +1845,9 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     [enc setDepthClipMode:MTLDepthClipModeClamp];
     [enc setRenderPipelineState:pso];
     if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
-    [enc setFragmentTexture:src atIndex:0];
+    [enc setFragmentBuffer:load.buf offset:load.off atIndex:1];
     const double sx = D.options.scale_x, sy = D.options.scale_y;
-    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), bx0, by0};
+    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), bx0, by0, bw, 0};
     [enc setFragmentBytes:&args length:sizeof args atIndex:0];
     for (const R &r : rects) {
         // Target pixel X belongs to GS pixel floor((X + 0.5) / scale).
@@ -2219,6 +2214,9 @@ void convert_pages(Target &t, const PageSet &pages) {
         if (kind == 0) {
             enc = draw_enc(t.tex, D.hint_depth);
             if (D.hint_depth) pso = D.conv_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
+        } else if (kind == 2 && D.hint_depth == t.tex && D.hint_color) {
+            enc = draw_enc(D.hint_color, t.tex);
+            pso = D.conv_pso_z;
         } else {
             MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
             if (kind == 2) {
@@ -2849,6 +2847,21 @@ bool start(const Options &o) {
                     return false;
                 }
             }
+            {
+                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+                pd.vertexFunction = vs;
+                pd.fragmentFunction = [d->lib newFunctionWithName:names[2]];
+                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                pd.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+                pd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                d->load_pso_z = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                if (!d->load_pso_z) {
+                    std::fprintf(stderr, "[hw] load pipeline (depth in a draw pass): %s\n", error ? error.localizedDescription.UTF8String : "no function");
+                    g = nullptr;
+                    delete d;
+                    return false;
+                }
+            }
             if (o.check_targets) d->shadow.assign(memory(), memory() + kMemorySize);
         }
         {
@@ -2917,6 +2930,21 @@ bool start(const Options &o) {
                 d->conv_pso_d = cd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:cd error:&error] : nil;
                 if (!d->conv_pso_d) {
                     std::fprintf(stderr, "[hw] conversion pipeline with depth: %s\n", error ? error.localizedDescription.UTF8String : "no function");
+                    g = nullptr;
+                    delete d;
+                    return false;
+                }
+            }
+            {
+                MTLRenderPipelineDescriptor *cd = [[MTLRenderPipelineDescriptor alloc] init];
+                cd.vertexFunction = [d->lib newFunctionWithName:@"vs_load"];
+                cd.fragmentFunction = [d->lib newFunctionWithName:conv[2]];
+                cd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                cd.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+                cd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                d->conv_pso_z = cd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:cd error:&error] : nil;
+                if (!d->conv_pso_z) {
+                    std::fprintf(stderr, "[hw] conversion pipeline (depth in a draw pass): %s\n", error ? error.localizedDescription.UTF8String : "no function");
                     g = nullptr;
                     delete d;
                     return false;
@@ -3026,7 +3054,8 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         }
         // Page loads and conversions for this draw join its pass: they draw with its depth attachment.
         D.hint_depth = depth ? zt->tex : nil;
-        struct HintGuard { ~HintGuard() { g->hint_depth = nil; } } hint_guard;
+        D.hint_color = color.tex;
+        struct HintGuard { ~HintGuard() { g->hint_depth = nil, g->hint_color = nil; } } hint_guard;
         // The pages the draw touches, loaded from GS memory where the targets do not hold them (#80).
         const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
         const PageSet z_pages = zt ? hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1)) : PageSet{};
