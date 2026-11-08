@@ -1205,11 +1205,28 @@ struct Draws {
     std::size_t arena_off = 0;
     unsigned slot = 0;
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
-    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0; double gpu_ms = 0.0; };
+    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0; double gpu_ms = 0.0; };
     FrameRec cur{};
     std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
     std::vector<FrameRec> frame_recs;
+    // The pending batch (#91): consecutive primitives with the same state are one draw call. Everything else that records GPU work flushes it first (`flush_batch`).
+    struct Batch {
+        id<MTLTexture> color = nil, depth = nil, zsrc = nil, tex = nil;
+        __strong id<MTLTexture> srcs[3] = {nil, nil, nil};
+        id<MTLRenderPipelineState> pso = nil;
+        id<MTLDepthStencilState> dstate = nil;
+        ViewUniforms view{};
+        std::uint32_t clut[512] = {};
+        DrawUniforms v{};
+        double mgx = 0, mgy = 0;
+        std::uint32_t sc[4] = {};
+        std::uint32_t per = 0;  // GS vertices per primitive
+        std::uint32_t vcount = 0;  // draw vertices per primitive
+        std::uint32_t prims = 0;
+        std::vector<HwVertex> verts;
+    } batch;
+    std::uint64_t brk_calls = 0;
     std::mutex rec_mutex;
     std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
     bool async_failed = false;
@@ -1224,6 +1241,7 @@ id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
 
 // ---- Frame recording (#86) ----
 constexpr std::size_t kArenaBytes = 48u << 20;
+void flush_batch();
 
 void end_encoders() {
     Draws &D = *g;
@@ -1249,6 +1267,7 @@ id<MTLCommandBuffer> cmd() {
 // Commits what is recorded. `wait_done`: the CPU needs the results.
 void submit(bool wait_done) {
     Draws &D = *g;
+    flush_batch();
     end_encoders();
     if (!D.rec_cb) return;
     id<MTLCommandBuffer> cb = D.rec_cb;
@@ -1279,6 +1298,7 @@ struct Staged {
 // CPU-written bytes for a blit or a draw of the frame's command buffer.
 Staged stage_alloc(std::size_t bytes) {
     Draws &D = *g;
+    flush_batch();
     cmd();
     bytes = (bytes + 255) & ~static_cast<std::size_t>(255);
     Staged s;
@@ -1301,6 +1321,7 @@ Staged stage_alloc(std::size_t bytes) {
 
 id<MTLBlitCommandEncoder> blit_enc() {
     Draws &D = *g;
+    flush_batch();
     if (D.rec_blit) return D.rec_blit;
     D.brk[2] += D.rec_color != nil;
     end_encoders();
@@ -1312,6 +1333,7 @@ id<MTLBlitCommandEncoder> blit_enc() {
 // A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
     Draws &D = *g;
+    flush_batch();
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
@@ -1321,7 +1343,7 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
 }
 
 // The pass draws go into: the same encoder while the attachments stay the same.
-id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
+id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth) {
     Draws &D = *g;
     if (D.rec_enc && D.rec_color == color && D.rec_depth == depth) return D.rec_enc;
     if (D.rec_color) ++D.brk[D.rec_color != color ? 0 : 1];
@@ -1340,6 +1362,12 @@ id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth)
     D.rec_color = color, D.rec_depth = depth;
     ++D.cur.draw_passes;
     return D.rec_enc;
+}
+
+// Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
+    flush_batch();
+    return draw_enc_raw(color, depth);
 }
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
@@ -2057,6 +2085,33 @@ void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const
         [enc setFragmentTexture:(tex[i] && k == 3) ? tex[i] : D.dummy_tex atIndex:5 + i];
         [enc setFragmentTexture:(tex[i] && z) ? tex[i] : D.dummy_d atIndex:8 + i];
     }
+}
+
+// Records the pending batch (#91): its vertices into the frame's arena, one draw call for all its primitives.
+void flush_batch() {
+    if (!g || !g->batch.prims) return;
+    Draws::Batch b = std::move(g->batch);
+    g->batch = Draws::Batch{};
+    Draws &D = *g;
+    const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
+    std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
+    id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);
+    ++D.cur.calls;
+    [enc setViewport:MTLViewport{-b.mgx, -b.mgy, double(b.color.width) + 2 * b.mgx, double(b.color.height) + 2 * b.mgy, 0.0, 1.0}];
+    [enc setDepthClipMode:MTLDepthClipModeClamp];
+    [enc setScissorRect:MTLScissorRect{b.sc[0], b.sc[1], b.sc[2], b.sc[3]}];
+    [enc setVertexBuffer:vs.buf offset:vs.off atIndex:0];
+    if (b.zsrc) [enc setFragmentTexture:b.zsrc atIndex:0];
+    [enc setFragmentTexture:b.tex ? b.tex : D.dummy_tex atIndex:1];
+    [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2];
+    [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
+    [enc setFragmentBytes:b.clut length:sizeof b.clut atIndex:4];
+    bind_sources(enc, b.view.src, b.srcs);
+    [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
+    [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
+    [enc setRenderPipelineState:b.pso];
+    if (b.dstate) [enc setDepthStencilState:b.dstate];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:static_cast<NSUInteger>(b.prims) * b.vcount];
 }
 
 // Checked runs check each draw against the CPU renderer from the same input (the staged rectangle). Pages a draw or a CLUT load reads from the targets are loaded again from GS
@@ -3312,18 +3367,6 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                     [blit copyFromTexture:cp.from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cp.x, cp.y, 0) sourceSize:MTLSizeMake(cp.w, cp.h, 1) toTexture:cp.to
                          destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
-            id<MTLRenderCommandEncoder> enc = draw_enc(color.tex, depth ? zt->tex : nil);
-            ++D.cur.draws;
-            [enc setViewport:MTLViewport{-mgx, -mgy, double(color.tex.width) + 2 * mgx, double(color.tex.height) + 2 * mgy, 0.0, 1.0}];
-            [enc setDepthClipMode:MTLDepthClipModeClamp];
-            [enc setScissorRect:MTLScissorRect{sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0}];
-            [enc setVertexBytes:ring length:sizeof ring atIndex:0];
-            if (z32) [enc setFragmentTexture:zt->tex atIndex:0];
-            [enc setFragmentTexture:tex ? tex->tex : D.dummy_tex atIndex:1];
-            [enc setFragmentBytes:&plan.view length:sizeof plan.view atIndex:2];
-            [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
-            [enc setFragmentBytes:plan.clut length:sizeof plan.clut atIndex:4];
-            bind_sources(enc, plan.view.src, plan.srcs);
             bool ok = true;
             for (std::size_t vi = 0; vi < variants.size() && ok; ++vi) {
                 const Variant &var = variants[vi];
@@ -3352,11 +3395,30 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
                           (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
-                [enc setVertexBytes:&v length:sizeof v atIndex:1];
-                [enc setFragmentBytes:&v length:sizeof v atIndex:1];
-                [enc setRenderPipelineState:pso];
-                if (depth) [enc setDepthStencilState:depth_state(depth_compare(c.ztst), var.zwrite)];
-                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6];
+                // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
+                Draws::Batch &B = D.batch;
+                id<MTLDepthStencilState> ds = depth ? depth_state(depth_compare(c.ztst), var.zwrite) : nil;
+                id<MTLTexture> zsrc = z32 ? zt->tex : nil;
+                id<MTLTexture> ttex = tex ? tex->tex : nil;
+                const std::uint32_t per = static_cast<std::uint32_t>(nverts);
+                const bool same = B.prims && B.color == color.tex && B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso && B.dstate == ds && B.per == per &&
+                                  B.mgx == mgx && B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 &&
+                                  B.srcs[0] == plan.srcs[0] && B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &v, sizeof v) == 0 &&
+                                  std::memcmp(&B.view, &plan.view, sizeof plan.view) == 0 && std::memcmp(B.clut, plan.clut, sizeof plan.clut) == 0;
+                if (!same) {
+                    flush_batch();
+                    B.color = color.tex, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso, B.dstate = ds, B.per = per;
+                    B.vcount = c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6;
+                    B.mgx = mgx, B.mgy = mgy, B.sc[0] = sc_x0, B.sc[1] = sc_y0, B.sc[2] = sc_x1 - sc_x0, B.sc[3] = sc_y1 - sc_y0;
+                    for (int si = 0; si < 3; ++si) B.srcs[si] = plan.srcs[si];
+                    B.v = v, B.view = plan.view;
+                    std::memcpy(B.clut, plan.clut, sizeof B.clut);
+                }
+                B.verts.insert(B.verts.end(), ring, ring + nverts);
+                ++B.prims;
+                ++D.cur.draws;
+                // A checked draw is read back next, a second variant must follow the first in order, and a region copy is overwritten by the next one.
+                if (p.checked || D.options.check_targets || variants.size() > 1 || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
             return ok;
@@ -4112,19 +4174,19 @@ int finish() {
             if (it != g->gpu_by_frame.end()) g->frame_recs[&f - g->frame_recs.data()].gpu_ms = it->second;
         }
         std::vector<double> ms;
-        double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0;
+        double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0, calls = 0;
         for (const Draws::FrameRec &f : g->frame_recs) {
             if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
-            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs;
+            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls;
         }
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
             double sum = 0;
             for (double v : ms) sum += v;
             const double n = static_cast<double>(ms.size());
-            std::fprintf(stderr, "[hw] frame recording (#86): %zu frames with 50+ draws, per frame %.0f draws in %.0f draw passes + %.0f other passes + %.0f blit encoders, %.2f command buffers; "
+            std::fprintf(stderr, "[hw] frame recording (#86, #91): %zu frames with 50+ draws, per frame %.0f draws in %.0f draw calls, %.0f draw passes + %.0f other passes + %.0f blit encoders, %.2f command buffers; "
                                  "draw passes ended by: target switch %.0f, depth change %.0f, blit %.0f, other pass %.0f per frame; GPU time per frame mean %.2f ms, median %.2f, p95 %.2f, max %.2f (scale %.2gx%.2g)%s\n",
-                         ms.size(), draws / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2], ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x,
+                         ms.size(), draws / n, calls / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2], ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x,
                          g->options.scale_y, g->failed || g->async_failed ? ", WITH ERRORS" : "");
         }
         std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in command buffers that were waited for (checks, readbacks)%s\n", static_cast<unsigned long long>(T.pipelines), T.gpu_ms,
