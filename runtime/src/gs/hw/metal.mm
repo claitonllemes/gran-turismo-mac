@@ -459,6 +459,7 @@ std::size_t vertex_ring_bytes() { return kVertexRingBytes; }
 
 bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
     if (!has_surface() || !src.width || !src.height) return false;
+    hwdraw::flush();
     @autoreleasepool {
         std::lock_guard<std::mutex> lock(g->mutex);
         if (dispatch_semaphore_wait(g->in_flight, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0) return false;

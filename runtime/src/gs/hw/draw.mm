@@ -1177,6 +1177,8 @@ struct Draws {
     ClutEntry clut[512];
     std::uint32_t clut_values[512] = {};   // the values of the value entries (for the CPU decode and its key)
     id<MTLRenderPipelineState> snap_pso = nil;
+    id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
+    id<MTLTexture> hint_depth = nil;                                // the depth attachment of the draw being prepared, so that its page loads join its pass
     id<MTLRenderPipelineState> conv_pso[3] = {nil, nil, nil};  // converting pages from another target (#81), by attachment like load_pso
     id<MTLBuffer> stage = nil, stage_z = nil, back = nil, back_z = nil;
     Pending pending;
@@ -1188,6 +1190,26 @@ struct Draws {
     std::vector<std::string> samples;
     std::vector<std::string> table_samples;  // the first findings of --hw-check-targets
     bool failed = false;
+    // Frame recording (#86): the work of a frame goes into one command buffer, committed at vblank (or earlier when the CPU needs a result) and never waited for. Consecutive draws
+    // into the same colour and depth attachments share one render pass. CPU-written staging (texture uploads, pages loaded from GS memory) comes from an arena per
+    // command buffer in flight, so the CPU never overwrites bytes the GPU has yet to read.
+    id<MTLCommandBuffer> rec_cb = nil;
+    id<MTLRenderCommandEncoder> rec_enc = nil;
+    id<MTLBlitCommandEncoder> rec_blit = nil;
+    id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
+    dispatch_semaphore_t inflight = nullptr;
+    id<MTLBuffer> arena[3] = {nil, nil, nil};
+    std::size_t arena_off = 0;
+    unsigned slot = 0;
+    std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
+    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0; double gpu_ms = 0.0; };
+    FrameRec cur{};
+    std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
+    const char *blit_why = "blit";
+    std::vector<FrameRec> frame_recs;
+    std::mutex rec_mutex;
+    std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
+    bool async_failed = false;
 };
 
 Draws *g = nullptr;
@@ -1197,6 +1219,125 @@ id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
     return buf;
 }
 
+// ---- Frame recording (#86) ----
+constexpr std::size_t kArenaBytes = 48u << 20;
+
+void end_encoders() {
+    Draws &D = *g;
+    if (D.rec_enc) [D.rec_enc endEncoding], D.rec_enc = nil;
+    if (D.rec_blit) [D.rec_blit endEncoding], D.rec_blit = nil;
+    D.rec_color = nil, D.rec_depth = nil;
+}
+
+// The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
+id<MTLCommandBuffer> cmd() {
+    Draws &D = *g;
+    if (!D.rec_cb) {
+        dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+        D.slot = (D.slot + 1) % 3;
+        D.arena_off = 0;
+        D.rec_cb = [D.queue commandBuffer];
+        D.rec_cb.label = @"GS frame";
+        ++D.cur.cbs;
+    }
+    return D.rec_cb;
+}
+
+// Commits what is recorded. `wait_done`: the CPU needs the results.
+void submit(bool wait_done) {
+    Draws &D = *g;
+    end_encoders();
+    if (!D.rec_cb) return;
+    id<MTLCommandBuffer> cb = D.rec_cb;
+    D.rec_cb = nil;
+    Draws *d = &D;
+    const std::uint64_t no = D.frame_no;
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        {
+            std::lock_guard<std::mutex> lock(d->rec_mutex);
+            const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
+            if (ms > 0) d->gpu_by_frame[no] += ms;
+            if (b.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] command buffer: %s\n", b.error.localizedDescription.UTF8String);
+                d->async_failed = true;
+            }
+        }
+        dispatch_semaphore_signal(d->inflight);
+    }];
+    [cb commit];
+    if (wait_done) [cb waitUntilCompleted];
+}
+
+struct Staged {
+    id<MTLBuffer> buf = nil;
+    std::size_t off = 0;
+    std::uint8_t *ptr = nullptr;
+};
+// CPU-written bytes for a blit or a draw of the frame's command buffer.
+Staged stage_alloc(std::size_t bytes) {
+    Draws &D = *g;
+    cmd();
+    bytes = (bytes + 255) & ~static_cast<std::size_t>(255);
+    Staged s;
+    if (bytes <= kArenaBytes) {
+        if (D.arena_off + bytes > kArenaBytes) {
+            // Full: what is recorded goes now, and the next command buffer takes another slot.
+            submit(false);
+            cmd();
+        }
+        __strong id<MTLBuffer> &a = D.arena[D.slot];
+        if (!a) a = [D.device newBufferWithLength:kArenaBytes options:MTLResourceStorageModeShared];
+        s.buf = D.arena[D.slot], s.off = D.arena_off;
+        D.arena_off += bytes;
+    } else {
+        s.buf = [D.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+    }
+    s.ptr = static_cast<std::uint8_t *>(s.buf.contents) + s.off;
+    return s;
+}
+
+id<MTLBlitCommandEncoder> blit_enc() {
+    Draws &D = *g;
+    if (D.rec_blit) return D.rec_blit;
+    D.brk[2] += D.rec_color != nil;
+    end_encoders();
+    D.rec_blit = [cmd() blitCommandEncoder];
+    ++D.cur.blits;
+    return D.rec_blit;
+}
+
+// A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
+id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
+    Draws &D = *g;
+    D.brk[3] += D.rec_color != nil;
+    end_encoders();
+    D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
+    D.rec_enc.label = label;
+    ++D.cur.other_passes;
+    return D.rec_enc;
+}
+
+// The pass draws go into: the same encoder while the attachments stay the same.
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
+    Draws &D = *g;
+    if (D.rec_enc && D.rec_color == color && D.rec_depth == depth) return D.rec_enc;
+    if (D.rec_color) ++D.brk[D.rec_color != color ? 0 : 1];
+    end_encoders();
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = color;
+    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    if (depth) {
+        pass.depthAttachment.texture = depth;
+        pass.depthAttachment.loadAction = MTLLoadActionLoad;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+    }
+    D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
+    D.rec_enc.label = @"GS draws";
+    D.rec_color = color, D.rec_depth = depth;
+    ++D.cur.draw_passes;
+    return D.rec_enc;
+}
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
     h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
@@ -1394,20 +1535,16 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     id<MTLTexture> t = [D.device newTextureWithDescriptor:td];
     std::size_t bytes = 0;
     for (std::uint32_t n = 0; n < levels; ++n) bytes += static_cast<std::size_t>(level_w(n)) * level_h(n) * 4;
-    id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-    cb.label = @"Texture upload";
-    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
     for (std::uint32_t n = 0; n < levels; ++n) {
         const std::uint32_t lw = level_w(n), lh = level_h(n);
-        id<MTLBuffer> up = [D.device newBufferWithBytes:level_pixels[n]->data() length:level_pixels[n]->size() * 4 options:MTLResourceStorageModeShared];
-        [blit copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
+        const Staged up = stage_alloc(level_pixels[n]->size() * 4);
+        std::memcpy(up.ptr, level_pixels[n]->data(), level_pixels[n]->size() * 4);
+        id<MTLBlitCommandEncoder> blit = blit_enc();
+        [blit copyFromBuffer:up.buf sourceOffset:up.off sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
                     toTexture:t destinationSlice:0 destinationLevel:n destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
-    [blit endEncoding];
-    [cb commit];
-    [cb waitUntilCompleted];
-    if (cb.status == MTLCommandBufferStatusError || !t) {
-        std::fprintf(stderr, "[hw] texture upload: %s\n", cb.error ? cb.error.localizedDescription.UTF8String : "no texture");
+    if (!t) {
+        std::fprintf(stderr, "[hw] texture upload: no texture\n");
         D.failed = true;
         return nullptr;
     }
@@ -1431,6 +1568,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
 std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil(n * s))); }
 
 void wait(id<MTLCommandBuffer> cb) {
+    submit(false);  // what is recorded goes first
     [cb commit];
     [cb waitUntilCompleted];
     if (cb.status == MTLCommandBufferStatusError) {
@@ -1450,8 +1588,6 @@ id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_
     d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
     d.storageMode = MTLStorageModePrivate;
     id<MTLTexture> t = [g->device newTextureWithDescriptor:d];
-    id<MTLCommandBuffer> cb = [g->queue commandBuffer];
-    cb.label = @"Target clear";
     MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
     if (format == MTLPixelFormatDepth32Float) {
         p.depthAttachment.texture = t;
@@ -1464,16 +1600,14 @@ id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_
         p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
         p.colorAttachments[0].storeAction = MTLStoreActionStore;
     }
-    [[cb renderCommandEncoderWithDescriptor:p] endEncoding];
+    pass_enc(p, @"Target clear");
     if (old) {
-        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        id<MTLBlitCommandEncoder> blit = blit_enc();
         [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1)
                     toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-        [blit endEncoding];
     }
     (void)old_w1;
     (void)old_h1;
-    wait(cb);
     return t;
 }
 
@@ -1662,7 +1796,8 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     });
     if (rects.empty()) return;
     const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
-    std::uint32_t *dst = static_cast<std::uint32_t *>(scratch(D.load_buf, static_cast<std::size_t>(bw) * bh * 4).contents);
+    const Staged load = stage_alloc(static_cast<std::size_t>(bw) * bh * 4);
+    std::uint32_t *dst = reinterpret_cast<std::uint32_t *>(load.ptr);
     const std::uint32_t zmax = z_max(t.psm);
     const double zdiv = z_div(t.psm);
     for (const R &r : rects)
@@ -1689,27 +1824,31 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         td.storageMode = MTLStorageModePrivate;
         src = [D.device newTextureWithDescriptor:td];
     }
-    id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-    cb.label = @"Target load";
-    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-    [blit copyFromBuffer:D.load_buf sourceOffset:0 sourceBytesPerRow:bw * 4 sourceBytesPerImage:static_cast<NSUInteger>(bw) * bh * 4 sourceSize:MTLSizeMake(bw, bh, 1)
+    id<MTLBlitCommandEncoder> blit = blit_enc();
+    [blit copyFromBuffer:load.buf sourceOffset:load.off sourceBytesPerRow:bw * 4 sourceBytesPerImage:static_cast<NSUInteger>(bw) * bh * 4 sourceSize:MTLSizeMake(bw, bh, 1)
                toTexture:src destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-    [blit endEncoding];
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    if (kind == 2) {
-        pass.depthAttachment.texture = t.tex;
-        pass.depthAttachment.loadAction = MTLLoadActionLoad;
-        pass.depthAttachment.storeAction = MTLStoreActionStore;
+    // A colour target's loads join the draw pass that follows them (same attachments); the others are passes of their own.
+    id<MTLRenderCommandEncoder> enc;
+    id<MTLRenderPipelineState> pso = D.load_pso[kind];
+    if (kind == 0) {
+        enc = draw_enc(t.tex, D.hint_depth);
+        if (D.hint_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
     } else {
-        pass.colorAttachments[0].texture = t.tex;
-        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (kind == 2) {
+            pass.depthAttachment.texture = t.tex;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+        } else {
+            pass.colorAttachments[0].texture = t.tex;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        }
+        enc = pass_enc(pass, @"Pages from GS memory");
     }
-    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
-    enc.label = @"Pages from GS memory";
     [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
-    [enc setRenderPipelineState:D.load_pso[kind]];
+    [enc setRenderPipelineState:pso];
     if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
     [enc setFragmentTexture:src atIndex:0];
     const double sx = D.options.scale_x, sy = D.options.scale_y;
@@ -1724,8 +1863,6 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
-    [enc endEncoding];
-    wait(cb);
     if (!count) return;
     ++D.totals.t_loads;
     D.totals.t_loaded += want.count();
@@ -1960,14 +2097,12 @@ void snapshot_clut(int which, bool all) {
         td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         td.storageMode = MTLStorageModePrivate;
         id<MTLTexture> snap = [D.device newTextureWithDescriptor:td];
-        id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-        cb.label = @"CLUT snapshot";
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = snap;
         pass.colorAttachments[0].loadAction = MTLLoadActionClear;
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+        id<MTLRenderCommandEncoder> enc = pass_enc(pass, @"CLUT snapshot");
         [enc setViewport:MTLViewport{0.0, 0.0, 512.0, 1.0, 0.0, 1.0}];
         [enc setRenderPipelineState:D.snap_pso];
         [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
@@ -1995,8 +2130,6 @@ void snapshot_clut(int which, bool all) {
             bind_sources(enc, w.src, tex);
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         }
-        [enc endEncoding];
-        wait(cb);
         const int at = static_cast<int>(D.clut_srcs.size());
         D.clut_srcs.push_back({snap, 0, 0, 7});
         for (std::uint32_t x = 0; x < 512; ++x) {
@@ -2081,23 +2214,27 @@ void convert_pages(Target &t, const PageSet &pages) {
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
     const double sx = D.options.scale_x, sy = D.options.scale_y;
     @autoreleasepool {
-        id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-        cb.label = @"Target conversion";
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        if (kind == 2) {
-            pass.depthAttachment.texture = t.tex;
-            pass.depthAttachment.loadAction = MTLLoadActionLoad;
-            pass.depthAttachment.storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc;
+        id<MTLRenderPipelineState> pso = D.conv_pso[kind];
+        if (kind == 0) {
+            enc = draw_enc(t.tex, D.hint_depth);
+            if (D.hint_depth) pso = D.conv_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
         } else {
-            pass.colorAttachments[0].texture = t.tex;
-            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (kind == 2) {
+                pass.depthAttachment.texture = t.tex;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+            } else {
+                pass.colorAttachments[0].texture = t.tex;
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            }
+            enc = pass_enc(pass, @"Pages from another target");
         }
-        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
-        enc.label = @"Pages from another target";
         [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
         [enc setDepthClipMode:MTLDepthClipModeClamp];
-        [enc setRenderPipelineState:D.conv_pso[kind]];
+        [enc setRenderPipelineState:pso];
         if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
         [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
         const std::uint32_t zero[4] = {};
@@ -2130,8 +2267,6 @@ void convert_pages(Target &t, const PageSet &pages) {
             std::snprintf(k, sizeof k, "%s %02X from %s %02X%s", t.depth ? "Z" : "colour", t.psm, o->depth ? "Z" : "colour", o->psm, same ? " (same layout)" : "");
             T.x_conv_kinds[k] += n;
         }
-        [enc endEncoding];
-        wait(cb);
     }
     ++T.x_conv_passes;
 }
@@ -2626,6 +2761,7 @@ bool start(const Options &o) {
         d->device = hwmetal::device();
         d->queue = hwmetal::queue();
         d->ring = hwmetal::vertex_ring_buffer();
+        d->inflight = dispatch_semaphore_create(3);
         NSError *error = nil;
         // Exact maths: the GS's rules are integer and the reference is float, so no reciprocal approximations or reassociation.
         MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
@@ -2699,6 +2835,20 @@ bool start(const Options &o) {
                     return false;
                 }
             }
+            {
+                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+                pd.vertexFunction = vs;
+                pd.fragmentFunction = [d->lib newFunctionWithName:names[0]];
+                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                pd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                d->load_pso_d = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                if (!d->load_pso_d) {
+                    std::fprintf(stderr, "[hw] load pipeline with depth: %s\n", error ? error.localizedDescription.UTF8String : "no function");
+                    g = nullptr;
+                    delete d;
+                    return false;
+                }
+            }
             if (o.check_targets) d->shadow.assign(memory(), memory() + kMemorySize);
         }
         {
@@ -2753,6 +2903,20 @@ bool start(const Options &o) {
                 d->conv_pso[kind] = cd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:cd error:&error] : nil;
                 if (!d->conv_pso[kind]) {
                     std::fprintf(stderr, "[hw] conversion pipeline %s: %s\n", conv[kind].UTF8String, error ? error.localizedDescription.UTF8String : "no function");
+                    g = nullptr;
+                    delete d;
+                    return false;
+                }
+            }
+            {
+                MTLRenderPipelineDescriptor *cd = [[MTLRenderPipelineDescriptor alloc] init];
+                cd.vertexFunction = [d->lib newFunctionWithName:@"vs_load"];
+                cd.fragmentFunction = [d->lib newFunctionWithName:conv[0]];
+                cd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                cd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                d->conv_pso_d = cd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:cd error:&error] : nil;
+                if (!d->conv_pso_d) {
+                    std::fprintf(stderr, "[hw] conversion pipeline with depth: %s\n", error ? error.localizedDescription.UTF8String : "no function");
                     g = nullptr;
                     delete d;
                     return false;
@@ -2828,7 +2992,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         const int klass = c.prim == 0 ? 0 : (c.prim == 1 || c.prim == 2) ? 1 : c.prim == 6 ? 3 : 2;  // the MSL's kPrim: point, line, triangle, sprite
         (void)klass;
         // Vertices: raw GS values in the ring.
-        HwVertex *ring = static_cast<HwVertex *>(D.ring.contents);
+        HwVertex ring[3];
         for (int i = 0; i < nverts; ++i) {
             const Vertex &s = v[i];
             ring[i] = HwVertex{s.x, s.y, s.z, static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) |
@@ -2860,6 +3024,9 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
             zkey = (static_cast<std::uint64_t>(c.zbp) << 20) | (c.fbw << 8) | c.zpsm;
             zt = &target_for(D.depths, zkey, z32 ? MTLPixelFormatR32Uint : MTLPixelFormatDepth32Float, true, c.zbp, c.fbw, c.zpsm, rows, z32);
         }
+        // Page loads and conversions for this draw join its pass: they draw with its depth attachment.
+        D.hint_depth = depth ? zt->tex : nil;
+        struct HintGuard { ~HintGuard() { g->hint_depth = nil; } } hint_guard;
         // The pages the draw touches, loaded from GS memory where the targets do not hold them (#80).
         const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
         const PageSet z_pages = zt ? hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1)) : PageSet{};
@@ -3000,14 +3167,13 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
             }
         }
         // The staged rectangle into the targets (a draw can be run twice on the same input: the A/B check).
-        const auto blit_stage = [&](id<MTLCommandBuffer> cb) {
-            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        const auto blit_stage = [&]() {
+            id<MTLBlitCommandEncoder> blit = blit_enc();
             [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                        toTexture:color.tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
             if (zt)
                 [blit copyFromBuffer:D.stage_z sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                            toTexture:zt->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
-            [blit endEncoding];
         };
 
         // The draws: one, or two when an alpha test fail still writes something.
@@ -3109,32 +3275,20 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         // this thread (sync); the ubershader only (uber).
         enum class How { Auto, Uber, Specialised };
         const auto encode = [&](How how) -> bool {
-            id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-            cb.label = c.tme ? @"GS textured draw" : @"GS untextured draw";
-            if (p.checked) blit_stage(cb);  // the staged rectangle is 1x data from GS memory: only checked runs have it (D.stage is null at other scales)
+            if (p.checked) blit_stage();  // the staged rectangle is 1x data from GS memory: only checked runs have it (D.stage is null at other scales)
             if (!plan.copies.empty()) {
                 // The regions of its own targets that the draw reads, as they are before it (#81).
-                id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+                id<MTLBlitCommandEncoder> blit = blit_enc();
                 for (const TexPlan::Copy &cp : plan.copies)
                     [blit copyFromTexture:cp.from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cp.x, cp.y, 0) sourceSize:MTLSizeMake(cp.w, cp.h, 1) toTexture:cp.to
                          destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                [blit endEncoding];
             }
-            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-            pass.colorAttachments[0].texture = color.tex;
-            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-            if (depth) {
-                pass.depthAttachment.texture = zt->tex;
-                pass.depthAttachment.loadAction = MTLLoadActionLoad;
-                pass.depthAttachment.storeAction = MTLStoreActionStore;
-            }
-            id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
-            enc.label = c.tme ? @"Textured draw" : @"Untextured draw";
+            id<MTLRenderCommandEncoder> enc = draw_enc(color.tex, depth ? zt->tex : nil);
+            ++D.cur.draws;
             [enc setViewport:MTLViewport{-mgx, -mgy, double(color.tex.width) + 2 * mgx, double(color.tex.height) + 2 * mgy, 0.0, 1.0}];
             [enc setDepthClipMode:MTLDepthClipModeClamp];
             [enc setScissorRect:MTLScissorRect{sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0}];
-            [enc setVertexBuffer:D.ring offset:0 atIndex:0];
+            [enc setVertexBytes:ring length:sizeof ring atIndex:0];
             if (z32) [enc setFragmentTexture:zt->tex atIndex:0];
             [enc setFragmentTexture:tex ? tex->tex : D.dummy_tex atIndex:1];
             [enc setFragmentBytes:&plan.view length:sizeof plan.view atIndex:2];
@@ -3175,8 +3329,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 if (depth) [enc setDepthStencilState:depth_state(depth_compare(c.ztst), var.zwrite)];
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6];
             }
-            [enc endEncoding];
-            wait(cb);
+            if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
             return ok;
         };
 
@@ -3663,9 +3816,17 @@ void after() {
     }
 }
 
+void flush() {
+    if (g) submit(false);
+}
+
 void vblank(std::uint64_t frame) {
     if (!g) return;
     Totals &T = g->totals;
+    submit(false);
+    g->cur.no = g->frame_no++;
+    if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
+    g->cur = {};
     checkpoint();
     if (g->options.check_targets) g->event = "vblank";
     drop_targets();
@@ -3915,8 +4076,31 @@ int finish() {
                              "%llu differ by more than the tolerance, all but %llu of them at the alpha test's threshold (listed cause); worst %d; %llu Z values differ by more than 1 away from it\n",
                      static_cast<unsigned long long>(T.mip_draws), static_cast<unsigned long long>(T.mip_left), static_cast<unsigned long long>(T.mip_pixels), static_cast<unsigned long long>(T.mip_changed),
                      static_cast<unsigned long long>(T.mip_over + T.mip_aref), static_cast<unsigned long long>(T.mip_over), T.mip_worst, static_cast<unsigned long long>(T.mip_z_over));
-    std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in the draw command buffers (one wait per draw, not a frame time)%s\n", static_cast<unsigned long long>(T.pipelines),
-                 T.gpu_ms, g->failed ? ", WITH ERRORS" : "");
+    {
+        submit(true);
+        for (const Draws::FrameRec &f : g->frame_recs) {
+            const auto it = g->gpu_by_frame.find(f.no);
+            if (it != g->gpu_by_frame.end()) g->frame_recs[&f - g->frame_recs.data()].gpu_ms = it->second;
+        }
+        std::vector<double> ms;
+        double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0;
+        for (const Draws::FrameRec &f : g->frame_recs) {
+            if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
+            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs;
+        }
+        if (!ms.empty()) {
+            std::sort(ms.begin(), ms.end());
+            double sum = 0;
+            for (double v : ms) sum += v;
+            const double n = static_cast<double>(ms.size());
+            std::fprintf(stderr, "[hw] frame recording (#86): %zu frames with 50+ draws, per frame %.0f draws in %.0f draw passes + %.0f other passes + %.0f blit encoders, %.2f command buffers; "
+                                 "draw passes ended by: target switch %.0f, depth change %.0f, blit %.0f, other pass %.0f per frame; GPU time per frame mean %.2f ms, median %.2f, p95 %.2f, max %.2f (scale %.2gx%.2g)%s\n",
+                         ms.size(), draws / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2], ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x,
+                         g->options.scale_y, g->failed || g->async_failed ? ", WITH ERRORS" : "");
+        }
+        std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in command buffers that were waited for (checks, readbacks)%s\n", static_cast<unsigned long long>(T.pipelines), T.gpu_ms,
+                     g->failed || g->async_failed ? ", WITH ERRORS" : "");
+    }
     std::fprintf(stderr,
                  "[hw] state in the drawn primitives: blend %llu (PABE %llu), fog %llu, alpha test %llu (write on fail %llu), DATE %llu, frame mask %llu, Z test %llu (Z32 %llu, Z written %llu), "
                  "CT16 %llu, CT24 %llu, FBA %llu, no colour clamp %llu, SCANMSK %llu, flat shading %llu\n",

@@ -51,6 +51,9 @@
 // The viewport reaches 1024 GS pixels past the target on every side, so that a triangle half off the
 // screen is not clipped by the rasteriser, which would rebuild its edges and Z in float on the cut.
 //
+// Frame recording (#86): draws are recorded into one command buffer per frame (consecutive draws into the same attachments share a render pass) and committed at vblank, never waited for; a
+// checked draw (gs-replay at 1x) still waits, since it is read back.
+//
 // `gs-replay --renderer hw` checks it draw by draw: the CPU renderer replays the capture as usual, and
 // before each primitive the rectangle it touches is copied from GS memory into the Metal
 // targets, drawn, read back and compared with what the CPU renderer wrote. At 1x that is exact work;
@@ -99,6 +102,8 @@ bool before(const State &s, const Vertex *v, int count);
 // After the CPU renderer drew it: reads the Metal targets back and compares.
 void after();
 void vblank(std::uint64_t frame);
+// Commits the draws recorded so far (#86); the presenter calls it before it reads the targets. Nothing waits for them.
+void flush();
 // TRXDIR was written (#80): a host upload or a local copy is about to write GS memory over its destination, a download to read its source.
 void transfer(const State &s, std::uint64_t dir);
 // GS memory was replaced as a whole (a state load, a reset): every page is GS memory's and no target holds any.
