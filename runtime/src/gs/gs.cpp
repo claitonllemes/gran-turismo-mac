@@ -680,6 +680,8 @@ void start_hw_draws() {
     tried = true;
     hwdraw::Options o;
     o.check = false;
+    // PS2_HW_CPU=1 keeps the CPU rasteriser drawing every primitive too (GS memory then stays current, as in a replay): the reference for comparisons.
+    o.cpu_off = std::getenv("PS2_HW_CPU") == nullptr;
     if (const char *scale = std::getenv("PS2_SCALE")) {
         char *end = nullptr;
         o.scale_x = o.scale_y = std::strtod(scale, &end);
@@ -699,9 +701,8 @@ void kick(bool draw) {
         if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
         // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
         const bool hw_drawn = hwdraw::g_on && hwdraw::before(s, s.queue, needed);
-        // PS2_HW_NO_CPU=1 (experiment, #61): a primitive the Metal path drew is not drawn again by the CPU rasteriser.
-        static const bool hw_only = std::getenv("PS2_HW_NO_CPU") != nullptr;
-        if (cpu_raster() && !(hw_only && hw_drawn)) raster::draw(s, s.queue, needed);
+        // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
+        if (cpu_raster() && !(hw_drawn && hwdraw::cpu_left_out())) raster::draw(s, s.queue, needed);
         if (hw_drawn) hwdraw::after();
         if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
