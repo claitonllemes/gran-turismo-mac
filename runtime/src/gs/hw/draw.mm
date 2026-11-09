@@ -1242,8 +1242,9 @@ struct Draws {
     std::size_t arena_off = 0;
     unsigned slot = 0;
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
-    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0; double gpu_ms = 0.0; };
+    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0; double gpu_ms = 0.0; };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
+    std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;  // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored
     std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
     std::vector<FrameRec> frame_recs;
@@ -1396,6 +1397,29 @@ id<MTLBlitCommandEncoder> blit_enc() {
     return D.rec_blit;
 }
 
+// Bytes of the attachments a pass loads (`load`) or stores (every format of the targets is 4 bytes a pixel): Metal moves the whole attachment, scissor or not (#92).
+std::uint64_t attachment_bytes(MTLRenderPassDescriptor *pass, bool load) {
+    std::uint64_t n = 0;
+    const auto add = [&](MTLRenderPassAttachmentDescriptor *a) {
+        if (!a.texture) return;
+        const bool hit = load ? a.loadAction == MTLLoadActionLoad : a.storeAction == MTLStoreActionStore;
+        if (hit) n += static_cast<std::uint64_t>(a.texture.width) * a.texture.height * 4;
+    };
+    add(pass.colorAttachments[0]);
+    add(pass.depthAttachment);
+    return n;
+}
+
+void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::uint64_t bytes) {
+    id<MTLTexture> c = pass.colorAttachments[0].texture, z = pass.depthAttachment.texture;
+    std::string k = label + ": ";
+    if (c) k += "colour " + std::to_string(c.width) + "x" + std::to_string(c.height);
+    if (c && z) k += " + ";
+    if (z) k += "depth " + std::to_string(z.width) + "x" + std::to_string(z.height);
+    auto &e = g->traffic[k];
+    ++e.first, e.second += bytes;
+}
+
 // A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
     Draws &D = *g;
@@ -1405,6 +1429,8 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = label;
     ++D.cur.other_passes;
+    D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
+    note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
     return D.rec_enc;
 }
 
@@ -1427,6 +1453,8 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
     D.rec_enc.label = @"GS draws";
     D.rec_color = color, D.rec_depth = depth;
     ++D.cur.draw_passes;
+    D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
+    note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
     return D.rec_enc;
 }
 
@@ -4560,10 +4588,10 @@ int finish() {
             if (it != g->gpu_by_frame.end()) g->frame_recs[&f - g->frame_recs.data()].gpu_ms = it->second;
         }
         std::vector<double> ms;
-        double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0, calls = 0;
+        double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0, calls = 0, dld = 0, dst = 0, old = 0, ost = 0;
         for (const Draws::FrameRec &f : g->frame_recs) {
             if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
-            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls;
+            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls, dld += f.draw_ld, dst += f.draw_st, old += f.other_ld, ost += f.other_st;
         }
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
@@ -4574,6 +4602,13 @@ int finish() {
                                  "draw passes ended by: target switch %.0f, depth change %.0f, blit %.0f, other pass %.0f per frame; GPU time per frame mean %.2f ms, median %.2f, p95 %.2f, max %.2f (scale %.2gx%.2g)%s\n",
                          ms.size(), draws / n, calls / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2], ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x,
                          g->options.scale_y, g->failed || g->async_failed ? ", WITH ERRORS" : "");
+            std::fprintf(stderr, "[hw] attachment traffic per frame (#92): draw passes load %.0f MB / store %.0f MB, other passes load %.0f MB / store %.0f MB; %.0f MB in all\n", dld / n / 1e6, dst / n / 1e6, old / n / 1e6, ost / n / 1e6,
+                         (dld + dst + old + ost) / n / 1e6);
+            std::vector<std::pair<std::string, std::pair<std::uint64_t, std::uint64_t>>> rows(g->traffic.begin(), g->traffic.end());
+            std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.second > b.second.second; });
+            double tot_frames = static_cast<double>(g->frame_recs.size());
+            for (std::size_t i = 0; i < rows.size() && i < 8; ++i)
+                std::fprintf(stderr, "[hw]   %-60s %7.1f passes, %8.1f MB per frame\n", rows[i].first.c_str(), rows[i].second.first / tot_frames, rows[i].second.second / tot_frames / 1e6);
         }
         {
             const Draws::Atlas &A = g->atlas;
