@@ -730,6 +730,11 @@ kernel void cs_load_uint(constant Load &l [[buffer(0)]], device const uint *buf 
     const uint2 p = uint2(floor((float2(pix) + 0.5) / l.scale)) - l.origin;
     dst.write(uint4(buf[p.y * l.stride + p.x], 0u, 0u, 1u), pix);
 }
+// The same page load inside a draw pass (#92): the integer Z is a texture the draw shaders read and write at their own fragment position (raster order group 0), so a fragment that writes
+// the pixel it sits on is ordered with the draws before and after it. A colour attachment with no write only sets the pass's pixel grid.
+fragment void fs_load_z32(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]], texture2d<uint, access::write> zt [[texture(0), raster_order_group(0)]]) {
+    zt.write(uint4(load_at(in, l, buf), 0u, 0u, 1u), uint2(in.position.xy));
+}
 struct LoadDepth { float depth [[depth(any)]]; };
 fragment LoadDepth fs_load_depth(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return { as_type<float>(load_at(in, l, buf)) }; }
 
@@ -1104,6 +1109,7 @@ struct Totals {
     // (#83, #84); textured draws whose texture reads pages a target owns (#81).
     std::uint64_t t_made = 0, t_grown = 0, t_dropped = 0, t_max = 0, t_draw_pages = 0, t_taken = 0;
     std::uint64_t t_uploads = 0, t_upload_pages = 0, t_uploads_over = 0, t_copies = 0, t_copy_pages = 0, t_copies_over = 0, t_cpu_draws = 0, t_cpu_pages = 0, t_cpu_over = 0, t_invalidated = 0;
+    std::uint64_t z_inpass = 0, z_compute = 0;  // Z32 page rectangles written inside a draw pass / by a compute dispatch (#92)
     std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0, t_tex_from = 0;
     // Texture contents (#80): versions recomputed because a page changed, by kind (a content hash of pages that only GS memory wrote, or the write serial of pages a target drew).
     std::uint64_t v_hashes = 0, v_hash_pages = 0, v_serials = 0;
@@ -1247,6 +1253,10 @@ struct Draws {
     id<MTLBlitCommandEncoder> rec_blit = nil;
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
     id<MTLComputePipelineState> load_cs = nil;
+    id<MTLRenderPipelineState> load_pso_zi = nil;  // Z32 pages written from a fragment inside a draw pass (#92)
+    bool hint_atlas = false;                       // the draw being prepared goes into a slot of the atlas: its fragment positions are not target pixels
+    std::vector<std::function<void()>> tail;  // work for the end of the settle in progress (#92)
+    bool defer_z = false;                          // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
     id<MTLBuffer> arena[3] = {nil, nil, nil};
@@ -1954,6 +1964,87 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     });
     if (rects.empty()) return;
     const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas && !std::getenv("PS2_HW_NO_ZDEFER")) {
+        // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
+        // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
+        struct ZR { std::uint32_t gx, gy, gw, off, X0, Y0, W, H; };
+        auto data = std::make_shared<std::vector<std::uint32_t>>();
+        auto zr = std::make_shared<std::vector<ZR>>();
+        const double dsx = D.options.scale_x, dsy = D.options.scale_y;
+        const std::uint32_t dzmax = z_max(t.psm);
+        BlockSet blocks;
+        for (const R &r : rects) {
+            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+            const std::uint32_t X0 = lo(r.x0, dsx), Y0 = lo(r.y0, dsy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, dsx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, dsy), static_cast<std::uint32_t>(t.tex.height));
+            if (X1 <= X0 || Y1 <= Y0) continue;
+            const std::uint32_t gw = r.x1 - r.x0 + 1;
+            zr->push_back({r.x0, r.y0, gw, static_cast<std::uint32_t>(data->size()), X0, Y0, X1 - X0, Y1 - Y0});
+            for (std::uint32_t y = r.y0; y <= r.y1; ++y)
+                for (std::uint32_t x = r.x0; x <= r.x1; ++x) data->push_back(read_pixel(t.psm, t.bp, t.bw, x, y) & dzmax);
+        }
+        want.each([&](std::uint32_t p) { blocks.set_run(p * 32u, 32); });
+        D.def_w |= blocks;  // whoever reads or writes these Z pages before the strips are recorded settles first
+        id<MTLTexture> ttex = t.tex, colour = D.hint_color;
+        D.deferred.push_back([data, zr, ttex, colour] {
+            Draws &D = *g;
+            @autoreleasepool {
+                const std::size_t words = data->size();
+                const Staged st = stage_alloc(words * 4);  // may submit: nothing is open yet
+                std::memcpy(st.ptr, data->data(), words * 4);
+                const double sx = D.options.scale_x, sy = D.options.scale_y;
+                const std::uint32_t cw = static_cast<std::uint32_t>(colour.width), ch = static_cast<std::uint32_t>(colour.height);
+                id<MTLRenderCommandEncoder> enc = nil;
+                std::vector<const ZR *> outside;
+                for (const ZR &z : *zr) {
+                    if (z.X0 + z.W > cw || z.Y0 + z.H > ch) {
+                        outside.push_back(&z);
+                        continue;
+                    }
+                    if (!enc) {
+                        enc = draw_enc(colour, nil);
+                        [enc setViewport:MTLViewport{0.0, 0.0, double(cw), double(ch), 0.0, 1.0}];
+                        [enc setDepthClipMode:MTLDepthClipModeClamp];
+                        [enc setRenderPipelineState:D.load_pso_zi];
+                        [enc setFragmentTexture:ttex atIndex:0];
+                    }
+                    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
+                    [enc setFragmentBytes:&args length:sizeof args atIndex:0];
+                    [enc setFragmentBuffer:st.buf offset:st.off + static_cast<std::size_t>(z.off) * 4 atIndex:1];
+                    [enc setScissorRect:MTLScissorRect{z.X0, z.Y0, z.W, z.H}];
+                    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                    ++D.totals.z_inpass;
+                }
+                // The rectangles no pass of the strips can reach (copies of a page elsewhere in the target) are written at the end of this settle, all in one compute encoder.
+                if (!outside.empty()) {
+                    std::vector<ZR> out;
+                    for (const ZR *z : outside) out.push_back(*z);
+                    D.tail.push_back([data, out, ttex] {
+                        Draws &D = *g;
+                        @autoreleasepool {
+                            const Staged st = stage_alloc(data->size() * 4);
+                            std::memcpy(st.ptr, data->data(), data->size() * 4);
+                            const double sx = D.options.scale_x, sy = D.options.scale_y;
+                            id<MTLComputeCommandEncoder> ce = comp_enc();
+                            [ce setComputePipelineState:D.load_cs];
+                            [ce setTexture:ttex atIndex:0];
+                            for (const ZR &z : out) {
+                                const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
+                                [ce setBytes:&args length:sizeof args atIndex:0];
+                                [ce setBuffer:st.buf offset:st.off + static_cast<std::size_t>(z.off) * 4 atIndex:1];
+                                const std::uint32_t rect[4] = {z.X0, z.Y0, z.W, z.H};
+                                [ce setBytes:rect length:sizeof rect atIndex:2];
+                                [ce dispatchThreads:MTLSizeMake(z.W, z.H, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+                                ++D.totals.z_compute;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        if (count) ++D.totals.t_loads, D.totals.t_loaded += want.count();
+        return;
+    }
     const Staged load = stage_alloc(static_cast<std::size_t>(bw) * bh * 4);
     std::uint32_t *dst = reinterpret_cast<std::uint32_t *>(load.ptr);
     const std::uint32_t zmax = z_max(t.psm);
@@ -1974,6 +2065,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                 dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
             }
     if (kind == 1 && D.load_cs && !std::getenv("PS2_HW_NO_ZCOMPUTE")) {
+        D.totals.z_compute += rects.size();
         id<MTLComputeCommandEncoder> ce = comp_enc();
         [ce setComputePipelineState:D.load_cs];
         const double csx = D.options.scale_x, csy = D.options.scale_y;
@@ -2289,6 +2381,11 @@ void settle(const char *why) {
     D.def_cw = BlockSet{};
     D.def_cw_tex = nil;
     for (auto &f : work) f();
+    {
+        std::vector<std::function<void()>> tl = std::move(D.tail);
+        D.tail.clear();
+        for (auto &f : tl) f();
+    }
     if (A.dirty.any() && A.target && A.slot_valid) {
         if (A.cov_n != 64u * 32u) ++A.uncovered;
         id<MTLBlitCommandEncoder> blit = blit_enc();
@@ -3138,6 +3235,16 @@ bool start(const Options &o) {
                 }
             }
             {
+                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+                pd.vertexFunction = vs;
+                pd.fragmentFunction = [d->lib newFunctionWithName:@"fs_load_z32"];
+                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                pd.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+                pd.label = @"fs_load_z32";
+                d->load_pso_zi = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                if (!d->load_pso_zi) std::fprintf(stderr, "[hw] Z32 load pipeline in a draw pass: %s\n", error ? error.localizedDescription.UTF8String : "no function");
+            }
+            {
                 id<MTLFunction> cf = [d->lib newFunctionWithName:@"cs_load_uint"];
                 d->load_cs = cf ? [d->device newComputePipelineStateWithFunction:cf error:&error] : nil;
                 if (!d->load_cs) std::fprintf(stderr, "[hw] compute load pipeline: %s (Z32 pages load with a render pass)\n", error ? error.localizedDescription.UTF8String : "no function");
@@ -3530,7 +3637,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         // Page loads and conversions for this draw join its pass: they draw with its depth attachment.
         D.hint_depth = depth ? zt->tex : nil;
         D.hint_color = color.tex;
-        struct HintGuard { ~HintGuard() { g->hint_depth = nil, g->hint_color = nil; } } hint_guard;
+        struct HintGuard { ~HintGuard() { g->hint_depth = nil, g->hint_color = nil, g->hint_atlas = false, g->defer_z = false; } } hint_guard;
         // The pages the draw touches, loaded from GS memory where the targets do not hold them (#80).
         const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
         const PageSet z_pages = zt ? hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1)) : PageSet{};
@@ -3540,13 +3647,16 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         if (sched) rt = schedule_pre(c, color, zt, r, tight, color_pages, z_pages);
         else if (!D.deferred.empty() || D.atlas.dirty.any()) settle("unscheduled draw");
         D.defer_ctx = rt.strip;
+        D.hint_atlas = rt.atlas;
         const auto pages_m = [&](std::uint32_t psm, std::uint32_t bp) {
             return hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1));
         };
         ensure(color, tight ? pages_m(c.fpsm, c.fbp) : color_pages);
         D.defer_ctx = false;
         if (rt.init) atlas_init(color);
+        D.defer_z = rt.strip;
         if (zt) ensure(*zt, tight ? pages_m(c.zpsm, c.zbp) : z_pages);
+        D.defer_z = false;
         // CLUT entries that live where the draw writes are copied out first (#82).
         before_write(color, color_pages);
         if (zt && !c.zmsk) before_write(*zt, z_pages);
@@ -4645,6 +4755,7 @@ int finish() {
             if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
             ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls, dld += f.draw_ld, dst += f.draw_st, old += f.other_ld, ost += f.other_st;
         }
+        std::fprintf(stderr, "[hw] Z32 page rectangles (#92): %llu written inside a draw pass with the strips, %llu by a compute dispatch\n", static_cast<unsigned long long>(g->totals.z_inpass), static_cast<unsigned long long>(g->totals.z_compute));
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
             double sum = 0;
