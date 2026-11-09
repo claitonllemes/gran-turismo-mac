@@ -1251,6 +1251,11 @@ struct Draws {
     id<MTLCommandBuffer> rec_cb = nil;
     id<MTLRenderCommandEncoder> rec_enc = nil;
     id<MTLBlitCommandEncoder> rec_blit = nil;
+    // Texture uploads (#95) go to a command buffer of their own, committed ahead of the frame's: a texture is made once under its key and never written again, so nothing orders its
+    // copy against the pass sequence, and it no longer ends the draw pass that is open.
+    id<MTLCommandBuffer> up_cb = nil;
+    id<MTLBlitCommandEncoder> up_blit = nil;
+    bool no_up_cb = false;  // PS2_HW_NO_UPCB=1: uploads back in the pass sequence (blit_enc)
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
     id<MTLComputePipelineState> load_cs = nil;
     id<MTLRenderPipelineState> load_pso_zi = nil;  // Z32 pages written from a fragment inside a draw pass (#92)
@@ -1332,6 +1337,7 @@ struct Draws {
     std::uint64_t brk_calls = 0;
     std::mutex rec_mutex;
     std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
+    std::unordered_map<std::uint64_t, std::vector<std::pair<double, double>>> gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame; the frame's GPU time is their union
     bool async_failed = false;
 };
 
@@ -1397,6 +1403,23 @@ void submit(bool wait_done) {
     Draws &D = *g;
     flush_batch();
     end_encoders();
+    if (D.up_cb) {
+        // Ahead of the frame's own command buffer: the queue runs them in commit order.
+        if (D.up_blit) [D.up_blit endEncoding], D.up_blit = nil;
+        id<MTLCommandBuffer> ucb = D.up_cb;
+        D.up_cb = nil;
+        Draws *d = &D;
+        const std::uint64_t uno = D.frame_no;
+        [ucb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+            std::lock_guard<std::mutex> lock(d->rec_mutex);
+            if (b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
+            if (b.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] upload command buffer: %s\n", b.error.localizedDescription.UTF8String);
+                d->async_failed = true;
+            }
+        }];
+        [ucb commit];
+    }
     if (!D.rec_cb) return;
     id<MTLCommandBuffer> cb = D.rec_cb;
     D.rec_cb = nil;
@@ -1409,7 +1432,7 @@ void submit(bool wait_done) {
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
-            if (ms > 0) d->gpu_by_frame[no] += ms;
+            if (ms > 0) d->gpu_by_frame[no] += ms, d->gpu_iv[no].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
             if (!encs.empty() && sbuf) {
                 // Resolved here, before the slot's semaphore is signalled, so the next command buffer of the slot cannot overwrite the samples.
                 NSData *data = [sbuf resolveCounterRange:NSMakeRange(0, encs.size() * 4)];
@@ -1448,9 +1471,9 @@ struct Staged {
     std::uint8_t *ptr = nullptr;
 };
 // CPU-written bytes for a blit or a draw of the frame's command buffer.
-Staged stage_alloc(std::size_t bytes) {
+Staged stage_alloc(std::size_t bytes, bool flush = true) {
     Draws &D = *g;
-    flush_batch();
+    if (flush) flush_batch();  // (a full arena submits, which flushes the batch itself)
     cmd();
     bytes = (bytes + 255) & ~static_cast<std::size_t>(255);
     Staged s;
@@ -1489,6 +1512,31 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") {
     }
     ++D.cur.blits;
     return D.rec_blit;
+}
+
+// The blit encoder of the frame's upload command buffer (#95): it does not end the open pass and is closed and committed by `submit`, ahead of the frame's command buffer. `cmd()` is
+// called first so the sample slot of the timestamps is the frame's.
+id<MTLBlitCommandEncoder> upload_enc() {
+    Draws &D = *g;
+    if (D.no_up_cb) return blit_enc("texture upload");
+    if (D.up_blit) return D.up_blit;
+    cmd();
+    if (!D.up_cb) {
+        D.up_cb = [D.queue commandBuffer];
+        D.up_cb.label = @"GS texture uploads";
+        ++D.cur.cbs;
+    }
+    if (const int i = et_next(Draws::ETime::Blit, "blit: texture upload (own command buffer)"); i >= 0) {
+        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.up_blit = [D.up_cb blitCommandEncoderWithDescriptor:bp];
+    } else {
+        D.up_blit = [D.up_cb blitCommandEncoder];
+    }
+    ++D.cur.blits;
+    return D.up_blit;
 }
 
 // Bytes of the attachments a pass loads (`load`) or stores (every format of the targets is 4 bytes a pixel): Metal moves the whole attachment, scissor or not (#92).
@@ -1787,9 +1835,9 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     for (std::uint32_t n = 0; n < levels; ++n) bytes += static_cast<std::size_t>(level_w(n)) * level_h(n) * 4;
     for (std::uint32_t n = 0; n < levels; ++n) {
         const std::uint32_t lw = level_w(n), lh = level_h(n);
-        const Staged up = stage_alloc(level_pixels[n]->size() * 4);
+        const Staged up = stage_alloc(level_pixels[n]->size() * 4, D.no_up_cb);
         std::memcpy(up.ptr, level_pixels[n]->data(), level_pixels[n]->size() * 4);
-        id<MTLBlitCommandEncoder> blit = blit_enc("texture upload");
+        id<MTLBlitCommandEncoder> blit = upload_enc();
         [blit copyFromBuffer:up.buf sourceOffset:up.off sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
                     toTexture:t destinationSlice:0 destinationLevel:n destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
@@ -3251,6 +3299,7 @@ bool start(const Options &o) {
         d->queue = hwmetal::queue();
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(3);
+        d->no_up_cb = std::getenv("PS2_HW_NO_UPCB") != nullptr;
         if (std::getenv("PS2_HW_ETIME")) {
             // Per-encoder GPU timestamps (#94): the report is printed by finish().
             id<MTLCounterSet> set = nil;
@@ -4919,8 +4968,17 @@ int finish() {
         settle("finish");
         submit(true);
         for (const Draws::FrameRec &f : g->frame_recs) {
-            const auto it = g->gpu_by_frame.find(f.no);
-            if (it != g->gpu_by_frame.end()) g->frame_recs[&f - g->frame_recs.data()].gpu_ms = it->second;
+            // The union of the frame's command buffers' busy intervals (the upload command buffer may overlap the frame's, #95).
+            auto it = g->gpu_iv.find(f.no);
+            if (it == g->gpu_iv.end()) continue;
+            std::sort(it->second.begin(), it->second.end());
+            double total = 0, end = -1;
+            for (const auto &iv : it->second) {
+                const double a = std::max(iv.first, end);
+                if (iv.second > a) total += iv.second - a;
+                end = std::max(end, iv.second);
+            }
+            g->frame_recs[&f - g->frame_recs.data()].gpu_ms = total;
         }
         std::vector<double> ms;
         double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0, calls = 0, dld = 0, dst = 0, old = 0, ost = 0;
