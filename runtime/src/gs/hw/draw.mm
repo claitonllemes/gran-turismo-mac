@@ -1308,7 +1308,8 @@ struct Draws {
     bool defer_z = false;                          // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
-    id<MTLBuffer> arena[3] = {nil, nil, nil};
+    static constexpr int kSlots = 6;  // command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame)
+    id<MTLBuffer> arena[kSlots] = {};
     std::size_t arena_off = 0;
     unsigned slot = 0;
     // Per-encoder GPU timestamps (#94, PS2_HW_ETIME=1): every encoder of the frame's command buffers samples the GPU clock at the stage boundaries (start of vertex, end of fragment for
@@ -1320,8 +1321,8 @@ struct Draws {
         struct Rec { Kind kind; std::string key; std::uint64_t t[4]; };  // start of vertex, end of vertex, start of fragment, end of fragment (compute and blit: start, -, -, end)
         struct Cb { std::uint64_t no; double cb_ms; std::uint64_t t0, t1; std::size_t encoders; };
         bool on = false;
-        id<MTLCounterSampleBuffer> buf[3] = {nil, nil, nil};  // by arena slot
-        std::vector<Enc> encs[3];                              // the encoders recorded in the slot's command buffer, in sample order
+        id<MTLCounterSampleBuffer> buf[kSlots] = {};  // by arena slot
+        std::vector<Enc> encs[kSlots];                              // the encoders recorded in the slot's command buffer, in sample order
         std::unordered_map<std::uint64_t, std::vector<Rec>> frames;  // by frame_no, filled by completion handlers (under rec_mutex)
         std::vector<Cb> cbs;
         std::uint64_t cpu0 = 0, gpu0 = 0;
@@ -1330,6 +1331,9 @@ struct Draws {
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
     struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0; double gpu_ms = 0.0; };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
+    // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
+    // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
+    std::uint64_t since_commit = 0, early_calls = 40;
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;  // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored
     std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
@@ -1405,12 +1409,33 @@ void end_encoders() {
     D.rec_color = nil, D.rec_depth = nil;
 }
 
+// PS2_HW_WAITS=1: every wait of the drawing thread on a command buffer (and on the in-flight semaphore), counted by reason with its wall time (#99).
+struct WaitStat {
+    std::uint64_t n = 0, ns = 0, own_ns = 0, wb_ns = 0;
+    double gpu_ms = 0;
+};
+const bool g_trace_waits = std::getenv("PS2_HW_WAITS") != nullptr;
+std::map<std::string, WaitStat> g_wait_stats;
+std::string g_wait_reason;
+double g_wait_frame_ms = 0;
+std::uint64_t g_wait_frame_n = 0;
+std::vector<std::pair<double, std::uint64_t>> g_wait_per_frame;
+
 // The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
 id<MTLCommandBuffer> cmd() {
     Draws &D = *g;
     if (!D.rec_cb) {
-        dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
-        D.slot = (D.slot + 1) % 3;
+        if (g_trace_waits) {
+            const auto t0 = std::chrono::steady_clock::now();
+            dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+            WaitStat &w = g_wait_stats["semaphore: 3 command buffers in flight"];
+            ++w.n;
+            w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            g_wait_frame_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        } else {
+            dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+        }
+        D.slot = (D.slot + 1) % Draws::kSlots;
         D.arena_off = 0;
         D.rec_cb = [D.queue commandBuffer];
         D.rec_cb.label = @"GS frame";
@@ -1447,6 +1472,7 @@ void submit(bool wait_done) {
     Draws &D = *g;
     flush_batch();
     end_encoders();
+    D.since_commit = 0;
     if (D.up_cb) {
         // Ahead of the frame's own command buffer: the queue runs them in commit order.
         if (D.up_blit) [D.up_blit endEncoding], D.up_blit = nil;
@@ -1910,9 +1936,21 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
 std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil(n * s))); }
 
 void wait(id<MTLCommandBuffer> cb) {
+    const auto t0 = std::chrono::steady_clock::now();
     submit(false);  // what is recorded goes first
+    const auto t1 = std::chrono::steady_clock::now();
     [cb commit];
     [cb waitUntilCompleted];
+    if (g_trace_waits) {
+        const auto t2 = std::chrono::steady_clock::now();
+        WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+        ++w.n;
+        w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count();
+        w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+        w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        g_wait_frame_ms += std::chrono::duration<double, std::milli>(t2 - t0).count();
+        ++g_wait_frame_n;
+    }
     if (cb.status == MTLCommandBufferStatusError) {
         std::fprintf(stderr, "[hw] command buffer: %s\n", cb.error.localizedDescription.UTF8String);
         g->failed = true;
@@ -2166,7 +2204,9 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     PageSet want, other;
     all.each([&](std::uint32_t p) {
         const Target *o = D.owner[p];
-        const bool convert = o && o != &t && !keeps_no_high_byte(o);
+        // A Z24 owner has no byte above its 24 bits to give, so a destination that keeps one (Z32, colour) takes the pages from GS memory after a write-back; a Z24 destination
+        // keeps none either, so the owner's pixels go across on the GPU (#99) with no wait.
+        const bool convert = o && o != &t && (!keeps_no_high_byte(o) || keeps_no_high_byte(&t));
         (convert ? other : want).set(p);
         D.totals.x_z24_pages += o && o != &t && !convert;
     });
@@ -2187,6 +2227,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         if (b.intersects(D.def_w) || b.intersects(D.def_r) || b.intersects(D.def_cw) || want.intersects(D.atlas.dirty)) settle("load");
     }
     const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
+    static const bool no_zdefer_env = std::getenv("PS2_HW_NO_ZDEFER") != nullptr, no_zcompute_env = std::getenv("PS2_HW_NO_ZCOMPUTE") != nullptr;
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
@@ -2202,7 +2243,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     });
     if (rects.empty()) return;
     const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
-    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas && !std::getenv("PS2_HW_NO_ZDEFER")) {
+    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas && !no_zdefer_env) {
         // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
         // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
         struct ZR { std::uint32_t gx, gy, gw, off, X0, Y0, W, H; };
@@ -2302,7 +2343,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                 }
                 dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
             }
-    if (kind == 1 && D.load_cs && !std::getenv("PS2_HW_NO_ZCOMPUTE")) {
+    if (kind == 1 && D.load_cs && !no_zcompute_env) {
         D.totals.z_compute += rects.size();
         id<MTLComputeCommandEncoder> ce = comp_enc();
         [ce setComputePipelineState:D.load_cs];
@@ -2456,6 +2497,10 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         id<MTLBuffer> buf = scratch(D.back_pages, bytes);
         id<MTLCommandBuffer> cb = [D.queue commandBuffer];
         cb.label = @"Write back";
+        if (g_trace_waits) {
+            g_wait_reason = why == Back::Read ? std::string("read: ") + std::string(D.why_read, std::strstr(D.why_read, " into ") ? std::strstr(D.why_read, " into ") - D.why_read : std::strlen(D.why_read))
+                                              : why == Back::Download ? "download" : why == Back::State ? "state" : "compare";
+        }
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
         for (const Piece &c : pieces)
             [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
@@ -2509,6 +2554,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         return n;
     }
     D.synced |= done;
+    if (g_trace_waits) g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason].wb_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     if (why == Back::Download) ++T.b_downloads, T.b_download_pages += n;
     else if (why == Back::Read) {
         ++T.b_reads, T.b_read_pages += n;
@@ -2588,6 +2634,7 @@ void record_batch(Draws::Batch &b) {
     std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);
     ++D.cur.calls;
+    ++D.since_commit;
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
     [enc setViewport:MTLViewport{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
@@ -2824,7 +2871,8 @@ void convert_pages(Target &t, const PageSet &pages) {
         for (SrcUniforms &s : u.w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
         u.w.src[0] = src_of(*o);
         u.tex = o->tex;
-        const bool same = layout_class(*o) == layout_class(t) && o->bp == t.bp && o->bw == t.bw;
+        // From a Z24 owner the pixels are read where the write-back would have taken them (the GS pixel's centre), so the result is what the load from GS memory made.
+        const bool same = layout_class(*o) == layout_class(t) && o->bp == t.bp && o->bw == t.bw && !keeps_no_high_byte(o);
         u.a = ConvArgs{static_cast<float>(sx), static_cast<float>(sy), t.bp, t.bw, t.psm, same ? 1u : 0u};
         std::uint32_t n = 0;
         hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
@@ -3453,8 +3501,9 @@ bool start(const Options &o) {
         d->device = hwmetal::device();
         d->queue = hwmetal::queue();
         d->ring = hwmetal::vertex_ring_buffer();
-        d->inflight = dispatch_semaphore_create(3);
+        d->inflight = dispatch_semaphore_create(Draws::kSlots);
         d->no_up_cb = std::getenv("PS2_HW_NO_UPCB") != nullptr;
+        if (const char *e = std::getenv("PS2_HW_EARLY")) d->early_calls = std::strtoull(e, nullptr, 10);
         if (std::getenv("PS2_HW_ETIME")) {
             // Per-encoder GPU timestamps (#94): the report is printed by finish().
             id<MTLCounterSet> set = nil;
@@ -3462,7 +3511,7 @@ bool start(const Options &o) {
                 for (id<MTLCounterSet> cs in d->device.counterSets)
                     if ([cs.name isEqualToString:MTLCommonCounterSetTimestamp]) set = cs;
             bool ok = set != nil;
-            for (int i = 0; ok && i < 3; ++i) {
+            for (int i = 0; ok && i < Draws::kSlots; ++i) {
                 MTLCounterSampleBufferDescriptor *sd = [[MTLCounterSampleBufferDescriptor alloc] init];
                 sd.counterSet = set;
                 sd.storageMode = MTLStorageModeShared;
@@ -3927,7 +3976,8 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                                                    (static_cast<std::uint32_t>(s.a) << 24),
                                s.f, s.q, s.s, s.t, s.u, s.v};
         }
-        if (const char *t = std::getenv("PS2_HW_TRACE"); t && std::strtoull(t, nullptr, 10) == T.draws - 1) {
+        static const char *const trace_env = std::getenv("PS2_HW_TRACE");  // (getenv walks the environment: it was 3.7% of a game run's samples when called per primitive, #99)
+        if (const char *t = trace_env; t && std::strtoull(t, nullptr, 10) == T.draws - 1) {
             std::fprintf(stderr, "[hw] trace draw %llu: prim %u fba %d pabe %d colclamp %d fix %02X fogcol %06X fge %d fbmsk %08X fpsm %02X aref %02X atst %d afail %d\n", static_cast<unsigned long long>(T.draws - 1), c.prim, c.fba, c.pabe, c.colclamp, c.fix, c.fogcol, c.fge, c.fbmsk, c.fpsm, c.aref, c.atst, c.afail);
             for (int i = 0; i < nverts; ++i)
                 std::fprintf(stderr, "[hw]   v%d x %.4f y %.4f z %08X rgba %02X%02X%02X%02X f %02X\n", i, (v[i].x - c.ofx) / 16.0, (v[i].y - c.ofy) / 16.0, v[i].z, v[i].r, v[i].g, v[i].b, v[i].a, v[i].f);
@@ -3940,7 +3990,8 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         }
         // The schedule of the colour-tile loop (#90, step 3) needs to know which blocks of GS memory a draw reads and writes, and the pages it claims. A sprite with whole-pixel corners
         // covers exactly [x0, x1) x [y0, y1) (the rectangle above, a pixel wider on every side, would claim the neighbouring tiles' pages as well).
-        const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && !std::getenv("PS2_HW_NO_ATLAS");
+        static const bool no_atlas_env = std::getenv("PS2_HW_NO_ATLAS") != nullptr;
+        const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && !no_atlas_env;
         bool tight = false;
         const Rect r_margin = r;  // what ensure() loads: a scaled sprite spills half a GS pixel past its rectangle, onto pages the margin covers (they must be loaded before it is drawn)
         if (sched && c.prim == 6) {
@@ -4067,6 +4118,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 [blit copyFromTexture:zt->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                              toBuffer:scratch(D.back_z, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
             [blit endEncoding];
+            g_wait_reason = "checked draw (targets)";
             wait(rb);
             const auto page_at = [](const Target &t, int x, int y) {
                 std::uint32_t pw, ph;
@@ -4314,6 +4366,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 if (defer_this) D.def_w |= strip_w, D.def_r |= strip_r, ++D.atlas.strips;
                 // A checked draw is read back next, a second variant must follow the first in order, and a region copy is overwritten by the next one.
                 if (p.checked || D.options.check_targets || variants.size() > 1 || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
+                if (D.early_calls && D.since_commit >= D.early_calls) submit(false);
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
             return ok;
@@ -4676,7 +4729,8 @@ void after() {
         std::uint32_t z_worst = 0;
         int bad_x = -1, bad_y = -1;
         std::uint32_t bad_cpu = 0, bad_hw = 0, bad_pre = 0, bad_model = 0;
-        const bool trace = [&] { const char *t = std::getenv("PS2_HW_TRACE"); return t && std::strtoull(t, nullptr, 10) == p.index; }();
+        static const char *const trace_env = std::getenv("PS2_HW_TRACE");
+        const bool trace = trace_env && std::strtoull(trace_env, nullptr, 10) == p.index;
         int zb_x = -1, zb_y = -1;
         std::uint32_t zb_cpu = 0, zb_hw = 0, zb_pre = 0, zb_model = 0;
         for (int y = r.y0; y <= r.y1; ++y)
@@ -4817,6 +4871,7 @@ void vblank(std::uint64_t frame) {
     settle("vblank");
     g->atlas.tid = 0, g->atlas.target = nullptr, g->atlas.slot_valid = false;  // the targets may be dropped below: the next frame's loop starts over
     submit(false);
+    if (g_trace_waits) g_wait_per_frame.push_back({g_wait_frame_ms, g_wait_frame_n}), g_wait_frame_ms = 0, g_wait_frame_n = 0;
     g->cur.no = g->frame_no++;
     if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
     g->cur = {};
@@ -5013,6 +5068,44 @@ void et_report() {
     std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
     for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
         std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+}
+
+void waits_report() {
+    if (!g) return;
+    if (g_trace_waits) {
+        const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
+        std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());
+        std::vector<std::pair<std::string, WaitStat>> rows(g_wait_stats.begin(), g_wait_stats.end());
+        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.ns > b.second.ns; });
+        double tn = 0, tms = 0;
+        for (const auto &r : rows) {
+            std::fprintf(stderr, "[waits]   %-56s %7.2f  %7.3f ms  %7.3f ms  %6.3f ms   write_back in all %6.3f ms\n", r.first.c_str(), r.second.n / frames, r.second.ns / 1e6 / frames, r.second.own_ns / 1e6 / frames, r.second.gpu_ms / frames, r.second.wb_ns / 1e6 / frames);
+            tn += r.second.n, tms += r.second.ns / 1e6;
+        }
+        std::fprintf(stderr, "[waits]   total %.2f waits and %.3f ms per frame\n", tn / frames, tms / frames);
+        {
+            // The GPU's busy time: the union of the command buffers' intervals (the frames' and the uploads'), plus the waited buffers' own time.
+            submit(true);
+            std::vector<std::pair<double, double>> all;
+            {
+                std::lock_guard<std::mutex> lock(g->rec_mutex);
+                for (const auto &kv : g->gpu_iv) all.insert(all.end(), kv.second.begin(), kv.second.end());
+            }
+            std::sort(all.begin(), all.end());
+            double busy = 0, end = -1, first = all.empty() ? 0 : all.front().first, last = 0;
+            for (const auto &iv : all) {
+                busy += iv.second - std::max(iv.first, end) > 0 ? iv.second - std::max(iv.first, end) : 0;
+                end = std::max(end, iv.second);
+                last = std::max(last, iv.second);
+            }
+            std::fprintf(stderr, "[waits]   GPU busy %.2f ms per frame in %.1f command buffers per frame (%.0f ms between the first start and the last end), plus %.2f ms per frame in the waited buffers\n", busy / frames, all.size() / frames,
+                         last - first, g->totals.gpu_ms / frames);
+        }
+        std::vector<double> ms;
+        for (const auto &f : g_wait_per_frame) ms.push_back(f.first);
+        std::sort(ms.begin(), ms.end());
+        if (!ms.empty()) std::fprintf(stderr, "[waits]   wait ms per frame: p50 %.2f p90 %.2f max %.2f\n", ms[ms.size() / 2], ms[ms.size() * 9 / 10], ms.back());
+    }
 }
 
 int finish() {

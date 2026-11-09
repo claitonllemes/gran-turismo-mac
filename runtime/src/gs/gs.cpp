@@ -300,6 +300,36 @@ void local_copy() {
     }
 }
 
+// PS2_HW_WAITS=1: where the render thread's time goes by message type (#99).
+struct MsgTime {
+    std::uint64_t n = 0, ns = 0, bytes = 0;
+};
+MsgTime g_msg_time[32];
+const bool g_trace_msgs = std::getenv("PS2_HW_WAITS") != nullptr;
+
+void print_msg_times() {
+    if (!g_trace_msgs) return;
+    static const char *names[32] = {"wrap", "gif", "gifReset", "reset", "softReset", "vblank", "present", "download", "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync", "path3Idle", "",
+                                    "hw before", "raster", "hw after", "hw transfer", "hw clut", "hw vblank", "", "", "", "", "", "", "", "", "", ""};
+    std::fprintf(stderr, "[waits] time in the draw path and message handlers (nested calls counted in both), over the frames since the start:");
+    const double frames = std::max<double>(1.0, static_cast<double>(g_msg_time[21].n));
+    for (int i = 0; i < 32; ++i)
+        if (g_msg_time[i].n) std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n), g_msg_time[i].ns / 1e6, g_msg_time[i].ns / 1e6 / frames);
+    std::fprintf(stderr, "\n[waits] render thread idle %.0f ms\n", queue::waited_ms(queue::Role::Render));
+}
+
+struct MsgScope {
+    int slot;
+    std::chrono::steady_clock::time_point t0;
+    explicit MsgScope(int s) : slot(s), t0(g_trace_msgs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+    ~MsgScope() {
+        if (!g_trace_msgs) return;
+        MsgTime &m = g_msg_time[slot];
+        ++m.n;
+        m.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    }
+};
+
 // CBP0 and CBP1: the CLUT base pointers CLD 2 and 3 store, which CLD 4 and 5 compare with.
 std::uint32_t cbp0 = ~0u, cbp1 = ~0u;
 
@@ -317,7 +347,7 @@ void load_clut(std::uint64_t tex0) {
     }
     if (census::g_on) census::clut_load(tex0, g_state.texclut);
     if (hwproto::g_on) hwproto::clut_load(tex0, g_state.texclut);
-    if (hwdraw::g_on) hwdraw::clut_load(tex0, g_state.texclut);
+    if (hwdraw::g_on) { MsgScope m(20); hwdraw::clut_load(tex0, g_state.texclut); }
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;
@@ -700,10 +730,10 @@ void kick(bool draw) {
         if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
         if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
         // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
-        const bool hw_drawn = hwdraw::g_on && hwdraw::before(s, s.queue, needed);
+        const bool hw_drawn = hwdraw::g_on && [&] { MsgScope m(16); return hwdraw::before(s, s.queue, needed); }();
         // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
-        if (cpu_raster() && !(hw_drawn && hwdraw::cpu_left_out())) raster::draw(s, s.queue, needed);
-        if (hw_drawn) hwdraw::after();
+        if (cpu_raster() && !(hw_drawn && hwdraw::cpu_left_out())) { MsgScope m(17); raster::draw(s, s.queue, needed); }
+        if (hw_drawn) { MsgScope m(18); hwdraw::after(); }
         if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
         if (census::g_on) census::draw(s, s.queue, needed);
@@ -824,7 +854,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         capture::transfer(s, value);
         if (census::g_on) census::transfer(s, value);
         if (hwproto::g_on) hwproto::transfer(s, value);
-        if (hwdraw::g_on) hwdraw::transfer(s, value);
+        if (hwdraw::g_on) { MsgScope m(19); hwdraw::transfer(s, value); }
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1084,7 +1114,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
-            if (hwdraw::g_on) hwdraw::vblank(frame_count());
+            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count()); }
             if (gpu_on()) gpu::flush();
             record::vblank(frame_count(), regs);
         }
@@ -1278,6 +1308,8 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
         if (!(n & 7u) && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > budget_ms) return Rendered::busy;
         bool presented = false;
+        const auto msg_t0 = g_trace_msgs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const std::uint32_t msg_type = h.type;
         switch (h.type) {
         case queue::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
         case queue::kGifReset: gif::render_reset(); break;
@@ -1321,6 +1353,11 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         default: break;
         }
         queue::render().pop(h);
+        if (g_trace_msgs && msg_type < 32) {
+            MsgTime &m = g_msg_time[msg_type];
+            ++m.n;
+            m.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - msg_t0).count();
+        }
         if (presented) {
             g_presented.fetch_add(1);
             queue::notify(g_presented);
@@ -1353,6 +1390,8 @@ void stats() {
     if (const char *spec = std::getenv("PS2_DUMP_VRAM")) dump_region(spec);
     gpu::stats();
     hwmetal::stats();
+    if (hwdraw::g_on) hwdraw::waits_report();
+    print_msg_times();
     std::fprintf(stderr, "[gs] %llu primitives drawn, register writes:", static_cast<unsigned long long>(g_primitives));
     for (int r = 0; r < 128; ++r)
         if (g_writes[r]) std::fprintf(stderr, " %02X:%llu", r, static_cast<unsigned long long>(g_writes[r]));

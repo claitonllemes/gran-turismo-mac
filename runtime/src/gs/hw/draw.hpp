@@ -128,5 +128,7 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut);
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.
 int finish();
+// PS2_HW_WAITS=1: the drawing thread's waits on the GPU by reason (#99), printed at exit by a game run.
+void waits_report();
 
 }
