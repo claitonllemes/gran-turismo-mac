@@ -1262,6 +1262,22 @@ struct Draws {
     id<MTLBuffer> arena[3] = {nil, nil, nil};
     std::size_t arena_off = 0;
     unsigned slot = 0;
+    // Per-encoder GPU timestamps (#94, PS2_HW_ETIME=1): every encoder of the frame's command buffers samples the GPU clock at the stage boundaries (start of vertex, end of fragment for
+    // render passes; start and end of the encoder for compute and blit), the completion handler resolves them, and the report splits the frame by encoder kind and by pass key.
+    struct ETime {
+        static constexpr std::size_t kCap = 1024;  // encoders sampled per command buffer: four samples each, a sample buffer is at most 32 KB
+        enum Kind : std::uint8_t { Draw, Pass, Compute, Blit };
+        struct Enc { Kind kind; std::string key; };
+        struct Rec { Kind kind; std::string key; std::uint64_t t[4]; };  // start of vertex, end of vertex, start of fragment, end of fragment (compute and blit: start, -, -, end)
+        struct Cb { std::uint64_t no; double cb_ms; std::uint64_t t0, t1; std::size_t encoders; };
+        bool on = false;
+        id<MTLCounterSampleBuffer> buf[3] = {nil, nil, nil};  // by arena slot
+        std::vector<Enc> encs[3];                              // the encoders recorded in the slot's command buffer, in sample order
+        std::unordered_map<std::uint64_t, std::vector<Rec>> frames;  // by frame_no, filled by completion handlers (under rec_mutex)
+        std::vector<Cb> cbs;
+        std::uint64_t cpu0 = 0, gpu0 = 0;
+        std::uint64_t unsampled = 0;
+    } et;
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
     struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0; double gpu_ms = 0.0; };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
@@ -1348,9 +1364,32 @@ id<MTLCommandBuffer> cmd() {
         D.arena_off = 0;
         D.rec_cb = [D.queue commandBuffer];
         D.rec_cb.label = @"GS frame";
+        D.et.encs[D.slot].clear();
         ++D.cur.cbs;
     }
     return D.rec_cb;
+}
+
+// ---- Per-encoder timestamps (#94) ----
+// Reserves four samples (vertex start and end, fragment start and end) for the encoder about to be made in the current command buffer; -1 when sampling is off or the buffer is full.
+int et_next(Draws::ETime::Kind kind, std::string key) {
+    Draws &D = *g;
+    if (!D.et.on) return -1;
+    auto &v = D.et.encs[D.slot];
+    if (v.size() >= Draws::ETime::kCap) return ++D.et.unsampled, -1;
+    v.push_back({kind, std::move(key)});
+    return static_cast<int>((v.size() - 1) * 4);
+}
+
+void et_render(MTLRenderPassDescriptor *pass, Draws::ETime::Kind kind, std::string key) {
+    const int i = et_next(kind, std::move(key));
+    if (i < 0) return;
+    MTLRenderPassSampleBufferAttachmentDescriptor *a = pass.sampleBufferAttachments[0];
+    a.sampleBuffer = g->et.buf[g->slot];
+    a.startOfVertexSampleIndex = static_cast<NSUInteger>(i);
+    a.endOfVertexSampleIndex = static_cast<NSUInteger>(i + 1);
+    a.startOfFragmentSampleIndex = static_cast<NSUInteger>(i + 2);
+    a.endOfFragmentSampleIndex = static_cast<NSUInteger>(i + 3);
 }
 
 // Commits what is recorded. `wait_done`: the CPU needs the results.
@@ -1363,11 +1402,35 @@ void submit(bool wait_done) {
     D.rec_cb = nil;
     Draws *d = &D;
     const std::uint64_t no = D.frame_no;
+    std::vector<Draws::ETime::Enc> encs;
+    id<MTLCounterSampleBuffer> sbuf = nil;
+    if (D.et.on) encs = std::move(D.et.encs[D.slot]), D.et.encs[D.slot].clear(), sbuf = D.et.buf[D.slot];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
             if (ms > 0) d->gpu_by_frame[no] += ms;
+            if (!encs.empty() && sbuf) {
+                // Resolved here, before the slot's semaphore is signalled, so the next command buffer of the slot cannot overwrite the samples.
+                NSData *data = [sbuf resolveCounterRange:NSMakeRange(0, encs.size() * 4)];
+                const auto *ts = data ? static_cast<const MTLCounterResultTimestamp *>(data.bytes) : nullptr;
+                auto &out = d->et.frames[no];
+                std::uint64_t lo = ~0ull, hi = 0;
+                const auto bad = [](std::uint64_t v) { return v == MTLCounterErrorValue || v == 0; };
+                for (std::size_t i = 0; ts && i < encs.size(); ++i) {
+                    std::uint64_t t[4] = {ts[4 * i].timestamp, ts[4 * i + 1].timestamp, ts[4 * i + 2].timestamp, ts[4 * i + 3].timestamp};
+                    if (bad(t[0]) || bad(t[3]) || t[3] < t[0]) continue;
+                    if (encs[i].kind == Draws::ETime::Draw || encs[i].kind == Draws::ETime::Pass) {
+                        if (bad(t[1])) t[1] = t[0];
+                        if (bad(t[2])) t[2] = t[0];
+                    } else {
+                        t[1] = t[0], t[2] = t[0];
+                    }
+                    out.push_back({encs[i].kind, encs[i].key, {t[0], t[1], t[2], t[3]}});
+                    lo = std::min(lo, t[0]), hi = std::max(hi, t[3]);
+                }
+                if (hi) d->et.cbs.push_back({no, ms, lo, hi, encs.size()});
+            }
             if (b.status == MTLCommandBufferStatusError) {
                 std::fprintf(stderr, "[hw] command buffer: %s\n", b.error.localizedDescription.UTF8String);
                 d->async_failed = true;
@@ -1408,13 +1471,22 @@ Staged stage_alloc(std::size_t bytes) {
     return s;
 }
 
-id<MTLBlitCommandEncoder> blit_enc() {
+id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") {
     Draws &D = *g;
     flush_batch();
     if (D.rec_blit) return D.rec_blit;
     D.brk[2] += D.rec_color != nil;
     end_encoders();
-    D.rec_blit = [cmd() blitCommandEncoder];
+    id<MTLCommandBuffer> cb = cmd();
+    if (const int i = et_next(Draws::ETime::Blit, std::string("blit: ") + why); i >= 0) {
+        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.rec_blit = [cb blitCommandEncoderWithDescriptor:bp];
+    } else {
+        D.rec_blit = [cb blitCommandEncoder];
+    }
     ++D.cur.blits;
     return D.rec_blit;
 }
@@ -1432,12 +1504,17 @@ std::uint64_t attachment_bytes(MTLRenderPassDescriptor *pass, bool load) {
     return n;
 }
 
-void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::uint64_t bytes) {
+std::string pass_key(MTLRenderPassDescriptor *pass, const std::string &label) {
     id<MTLTexture> c = pass.colorAttachments[0].texture, z = pass.depthAttachment.texture;
     std::string k = label + ": ";
     if (c) k += "colour " + std::to_string(c.width) + "x" + std::to_string(c.height);
     if (c && z) k += " + ";
     if (z) k += "depth " + std::to_string(z.width) + "x" + std::to_string(z.height);
+    return k;
+}
+
+void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::uint64_t bytes) {
+    const std::string k = pass_key(pass, label);
     auto &e = g->traffic[k];
     ++e.first, e.second += bytes;
 }
@@ -1449,7 +1526,16 @@ id<MTLComputeCommandEncoder> comp_enc() {
     if (D.rec_comp) return D.rec_comp;
     D.brk[3] += D.rec_color != nil;
     end_encoders();
-    D.rec_comp = [cmd() computeCommandEncoder];
+    id<MTLCommandBuffer> cb = cmd();
+    if (const int i = et_next(Draws::ETime::Compute, "compute: Z32 pages from GS memory"); i >= 0) {
+        MTLComputePassDescriptor *cp = [MTLComputePassDescriptor computePassDescriptor];
+        cp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        cp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        cp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.rec_comp = [cb computeCommandEncoderWithDescriptor:cp];
+    } else {
+        D.rec_comp = [cb computeCommandEncoder];
+    }
     D.rec_comp.label = @"Z32 pages from GS memory";
     ++D.cur.other_passes;
     return D.rec_comp;
@@ -1461,7 +1547,9 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     flush_batch();
     D.brk[3] += D.rec_color != nil;
     end_encoders();
-    D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
+    id<MTLCommandBuffer> cb = cmd();
+    if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
+    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = label;
     ++D.cur.other_passes;
     D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
@@ -1484,7 +1572,9 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
         pass.depthAttachment.loadAction = MTLLoadActionLoad;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
     }
-    D.rec_enc = [cmd() renderCommandEncoderWithDescriptor:pass];
+    id<MTLCommandBuffer> cb = cmd();
+    if (D.et.on) et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass"));
+    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = @"GS draws";
     D.rec_color = color, D.rec_depth = depth;
     ++D.cur.draw_passes;
@@ -1699,7 +1789,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         const std::uint32_t lw = level_w(n), lh = level_h(n);
         const Staged up = stage_alloc(level_pixels[n]->size() * 4);
         std::memcpy(up.ptr, level_pixels[n]->data(), level_pixels[n]->size() * 4);
-        id<MTLBlitCommandEncoder> blit = blit_enc();
+        id<MTLBlitCommandEncoder> blit = blit_enc("texture upload");
         [blit copyFromBuffer:up.buf sourceOffset:up.off sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
                     toTexture:t destinationSlice:0 destinationLevel:n destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
@@ -1763,7 +1853,7 @@ id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_
     }
     pass_enc(p, @"Target clear");
     if (old) {
-        id<MTLBlitCommandEncoder> blit = blit_enc();
+        id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
         [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1)
                     toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
@@ -2388,7 +2478,7 @@ void settle(const char *why) {
     }
     if (A.dirty.any() && A.target && A.slot_valid) {
         if (A.cov_n != 64u * 32u) ++A.uncovered;
-        id<MTLBlitCommandEncoder> blit = blit_enc();
+        id<MTLBlitCommandEncoder> blit = blit_enc("atlas copy-back");
         [blit copyFromTexture:A.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((A.cur % A.cols) * A.slot_w, (A.cur / A.cols) * A.slot_h, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1)
                     toTexture:A.target->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
         ++A.copy_backs;
@@ -3161,6 +3251,31 @@ bool start(const Options &o) {
         d->queue = hwmetal::queue();
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(3);
+        if (std::getenv("PS2_HW_ETIME")) {
+            // Per-encoder GPU timestamps (#94): the report is printed by finish().
+            id<MTLCounterSet> set = nil;
+            if ([d->device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary])
+                for (id<MTLCounterSet> cs in d->device.counterSets)
+                    if ([cs.name isEqualToString:MTLCommonCounterSetTimestamp]) set = cs;
+            bool ok = set != nil;
+            for (int i = 0; ok && i < 3; ++i) {
+                MTLCounterSampleBufferDescriptor *sd = [[MTLCounterSampleBufferDescriptor alloc] init];
+                sd.counterSet = set;
+                sd.storageMode = MTLStorageModeShared;
+                sd.sampleCount = 4 * Draws::ETime::kCap;
+                sd.label = @"GS encoder timestamps";
+                NSError *serr = nil;
+                d->et.buf[i] = [d->device newCounterSampleBufferWithDescriptor:sd error:&serr];
+                if (!d->et.buf[i]) std::fprintf(stderr, "[hw] encoder timestamps: %s\n", serr.localizedDescription.UTF8String), ok = false;
+            }
+            if (ok) {
+                MTLTimestamp cpu = 0, gpu = 0;
+                [d->device sampleTimestamps:&cpu gpuTimestamp:&gpu];
+                d->et.cpu0 = cpu, d->et.gpu0 = gpu, d->et.on = true;
+            } else {
+                std::fprintf(stderr, "[hw] PS2_HW_ETIME: stage-boundary timestamp sampling is not available on this device\n");
+            }
+        }
         NSError *error = nil;
         // Exact maths: the GS's rules are integer and the reference is float, so no reciprocal approximations or reassociation.
         MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
@@ -3450,7 +3565,7 @@ bool atlas_make() {
 // Every slot starts as the scratch's texture is: what a tile's draws leave alone (the scratch's alpha, which GT4 masks) is the same for every tile.
 void atlas_init(const Target &t) {
     Draws::Atlas &A = g->atlas;
-    id<MTLBlitCommandEncoder> blit = blit_enc();
+    id<MTLBlitCommandEncoder> blit = blit_enc("atlas init");
     for (std::uint32_t i = 0; i < A.cols * A.rows; ++i)
         [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1) toTexture:A.tex destinationSlice:0 destinationLevel:0
                  destinationOrigin:MTLOriginMake((i % A.cols) * A.slot_w, (i / A.cols) * A.slot_h, 0)];
@@ -3797,7 +3912,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         }
         // The staged rectangle into the targets (a draw can be run twice on the same input: the A/B check).
         const auto blit_stage = [&]() {
-            id<MTLBlitCommandEncoder> blit = blit_enc();
+            id<MTLBlitCommandEncoder> blit = blit_enc("staged rectangle (checked)");
             [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                        toTexture:color.tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
             if (zt)
@@ -3921,7 +4036,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
             if (p.checked) blit_stage();  // the staged rectangle is 1x data from GS memory: only checked runs have it (D.stage is null at other scales)
             if (!plan.copies.empty()) {
                 // The regions of its own targets that the draw reads, as they are before it (#81).
-                id<MTLBlitCommandEncoder> blit = blit_enc();
+                id<MTLBlitCommandEncoder> blit = blit_enc("region copy (render to texture)");
                 for (const TexPlan::Copy &cp : plan.copies)
                     [blit copyFromTexture:cp.from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cp.x, cp.y, 0) sourceSize:MTLSizeMake(cp.w, cp.h, 1) toTexture:cp.to
                          destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
@@ -4608,6 +4723,64 @@ void write_keys(const char *path) {
     std::fclose(f);
 }
 
+// ---- Per-encoder timestamps report (#94) ----
+// Per frame with 50+ draws: the encoders are sorted by the end of their last stage, and each is charged the time from the previous encoder's end (or the frame's first start) to its own
+// end, so the charges add up to the frame's GPU time exactly. Apple GPUs overlap the vertex work of later passes with the fragment work of earlier ones, so a span from the start of
+// the vertex stage to the end of the fragment stage includes waiting; the fragment span (start to end of the fragment stage) is the nearest to the pass's own cost, and is printed apart.
+void et_report() {
+    Draws &D = *g;
+    if (!D.et.on) return;
+    MTLTimestamp cpu1 = 0, gpu1 = 0;
+    [D.device sampleTimestamps:&cpu1 gpuTimestamp:&gpu1];
+    // The CPU timestamp of sampleTimestamps is already in nanoseconds on this GPU (not mach ticks): checked against GPUEndTime - GPUStartTime below.
+    const double ns_per_tick = gpu1 > D.et.gpu0 ? static_cast<double>(cpu1 - D.et.cpu0) / static_cast<double>(gpu1 - D.et.gpu0) : 0.0;
+    if (ns_per_tick <= 0) {
+        std::fprintf(stderr, "[hw] encoder timestamps (#94): the GPU clock did not advance, no report\n");
+        return;
+    }
+    const double ms_per_tick = ns_per_tick * 1e-6;
+    struct Agg { Draws::ETime::Kind kind = Draws::ETime::Draw; double n = 0, charge = 0, frag = 0, vert = 0; };
+    std::map<std::string, Agg> by_key;
+    Agg by_kind[4];
+    double frames = 0, window = 0;
+    std::lock_guard<std::mutex> lock(D.rec_mutex);
+    for (const Draws::FrameRec &f : D.frame_recs) {
+        if (f.draws < 50) continue;
+        const auto it = D.et.frames.find(f.no);
+        if (it == D.et.frames.end() || it->second.empty()) continue;
+        std::vector<const Draws::ETime::Rec *> recs;
+        std::uint64_t first = ~0ull;
+        for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
+        std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[3] < b->t[3]; });
+        std::uint64_t prev = first;
+        for (const Draws::ETime::Rec *r : recs) {
+            const double charge = r->t[3] > prev ? static_cast<double>(r->t[3] - prev) * ms_per_tick : 0.0;
+            const double frag = static_cast<double>(r->t[3] - r->t[2]) * ms_per_tick, vert = static_cast<double>(r->t[1] - r->t[0]) * ms_per_tick;
+            for (Agg *a : {&by_key[r->key], &by_kind[r->kind]}) a->n += 1, a->charge += charge, a->frag += frag, a->vert += vert;
+            by_key[r->key].kind = r->kind;
+            prev = std::max(prev, r->t[3]);
+        }
+        window += static_cast<double>(prev - first) * ms_per_tick;
+        frames += 1;
+    }
+    if (frames == 0) {
+        std::fprintf(stderr, "[hw] encoder timestamps (#94): no frame with 50+ draws was sampled\n");
+        return;
+    }
+    double cb_ms = 0, cb_span = 0, cb_n = 0;
+    for (const Draws::ETime::Cb &c : D.et.cbs) cb_ms += c.cb_ms, cb_span += static_cast<double>(c.t1 - c.t0) * ms_per_tick, cb_n += 1;
+    std::fprintf(stderr, "[hw] encoder timestamps (#94): %.0f frames, first start to last end %.2f ms per frame; per command buffer GPUEndTime - GPUStartTime %.2f ms against first start to last end %.2f ms (%.0f command buffers); "
+                         "%llu encoders beyond the sample buffer; GPU clock %.3f ns per tick\n",
+                 frames, window / frames, cb_n ? cb_ms / cb_n : 0.0, cb_n ? cb_span / cb_n : 0.0, cb_n, static_cast<unsigned long long>(D.et.unsampled), ns_per_tick);
+    const char *kind_names[4] = {"draw passes", "other render passes", "compute", "blit encoders"};
+    for (int k = 0; k < 4; ++k)
+        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms\n", kind_names[k], by_kind[k].n / frames, by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames);
+    std::vector<std::pair<std::string, Agg>> rows(by_key.begin(), by_key.end());
+    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
+    for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
+        std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+}
+
 int finish() {
     if (!g) return 1;
     Totals &T = g->totals;
@@ -4755,6 +4928,7 @@ int finish() {
             if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
             ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls, dld += f.draw_ld, dst += f.draw_st, old += f.other_ld, ost += f.other_st;
         }
+        et_report();
         std::fprintf(stderr, "[hw] Z32 page rectangles (#92): %llu written inside a draw pass with the strips, %llu by a compute dispatch\n", static_cast<unsigned long long>(g->totals.z_inpass), static_cast<unsigned long long>(g->totals.z_compute));
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
