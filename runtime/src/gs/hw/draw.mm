@@ -721,6 +721,15 @@ inline uint load_at(LoadOut in, constant Load &l, device const uint *buf) {
 }
 fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return unpack_unorm4x8_to_float(load_at(in, l, buf)); }
 fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
+// The integer Z of Z32 (R32Uint) takes its pages with a compute dispatch (#92): a render pass would load and store the whole 2048-row target for a page. Thread (x, y) of the dispatch
+// writes target pixel `rect.xy + (x, y)`, which reads the same GS pixel as fs_load_uint.
+kernel void cs_load_uint(constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]], constant uint4 &rect [[buffer(2)]], texture2d<uint, access::write> dst [[texture(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= rect.z || gid.y >= rect.w) return;
+    const uint2 pix = rect.xy + gid;
+    const uint2 p = uint2(floor((float2(pix) + 0.5) / l.scale)) - l.origin;
+    dst.write(uint4(buf[p.y * l.stride + p.x], 0u, 0u, 1u), pix);
+}
 struct LoadDepth { float depth [[depth(any)]]; };
 fragment LoadDepth fs_load_depth(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return { as_type<float>(load_at(in, l, buf)) }; }
 
@@ -1236,6 +1245,8 @@ struct Draws {
     id<MTLCommandBuffer> rec_cb = nil;
     id<MTLRenderCommandEncoder> rec_enc = nil;
     id<MTLBlitCommandEncoder> rec_blit = nil;
+    id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
+    id<MTLComputePipelineState> load_cs = nil;
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
     id<MTLBuffer> arena[3] = {nil, nil, nil};
@@ -1314,6 +1325,7 @@ void end_encoders() {
     Draws &D = *g;
     if (D.rec_enc) [D.rec_enc endEncoding], D.rec_enc = nil;
     if (D.rec_blit) [D.rec_blit endEncoding], D.rec_blit = nil;
+    if (D.rec_comp) [D.rec_comp endEncoding], D.rec_comp = nil;
     D.rec_color = nil, D.rec_depth = nil;
 }
 
@@ -1418,6 +1430,19 @@ void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::
     if (z) k += "depth " + std::to_string(z.width) + "x" + std::to_string(z.height);
     auto &e = g->traffic[k];
     ++e.first, e.second += bytes;
+}
+
+// A compute encoder (page loads that write a region of a target without a pass over it); a later encoder ends it.
+id<MTLComputeCommandEncoder> comp_enc() {
+    Draws &D = *g;
+    flush_batch();
+    if (D.rec_comp) return D.rec_comp;
+    D.brk[3] += D.rec_color != nil;
+    end_encoders();
+    D.rec_comp = [cmd() computeCommandEncoder];
+    D.rec_comp.label = @"Z32 pages from GS memory";
+    ++D.cur.other_passes;
+    return D.rec_comp;
 }
 
 // A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
@@ -1948,6 +1973,28 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                 }
                 dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
             }
+    if (kind == 1 && D.load_cs && !std::getenv("PS2_HW_NO_ZCOMPUTE")) {
+        id<MTLComputeCommandEncoder> ce = comp_enc();
+        [ce setComputePipelineState:D.load_cs];
+        const double csx = D.options.scale_x, csy = D.options.scale_y;
+        const LoadArgs cargs{static_cast<float>(csx), static_cast<float>(csy), bx0, by0, bw, 0};
+        [ce setBytes:&cargs length:sizeof cargs atIndex:0];
+        [ce setBuffer:load.buf offset:load.off atIndex:1];
+        [ce setTexture:t.tex atIndex:0];
+        for (const R &r : rects) {
+            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+            const std::uint32_t X0 = lo(r.x0, csx), Y0 = lo(r.y0, csy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, csx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, csy), static_cast<std::uint32_t>(t.tex.height));
+            if (X1 <= X0 || Y1 <= Y0) continue;
+            const std::uint32_t rect[4] = {X0, Y0, X1 - X0, Y1 - Y0};
+            [ce setBytes:rect length:sizeof rect atIndex:2];
+            [ce dispatchThreads:MTLSizeMake(X1 - X0, Y1 - Y0, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+        }
+        if (!count) return;
+        ++D.totals.t_loads;
+        D.totals.t_loaded += want.count();
+        return;
+    }
     // A colour target's loads join the draw pass that follows them (same attachments); the others are passes of their own.
     id<MTLRenderCommandEncoder> enc;
     id<MTLRenderPipelineState> pso = D.load_pso[kind];
@@ -3089,6 +3136,11 @@ bool start(const Options &o) {
                     delete d;
                     return false;
                 }
+            }
+            {
+                id<MTLFunction> cf = [d->lib newFunctionWithName:@"cs_load_uint"];
+                d->load_cs = cf ? [d->device newComputePipelineStateWithFunction:cf error:&error] : nil;
+                if (!d->load_cs) std::fprintf(stderr, "[hw] compute load pipeline: %s (Z32 pages load with a render pass)\n", error ? error.localizedDescription.UTF8String : "no function");
             }
             {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
