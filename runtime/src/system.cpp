@@ -650,6 +650,15 @@ bool parse_axis(const std::string &spec, AxisPress &press) {
 
 double gpu_busy_ms() { return gs::gpu_busy_ms(); }
 
+PresentPacing present_pacing() {
+    const gs::PresentPacing p = gs::present_pacing();
+    PresentPacing out;
+    out.ticks = p.ticks, out.repeats = p.repeats, out.dropped = p.dropped, out.skipped = p.skipped, out.system_dropped = p.system_dropped;
+    static_assert(sizeof out.histogram == sizeof p.histogram, "pacing histogram sizes differ");
+    std::memcpy(out.histogram, p.histogram, sizeof out.histogram);
+    return out;
+}
+
 
 std::uint64_t frames_run() { return g_frames; }
 std::uint64_t primitives_drawn() { return gs::primitives_drawn(); }

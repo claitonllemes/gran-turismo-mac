@@ -36,8 +36,9 @@ std::size_t gs_memory_bytes();
 std::uint8_t *vertex_ring();
 std::size_t vertex_ring_bytes();
 
-// Reads the picture out of the targets (above) and presents it fitted to the aspect ratio, through MetalFX when `metalfx` is set and the
-// scaler accepts the sizes. Runs on the thread that draws (the targets are its). Returns once the command buffer is committed.
+// Reads the picture out of the targets (above), through MetalFX when `metalfx` is set and the scaler accepts the sizes, and publishes it for the
+// display link (#61), which fits it to the aspect ratio in the window at every tick of the display. Runs on the thread that draws (the targets are
+// its). Returns once the command buffer is committed; never waits for the display, and does nothing while the window is not being displayed.
 bool present(const DisplaySource &src, bool widescreen, bool metalfx);
 
 // The read-out at the internal scale, read back through a shared buffer (frame dumps, headless runs, gs-replay's check). With `compose`
@@ -54,6 +55,9 @@ struct ReadoutStats {
     std::uint64_t readouts = 0, from_targets = 0, from_memory = 0, unusable = 0;
 };
 ReadoutStats readout_stats();
+
+// How the window was fed (#61), running totals; see gs::PresentPacing.
+PresentPacing present_pacing();
 
 // GPU time of the committed command buffers, milliseconds since the last call (the speed line).
 double busy_ms();

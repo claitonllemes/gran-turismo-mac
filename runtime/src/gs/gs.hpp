@@ -106,6 +106,15 @@ void flush_and_wait();
 void post_present();
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms);
 double gpu_busy_ms();
+// How the window was fed (#61), running totals. `histogram[n]` counts the frames the system presented n ms after the previous one (the last
+// bucket is 63 ms and over); `repeats` are display ticks that had no new picture, `dropped` pictures replaced before a tick showed them,
+// `skipped` ticks with no window pass free, `system_dropped` drawables the system never showed. All zero with the compute renderer.
+constexpr int kPresentPacingBuckets = 64;
+struct PresentPacing {
+    std::uint64_t ticks = 0, repeats = 0, dropped = 0, skipped = 0, system_dropped = 0;
+    std::uint32_t histogram[kPresentPacingBuckets] = {};
+};
+PresentPacing present_pacing();
 std::uint64_t primitives_drawn();
 void stats();
 

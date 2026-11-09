@@ -139,6 +139,14 @@ bool parse_press(const std::string &spec, Press &press);
 bool parse_axis(const std::string &spec, AxisPress &press);
 bool load_patches(const std::string &path);
 double gpu_busy_ms();
+// How the window was fed by the display link (#61), running totals: `histogram[n]` counts the frames presented n ms after the previous one (the last
+// bucket is 63 ms and over), `repeats` display ticks with no new picture, `dropped` pictures replaced before a tick showed them, `skipped` ticks
+// with no window pass free, `system_dropped` drawables the system never showed. Zero without the hardware renderer.
+struct PresentPacing {
+    std::uint64_t ticks = 0, repeats = 0, dropped = 0, skipped = 0, system_dropped = 0;
+    std::uint32_t histogram[64] = {};
+};
+PresentPacing present_pacing();
 std::uint64_t frames_run();
 std::uint64_t primitives_drawn();
 // pad 0 is the first controller port, pad 1 the second, which starts unplugged

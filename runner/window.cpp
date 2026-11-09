@@ -354,9 +354,10 @@ struct SpeedTotals {
     double cpu = 0, gpu = 0, emu = 0, vu = 0, gs = 0, paced = 0;
     ps2::EmulationWaits waits;
     std::uint64_t interpreted = 0;
+    ps2::PresentPacing pacing;
     static SpeedTotals now() {
         return {process_cpu_seconds(), ps2::gpu_busy_ms(), ps2::thread_waited_ms(0), ps2::vu_thread_idle_ms(), ps2::thread_waited_ms(2),
-                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls()};
+                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls(), ps2::present_pacing()};
     }
 };
 
@@ -392,6 +393,24 @@ void show_speed() {
     append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
            rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(), queued);
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
+    // The display link's pacing over this second (#61): the interval between presented frames, in ms, and the ticks that repeated a picture or lost one.
+    {
+        std::uint32_t counts[64], total = 0;
+        for (int i = 0; i < 64; ++i) total += counts[i] = after.pacing.histogram[i] - before.pacing.histogram[i];
+        if (total) {
+            const auto quantile = [&](double q) {
+                std::uint32_t seen = 0;
+                for (int i = 0; i < 64; ++i)
+                    if ((seen += counts[i]) >= static_cast<std::uint32_t>(std::ceil(q * total))) return i;
+                return 63;
+            };
+            int longest = 0;
+            for (int i = 0; i < 64; ++i)
+                if (counts[i]) longest = i;
+            append("  shown %u p50 %d p99 %d max %d ms  repeat %llu drop %llu", total, quantile(0.5), quantile(0.99), longest,
+                   static_cast<unsigned long long>(after.pacing.repeats - before.pacing.repeats), static_cast<unsigned long long>(after.pacing.dropped - before.pacing.dropped));
+        }
+    }
     SDL_SetWindowTitle(g_window, title);
     // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run
     static const bool log = std::getenv("PS2_SPEED_LOG") != nullptr;
