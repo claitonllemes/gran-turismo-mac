@@ -180,16 +180,27 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         const bool xmajor = abs(dd.x) >= abs(dd.y);
         const float major = xmajor ? dd.x : dd.y, minor = xmajor ? dd.y : dd.x;
         const float u = major < 0.0 ? -1.0 : 1.0;
-        const float steps = max(floor(max(abs(dd.x), abs(dd.y))), 1.0);
+        // The DDA plots whole GS pixels: sample i is the pixel lround(a + i * step) on both axes (half up), and a GS pixel is the cell [r - 0.5, r + 0.5) of
+        // the sample grid, which is what every scale rasterises as a block of target pixels. So the quad is made of cells, not of the exact line: along the
+        // major axis from the first sample's cell to the last one's, and across it the cell of the rounded minor coordinate when the line is axis-aligned
+        // (a line at x = 189.5 is the column 190 at any scale, not a band centred on 189.5, which at 2x and 2.5x leaves no target pixel centre inside). A sloped
+        // line keeps the band along the exact line, shifted by a sixteenth of a GS subpixel so that the ties of lround land where the DDA puts them (#96).
+        const float il = max(floor(max(abs(dd.x), abs(dd.y))), 1.0) - 1.0;   // index of the last sample
+        const float steps = il + 1.0;
         const float slope = major != 0.0 ? minor / major : 0.0;
         const float am = xmajor ? pa.x : pa.y, an = xmajor ? pa.y : pa.x;
         const uint k = (c == 0) ? 0 : (c == 1 || c == 4) ? 1 : (c == 2 || c == 3) ? 2 : 3;
         const bool at_end = (k & 1) != 0;
-        // The DDA rounds half up (lround of .5 goes away from zero), so the cell of a sample is (y - 0.5, y + 0.5]: shift the
-        // quad by a sixteenth of a GS subpixel, which the rasteriser keeps (it snaps to 1/256) and the GS grid (1/16) never lands on.
-        const float eps = 1.0 / 64.0;
-        const float m = am - 0.5 * u + eps + (at_end ? steps * u : 0.0);
-        const float n = an + (m - am) * slope + ((k & 2) ? 0.5 : -0.5) + eps;
+        const float r0 = floor(am + 0.5), r1 = floor(am + major * (il / steps) + 0.5);
+        const float lo = (u > 0.0 ? r0 : r1) - 0.5, hi = (u > 0.0 ? r1 : r0) + 0.5;
+        const float m = (at_end == (u > 0.0)) ? hi : lo;
+        float n;
+        if (minor == 0.0) {
+            n = floor(an + 0.5) + ((k & 2) ? 0.5 : -0.5);
+        } else {
+            const float eps = 1.0 / 64.0;
+            n = an + (m - am) * slope + ((k & 2) ? 0.5 : -0.5) + eps;
+        }
         g = xmajor ? float2(m, n) : float2(n, m);
         src = at_end ? b : a;
         last = b;
