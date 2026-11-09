@@ -85,6 +85,7 @@ struct Draw {
 constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
               kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
               kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16,
+              kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
 
 // The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
@@ -505,6 +506,23 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         lq = q + dfdx(q) * d.sx * dg.x + dfdy(q) * d.sy * dg.y;
         if (lq == 0.0) lq = 1.0;
     }
+    // Sprite UVs along an axis where the texture steps by a texel or more per GS pixel are those of the GS pixel's centre, not of the fragment's, as the compute renderer
+    // has them at any scale. At 1x and odd whole scales a target pixel sits on the centre, so nothing changes there; elsewhere (2x, 2.5x, 4x...) none does, and what is read back
+    // through GS addresses (palette entries and indices drawn as colours, #81, #82, #88) came out blended between two texels or two colours (#60). UV is linear in screen space,
+    // so the derivatives carry it (taken before any discard, like Q above).
+    float3 istq = in.stq;
+    {
+        const float2 gpix = in.position.xy / float2(d.sx, d.sy);
+        const float2 centre = (floor(gpix) + 0.5 - gpix) * float2(d.sx, d.sy);   // target pixels from the fragment centre to the GS pixel's centre
+        const float3 sx3 = dfdx(in.stq), sy3 = dfdy(in.stq);
+        if (d.flags & kFlagSpritePoint) {
+            const bool fst = (d.flags & kFlagFst) != 0;
+            const float q = in.stq.z != 0.0 ? in.stq.z : 1.0;
+            const float ku = fst ? 1.0 / 16.0 : float(d.texw) / q, kv = fst ? 1.0 / 16.0 : float(d.texh) / q;   // S, T to texels (Q is constant across a sprite)
+            if (abs(sx3.x * ku) * d.sx >= 0.999) istq.x += sx3.x * centre.x;
+            if (abs(sy3.y * kv) * d.sy >= 0.999) istq.y += sy3.y * centre.y;
+        }
+    }
     const int gy = int(floor(in.position.y / d.sy));
     if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
     if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
@@ -517,12 +535,12 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     if (s.tme) {
         float u, v;
         if (s.fst) {
-            u = in.stq.x / 16.0;
-            v = in.stq.y / 16.0;
+            u = istq.x / 16.0;
+            v = istq.y / 16.0;
         } else {
-            const float q = in.stq.z != 0.0 ? in.stq.z : 1.0;
-            u = in.stq.x / q * float(d.texw);
-            v = in.stq.y / q * float(d.texh);
+            const float q = istq.z != 0.0 ? istq.z : 1.0;
+            u = istq.x / q * float(d.texw);
+            v = istq.y / q * float(d.texh);
         }
         const int4 t = s.mip ? tex_sample_mip(tex, u, v, lq, d, s, m) : tex_sample(tex, u, v, d, s, m);
         if (s.tfx == 0) {
@@ -827,7 +845,7 @@ static_assert(sizeof(ViewUniforms) == 220);
 enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
     kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
-    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17,
+    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -2808,6 +2826,13 @@ struct TexPlan {
 
 // The CLUT entries an indexed texture reads for the shader: their values, or their GS addresses in one source (a snapshot is made first when they come from several, or some are
 // values). Returns whether any came from a target.
+// The compute renderer's rule for a sprite (gs.wgsl, shade_at): a sprite that point-samples (no bilinear, or a texture in a direct format) reads its texel at the GS pixel's
+// centre along an axis where the texture steps by at least a texel per GS pixel; magnified, or filtered from a palette, it reads at the sample (#60).
+bool sprite_point(const Cfg &c) {
+    const bool direct = c.tpsm == 0x00 || c.tpsm == 0x01 || c.tpsm == 0x02 || c.tpsm == 0x0A || c.tpsm >= 0x30;
+    return c.prim == 6 && c.tme && (!c.bilinear || direct);
+}
+
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt) {
     Draws &D = *g;
     const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
@@ -4116,7 +4141,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
-                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u);
+                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) ? kFlagSpritePoint : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
