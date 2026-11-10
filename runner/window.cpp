@@ -317,10 +317,38 @@ void hold_for_menu() {
     g_last = 0;
 }
 
+// The game's clock is the display's while the window is on screen at about 60 Hz (#61): one emulated frame per display tick, so every picture is shown for exactly one tick
+// (the audio clock, 59.94 Hz, drifted against the display and a picture landing near a tick boundary was repeated while another was dropped). The audio follows: queue_audio
+// stretches or squeezes each chunk to keep its queue near kAudioTargetMs. PAL (50 Hz), a hidden window and a display that is not near 60 Hz keep the audio clock.
+std::atomic<bool> g_tick_locked{false};
+std::uint64_t g_tick_owed = 0;  // emulation thread only: the display tick the last emulated frame was paced to (0: not locked)
+constexpr double kAudioTargetMs = 50.0;
+
+bool pace_to_display() {
+    if (ps2::g_options.pal || std::getenv("PS2_NO_TICK_LOCK")) return false;
+    const ps2::DisplayClock c = ps2::display_clock();
+    if (c.hz < 59.0 || c.hz > 61.0) return false;
+    if (!g_tick_owed || c.ticks > g_tick_owed + 3) g_tick_owed = c.ticks;  // first frame, or far behind (a stall): start over instead of catching up
+    ++g_tick_owed;                                                          // this frame's tick; a frame that is late by less than that does not wait, so no step down to 30
+    while (ps2::display_clock().ticks < g_tick_owed) {
+        if (!ps2::wait_display_tick(g_tick_owed - 1, 40)) {  // no tick for 40 ms: the window went away, the audio clock takes over
+            g_tick_owed = 0;
+            return false;
+        }
+    }
+    return true;
+}
+
 void pace() {
     const PaceTimer timer;
-    if (menu::is_open()) hold_for_menu();
+    if (menu::is_open()) hold_for_menu(), g_tick_owed = 0;
     if (g_audio) {
+        if (pace_to_display()) {
+            g_tick_locked.store(true, std::memory_order_relaxed);
+            return;
+        }
+        g_tick_locked.store(false, std::memory_order_relaxed);
+        g_tick_owed = 0;
         // The audio device clock paces emulation: wait while more than ~80 ms of sound is queued.
         while (SDL_GetQueuedAudioSize(g_audio) > 80 * kAudioBytesPerMs) SDL_Delay(1);
         return;
@@ -394,6 +422,7 @@ void show_speed() {
     append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
            rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(), queued);
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
+    append("  clock %s", g_tick_locked.load(std::memory_order_relaxed) ? "display" : "audio");
     // PS2_HW_WAITS=1: the render thread's busy time split by message, in ms per emulated frame (the packets include the draw path's before / transfer / clut and
     // the GPU waits made inside them), to see what a frame below 60 fps spends it on.
     if (after.render.on && frames) {
@@ -439,15 +468,33 @@ void on_vblank() {
 }
 
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
-    if (SDL_GetQueuedAudioSize(g_audio) > 500 * kAudioBytesPerMs) return;
+    const Uint32 queued = SDL_GetQueuedAudioSize(g_audio);
+    if (queued > 500 * kAudioBytesPerMs) return;
     const int volume = g_volume.load(std::memory_order_relaxed);
-    if (volume >= 100) {
+    // Paced by the display, the game makes 60.00 frames of sound a second for a device that plays 59.94: a chunk is stretched or squeezed by a few samples (linear
+    // interpolation, well under 0.5%) to hold the queue near the target.
+    std::size_t out = frames;
+    if (g_tick_locked.load(std::memory_order_relaxed) && frames > 8) {
+        const double excess_ms = queued / static_cast<double>(kAudioBytesPerMs) - kAudioTargetMs;
+        const double per_chunk = frames / 800.0;
+        const long adjust = std::clamp(std::lround(excess_ms * 0.1 * per_chunk), -4L * static_cast<long>(per_chunk + 1), 4L * static_cast<long>(per_chunk + 1));
+        out = static_cast<std::size_t>(std::max<long>(8, static_cast<long>(frames) - adjust));
+    }
+    if (out == frames && volume >= 100) {
         SDL_QueueAudio(g_audio, samples, static_cast<Uint32>(frames * 4));
         return;
     }
-    std::vector<std::int16_t> scaled(frames * 2);
-    for (std::size_t i = 0; i < scaled.size(); ++i) scaled[i] = static_cast<std::int16_t>(samples[i] * volume / 100);
-    SDL_QueueAudio(g_audio, scaled.data(), static_cast<Uint32>(frames * 4));
+    std::vector<std::int16_t> mixed(out * 2);
+    for (std::size_t i = 0; i < out; ++i) {
+        const double pos = out > 1 ? static_cast<double>(i) * static_cast<double>(frames - 1) / static_cast<double>(out - 1) : 0.0;
+        const std::size_t a = static_cast<std::size_t>(pos), b = std::min(a + 1, frames - 1);
+        const double t = pos - static_cast<double>(a);
+        for (int ch = 0; ch < 2; ++ch) {
+            const double v = samples[a * 2 + ch] * (1.0 - t) + samples[b * 2 + ch] * t;
+            mixed[i * 2 + ch] = static_cast<std::int16_t>(v * volume / 100.0);
+        }
+    }
+    SDL_QueueAudio(g_audio, mixed.data(), static_cast<Uint32>(out * 4));
 }
 
 // "key=value" lines, the stamp is compared as a whole so only its text matters

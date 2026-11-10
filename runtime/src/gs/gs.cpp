@@ -1255,6 +1255,14 @@ double gpu_busy_ms() {
 
 PresentPacing present_pacing() { return hwmetal::active() ? hwmetal::present_pacing() : PresentPacing{}; }
 
+DisplayClock display_clock() {
+    if (!hwmetal::active()) return {};
+    const hwmetal::DisplayClock c = hwmetal::display_clock();
+    return {c.ticks, c.hz};
+}
+
+bool wait_display_tick(std::uint64_t after, int timeout_ms) { return hwmetal::active() && hwmetal::wait_display_tick(after, timeout_ms); }
+
 std::uint32_t shown_lines(std::uint32_t dh, std::uint32_t dy, std::uint64_t smode2) {
     // Interlaced modes and 480p (SetGsCrt mode 0x50) count lines at twice the
     // rate of a 240-line field, so DY, DH and the visible span double too.

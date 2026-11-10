@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <condition_variable>
 #include <mutex>
 
 namespace ps2::gs::hwmetal {
@@ -142,6 +143,10 @@ struct Backend {
     std::uint64_t mail_seq = 0;
     std::uint64_t shown_seq = 0;  // the display link's thread only
     std::atomic<std::int64_t> last_tick_ns{0};
+    // The display ticks as a clock for the game (#61): `tick_ns` is the smoothed interval between ticks, and the emulation thread waits on `tick_cv` for the next one.
+    std::atomic<double> tick_ns{0.0};
+    std::mutex tick_mutex;
+    std::condition_variable tick_cv;
     std::atomic<std::uint64_t> ticks{0}, repeats{0}, dropped{0}, skipped{0}, system_dropped{0};
     std::atomic<std::uint32_t> hist[kPacingBuckets] = {};
     std::mutex presented_mutex;
@@ -616,8 +621,15 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
 void display_tick(CAMetalDisplayLinkUpdate *update) {
     Backend *b = g;
     if (!b) return;
-    b->last_tick_ns.store(now_ns(), std::memory_order_relaxed);
+    const std::int64_t tick_now = now_ns();
+    const std::int64_t tick_prev = b->last_tick_ns.exchange(tick_now, std::memory_order_relaxed);
+    if (tick_prev && tick_now - tick_prev < 100 * 1000000) {
+        const double iv = static_cast<double>(tick_now - tick_prev), old = b->tick_ns.load(std::memory_order_relaxed);
+        b->tick_ns.store(old > 0.0 ? old * 0.95 + iv * 0.05 : iv, std::memory_order_relaxed);
+    }
     b->ticks.fetch_add(1);
+    { std::lock_guard<std::mutex> lock(b->tick_mutex); }
+    b->tick_cv.notify_all();
     @autoreleasepool {
         id<CAMetalDrawable> drawable = update.drawable;
         if (!drawable) return;
@@ -662,6 +674,21 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         [cb presentDrawable:drawable];
         [cb commit];
     }
+}
+
+DisplayClock display_clock() {
+    DisplayClock c;
+    if (!g) return c;
+    c.ticks = g->ticks.load();
+    const double iv = g->tick_ns.load(std::memory_order_relaxed);
+    c.hz = g->link_started && display_alive() && iv > 0.0 ? 1e9 / iv : 0.0;
+    return c;
+}
+
+bool wait_display_tick(std::uint64_t after, int timeout_ms) {
+    if (!g) return false;
+    std::unique_lock<std::mutex> lock(g->tick_mutex);
+    return g->tick_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&] { return g->ticks.load() > after; });
 }
 
 PresentPacing present_pacing() {

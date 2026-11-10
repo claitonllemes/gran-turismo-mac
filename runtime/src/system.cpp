@@ -655,6 +655,13 @@ RenderProfile render_profile() {
     return {p.on, p.gif, p.vblank, p.present, p.download, p.before, p.after, p.transfer, p.clut, p.gpu_wait, p.sema_wait};
 }
 
+DisplayClock display_clock() {
+    const gs::DisplayClock c = gs::display_clock();
+    return {c.ticks, c.hz};
+}
+
+bool wait_display_tick(std::uint64_t after, int timeout_ms) { return gs::wait_display_tick(after, timeout_ms); }
+
 PresentPacing present_pacing() {
     const gs::PresentPacing p = gs::present_pacing();
     PresentPacing out;

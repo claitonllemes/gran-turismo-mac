@@ -147,6 +147,13 @@ struct PresentPacing {
     std::uint32_t histogram[64] = {};
 };
 PresentPacing present_pacing();
+// The display link as a clock for the game (#61): ticks so far, their rate in Hz (0 while the window gets none) and a wait for a tick after the given count.
+struct DisplayClock {
+    std::uint64_t ticks = 0;
+    double hz = 0.0;
+};
+DisplayClock display_clock();
+bool wait_display_tick(std::uint64_t after, int timeout_ms);
 // PS2_HW_WAITS=1 only (`on` is false otherwise): running totals in ms of where the render thread's time goes (gs.hpp `RenderProfile`).
 struct RenderProfile {
     bool on = false;

@@ -58,6 +58,13 @@ ReadoutStats readout_stats();
 
 // How the window was fed (#61), running totals; see gs::PresentPacing.
 PresentPacing present_pacing();
+// The display link as a clock (#61): the ticks so far and their rate in Hz (0 while the window gets none), and a wait for a tick after the given count.
+struct DisplayClock {
+    std::uint64_t ticks = 0;
+    double hz = 0.0;
+};
+DisplayClock display_clock();
+bool wait_display_tick(std::uint64_t after, int timeout_ms);
 
 // GPU time of the committed command buffers, milliseconds since the last call (the speed line).
 double busy_ms();

@@ -115,6 +115,14 @@ struct PresentPacing {
     std::uint32_t histogram[kPresentPacingBuckets] = {};
 };
 PresentPacing present_pacing();
+// The display link as a clock for the game (#61): ticks so far and their rate in Hz (0 while the window gets none, or without the hardware renderer), and a wait for a tick
+// after the given count (false on timeout).
+struct DisplayClock {
+    std::uint64_t ticks = 0;
+    double hz = 0.0;
+};
+DisplayClock display_clock();
+bool wait_display_tick(std::uint64_t after, int timeout_ms);
 // PS2_HW_WAITS=1 only (all zero otherwise): running totals, in ms, of where the render thread's time goes, for the speed line. `gif` is the whole of the GS
 // packets (before, after, transfer and clut are inside it), `gpu_wait` every wait on a command buffer or the in-flight semaphore (`sema_wait` of it), measured
 // on the thread that waits (they are inside the others too).
