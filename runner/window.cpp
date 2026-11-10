@@ -1,5 +1,6 @@
 #include "window.hpp"
 
+#include "home_button.hpp"
 #include "menu.hpp"
 
 #include "ps2/system.hpp"
@@ -574,6 +575,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
+    runner::claim_home_button();
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
     menu::Config config;
     config.states_dir = states_dir;
