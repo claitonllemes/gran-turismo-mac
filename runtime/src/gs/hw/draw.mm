@@ -18,7 +18,9 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <deque>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ps2::gs {
@@ -1067,6 +1069,9 @@ using hwpages::kPages;
 //           local copy, a draw left to the CPU renderer). The rest of `pages` is loaded from GS memory before a draw touches it.
 // The newest contents of a page are in `Draws::owner`: the target a draw last wrote it in (GS memory is behind it in a real run), or null when GS memory is current. A page owned by
 // a target is valid in it and in no other. #81-#88 read this: sampling and CLUTs from owned pages, local copies and downloads of them, present and save states.
+using BufferRef = id<MTLBuffer>;  // (Target has a member named `id`)
+using TextureRef = id<MTLTexture>;
+
 struct Target {
     id<MTLTexture> tex = nil;
     std::uint32_t w1 = 0, h1 = 0;  // size in GS pixels
@@ -1077,6 +1082,14 @@ struct Target {
     std::uint64_t used = 0;  // the last frame a draw went into it
     mutable std::uint32_t snaps = 0;       // CLUT snapshots made because it was about to be drawn over
     mutable std::uint32_t clut_reads = 0;  // CLUT loads that took entries from it: a small target drawn over between such loads is a palette scratch (#90, step 3)
+    // (#105) A small target written back for a CPU read before: every frame command buffer that writes it copies its texture into a shared buffer as its last work (one per arena
+    // slot), so the next write-back reads that copy instead of a GPU round trip.
+    bool eager = false;
+    struct Copy {
+        BufferRef buf = nil;
+        TextureRef tex = nil;  // the texture copied (a grown target has a new one)
+        std::uint64_t seq = 0;     // the command buffer that copies it
+    } copies[6];
 };
 
 // GS memory as 256-byte blocks (16384 of them), for the schedule's hazards (#90, step 3). A page set is too coarse there: the scene buffer and the palette scratch start at a base
@@ -1197,6 +1210,7 @@ struct Totals {
     // Pages written back from the targets into GS memory (#84, #88): for downloads and state saves (times, pages), the time in all; gs-replay --hw-states's comparisons with the
     // CPU renderer's memory (colour pixels exact / within after()'s tolerance / beyond, the worst channel; the same for Z).
     std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0, b_reads = 0, b_read_pages = 0, stale_reads = 0;
+    std::uint64_t b_drained = 0, b_own_queue = 0, b_waited_writer = 0, b_writer_ns = 0, b_own_ns = 0, b_copies = 0, b_copy_bytes = 0, b_from_copy = 0, b_copy_waited = 0, b_dl_deferred = 0, b_dl_waited = 0;  // write-backs that waited for all recorded work, that read on their own queue, and of those that waited for the writer (#105)
     std::uint64_t b_px = 0, b_exact = 0, b_near = 0, b_far = 0, b_z_px = 0, b_z_exact = 0, b_z_near = 0, b_z_far = 0;
     int b_worst = 0;
     // --hw-check-targets: GS memory compared page by page with a shadow copy at every event (draw, transfer, vblank). Pages the reference changed, the ones no event marked
@@ -1368,6 +1382,7 @@ struct Draws {
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
     static constexpr int kSlots = 6;  // command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame)
+    static_assert(kSlots == sizeof(Target::copies) / sizeof(Target::copies[0]));
     id<MTLBuffer> arena[kSlots] = {};
     std::size_t arena_off = 0;
     unsigned slot = 0;
@@ -1393,6 +1408,26 @@ struct Draws {
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
     // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
     std::uint64_t since_commit = 0, early_calls = 40;
+    // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
+    // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
+    // a committed buffer waits for that buffer only, and reads on `back_queue`: the work queued after it keeps running. Buffers kSlots behind the open one are complete (the
+    // in-flight semaphore), so an entry older than that needs no wait and is pruned.
+    std::uint64_t cb_seq = 0;
+    std::deque<std::pair<std::uint64_t, id<MTLCommandBuffer>>> recent;  // committed frame command buffers, the newest kSlots
+    std::unordered_map<const void *, std::uint64_t> wrote_at;
+    id<MTLCommandQueue> back_queue = nil;
+    // A download's pages (#105): noted at TRXDIR (dl_src), then written back (download_now) or copied on the GPU for a later read (download_defer: dl_buf, made in dl_seq).
+    PageSet dl_src;
+    struct DlPiece {
+        std::uint32_t psm, bp, bw, x0, y0, x1, y1, X0, Y0, W, tw, th;
+        bool depth, ct24;
+        std::size_t at;
+        std::uint32_t page;
+    };
+    std::vector<DlPiece> dl_pieces;
+    id<MTLBuffer> dl_buf = nil;
+    std::uint64_t dl_seq = 0;
+    std::vector<std::uint8_t> dl_save;  // GS memory's pages while the copy stands in for them
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;  // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored
     std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
@@ -1519,6 +1554,7 @@ id<MTLCommandBuffer> cmd() {
         D.arena_off = 0;
         D.rec_cb = [D.queue commandBuffer];
         D.rec_cb.label = @"GS frame";
+        ++D.cb_seq;
         D.et.encs[D.slot].clear();
         ++D.cur.cbs;
     }
@@ -1547,6 +1583,8 @@ void et_render(MTLRenderPassDescriptor *pass, Draws::ETime::Kind kind, std::stri
     a.endOfFragmentSampleIndex = static_cast<NSUInteger>(i + 3);
 }
 
+void eager_copies();
+
 // Commits what is recorded. `wait_done`: the CPU needs the results.
 void submit(bool wait_done) {
     Draws &D = *g;
@@ -1571,6 +1609,7 @@ void submit(bool wait_done) {
         [ucb commit];
     }
     if (!D.rec_cb) return;
+    eager_copies();
     id<MTLCommandBuffer> cb = D.rec_cb;
     D.rec_cb = nil;
     Draws *d = &D;
@@ -1612,7 +1651,14 @@ void submit(bool wait_done) {
         dispatch_semaphore_signal(d->inflight);
     }];
     [cb commit];
+    D.recent.push_back({D.cb_seq, cb});
+    while (D.recent.size() > static_cast<std::size_t>(Draws::kSlots)) D.recent.pop_front();
     if (wait_done) [cb waitUntilCompleted];
+}
+
+// The open command buffer records a write into `tex` (#105).
+void wrote(id<MTLTexture> tex) {
+    if (tex) g->wrote_at[(__bridge const void *)tex] = g->cb_seq;
 }
 
 struct Staged {
@@ -1749,6 +1795,7 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
     D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = label;
+    wrote(pass.colorAttachments[0].texture), wrote(pass.depthAttachment.texture);
     ++D.cur.other_passes;
     D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
     note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
@@ -1774,6 +1821,7 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
     if (D.et.on) et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass"));
     D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = @"GS draws";
+    wrote(color), wrote(depth);
     D.rec_color = color, D.rec_depth = depth;
     ++D.cur.draw_passes;
     D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
@@ -2071,6 +2119,7 @@ id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_
         id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
         [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1)
                     toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        wrote(t);
     }
     (void)old_w1;
     (void)old_h1;
@@ -2129,6 +2178,28 @@ template <typename F> void each_target(F f) {
         D.all_stale = false;
     }
     for (Target *t : D.all) f(*t);
+}
+
+// The open command buffer's last work (#105): the eager targets it wrote are copied into their buffer of its arena slot. A slot's buffer is written again only by a command
+// buffer that waited, through the in-flight semaphore, for the one before it in that slot.
+constexpr std::size_t kEagerBytes = 4u << 20;
+void eager_copies() {
+    Draws &D = *g;
+    id<MTLBlitCommandEncoder> blit = nil;
+    each_target([&](Target &t) {
+        if (!t.eager || !t.tex) return;
+        const auto it = D.wrote_at.find((__bridge const void *)t.tex);
+        if (it == D.wrote_at.end() || it->second != D.cb_seq) return;
+        const NSUInteger w = t.tex.width, h = t.tex.height, bytes = w * h * 4;
+        Target::Copy &c = t.copies[D.slot];
+        if (!c.buf || c.buf.length < bytes) c.buf = [D.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        if (!blit) blit = [D.rec_cb blitCommandEncoder], blit.label = @"Write-back copies";
+        [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:c.buf destinationOffset:0
+            destinationBytesPerRow:w * 4 destinationBytesPerImage:bytes];
+        c.tex = t.tex, c.seq = D.cb_seq;
+        ++D.totals.b_copies, D.totals.b_copy_bytes += bytes;
+    });
+    if (blit) [blit endEncoding];
 }
 
 void bump(const PageSet &pages) {
@@ -2381,6 +2452,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                         [enc setDepthClipMode:MTLDepthClipModeClamp];
                         [enc setRenderPipelineState:D.load_pso_zi];
                         [enc setFragmentTexture:ttex atIndex:0];
+                        wrote(ttex);  // written by the shader (#105)
                     }
                     const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
                     [enc setFragmentBytes:&args length:sizeof args atIndex:0];
@@ -2402,6 +2474,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                             id<MTLComputeCommandEncoder> ce = comp_enc();
                             [ce setComputePipelineState:D.load_cs];
                             [ce setTexture:ttex atIndex:0];
+                            wrote(ttex);
                             for (const ZR &z : out) {
                                 const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
                                 [ce setBytes:&args length:sizeof args atIndex:0];
@@ -2447,6 +2520,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         [ce setBytes:&cargs length:sizeof cargs atIndex:0];
         [ce setBuffer:load.buf offset:load.off atIndex:1];
         [ce setTexture:t.tex atIndex:0];
+        wrote(t.tex);
         for (const R &r : rects) {
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(r.x0, csx), Y0 = lo(r.y0, csy);
@@ -2568,6 +2642,8 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         std::uint32_t X0, Y0, W, H;    // the texture's rectangle
         std::size_t at;
         std::uint32_t page;
+        const std::uint32_t *src = nullptr;  // the rectangle's first texel and the row stride in texels: in the read-back buffer, or in the target's eager copy (#105)
+        std::uint32_t stride = 0;
     };
     std::vector<Piece> pieces;
     std::size_t bytes = 0;
@@ -2590,29 +2666,109 @@ std::uint32_t write_back(const PageSet &want, Back why) {
     if (pieces.empty()) return 0;
     @autoreleasepool {
         id<MTLBuffer> buf = scratch(D.back_pages, bytes);
-        id<MTLCommandBuffer> cb = [D.queue commandBuffer];
-        cb.label = @"Write back";
         if (g_trace_waits) {
             g_wait_reason = why == Back::Read ? std::string("read: ") + std::string(D.why_read, std::strstr(D.why_read, " into ") ? std::strstr(D.why_read, " into ") - D.why_read : std::strlen(D.why_read))
                                               : why == Back::Download ? "download" : why == Back::State ? "state" : "compare";
         }
-        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        // (#105) The newest frame command buffer that wrote a texture read here. Written in the open one: what is recorded is committed and the read waits for all of it, as
+        // before. Written in a committed one: only that buffer is waited for (none if it is done), and the read goes on its own queue, so the work after it keeps running.
+        std::uint64_t need = 0;
         for (const Piece &c : pieces)
-            [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
-                destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
-        [blit endEncoding];
-        wait(cb);
+            if (const auto it = D.wrote_at.find((__bridge const void *)c.t->tex); it != D.wrote_at.end()) need = std::max(need, it->second);
+        static const bool drain = std::getenv("PS2_HW_DRAIN_WB") != nullptr;  // the old way, for comparisons
+        const bool open = D.rec_cb && need == D.cb_seq;
+        // Every target read has an eager copy made after its last write: wait for the newest of those copies (if not done) and read them, no GPU work.
+        std::uint64_t copied = 0;
+        bool from_copies = !drain && !open;
+        for (Piece &c : pieces) {
+            if (!from_copies) break;
+            const auto it = D.wrote_at.find((__bridge const void *)c.t->tex);
+            const std::uint64_t last = it == D.wrote_at.end() ? 0 : it->second;
+            const Target::Copy *best = nullptr;
+            for (const Target::Copy &k : c.t->copies)
+                if (k.buf && k.tex == c.t->tex && k.seq >= last && (!best || k.seq < best->seq)) best = &k;
+            if (!best) {
+                from_copies = false;
+                break;
+            }
+            const std::uint32_t tw = static_cast<std::uint32_t>(c.t->tex.width);
+            c.src = static_cast<const std::uint32_t *>(best->buf.contents) + static_cast<std::size_t>(c.Y0) * tw + c.X0, c.stride = tw;
+            copied = std::max(copied, best->seq);
+        }
+        for (Target *t : owners)
+            if (why == Back::Read || why == Back::Download) t->eager = t->eager || static_cast<std::size_t>(t->tex.width) * t->tex.height * 4 <= kEagerBytes;
+        const auto record = [&](id<MTLCommandBuffer> cb) {
+            cb.label = @"Write back";
+            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+            for (const Piece &c : pieces)
+                [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
+                    destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
+            [blit endEncoding];
+        };
+        if (from_copies) {
+            const auto w0 = std::chrono::steady_clock::now();
+            for (const auto &r : D.recent)
+                if (r.first >= copied) {
+                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_copy_waited;
+                    break;
+                }
+            ++T.b_from_copy;
+            if (g_trace_waits) {
+                const auto w1 = std::chrono::steady_clock::now();
+                WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+                ++w.n;
+                w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+                ++g_wait_frame_n;
+            }
+        } else if (drain || open) {
+            id<MTLCommandBuffer> cb = [D.queue commandBuffer];
+            record(cb);
+            wait(cb);
+            ++T.b_drained;
+        } else {
+            const auto w0 = std::chrono::steady_clock::now();
+            for (const auto &r : D.recent)
+                if (r.first >= need) {
+                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_waited_writer;
+                    break;
+                }
+            const auto wm = std::chrono::steady_clock::now();
+            T.b_writer_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(wm - w0).count();
+            id<MTLCommandBuffer> cb = [D.back_queue commandBuffer];
+            record(cb);
+            [cb commit];
+            [cb waitUntilCompleted];
+            ++T.b_own_queue;
+            T.b_own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wm).count();
+            if (cb.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] write-back command buffer: %s\n", cb.error.localizedDescription.UTF8String);
+                D.failed = true;
+            }
+            if (g_trace_waits) {
+                const auto w1 = std::chrono::steady_clock::now();
+                WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+                ++w.n;
+                w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+                g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+                ++g_wait_frame_n;
+            }
+        }
     }
     const std::uint8_t *base = static_cast<const std::uint8_t *>(D.back_pages.contents);
+    for (Piece &c : pieces)
+        if (!c.src) c.src = reinterpret_cast<const std::uint32_t *>(base + c.at), c.stride = c.W;
     for (const Piece &c : pieces) {
         const Target &t = *c.t;
         const std::uint32_t tw = static_cast<std::uint32_t>(t.tex.width), th = static_cast<std::uint32_t>(t.tex.height);
         const bool ct16 = !t.depth && (t.psm == PSMCT16 || t.psm == PSMCT16S), z32 = t.depth && t.psm == PSMZ32;
-        const std::uint32_t *px = reinterpret_cast<const std::uint32_t *>(base + c.at);
         std::uint32_t page_far = 0, page_diff = 0;
         int page_worst = 0;
         for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
-            const std::uint32_t *row = px + static_cast<std::size_t>(back_at(y, sy, th) - c.Y0) * c.W;
+            const std::uint32_t *row = c.src + static_cast<std::size_t>(back_at(y, sy, th) - c.Y0) * c.stride;
             for (std::uint32_t x = c.x0; x <= c.x1; ++x) {
                 const std::uint32_t texel = row[back_at(x, sx, tw) - c.X0];
                 if (why != Back::Compare) {
@@ -2736,7 +2892,7 @@ void record_batch(Draws::Batch &b) {
     [enc setDepthClipMode:MTLDepthClipModeClamp];
     [enc setScissorRect:MTLScissorRect{static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[0]) + b.ox), static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[1]) + b.oy), b.sc[2], b.sc[3]}];
     [enc setVertexBuffer:vs.buf offset:vs.off atIndex:0];
-    if (b.zsrc) [enc setFragmentTexture:b.zsrc atIndex:0];
+    if (b.zsrc) [enc setFragmentTexture:b.zsrc atIndex:0], wrote(b.zsrc);  // the integer Z32 target, written by the shader (#105)
     [enc setFragmentTexture:b.tex ? b.tex : D.dummy_tex atIndex:1];
     [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2];
     [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
@@ -2797,6 +2953,7 @@ void settle(const char *why) {
         id<MTLBlitCommandEncoder> blit = blit_enc("atlas copy-back");
         [blit copyFromTexture:A.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((A.cur % A.cols) * A.slot_w, (A.cur / A.cols) * A.slot_h, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1)
                     toTexture:A.target->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        wrote(A.target->tex);
         ++A.copy_backs;
     }
     A.dirty = PageSet{};
@@ -2976,6 +3133,7 @@ void record_conv(const std::vector<ConvPer> &per, int kind, id<MTLTexture> ttex,
             pso = D.conv_pso_zi;
             vw = hint_color.width, vh = hint_color.height;
             [enc setFragmentTexture:ttex atIndex:0];
+            wrote(ttex);  // written by the shader (#105)
         } else if (kind == 0) {
             enc = draw_enc(ttex, hint_depth);
             if (hint_depth) pso = D.conv_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
@@ -3791,6 +3949,8 @@ bool start(const Options &o) {
         d->options = o;
         d->device = hwmetal::device();
         d->queue = hwmetal::queue();
+        d->back_queue = [d->device newCommandQueue];
+        d->back_queue.label = @"GS write-backs";
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
         d->no_up_cb = std::getenv("PS2_HW_NO_UPCB") != nullptr;
@@ -4492,6 +4652,8 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
             if (zt)
                 [blit copyFromBuffer:D.stage_z sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
                            toTexture:zt->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
+            wrote(color.tex);
+            if (zt) wrote(zt->tex);
         };
 
         // The draws: one, or two when an alpha test fail still writes something.
@@ -5314,6 +5476,12 @@ void vblank(std::uint64_t frame) {
     submit(false);
     if (g_trace_waits) g_wait_per_frame.push_back({g_wait_frame_ms, g_wait_frame_n}), g_wait_frame_ms = 0, g_wait_frame_n = 0;
     g->cur.no = g->frame_no++;
+    if ((g->frame_no & 255u) == 0) {
+        // Entries older than the buffers in flight are complete; a live target's stays (its eager copies are checked against it, #105).
+        std::unordered_set<const void *> live;
+        each_target([&](Target &t) { if (t.tex) live.insert((__bridge const void *)t.tex); });
+        std::erase_if(g->wrote_at, [&](const auto &e) { return e.second + Draws::kSlots < g->cb_seq && !live.count(e.first); });
+    }
     if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
     g->cur = {};
     checkpoint();
@@ -5370,7 +5538,10 @@ void transfer(const State &s, std::uint64_t dir) {
         else ++T.t_copies, T.t_copies_from += from;
         // A download of pages a target drew since they were last written back (#84): the one synchronous readback, before render_read_image reads GS memory. The emulation
         // thread waits for it only on a miss of the #48 cache; a hit's refresh runs it on this thread.
-        if (dir == 1 && from) write_back(src, Back::Download);
+        if (dir == 1 && from) {
+            if (D.options.cpu_off) D.dl_src = src;  // written back (or copied) when the download is read (#105)
+            else write_back(src, Back::Download);
+        }
         // A local copy is read by the CPU renderer from GS memory, which the owner's pages reach only through a write-back (#97).
         if (dir == 2 && from && D.options.cpu_off) D.why_read = "local copy source", write_back(src, Back::Read);
     }
@@ -5403,6 +5574,7 @@ void memory_loaded() {
     Draws &D = *g;
     settle("memory");
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
+    D.dl_src = PageSet{}, D.dl_pieces.clear();
     clut_from_state();
     each_target([](Target &t) { t.valid = PageSet{}; });
     for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.serial[p] = ++D.clock;
@@ -5412,6 +5584,108 @@ void memory_loaded() {
         D.marked = PageSet{};
         D.marked_gpu = PageSet{};
     }
+}
+
+void download_now() {
+    if (!g || !g->dl_src.any()) return;
+    const PageSet src = g->dl_src;
+    g->dl_src = PageSet{};
+    ++g->epoch;
+    write_back(src, Back::Download);
+}
+
+bool download_defer() {
+    if (!g || !g->dl_src.any()) return false;
+    Draws &D = *g;
+    const PageSet want = D.dl_src;
+    D.dl_src = PageSet{};
+    ++D.epoch;
+    settle("download");
+    D.dl_pieces.clear();
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    std::size_t bytes = 0;
+    std::vector<Target *> owners;
+    want.each([&](std::uint32_t p) {
+        Target *t = D.owner[p];
+        if (t && !D.synced.test(p) && std::find(owners.begin(), owners.end(), t) == owners.end()) owners.push_back(t);
+    });
+    std::vector<std::pair<Target *, std::size_t>> src;  // the target of each piece, for the copy
+    for (Target *t : owners) {
+        std::uint32_t pw, ph;
+        page_dims(t->psm, pw, ph);
+        const std::uint32_t pr = hwpages::per_row(t->bw, pw), tw = static_cast<std::uint32_t>(t->tex.width), th = static_cast<std::uint32_t>(t->tex.height);
+        hwpages::each_logical(t->psm, t->bw, t->bp, 0, 0, t->w1 - 1, t->h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+            if (!want.test(p) || D.owner[p] != t || D.synced.test(p)) return;
+            Draws::DlPiece c{};
+            c.psm = t->psm, c.bp = t->bp, c.bw = t->bw, c.depth = t->depth, c.ct24 = !t->depth && t->psm == PSMCT24, c.tw = tw, c.th = th, c.page = p, c.at = bytes;
+            c.x0 = (logical % pr) * pw, c.y0 = (logical / pr) * ph;
+            c.x1 = std::min(c.x0 + pw, t->w1) - 1, c.y1 = std::min(c.y0 + ph, t->h1) - 1;
+            c.X0 = back_at(c.x0, sx, tw), c.Y0 = back_at(c.y0, sy, th);
+            c.W = back_at(c.x1, sx, tw) - c.X0 + 1;
+            const std::uint32_t H = back_at(c.y1, sy, th) - c.Y0 + 1;
+            bytes += static_cast<std::size_t>(c.W) * H * 4;
+            D.dl_pieces.push_back(c);
+            src.push_back({t, H});
+        });
+    }
+    if (D.dl_pieces.empty()) return false;
+    @autoreleasepool {
+        id<MTLBuffer> buf = scratch(D.dl_buf, bytes);
+        id<MTLBlitCommandEncoder> blit = blit_enc("download copy");
+        for (std::size_t i = 0; i < D.dl_pieces.size(); ++i) {
+            const Draws::DlPiece &c = D.dl_pieces[i];
+            const std::uint32_t H = static_cast<std::uint32_t>(src[i].second);
+            [blit copyFromTexture:src[i].first->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, H, 1) toBuffer:buf
+                destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * H * 4];
+        }
+        submit(false);
+    }
+    D.dl_seq = D.cb_seq;
+    ++D.totals.b_dl_deferred;
+    return true;
+}
+
+void download_resolve_begin() {
+    if (!g || g->dl_pieces.empty()) return;
+    Draws &D = *g;
+    const auto w0 = std::chrono::steady_clock::now();
+    for (const auto &r : D.recent)
+        if (r.first >= D.dl_seq) {
+            if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++D.totals.b_dl_waited;
+            break;
+        }
+    if (g_trace_waits) {
+        const auto w1 = std::chrono::steady_clock::now();
+        WaitStat &w = g_wait_stats["download (copy made at the download, read at vblank)"];
+        ++w.n;
+        w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+        w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+        g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+        ++g_wait_frame_n;
+    }
+    D.dl_save.resize(D.dl_pieces.size() * 8192);
+    std::uint8_t *mem = memory();
+    for (std::size_t i = 0; i < D.dl_pieces.size(); ++i) std::memcpy(D.dl_save.data() + i * 8192, mem + static_cast<std::size_t>(D.dl_pieces[i].page) * 8192, 8192);
+    const std::uint8_t *base = static_cast<const std::uint8_t *>(D.dl_buf.contents);
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    Target as;  // memory_value reads the format only
+    for (const Draws::DlPiece &c : D.dl_pieces) {
+        as.depth = c.depth, as.psm = c.psm;
+        const std::uint32_t *px = reinterpret_cast<const std::uint32_t *>(base + c.at);
+        for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
+            const std::uint32_t *row = px + static_cast<std::size_t>(back_at(y, sy, c.th) - c.Y0) * c.W;
+            for (std::uint32_t x = c.x0; x <= c.x1; ++x) write_pixel(c.ct24 ? PSMCT32 : c.psm, c.bp, c.bw, x, y, memory_value(as, row[back_at(x, sx, c.tw) - c.X0]));
+        }
+    }
+}
+
+void download_resolve_end() {
+    if (!g || g->dl_pieces.empty()) return;
+    Draws &D = *g;
+    std::uint8_t *mem = memory();
+    // Every saved page was taken before any piece was written: each is GS memory's own.
+    for (std::size_t i = D.dl_pieces.size(); i-- > 0;) std::memcpy(mem + static_cast<std::size_t>(D.dl_pieces[i].page) * 8192, D.dl_save.data() + i * 8192, 8192);
+    D.dl_pieces.clear();
 }
 
 void save_memory() {
@@ -5520,6 +5794,12 @@ void waits_report() {
     if (g_trace_waits)
         std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n", static_cast<unsigned long long>(g->totals.drawn),
                      static_cast<unsigned long long>(g->totals.fast));
+    if (g_trace_waits)
+        std::fprintf(stderr, "[waits] write-backs (#105): %llu waited for all recorded work, %llu read on their own queue (%llu of them waited for the buffer that wrote the target: %.0f ms; the reads themselves %.0f ms), %llu read eager copies (%llu waited for the copy); %llu copies, %.1f MB per frame; %llu download refreshes put off to vblank (%llu waited there)\n",
+                     static_cast<unsigned long long>(g->totals.b_drained), static_cast<unsigned long long>(g->totals.b_own_queue), static_cast<unsigned long long>(g->totals.b_waited_writer), g->totals.b_writer_ns / 1e6, g->totals.b_own_ns / 1e6,
+                     static_cast<unsigned long long>(g->totals.b_from_copy), static_cast<unsigned long long>(g->totals.b_copy_waited), static_cast<unsigned long long>(g->totals.b_copies),
+                     g->totals.b_copy_bytes / 1048576.0 / std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size())),
+                     static_cast<unsigned long long>(g->totals.b_dl_deferred), static_cast<unsigned long long>(g->totals.b_dl_waited));
     if (g_trace_waits) {
         const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
         std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());

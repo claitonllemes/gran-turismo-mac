@@ -120,6 +120,13 @@ void memory_loaded();
 // (memory_loaded, pages reloaded at the scale as draws touch them). compare_memory (gs-replay --hw-states) compares the owned pages with GS memory and writes nothing.
 void save_memory();
 void compare_memory();
+// Downloads in a game run (#105). TRXDIR 1 only notes the pages a target owns; the write-back is done by download_now, right before GS memory is read for the download, or put
+// off by download_defer: the pages are copied on the GPU at that point of the stream (committed, not waited for), and download_resolve_begin / _end put that copy into GS memory
+// and take it out again around a later read of the same transfer (gs.cpp: the refresh of the EE's download cache, finished at the next vblank). Neither changes the targets.
+void download_now();
+bool download_defer();
+void download_resolve_begin();
+void download_resolve_end();
 // The synchronous readbacks so far (downloads and state saves), for the speed line.
 std::uint64_t readbacks();
 // A CLUT load (CLD) that gs.cpp decided to do (#82): entries from pages a target owns are read there by the shader, the others are GS memory's values.

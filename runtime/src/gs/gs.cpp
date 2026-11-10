@@ -1057,8 +1057,50 @@ void note_transfer(std::uint32_t reg, std::uint64_t value) {
     }
 }
 
+void read_from_memory(std::uint8_t *data, std::uint32_t qwords);
+
 void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
     record::message(record::kDownload, qwords);
+    if (hwdraw::g_on) hwdraw::download_now();
+    read_from_memory(data, qwords);
+}
+
+// A download cache refresh put off to the next vblank (#105): the transfer as it stood, read again from GS memory with the GPU's copy of the source pages in it.
+struct DeferredDownload {
+    bool on = false;
+    DownloadKey key{};
+    std::uint32_t qwords = 0;
+    Transfer transfer{};
+    std::uint8_t carry[4] = {};
+    std::size_t carried = 0;
+    std::uint64_t buf = 0, pos = 0, reg = 0, dir = 0;
+} g_deferred;
+
+void finish_deferred_download() {
+    if (!g_deferred.on) return;
+    DeferredDownload &d = g_deferred;
+    d.on = false;
+    const Transfer transfer = g_transfer;
+    std::uint8_t carry[4];
+    std::memcpy(carry, g_carry, sizeof carry);
+    const std::size_t carried = g_carried;
+    const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg, dir = g_state.trxdir;
+    g_transfer = d.transfer;
+    std::memcpy(g_carry, d.carry, sizeof carry);
+    g_carried = d.carried;
+    g_state.bitbltbuf = d.buf, g_state.trxpos = d.pos, g_state.trxreg = d.reg, g_state.trxdir = d.dir;
+    std::vector<std::uint8_t> fresh(static_cast<std::size_t>(d.qwords) * 16);
+    hwdraw::download_resolve_begin();
+    read_from_memory(fresh.data(), d.qwords);
+    hwdraw::download_resolve_end();
+    g_transfer = transfer;
+    std::memcpy(g_carry, carry, sizeof carry);
+    g_carried = carried;
+    g_state.bitbltbuf = buf, g_state.trxpos = pos, g_state.trxreg = reg, g_state.trxdir = dir;
+    remember(d.key, fresh.data(), fresh.size());
+}
+
+void read_from_memory(std::uint8_t *data, std::uint32_t qwords) {
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     std::memset(data, 0, bytes);
     if (!g_transfer.active || (g_state.trxdir & 3u) != 1) return;
@@ -1377,6 +1419,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank: {
+            finish_deferred_download();
             if (census::g_on) census::vblank(h.arg0);
             if (hwdraw::g_on) hwdraw::vblank(h.arg0);
             if (gpu_on()) gpu::flush();
@@ -1406,8 +1449,20 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             DownloadKey key;
             std::memcpy(&key, payload, sizeof key);
             std::vector<std::uint8_t> fresh(static_cast<std::size_t>(h.arg0) * 16);
+            const bool keep = key.buf == g_state.bitbltbuf && key.pos == g_state.trxpos && key.reg == g_state.trxreg;
+            finish_deferred_download();
+            // The EE has its answer from the cache already: the refresh is for its next download, so a game run reads the targets' pages at the next vblank instead of
+            // waiting for the GPU here (#105).
+            if (keep && hwdraw::g_on && !record::g_out && hwdraw::download_defer()) {
+                DeferredDownload &d = g_deferred;
+                d.on = true, d.key = key, d.qwords = h.arg0, d.transfer = g_transfer, d.carried = g_carried;
+                std::memcpy(d.carry, g_carry, sizeof d.carry);
+                d.buf = g_state.bitbltbuf, d.pos = g_state.trxpos, d.reg = g_state.trxreg, d.dir = g_state.trxdir;
+                read_from_memory(fresh.data(), h.arg0);  // the transfer moves on as the read would move it
+                break;
+            }
             render_read_image(fresh.data(), h.arg0);
-            if (key.buf == g_state.bitbltbuf && key.pos == g_state.trxpos && key.reg == g_state.trxreg) remember(key, fresh.data(), fresh.size());
+            if (keep) remember(key, fresh.data(), fresh.size());
             else forget(key);
             break;
         }
@@ -1471,6 +1526,7 @@ std::string g_state_error;
 }
 
 void render_state(ps2::state::Stream &s) {
+    finish_deferred_download();  // the transfer and the download cache as they stand (#105)
     flush_and_wait();
     s.pod(g_state);
     ++g_setup_generation;
