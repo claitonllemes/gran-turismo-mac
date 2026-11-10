@@ -1409,6 +1409,8 @@ struct Draws {
     FrameRec cur{};
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
     // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
+    // Committing at the next pass break instead of in the middle of a pass was tried (#109): passes 97.6 -> 77.6 per frame in the grid, command buffers 31 -> 14, but GPU busy 13.8 -> 14.1 ms
+    // (grid) and 12.1 -> 16.2 ms (race), first start to last end 22.7 -> 23.9 and 20.1 -> 26.2 ms: the early, small command buffers are what keeps the GPU fed. Not kept.
     // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
     std::uint64_t since_commit = 0, early_calls = 40;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
@@ -1600,6 +1602,7 @@ void eager_copies();
 void submit(bool wait_done) {
     Draws &D = *g;
     flush_batch();
+    D.brk[4] += D.rec_color != nil;
     end_encoders();
     D.since_commit = 0;
     if (D.up_cb) {
@@ -5856,6 +5859,9 @@ void waits_report() {
         settle("exit");
         submit(true);
         et_report();
+        const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
+        std::fprintf(stderr, "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n", n,
+                     g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
     }
 }
 
