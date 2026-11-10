@@ -3943,6 +3943,20 @@ struct Rect {
     int h() const { return y1 - y0 + 1; }
 };
 
+// PS2_HW_ETIME=1 (#110): the rectangles of the drawn primitives by frame buffer, in GS pixels (the bounding box: triangles count more than they cover), with how many of them blend,
+// sample a texture, test alpha, test Z or test DATE. Tells how much fill the fragment time of a scene buffer is spent on.
+struct PxStat {
+    std::uint64_t draws = 0, px = 0, abe = 0, tme = 0, ate = 0, zte = 0, date = 0;
+};
+std::map<std::uint32_t, PxStat> g_px;
+void px_note(const Cfg &c, const Rect &r) {
+    if (!g->et.on) return;
+    const std::uint64_t px = static_cast<std::uint64_t>(r.w()) * static_cast<std::uint64_t>(r.h());
+    PxStat &s = g_px[static_cast<std::uint32_t>(c.fbp)];
+    ++s.draws, s.px += px;
+    s.abe += c.abe ? px : 0, s.tme += c.tme ? px : 0, s.ate += c.ate ? px : 0, s.zte += c.zte ? px : 0, s.date += c.date ? px : 0;
+}
+
 MTLCompareFunction depth_compare(int ztst) {
     switch (ztst) {
     case 0: return MTLCompareFunctionNever;
@@ -4850,6 +4864,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 B.verts.insert(B.verts.end(), ring, ring + nverts);
                 ++B.prims;
                 ++D.cur.draws;
+                px_note(c, r);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant must follow the first in order, and a region copy is overwritten by the next one.
                 if (p.checked || D.options.check_targets || variants.size() > 1 || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
@@ -5012,6 +5027,7 @@ bool draw_fast(const Vertex *v, int count) {
     }
     ++B.prims;
     ++D.cur.draws;
+    px_note(c, r);
     Totals &T = D.totals;
     ++T.draws, ++T.drawn, ++T.fast;
     D.pending.active = false;
@@ -5860,6 +5876,18 @@ void waits_report() {
         submit(true);
         et_report();
         const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
+        {
+            std::vector<std::pair<std::uint32_t, PxStat>> rows(g_px.begin(), g_px.end());
+            std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.px > b.second.px; });
+            const double sc = g->options.scale_x * g->options.scale_y;
+            std::fprintf(stderr, "[hw] primitive rectangles by frame buffer, per frame (GS pixels, bounding boxes; x%.2f at the scale): draws, Mpx, share that blends / textures / tests alpha / tests Z / tests DATE\n", sc);
+            for (std::size_t i = 0; i < rows.size() && i < 6; ++i) {
+                const PxStat &s = rows[i].second;
+                const double px = std::max<double>(1.0, static_cast<double>(s.px));
+                std::fprintf(stderr, "[hw]   fbp %03X  %7.0f draws  %7.2f Mpx   %3.0f%% %3.0f%% %3.0f%% %3.0f%% %3.0f%%\n", rows[i].first / 32, s.draws / n, s.px / n / 1e6, 100.0 * s.abe / px, 100.0 * s.tme / px,
+                             100.0 * s.ate / px, 100.0 * s.zte / px, 100.0 * s.date / px);
+            }
+        }
         std::fprintf(stderr, "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n", n,
                      g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
     }
