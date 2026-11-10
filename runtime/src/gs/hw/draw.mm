@@ -1378,6 +1378,11 @@ struct Draws {
     id<MTLRenderPipelineState> conv_pso_zi = nil;  // ... converted from another target there (#101)
     bool hint_atlas = false;                       // the draw being prepared goes into a slot of the atlas: its fragment positions are not target pixels
     std::vector<std::function<void()>> tail;  // work for the end of the settle in progress (#92)
+    // The last item of `tail` when it is a conversion pass over the rectangles the strips' pass cannot reach (#111): the next such conversion into the same texture joins it, so a
+    // settle writes them all in one pass instead of one pass each (119 per frame in the grid).
+    std::shared_ptr<void> tail_conv;
+    id<MTLTexture> tail_conv_tex = nil;
+    std::size_t tail_conv_idx = 0;
     bool defer_z = false;                          // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
@@ -2960,6 +2965,7 @@ void settle(const char *why) {
     {
         std::vector<std::function<void()>> tl = std::move(D.tail);
         D.tail.clear();
+        D.tail_conv = nullptr, D.tail_conv_tex = nil;
         for (auto &f : tl) f();
     }
     if (A.dirty.any() && A.target && A.slot_valid) {
@@ -3193,6 +3199,20 @@ void record_conv(const std::vector<ConvPer> &per, int kind, id<MTLTexture> ttex,
     }
 }
 
+// Queues a conversion pass for the end of the settle; right after another one into the same texture it is added to that pass (the sources are other targets' textures and the
+// rectangles are drawn in the order they were queued, so the picture is the same).
+void tail_conv_add(std::vector<ConvPer> outside, id<MTLTexture> ttex) {
+    Draws &D = *g;
+    if (D.tail_conv && D.tail_conv_tex == ttex && !D.tail.empty() && D.tail_conv_idx == D.tail.size() - 1) {
+        auto v = std::static_pointer_cast<std::vector<ConvPer>>(D.tail_conv);
+        for (ConvPer &u : outside) v->push_back(std::move(u));
+        return;
+    }
+    auto v = std::make_shared<std::vector<ConvPer>>(std::move(outside));
+    D.tail_conv = v, D.tail_conv_tex = ttex, D.tail_conv_idx = D.tail.size();
+    D.tail.push_back([v, ttex] { record_conv(*v, 1, ttex, nil, nil, false); });
+}
+
 void convert_pages(Target &t, const PageSet &pages) {
     Draws &D = *g;
     Totals &T = D.totals;
@@ -3279,7 +3299,7 @@ void convert_pages(Target &t, const PageSet &pages) {
         pages.each([&](std::uint32_t p) { D.def_w.set_run(p * 32u, 32); });
         D.deferred.push_back([per = std::move(per), outside = std::move(outside), ttex, hint_color] {
             record_conv(per, 1, ttex, nil, hint_color, true);
-            if (!outside.empty()) g->tail.push_back([outside, ttex] { record_conv(outside, 1, ttex, nil, nil, false); });
+            if (!outside.empty()) tail_conv_add(outside, ttex);
         });
     } else {
         record_conv(per, kind, ttex, hint_depth, hint_color, false);
