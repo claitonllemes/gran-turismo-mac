@@ -1209,7 +1209,7 @@ struct Totals {
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
     // the CPU renderer (mipmaps over drawn pages, more than two targets, pages no target covers). CLUT loads, how many took entries from a target, the snapshots made because the
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
-    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0;
+    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
@@ -3127,6 +3127,7 @@ struct TexPlan {
     __strong id<MTLTexture> srcs[3] = {nil, nil, nil};
     bool clut_drawn = false;
     bool loop = false;                 // see Pending
+    bool uv_box = false;               // the texture's pages are those its vertices' UVs reach (#98): the next primitive may reach others, so no run starts from it
     int reads = 0;                     // 1: targets; 2: also the target it draws into
     // Copies of the regions of the targets the draw writes that it reads, made in its command buffer before the pass (scaled pixels).
     struct Copy {
@@ -3220,6 +3221,69 @@ void note_left(const char *why, const Cfg &c, const PageSet &tp) {
                  1u << c.tw, 1u << c.th, tp.count());
 }
 
+// The pages of a draw's texture its vertices' UVs reach (#98): the texels a point sample (floor(u)) or a bilinear one (floor(u - 0.5) and the next) can read from the UV range,
+// through the wrap mode (repeat wraps the range around, in at most two parts per axis); false when that is the whole extent anyway (region repeat, a Q that is not positive,
+// a range as wide as the texture). FST: u / 16. STQ: s / q * 2^TW over every pair of a vertex's s and q (a sprite takes its Q from one vertex), which holds the
+// perspective-correct interpolation of any point of the primitive, with one more texel each side for float rounding.
+bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, PageSet &out) {
+    if (nverts <= 0) return false;
+    double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
+    double slack = 0.0;
+    if (c.fst) {
+        for (int k = 0; k < nverts; ++k)
+            u0 = std::min(u0, v[k].u / 16.0), u1 = std::max(u1, v[k].u / 16.0), v0 = std::min(v0, v[k].v / 16.0), v1 = std::max(v1, v[k].v / 16.0);
+    } else {
+        double s0 = 1e30, s1 = -1e30, t0 = 1e30, t1 = -1e30, q0 = 1e30, q1 = -1e30;
+        for (int k = 0; k < nverts; ++k) {
+            if (!std::isfinite(v[k].s) || !std::isfinite(v[k].t) || !std::isfinite(v[k].q) || !(v[k].q > 0.0f)) return false;
+            s0 = std::min(s0, static_cast<double>(v[k].s)), s1 = std::max(s1, static_cast<double>(v[k].s));
+            t0 = std::min(t0, static_cast<double>(v[k].t)), t1 = std::max(t1, static_cast<double>(v[k].t));
+            q0 = std::min(q0, static_cast<double>(v[k].q)), q1 = std::max(q1, static_cast<double>(v[k].q));
+        }
+        const double W = static_cast<double>(1u << c.tw), H = static_cast<double>(1u << c.th);
+        u0 = std::min({s0 / q0, s0 / q1, s1 / q0, s1 / q1}) * W, u1 = std::max({s0 / q0, s0 / q1, s1 / q0, s1 / q1}) * W;
+        v0 = std::min({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H, v1 = std::max({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H;
+        slack = 1.0;
+    }
+    struct Range { long lo, hi; };
+    // The texel ranges of one axis, inside [0, size).
+    const auto ranges = [&](double a, double b, int mode, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, Range out_r[2], int &n) {
+        if (!(a > -1e9 && b < 1e9)) return false;
+        long l = c.bilinear ? static_cast<long>(std::floor(a - 0.5)) : static_cast<long>(std::floor(a));
+        // A sprite's far edge is exclusive (its pixels' UVs stay below it); other primitives can reach a vertex's UV at a pixel centre.
+        const bool open = c.prim == 6 && b > a;
+        long h = c.bilinear ? static_cast<long>(std::floor(b - 0.5)) + 1 : open ? static_cast<long>(std::ceil(b)) - 1 : static_cast<long>(std::floor(b));
+        l -= static_cast<long>(slack), h += static_cast<long>(slack);
+        const long sz = static_cast<long>(size);
+        n = 1;
+        switch (mode) {
+        case 0:
+            if (h - l + 1 >= sz) return false;
+            {
+                const long lw = ((l % sz) + sz) % sz, hw = lw + (h - l);
+                if (hw < sz) out_r[0] = {lw, hw};
+                else out_r[0] = {lw, sz - 1}, out_r[1] = {0, hw - sz}, n = 2;
+            }
+            return true;
+        case 1: l = std::max(l, 0l), h = std::min(h, sz - 1); break;
+        case 2: l = std::max(l, static_cast<long>(mn)), h = std::min(h, static_cast<long>(mx)); break;
+        default: return false;
+        }
+        if (h < l) l = h = std::clamp(l, 0l, sz - 1);  // (a range clamped away: the edge texel)
+        out_r[0] = {std::clamp(l, 0l, sz - 1), std::clamp(h, 0l, sz - 1)};
+        return true;
+    };
+    Range xr[2], yr[2];
+    int nx = 0, ny = 0;
+    if (!ranges(u0, u1, c.wms, tw, c.minu, c.maxu, xr, nx) || !ranges(v0, v1, c.wmt, th, c.minv, c.maxv, yr, ny)) return false;
+    out = PageSet{};
+    for (int i = 0; i < nx; ++i)
+        for (int j = 0; j < ny; ++j)
+            out |= hwpages::pages_of(c.tpsm, c.tbp, c.tbw, static_cast<std::uint32_t>(xr[i].lo), static_cast<std::uint32_t>(yr[j].lo), static_cast<std::uint32_t>(xr[i].hi),
+                                     static_cast<std::uint32_t>(yr[j].hi));
+    return true;
+}
+
 // The source of each page of a textured draw's texture, and how the shader reads it. False leaves the draw to the CPU renderer (counted).
 bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan &pl, const Vertex *v, int nverts) {
     Draws &D = *g;
@@ -3228,7 +3292,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     w.tbp = c.tbp, w.tbw = c.tbw, w.tpsm = c.tpsm, w.cpsm = c.cpsm, w.csa = c.csa, w.ta0 = c.ta0, w.ta1 = c.ta1, w.aem = c.aem ? 1u : 0u;
     for (SrcUniforms &s : w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
     const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-    const PageSet tp = hwpages::pages_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
+    PageSet tp = hwpages::pages_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
     std::vector<Target *> owners;
     bool z24 = false;
     tp.each([&](std::uint32_t p) {
@@ -3271,6 +3335,23 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         ++T.x_left_many;
         note_left("over more than two targets", c, tp);
         return false;
+    }
+    {
+        // Pages that GS memory has and no source could load (outside every owner's pages): the texture is limited to what the vertices' UVs reach, when that leaves none (#98;
+        // the race's CT16 1024 x 1024 reads of the scene buffer at bp 0).
+        PageSet cover;
+        for (const Target *o : owners) cover |= o->pages;
+        bool uncovered = false;
+        tp.each([&](std::uint32_t p) { uncovered = uncovered || ((!D.owner[p] || keeps_no_high_byte(D.owner[p])) && !cover.test(p)); });
+        PageSet box;
+        if (uncovered && uv_box_pages(c, v, nverts, tw, th, box)) {
+            std::vector<Target *> in_box;
+            box.each([&](std::uint32_t p) {
+                Target *o = D.owner[p];
+                if (o && !keeps_no_high_byte(o) && std::find(in_box.begin(), in_box.end(), o) == in_box.end()) in_box.push_back(o);
+            });
+            if (!in_box.empty() && in_box.size() <= 2) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
+        }
     }
     // Pages no target owns (GS memory has them) and no source holds: loaded into a source that covers them.
     PageSet rest;
@@ -4653,7 +4734,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         Draws::Run &R = D.run;
         const bool zwrite = zt && !c.zmsk;
         // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
-        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && variants.size() == 1 && plan.copies.empty() && !rt.strip &&
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && variants.size() == 1 && plan.copies.empty() && !plan.uv_box && !rt.strip &&
                       !defer_this && D.batch.prims && (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
         // before_write is a no-op on any page only while no CLUT entry lives in these targets.
         for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);
@@ -5516,8 +5597,8 @@ int finish() {
     {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
-                             "(a copy of the region first, %.1f Mpixels copied); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
-                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
+                             "(a copy of the region first, %.1f Mpixels copied), %llu limited to their UV box (#98); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
+                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_uv_box), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
         // Printed by name, in name order.
         const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
             std::map<std::string, std::uint64_t> out;
