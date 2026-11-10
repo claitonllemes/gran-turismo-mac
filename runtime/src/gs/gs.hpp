@@ -81,6 +81,8 @@ void set_write_mask(std::uint8_t *mask);
 void write_mask_range(std::uint32_t &lo, std::uint32_t &hi);
 // True while a host upload still waits for pixels (GT4 sends PATH3 images in pieces between other GIF packets).
 bool upload_active();
+// The bytes of GS memory pixel (x, y) of a buffer in `psm` occupies: `bytes` bytes from `a` (wrap it to the memory's size), `bits` the bits it uses in them (byte i in bits 8i..8i+7).
+void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits);
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
 void write_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t value);
 
