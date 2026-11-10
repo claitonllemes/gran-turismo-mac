@@ -1381,7 +1381,9 @@ struct Draws {
     bool defer_z = false;                          // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
-    static constexpr int kSlots = 6;  // command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame)
+    // Command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame). 12 instead of 6 gave the same fps in the windowed grid
+    // (52.6 against 52.7, three interleaved rounds, +20 MB; needs `Target::copies` to match): the semaphore wait is a GPU that is behind, not a shallow queue (#61).
+    static constexpr int kSlots = 6;
     static_assert(kSlots == sizeof(Target::copies) / sizeof(Target::copies[0]));
     id<MTLBuffer> arena[kSlots] = {};
     std::size_t arena_off = 0;
@@ -1407,6 +1409,7 @@ struct Draws {
     FrameRec cur{};
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
     // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
+    // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
     std::uint64_t since_commit = 0, early_calls = 40;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
     // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
