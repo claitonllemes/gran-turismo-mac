@@ -407,7 +407,7 @@ void local_copy() {
 
 // PS2_HW_WAITS=1: where the render thread's time goes by message type (#99).
 struct MsgTime {
-    std::uint64_t n = 0, ns = 0, bytes = 0;
+    std::atomic<std::uint64_t> n{0}, ns{0};  // atomic: the speed line reads them from another thread (render_profile)
 };
 MsgTime g_msg_time[32];
 const bool g_trace_msgs = std::getenv("PS2_HW_WAITS") != nullptr;
@@ -417,9 +417,9 @@ void print_msg_times() {
     static const char *names[32] = {"wrap", "gif", "gifReset", "reset", "softReset", "vblank", "present", "download", "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync", "path3Idle", "",
                                     "hw before", "raster", "hw after", "hw transfer", "hw clut", "hw vblank", "", "", "", "", "", "", "", "", "", ""};
     std::fprintf(stderr, "[waits] time in the draw path and message handlers (nested calls counted in both), over the frames since the start:");
-    const double frames = std::max<double>(1.0, static_cast<double>(g_msg_time[21].n));
+    const double frames = std::max<double>(1.0, static_cast<double>(g_msg_time[21].n.load()));
     for (int i = 0; i < 32; ++i)
-        if (g_msg_time[i].n) std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n), g_msg_time[i].ns / 1e6, g_msg_time[i].ns / 1e6 / frames);
+        if (g_msg_time[i].n) std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n.load()), g_msg_time[i].ns.load() / 1e6, g_msg_time[i].ns.load() / 1e6 / frames);
     std::fprintf(stderr, "\n[waits] render thread idle %.0f ms\n", queue::waited_ms(queue::Role::Render));
 }
 
@@ -1235,6 +1235,17 @@ bool attach_window(void *layer, std::uint32_t width, std::uint32_t height) {
 void resize_window(std::uint32_t width, std::uint32_t height) {
     if (hwmetal::active()) return hwmetal::resize_surface(width, height);
     gpu::resize_surface(width, height);
+}
+
+RenderProfile render_profile() {
+    RenderProfile p;
+    if (!g_trace_msgs) return p;
+    const auto ms = [](int slot) { return static_cast<double>(g_msg_time[slot].ns.load(std::memory_order_relaxed)) / 1e6; };
+    p.on = true;
+    p.gif = ms(1), p.vblank = ms(5), p.present = ms(6), p.download = ms(7) + ms(13);
+    p.before = ms(16), p.after = ms(18), p.transfer = ms(19), p.clut = ms(20);
+    if (hwdraw::g_on) hwdraw::wait_totals(p.gpu_wait, p.sema_wait);
+    return p;
 }
 
 double gpu_busy_ms() {

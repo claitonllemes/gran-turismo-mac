@@ -355,9 +355,10 @@ struct SpeedTotals {
     ps2::EmulationWaits waits;
     std::uint64_t interpreted = 0;
     ps2::PresentPacing pacing;
+    ps2::RenderProfile render;
     static SpeedTotals now() {
         return {process_cpu_seconds(), ps2::gpu_busy_ms(), ps2::thread_waited_ms(0), ps2::vu_thread_idle_ms(), ps2::thread_waited_ms(2),
-                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls(), ps2::present_pacing()};
+                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls(), ps2::present_pacing(), ps2::render_profile()};
     }
 };
 
@@ -380,7 +381,7 @@ void show_speed() {
     const auto pct = [&](double from, double to) { return (to - from) / (seconds * 10.0); };
     const auto rate = [&](std::uint64_t from, std::uint64_t to) { return static_cast<double>(to - from) / seconds; };
     const double queued = g_audio ? SDL_GetQueuedAudioSize(g_audio) / static_cast<double>(kAudioBytesPerMs) : 0.0;
-    char title[512];
+    char title[1024];
     int used = std::snprintf(title, sizeof title,
                              "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
                              static_cast<double>(frames) / seconds, (after.cpu - before.cpu) / seconds * 100.0, pct(before.gpu, after.gpu),
@@ -393,6 +394,16 @@ void show_speed() {
     append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms", pct(before.vu, after.vu), pct(before.gs, after.gs),
            rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(), queued);
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
+    // PS2_HW_WAITS=1: the render thread's busy time split by message, in ms per emulated frame (the packets include the draw path's before / transfer / clut and
+    // the GPU waits made inside them), to see what a frame below 60 fps spends it on.
+    if (after.render.on && frames) {
+        const ps2::RenderProfile &r0 = before.render, &r1 = after.render;
+        const double per = 1.0 / static_cast<double>(frames);
+        append("  render ms/frame: gifpkts %.1f (before %.1f after %.1f transfer %.1f clut %.1f) vblank %.1f present %.1f download %.1f | gpu waits %.1f (semaphore %.1f)",
+               (r1.gif - r0.gif) * per, (r1.before - r0.before) * per, (r1.after - r0.after) * per, (r1.transfer - r0.transfer) * per, (r1.clut - r0.clut) * per,
+               (r1.vblank - r0.vblank) * per, (r1.present - r0.present) * per, (r1.download - r0.download) * per, (r1.gpu_wait - r0.gpu_wait) * per,
+               (r1.sema_wait - r0.sema_wait) * per);
+    }
     // The display link's pacing over this second (#61): the interval between presented frames, in ms, and the ticks that repeated a picture or lost one.
     {
         std::uint32_t counts[64], total = 0;

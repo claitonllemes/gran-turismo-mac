@@ -137,5 +137,7 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o);
 int finish();
 // PS2_HW_WAITS=1: the drawing thread's waits on the GPU by reason (#99), printed at exit by a game run.
 void waits_report();
+// Running totals of the drawing thread's GPU waits in ms (all of them, and the in-flight semaphore alone); zero without PS2_HW_WAITS.
+void wait_totals(double &all_ms, double &semaphore_ms);
 
 }

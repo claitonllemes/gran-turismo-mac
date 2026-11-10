@@ -650,6 +650,11 @@ bool parse_axis(const std::string &spec, AxisPress &press) {
 
 double gpu_busy_ms() { return gs::gpu_busy_ms(); }
 
+RenderProfile render_profile() {
+    const gs::RenderProfile p = gs::render_profile();
+    return {p.on, p.gif, p.vblank, p.present, p.download, p.before, p.after, p.transfer, p.clut, p.gpu_wait, p.sema_wait};
+}
+
 PresentPacing present_pacing() {
     const gs::PresentPacing p = gs::present_pacing();
     PresentPacing out;

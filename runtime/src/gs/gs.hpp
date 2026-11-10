@@ -115,6 +115,14 @@ struct PresentPacing {
     std::uint32_t histogram[kPresentPacingBuckets] = {};
 };
 PresentPacing present_pacing();
+// PS2_HW_WAITS=1 only (all zero otherwise): running totals, in ms, of where the render thread's time goes, for the speed line. `gif` is the whole of the GS
+// packets (before, after, transfer and clut are inside it), `gpu_wait` every wait on a command buffer or the in-flight semaphore (`sema_wait` of it), measured
+// on the thread that waits (they are inside the others too).
+struct RenderProfile {
+    bool on = false;
+    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0, gpu_wait = 0, sema_wait = 0;
+};
+RenderProfile render_profile();
 std::uint64_t primitives_drawn();
 void stats();
 

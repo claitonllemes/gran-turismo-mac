@@ -147,6 +147,12 @@ struct PresentPacing {
     std::uint32_t histogram[64] = {};
 };
 PresentPacing present_pacing();
+// PS2_HW_WAITS=1 only (`on` is false otherwise): running totals in ms of where the render thread's time goes (gs.hpp `RenderProfile`).
+struct RenderProfile {
+    bool on = false;
+    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0, gpu_wait = 0, sema_wait = 0;
+};
+RenderProfile render_profile();
 std::uint64_t frames_run();
 std::uint64_t primitives_drawn();
 // pad 0 is the first controller port, pad 1 the second, which starts unplugged

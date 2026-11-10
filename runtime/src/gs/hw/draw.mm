@@ -1535,6 +1535,12 @@ std::string g_wait_reason;
 double g_wait_frame_ms = 0;
 std::uint64_t g_wait_frame_n = 0;
 std::vector<std::pair<double, std::uint64_t>> g_wait_per_frame;
+// Running totals in microseconds for the speed line (`wait_totals`), read from another thread.
+std::atomic<std::uint64_t> g_wait_total_us{0}, g_sema_total_us{0};
+void add_wait(double ms) {
+    g_wait_frame_ms += ms;
+    g_wait_total_us.fetch_add(static_cast<std::uint64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
 
 // The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
 id<MTLCommandBuffer> cmd() {
@@ -1546,7 +1552,9 @@ id<MTLCommandBuffer> cmd() {
             WaitStat &w = g_wait_stats["semaphore: 3 command buffers in flight"];
             ++w.n;
             w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-            g_wait_frame_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            const double waited_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            add_wait(waited_ms);
+            g_sema_total_us.fetch_add(static_cast<std::uint64_t>(waited_ms * 1000.0), std::memory_order_relaxed);
         } else {
             dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
         }
@@ -2081,7 +2089,7 @@ void wait(id<MTLCommandBuffer> cb) {
         w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count();
         w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
         w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
-        g_wait_frame_ms += std::chrono::duration<double, std::milli>(t2 - t0).count();
+        add_wait(std::chrono::duration<double, std::milli>(t2 - t0).count());
         ++g_wait_frame_n;
     }
     if (cb.status == MTLCommandBufferStatusError) {
@@ -2719,7 +2727,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
                 ++w.n;
                 w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
                 w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
-                g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+                add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
                 ++g_wait_frame_n;
             }
         } else if (drain || open) {
@@ -2753,7 +2761,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
                 w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
                 w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
                 w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
-                g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+                add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
                 ++g_wait_frame_n;
             }
         }
@@ -5660,7 +5668,7 @@ void download_resolve_begin() {
         ++w.n;
         w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
         w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
-        g_wait_frame_ms += std::chrono::duration<double, std::milli>(w1 - w0).count();
+        add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
         ++g_wait_frame_n;
     }
     D.dl_save.resize(D.dl_pieces.size() * 8192);
@@ -5787,6 +5795,11 @@ void et_report() {
     std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
     for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
         std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+}
+
+void wait_totals(double &all_ms, double &semaphore_ms) {
+    all_ms = static_cast<double>(g_wait_total_us.load(std::memory_order_relaxed)) / 1000.0;
+    semaphore_ms = static_cast<double>(g_sema_total_us.load(std::memory_order_relaxed)) / 1000.0;
 }
 
 void waits_report() {
