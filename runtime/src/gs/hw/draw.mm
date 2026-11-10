@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -1063,32 +1064,51 @@ struct Target {
 // GS memory as 256-byte blocks (16384 of them), for the schedule's hazards (#90, step 3). A page set is too coarse there: the scene buffer and the palette scratch start at a base
 // that is not a whole page, so every 64x32 tile spans two physical pages and neighbouring tiles share one. A tile's logical page is 32 whole blocks.
 struct BlockSet {
-    std::uint64_t w[kPages * 32 / 64] = {};
+    static constexpr std::uint32_t kBlocks = kPages * 32;
+    std::uint64_t w[kBlocks / 64] = {};
+    // f(word, mask) for the blocks [first, first + n), wrapping at the end of memory, a word at a time; f returns true to stop.
+    template <typename F> static bool words(std::uint32_t first, std::uint32_t n, F f) {
+        first %= kBlocks;
+        while (n) {
+            const std::uint32_t bit = first & 63u, take = std::min(n, 64u - bit);
+            const std::uint64_t mask = (take == 64 ? ~0ull : (1ull << take) - 1) << bit;
+            if (f(first >> 6, mask)) return true;
+            n -= take, first = (first + take) % kBlocks;
+        }
+        return false;
+    }
     void set_run(std::uint32_t first, std::uint32_t n) {
-        for (std::uint32_t b = first; b < first + n; ++b) w[(b % (kPages * 32)) >> 6] |= 1ull << (b & 63);
+        words(first, n, [&](std::uint32_t i, std::uint64_t m) { w[i] |= m; return false; });
+    }
+    bool any_run(std::uint32_t first, std::uint32_t n) const {
+        return words(first, n, [&](std::uint32_t i, std::uint64_t m) { return (w[i] & m) != 0; });
     }
     bool any() const {
         for (std::uint64_t v : w)
             if (v) return true;
         return false;
     }
-    bool intersects(const BlockSet &o) const {
-        for (std::size_t i = 0; i < std::size(w); ++i)
-            if (w[i] & o.w[i]) return true;
-        return false;
-    }
-    BlockSet &operator|=(const BlockSet &o) {
-        for (std::size_t i = 0; i < std::size(w); ++i) w[i] |= o.w[i];
-        return *this;
-    }
 };
 
-// The blocks of the logical pages a pixel rectangle of a buffer touches.
-BlockSet blocks_of(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1) {
-    BlockSet s;
-    if (x1 < x0 || y1 < y0) return s;
+// The blocks of the logical pages a pixel rectangle of a buffer touches, tested against a set or added to one. No set is built for a footprint: a BlockSet is 2 KB, and building,
+// zeroing and OR-ing them per primitive was 11% of the drawing thread (#100).
+bool rect_hits(const BlockSet &s, std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1) {
+    if (x1 < x0 || y1 < y0) return false;
+    bool hit = false;
+    hwpages::each_logical(psm, bw, bp, x0, y0, x1, y1, [&](std::uint32_t logical, std::uint32_t) { hit = hit || s.any_run(bp + 32u * logical, 32); });
+    return hit;
+}
+
+void rect_mark(BlockSet &s, std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1) {
+    if (x1 < x0 || y1 < y0) return;
     hwpages::each_logical(psm, bw, bp, x0, y0, x1, y1, [&](std::uint32_t logical, std::uint32_t) { s.set_run(bp + 32u * logical, 32); });
-    return s;
+}
+
+// Whether any block of whole pages is in a set.
+bool pages_hit(const BlockSet &s, const PageSet &pages) {
+    bool hit = false;
+    pages.each([&](std::uint32_t p) { hit = hit || s.any_run(p * 32u, 32); });
+    return hit;
 }
 
 // Everything the check needs between before() and after().
@@ -1173,7 +1193,9 @@ struct Totals {
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
     std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
-    std::map<std::string, std::uint64_t> x_kinds, x_conv_kinds;  // "texture format from target format (direct/view)"
+    // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
+    // formatting a string per draw was 3% of the drawing thread (#100).
+    std::unordered_map<std::uint32_t, std::uint64_t> x_kinds, x_conv_kinds;
     // The checked draws among them, counted apart: draws, pixels, pixels the CPU renderer changed, beyond the tolerance, of those not explained (DEFECTS), worst; by what they read.
     struct Reads { std::uint64_t draws = 0, pixels = 0, changed = 0, beyond = 0, defects = 0, z_defects = 0; int worst = 0; };
     Reads r_tex, r_self, r_clut;
@@ -1210,6 +1232,10 @@ struct Draws {
     std::atomic<int> archive_hits{0};
     std::map<int, id<MTLDepthStencilState>> depth_states;
     std::unordered_map<std::uint64_t, Target> colors, depths;
+    // Every target, colours then depths in map order (each_target): walking the two maps' nodes per drawn primitive was most of `drawn`'s 4% (#100). Rebuilt when a target is
+    // made or dropped (the maps' nodes do not move).
+    std::vector<Target *> all;
+    bool all_stale = true;
     // The page table (#80): the target that holds each page's newest contents (null: GS memory), the serial of each page's last write, the clock those serials come from.
     Target *owner[kPages] = {};
     std::uint64_t serial[kPages] = {};
@@ -1255,6 +1281,7 @@ struct Draws {
     // #81, #82: the swizzle tables and their inverses (the MSL's kT* and kI*), on both sides; dummies for the unused source bindings; a copy of a region of a target that a
     // draw reads and writes (by pixel format: RGBA8Unorm, R32Uint, Depth32Float).
     id<MTLBuffer> tables = nil;
+    id<MTLBuffer> no_clut = nil;  // 2 KB of zeros: the CLUT of a batch that reads no palette, bound instead of copied into the command stream per draw call (#100)
     std::vector<std::uint32_t> host_tables;
     id<MTLTexture> dummy_f = nil, dummy_d = nil;
     id<MTLTexture> copies[3] = {nil, nil, nil};
@@ -1272,6 +1299,9 @@ struct Draws {
         bool rgb = false;       // a 24-bit entry (CPSM CT24, as read_pixel reads it)
     };
     std::vector<ClutSrc> clut_srcs;
+    std::vector<int> clut_map;       // compact_clut's scratch (no allocation per CLUT load, #100)
+    bool clut_compact = true;        // clut_srcs is as compact_clut leaves it (no unused source, numbered in entry order): compacting again would change nothing
+    std::vector<ClutSrc> clut_kept;
     ClutEntry clut[512];
     std::uint32_t clut_values[512] = {};   // the values of the value entries (for the CPU decode and its key)
     id<MTLRenderPipelineState> snap_pso = nil;
@@ -1345,7 +1375,11 @@ struct Draws {
         id<MTLRenderPipelineState> pso = nil;
         id<MTLDepthStencilState> dstate = nil;
         ViewUniforms view{};
-        std::uint32_t clut[512] = {};
+        // The CLUT bytes (an indexed texture's palette, values or GS addresses), valid only with has_clut: other batches bind zeros. Left uninitialised, and the batch is reused in
+        // place (flush_batch), because zeroing, copying and comparing 2 KB per primitive was ~5% of the drawing thread (#100).
+        bool has_clut = false;
+        std::uint32_t clut_lo = 0, clut_n = 0;  // the entries that are the batch's (TexPlan); the others are stale and never read
+        std::uint32_t clut[512];
         DrawUniforms v{};
         double mgx = 0, mgy = 0;
         std::uint32_t sc[4] = {};
@@ -1359,6 +1393,7 @@ struct Draws {
         double vw = 0, vh = 0;
         bool defer = false;
     } batch;
+    bool recording = false;  // flush_batch is recording `batch` in place
     // The palette scratch atlas and the deferred strips (#90, step 3). The colour-tile loop draws, per tile, a 64x32 palette scratch (48 sprites reading the scene tile through a
     // palette), loads 8 CLUTs from it and draws 8 strips into the scene tile with them. Every tile's scratch goes to its own slot of one atlas texture, so that the CLUT entries
     // never need a snapshot and consecutive tiles' scratch draws are one render pass; the strips (and the conversions of the pages they draw into) wait in `deferred` and are
@@ -1372,7 +1407,7 @@ struct Draws {
         Target *target = nullptr;                                  // valid between a draw and the next vblank
         bool slot_valid = false, slot_read = false;                // a slot is current; its palettes were loaded from it
         PageSet dirty;                                             // pages whose newest contents are in the atlas, not in the target's texture
-        std::uint8_t cov[64 * 32] = {};                            // GS pixels of the current slot written by a draw that overwrote them whole
+        std::uint64_t cov[32] = {};                                // GS pixels of the current slot written by a draw that overwrote them whole (a row per word, bit x)
         std::uint32_t cov_n = 0;
         std::uint64_t epochs = 0, slots = 0, wraps = 0, strips = 0, convs = 0, settles = 0, uncovered = 0, copy_backs = 0, ineligible = 0;
         std::map<std::string, std::uint64_t> why;                  // settles by reason
@@ -1830,7 +1865,9 @@ std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t 
 // (the exact model's copy of a texture the GPU reads from the targets, decoded from the reference's GS memory and CLUT in checked runs only): no Metal texture.
 Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t *clut, bool indices = false, bool upload = true) {
     Draws &D = *g;
-    const auto tk0 = std::chrono::steady_clock::now();
+    // The key's time (#74) is for replays: a game run (no CPU rasteriser) takes the clock only with PS2_HW_WAITS (two clock reads per textured draw were 0.8% of its thread, #100).
+    const bool timed = !D.options.cpu_off || g_trace_waits;
+    const auto tk0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const std::uint32_t levels = c.mxl + 1;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
     std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
@@ -1864,8 +1901,11 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     }
     D.totals.t_tex_from += from_targets;
     auto it = D.textures.find(key);
-    const auto tk1 = std::chrono::steady_clock::now();
-    D.totals.tex_key_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(tk1 - tk0).count();
+    std::chrono::steady_clock::time_point tk1{};
+    if (timed) {
+        tk1 = std::chrono::steady_clock::now();
+        D.totals.tex_key_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(tk1 - tk0).count();
+    }
     const bool check = D.options.check_targets;
     if (it != D.textures.end() && (!(keep_pixels || check) || it->second.pixels)) {
         ++D.totals.tex_hits;
@@ -1882,7 +1922,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         return &it->second;
     }
     ++D.totals.tex_misses;
-    const auto t0 = tk1;
+    const auto t0 = timed ? tk1 : std::chrono::steady_clock::now();
     std::uint32_t max_alpha = 0;
     std::vector<std::shared_ptr<std::vector<std::uint32_t>>> level_pixels;
     for (std::uint32_t n = 0; n < levels; ++n) level_pixels.push_back(decode_level(c, n, level_w(n), level_h(n), max_alpha, clut, indices));
@@ -2005,6 +2045,7 @@ Target &target_for(std::unordered_map<std::uint64_t, Target> &map, std::uint64_t
     if (!t.tex || t.h1 < rows) {
         if (!t.tex) {
             t.id = D.next_target++;
+            D.all_stale = true;
             t.depth = depth, t.bp = bp, t.bw = bw, t.psm = psm;
             ++D.totals.t_made;
             D.totals.t_max = std::max<std::uint64_t>(D.totals.t_max, D.colors.size() + D.depths.size());
@@ -2035,8 +2076,14 @@ id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write) {
 // ---- The target table (#80) ----
 
 template <typename F> void each_target(F f) {
-    for (auto &kv : g->colors) f(kv.second);
-    for (auto &kv : g->depths) f(kv.second);
+    Draws &D = *g;
+    if (D.all_stale) {
+        D.all.clear();
+        for (auto &kv : D.colors) D.all.push_back(&kv.second);
+        for (auto &kv : D.depths) D.all.push_back(&kv.second);
+        D.all_stale = false;
+    }
+    for (Target *t : D.all) f(*t);
 }
 
 void bump(const PageSet &pages) {
@@ -2090,11 +2137,16 @@ void checkpoint() {
 // A draw on the GPU wrote `pages` in `t`: they are its now, and every other target loses them.
 void drawn(Target &t, const PageSet &pages) {
     Draws &D = *g;
+    std::uint64_t taken = 0;
     each_target([&](Target &u) {
         if (&u == &t) return;
-        D.totals.t_taken += (u.valid & pages).count();
-        u.valid.remove(pages);
+        for (std::uint32_t i = 0; i < kPages / 64; ++i) {
+            const std::uint64_t x = u.valid.w[i] & pages.w[i];
+            taken += static_cast<std::uint64_t>(std::popcount(x));
+            u.valid.w[i] &= ~x;
+        }
     });
+    D.totals.t_taken += taken;
     t.valid |= pages;
     pages.each([&](std::uint32_t p) { D.owner[p] = &t; });
     D.synced.remove(pages);
@@ -2113,8 +2165,11 @@ std::uint64_t memory_write(const PageSet &pages) {
     Draws &D = *g;
     std::uint64_t lost = 0;
     each_target([&](Target &u) {
-        lost += (u.valid & pages).count();
-        u.valid.remove(pages);
+        for (std::uint32_t i = 0; i < kPages / 64; ++i) {
+            const std::uint64_t x = u.valid.w[i] & pages.w[i];
+            lost += static_cast<std::uint64_t>(std::popcount(x));
+            u.valid.w[i] &= ~x;
+        }
     });
     pages.each([&](std::uint32_t p) { D.owner[p] = nullptr; });
     D.synced.remove(pages);
@@ -2213,8 +2268,10 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     if (other.any()) convert_pages(t, other);
     if (!want.any()) return;
     {
-        char why[96];
-        std::snprintf(why, sizeof why, "Z24 pages for a load into %s bp %X psm %02X", t.depth ? "depth" : "colour", t.bp, t.psm);
+        // The destination is named only for PS2_HW_STALE's log (the waits report cuts the reason at " into "): no string is formatted per load otherwise (#100).
+        static const bool stale_log = std::getenv("PS2_HW_STALE") != nullptr;
+        char why[96] = "Z24 pages for a load";
+        if (stale_log) std::snprintf(why, sizeof why, "Z24 pages for a load into %s bp %X psm %02X", t.depth ? "depth" : "colour", t.bp, t.psm);
         g->why_read = why;
         z24_to_memory(want);
         g->why_read = "";
@@ -2222,9 +2279,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     check_stale(want, "page load", &t);
     if (!D.deferred.empty() || D.atlas.dirty.any()) {
         // Pages loaded from GS memory are written now: not over pages that waiting work reads or writes, nor the scratch the atlas holds.
-        BlockSet b;
-        want.each([&](std::uint32_t p) { b.set_run(p * 32u, 32); });
-        if (b.intersects(D.def_w) || b.intersects(D.def_r) || b.intersects(D.def_cw) || want.intersects(D.atlas.dirty)) settle("load");
+        if (pages_hit(D.def_w, want) || pages_hit(D.def_r, want) || pages_hit(D.def_cw, want) || want.intersects(D.atlas.dirty)) settle("load");
     }
     const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
     static const bool no_zdefer_env = std::getenv("PS2_HW_NO_ZDEFER") != nullptr, no_zcompute_env = std::getenv("PS2_HW_NO_ZCOMPUTE") != nullptr;
@@ -2251,7 +2306,6 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         auto zr = std::make_shared<std::vector<ZR>>();
         const double dsx = D.options.scale_x, dsy = D.options.scale_y;
         const std::uint32_t dzmax = z_max(t.psm);
-        BlockSet blocks;
         for (const R &r : rects) {
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(r.x0, dsx), Y0 = lo(r.y0, dsy);
@@ -2262,8 +2316,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
             for (std::uint32_t y = r.y0; y <= r.y1; ++y)
                 for (std::uint32_t x = r.x0; x <= r.x1; ++x) data->push_back(read_pixel(t.psm, t.bp, t.bw, x, y) & dzmax);
         }
-        want.each([&](std::uint32_t p) { blocks.set_run(p * 32u, 32); });
-        D.def_w |= blocks;  // whoever reads or writes these Z pages before the strips are recorded settles first
+        want.each([&](std::uint32_t p) { D.def_w.set_run(p * 32u, 32); });  // whoever reads or writes these Z pages before the strips are recorded settles first
         id<MTLTexture> ttex = t.tex, colour = D.hint_color;
         D.deferred.push_back([data, zr, ttex, colour] {
             Draws &D = *g;
@@ -2584,6 +2637,7 @@ void drop_targets() {
             if (t.used != D.frame && (!t.valid.any() || (!owns && t.used + 60 < D.frame))) {
                 ++D.totals.t_dropped;
                 it = map->erase(it);
+                D.all_stale = true;
             } else {
                 ++it;
             }
@@ -2644,7 +2698,8 @@ void record_batch(Draws::Batch &b) {
     [enc setFragmentTexture:b.tex ? b.tex : D.dummy_tex atIndex:1];
     [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2];
     [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
-    [enc setFragmentBytes:b.clut length:sizeof b.clut atIndex:4];
+    if (b.has_clut) [enc setFragmentBytes:b.clut length:sizeof b.clut atIndex:4];
+    else [enc setFragmentBuffer:D.no_clut offset:0 atIndex:4];
     bind_sources(enc, b.view.src, b.srcs);
     [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
     [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
@@ -2655,14 +2710,22 @@ void record_batch(Draws::Batch &b) {
 
 // Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3).
 void flush_batch() {
-    if (!g || !g->batch.prims) return;
-    auto b = std::make_shared<Draws::Batch>(std::move(g->batch));
-    g->batch = Draws::Batch{};
-    if (b->defer) {
-        g->deferred.push_back([b] { record_batch(*b); });
-        return;
+    if (!g || !g->batch.prims || g->recording) return;  // (record_batch's stage_alloc flushes: the batch being recorded is already out of the way)
+    Draws::Batch &B = g->batch;
+    if (B.defer) {
+        g->deferred.push_back([b = std::make_shared<Draws::Batch>(B)] { record_batch(*b); });
+    } else {
+        g->recording = true;
+        record_batch(B);
+        g->recording = false;
     }
-    record_batch(*b);
+    // Emptied in place: the vertex storage stays, the other fields are set when the next primitive starts a batch (B.prims is 0 until then).
+    B.prims = 0;
+    B.verts.clear();
+    B.color = B.depth = B.zsrc = B.tex = nil;
+    B.srcs[0] = B.srcs[1] = B.srcs[2] = nil;
+    B.pso = nil;
+    B.dstate = nil;
 }
 
 // Records the work that waited (in the order of the stream) and the atlas slot's contents into the scratch target's own texture, so that whoever reads what was deferred, or the
@@ -2726,10 +2789,11 @@ void snapshot_clut(int which, bool all) {
     if (srcs.empty() && !all) return;
     if (D.def_w.any()) {
         // Entries read from pages that deferred work writes: that work is recorded first.
-        BlockSet read;
+        bool read = false;
         for (const Draws::ClutEntry &e : D.clut)
-            if (e.src >= 0 && (all || e.src == which) && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != D.atlas.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7) read.set_run(e.v >> 8, 1);
-        if (read.intersects(D.def_w)) settle("snapshot");
+            read = read || (e.src >= 0 && (all || e.src == which) && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != D.atlas.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 &&
+                            D.def_w.any_run(e.v >> 8, 1));
+        if (read) settle("snapshot");
     }
     @autoreleasepool {
         MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:512 height:1 mipmapped:false];
@@ -2771,6 +2835,7 @@ void snapshot_clut(int which, bool all) {
         }
         const int at = static_cast<int>(D.clut_srcs.size());
         D.clut_srcs.push_back({snap, 0, 0, 7});
+        D.clut_compact = false;
         for (std::uint32_t x = 0; x < 512; ++x) {
             Draws::ClutEntry &e = D.clut[x];
             if ((e.src >= 0 && std::find(srcs.begin(), srcs.end(), e.src) != srcs.end()) || (all && e.src < 0)) e.src = at, e.v = x;
@@ -2794,15 +2859,19 @@ void before_write(Target &t, const PageSet &pages) {
 // Sources no entry uses any more are released (indices kept stable by compacting).
 void compact_clut() {
     Draws &D = *g;
-    std::vector<int> map(D.clut_srcs.size(), -1);
-    std::vector<Draws::ClutSrc> kept;
+    std::vector<int> &map = D.clut_map;
+    std::vector<Draws::ClutSrc> &kept = D.clut_kept;
+    map.assign(D.clut_srcs.size(), -1);
+    kept.clear();
     for (Draws::ClutEntry &e : D.clut) {
         if (e.src < 0) continue;
         int &m = map[static_cast<std::size_t>(e.src)];
-        if (m < 0) m = static_cast<int>(kept.size()), kept.push_back(D.clut_srcs[static_cast<std::size_t>(e.src)]);
+        if (m < 0) m = static_cast<int>(kept.size()), kept.push_back(std::move(D.clut_srcs[static_cast<std::size_t>(e.src)]));  // (moved: no retain of its texture)
         e.src = m;
     }
-    D.clut_srcs = std::move(kept);
+    D.clut_srcs.swap(kept);
+    kept.clear();  // (the sources no entry uses: their snapshots are released now)
+    D.clut_compact = true;
 }
 
 // The CLUT as GS memory has it (a state load, a reset, the start): every entry a value.
@@ -2810,6 +2879,7 @@ void clut_from_state() {
     Draws &D = *g;
     for (std::uint32_t i = 0; i < 512; ++i) D.clut[i] = {-1, g_state.clut[i], false, false}, D.clut_values[i] = g_state.clut[i];
     D.clut_srcs.clear();
+    D.clut_compact = true;
 }
 
 // Pages of `t` loaded again from GS memory in a checked run (see checked_run).
@@ -2849,9 +2919,7 @@ void convert_pages(Target &t, const PageSet &pages) {
         }
     const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
     if (!(D.defer_ctx && kind == 0 && !D.hint_depth) && (!D.deferred.empty() || D.atlas.dirty.any())) {
-        BlockSet b;
-        pages.each([&](std::uint32_t p) { b.set_run(p * 32u, 32); });
-        if (b.intersects(D.def_w) || b.intersects(D.def_r) || b.intersects(D.def_cw) || pages.intersects(D.atlas.dirty)) settle("convert");
+        if (pages_hit(D.def_w, pages) || pages_hit(D.def_r, pages) || pages_hit(D.def_cw, pages) || pages.intersects(D.atlas.dirty)) settle("convert");
     }
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
@@ -2865,7 +2933,7 @@ void convert_pages(Target &t, const PageSet &pages) {
         std::vector<MTLScissorRect> rects;
     };
     std::vector<Per> per;
-    BlockSet blocks;
+    std::vector<std::uint32_t> runs;  // the first block of each logical page written (only a deferred conversion marks them)
     for (Target *o : owners) {
         Per u;
         for (SrcUniforms &s : u.w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
@@ -2883,14 +2951,12 @@ void convert_pages(Target &t, const PageSet &pages) {
             const std::uint32_t X1 = std::min<std::uint32_t>(lo(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
             if (X1 <= X0 || Y1 <= Y0) return;
             u.rects.push_back(MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0});
-            blocks.set_run(t.bp + 32u * logical, 32);
+            runs.push_back(t.bp + 32u * logical);
             ++n;
         });
         T.x_conv_pages += n;
         T.x_conv_same += same ? n : 0;
-        char k[64];
-        std::snprintf(k, sizeof k, "%s %02X from %s %02X%s", t.depth ? "Z" : "colour", t.psm, o->depth ? "Z" : "colour", o->psm, same ? " (same layout)" : "");
-        T.x_conv_kinds[k] += n;
+        T.x_conv_kinds[t.psm | (o->psm << 8) | (t.depth ? 1u << 16 : 0u) | (o->depth ? 1u << 17 : 0u) | (same ? 1u << 18 : 0u)] += n;
         per.push_back(std::move(u));
     }
     ++T.x_conv_passes;
@@ -2941,8 +3007,7 @@ void convert_pages(Target &t, const PageSet &pages) {
     };
     if (D.defer_ctx && kind == 0 && !hint_depth) {
         // It reads the owners' pages and writes pages of `t` that no draw reads until the strips own them (they are drawn from the owner's texture until then).
-        D.def_r |= blocks;
-        D.def_cw |= blocks;
+        for (const std::uint32_t b : runs) D.def_r.set_run(b, 32), D.def_cw.set_run(b, 32);
         D.def_cw_tex = ttex;
         ++D.atlas.convs;
         D.deferred.push_back(std::move(record));
@@ -2956,7 +3021,11 @@ struct TexPlan {
     std::uint32_t tsrc = 0;            // the MSL's kTsrc
     Draws::TexEntry *tex = nullptr;    // tsrc 0 and 1
     ViewUniforms view{};
-    std::uint32_t clut[512] = {};
+    // plan_clut filled clut[clut_lo, clut_lo + clut_n) (an indexed texture), the only entries the shader reads (texel_of: CSA * 16 + a 4-bit index, or an 8-bit index);
+    // otherwise the draw reads no palette and binds zeros.
+    bool has_clut = false;
+    std::uint32_t clut_lo = 0, clut_n = 0;
+    std::uint32_t clut[512];
     __strong id<MTLTexture> srcs[3] = {nil, nil, nil};
     bool clut_drawn = false;
     bool loop = false;                 // see Pending
@@ -2999,8 +3068,9 @@ bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt)
     int src;
     bool values, many;
     scan(src, values, many);
+    pl.has_clut = true, pl.clut_lo = lo, pl.clut_n = n;
     if (src < 0) {
-        std::memcpy(pl.clut, D.clut_values, sizeof pl.clut);
+        std::memcpy(pl.clut + lo, D.clut_values + lo, n * 4);
         return false;
     }
     if (values || many) {
@@ -3023,7 +3093,7 @@ bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt)
     pl.view.src[2] = {cs.bp, cs.bw, cs.kind, static_cast<std::uint32_t>(cs.tex.width), static_cast<std::uint32_t>(cs.tex.height), one ? 1.0f : static_cast<float>(D.options.scale_x),
                       one ? 1.0f : static_cast<float>(D.options.scale_y), cs.ox, cs.oy};
     pl.srcs[2] = cs.tex;
-    for (std::uint32_t i = 0; i < 512; ++i) pl.clut[i] = D.clut[i].src == src ? D.clut[i].v | (D.clut[i].half ? 0x80000000u : 0u) | (D.clut[i].rgb ? 0x40000000u : 0u) : 0u;
+    for (std::uint32_t i = lo; i < lo + n; ++i) pl.clut[i] = D.clut[i].src == src ? D.clut[i].v | (D.clut[i].half ? 0x80000000u : 0u) | (D.clut[i].rgb ? 0x40000000u : 0u) : 0u;
     return true;
 }
 
@@ -3224,9 +3294,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     pl.reads = pl.copies.empty() ? 1 : 2;
     ++(direct ? T.x_direct : s1 ? T.x_view2 : T.x_view);
     T.x_copy += !pl.copies.empty();
-    char kind[96];
-    std::snprintf(kind, sizeof kind, "PSM %02X from %s %02X%s, %s", c.tpsm, s0->depth ? "Z" : "colour", s0->psm, s1 ? " and another target" : "", direct ? "in place" : "through GS addresses");
-    ++T.x_kinds[kind];
+    ++T.x_kinds[c.tpsm | (s0->psm << 8) | (s0->depth ? 1u << 16 : 0u) | (s1 ? 1u << 17 : 0u) | (direct ? 1u << 18 : 0u)];
     return true;
 }
 
@@ -3242,8 +3310,8 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t tc = static_cast<std::uint32_t>(texclut), cbw = tc & 0x3Fu, cou = (tc >> 6) & 0x3Fu, cov = (tc >> 12) & 0x3FFu;
     struct E { std::uint32_t slot, x, y, bw, a; };
-    std::vector<E> list;
-    list.reserve(entries);
+    E list_buf[256];  // (a vector here was an allocation per load: ~1600 loads per race frame, #100)
+    std::uint32_t list_n = 0;
     for (std::uint32_t i = 0; i < entries; ++i) {
         E e{};
         if (csm) {
@@ -3258,12 +3326,16 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
             e.bw = 1, e.slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
         }
         e.a = pixel_address(cformat, cbp, e.bw, e.x, e.y);
-        list.push_back(e);
+        list_buf[list_n++] = e;
     }
+    const std::span<const E> list(list_buf, list_n);
     ++T.x_cluts;
     // The entries this load replaces are dead from here: nothing copies them out when their pages are drawn over.
-    for (const E &e : list) D.clut[e.slot] = {-1, 0u, half, rgb};
-    compact_clut();
+    // Compacted only when that changes something: an entry that pointed at a source died, or something left the sources uncompacted (#100: two compactions per load, ~1600
+    // loads per race frame).
+    bool killed = false;
+    for (const E &e : list) killed = killed || D.clut[e.slot].src >= 0, D.clut[e.slot] = {-1, 0u, half, rgb};
+    if (killed || !D.clut_compact) compact_clut();
     if (checked_run()) {
         // The reference's entries (see checked_run): the owned pages it reads loaded again from GS memory.
         std::vector<std::pair<Target *, PageSet>> by;
@@ -3283,6 +3355,19 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
         z24_to_memory(cp);
     }
     bool from = false;
+    // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.
+    // (Unretained: ARC retained and released the texture per entry otherwise. The sources keep it alive.)
+    __unsafe_unretained id<MTLTexture> last_tex = nil;
+    std::int32_t last_ox = 0, last_oy = 0;
+    int last_at = -1;
+    const auto find_src = [&](__unsafe_unretained id<MTLTexture> tex, std::int32_t ox, std::int32_t oy) {
+        if (last_at >= 0 && last_tex == tex && last_ox == ox && last_oy == oy) return last_at;
+        int at = -1;
+        for (std::size_t s = 0; s < D.clut_srcs.size() && at < 0; ++s)
+            if (D.clut_srcs[s].tex == tex && D.clut_srcs[s].ox == ox && D.clut_srcs[s].oy == oy) at = static_cast<int>(s);
+        if (at >= 0) last_tex = tex, last_ox = ox, last_oy = oy, last_at = at;
+        return at;
+    };
     for (const E &e : list) {
         Draws::ClutEntry &c = D.clut[e.slot];
         Target *o = D.owner[(e.a >> 13) % kPages];
@@ -3300,8 +3385,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
         if (A.tid && o->id == A.tid && A.slot_valid && e.a >= slot_lo && e.a < slot_lo + 8192u && A.dirty.test((e.a >> 13) % kPages)) {
             // The scratch's newest contents are in the current slot of the atlas (#90, step 3): the entries are read there, and nothing copies them out when the next tile's scratch is drawn.
             const std::int32_t ox = -static_cast<std::int32_t>((A.cur % A.cols) * A.slot_w), oy = -static_cast<std::int32_t>((A.cur / A.cols) * A.slot_h);
-            for (std::size_t s = 0; s < D.clut_srcs.size() && at < 0; ++s)
-                if (D.clut_srcs[s].tex == A.tex && D.clut_srcs[s].ox == ox && D.clut_srcs[s].oy == oy) at = static_cast<int>(s);
+            at = find_src(A.tex, ox, oy);
             if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({A.tex, o->bp, o->bw, kind, ox, oy});
             if (!A.slot_read) {
                 A.slot_read = true;
@@ -3309,14 +3393,13 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
             }
         } else {
             ++o->clut_reads;
-            for (std::size_t s = 0; s < D.clut_srcs.size() && at < 0; ++s)
-                if (D.clut_srcs[s].tex == o->tex && D.clut_srcs[s].ox == 0 && D.clut_srcs[s].oy == 0) at = static_cast<int>(s);
+            at = find_src(o->tex, 0, 0);
             if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({o->tex, o->bp, o->bw, kind});
         }
         c = {at, e.a, half, rgb};
     }
     T.x_clut_from += from;
-    compact_clut();
+    if (from) compact_clut();  // (entries set to values only leave the sources as compact as they were)
 }
 
 // The pipeline for a key, made on whatever thread calls this. The binary archive is asked first (a hit costs no compile); a miss compiles and adds the result to the archive.
@@ -3497,6 +3580,7 @@ bool start(const Options &o) {
     if (!hwmetal::active()) return false;
     @autoreleasepool {
         auto *d = new Draws;
+        std::memset(d->batch.clut, 0, sizeof d->batch.clut);  // left uninitialised by Batch (only a range of it is written per batch): what the GPU gets stays deterministic
         d->options = o;
         d->device = hwmetal::device();
         d->queue = hwmetal::queue();
@@ -3741,6 +3825,7 @@ bool start(const Options &o) {
             td.usage = MTLTextureUsageShaderRead;
             td.storageMode = MTLStorageModePrivate;
             d->dummy_tex = [d->device newTextureWithDescriptor:td];  // bound to untextured draws, never read
+            d->no_clut = [d->device newBufferWithLength:512 * 4 options:MTLResourceStorageModeShared];  // zeroed by Metal
         }
         if (!o.out.empty()) {
             d->tsv = std::fopen(o.out.c_str(), "w");
@@ -3865,17 +3950,20 @@ void atlas_advance() {
 // texture was when the epoch began, not as the previous tile left it, so the schedule is exact only when every tile's draws cover its colour before reading it, as the loop's do).
 void atlas_cover(const Cfg &c, const Rect &r) {
     Draws::Atlas &A = g->atlas;
+    // The rectangle's columns in a row (it lies in the 64 x 32 slot: atlas eligibility).
+    const std::uint32_t wd = static_cast<std::uint32_t>(r.x1 - r.x0 + 1);
+    const std::uint64_t row = (wd >= 64 ? ~0ull : (1ull << wd) - 1) << r.x0;
     const bool rgb_masked = (c.fbmsk & 0x00FFFFFFu) != 0;
     if (c.abe || rgb_masked || c.date || (c.zte && c.ztst != 1)) {  // reads the destination (blend, mask) or may keep it (tests that can fail)
         bool miss = false;
-        for (int y = r.y0; y <= r.y1; ++y)
-            for (int x = r.x0; x <= r.x1; ++x) miss = miss || !A.cov[y * 64 + x];
+        for (int y = r.y0; y <= r.y1; ++y) miss = miss || (A.cov[y] & row) != row;
         A.uncovered += miss;
     }
     if (rgb_masked || c.ate || c.date || (c.zte && c.ztst != 1)) return;
-    for (int y = r.y0; y <= r.y1; ++y)
-        for (int x = r.x0; x <= r.x1; ++x)
-            if (!A.cov[y * 64 + x]) A.cov[y * 64 + x] = 1, ++A.cov_n;
+    for (int y = r.y0; y <= r.y1; ++y) {
+        A.cov_n += static_cast<std::uint32_t>(std::popcount(row & ~A.cov[y]));
+        A.cov[y] |= row;
+    }
 }
 
 // Before a draw is prepared: records the waiting work it would conflict with, finds out whether it is a strip of the loop (its work waits) or a draw of the palette scratch
@@ -3903,18 +3991,25 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
     if (!D.deferred.empty() || A.dirty.any()) {
         const char *why = nullptr;
         if (!D.deferred.empty() && !rt.strip) {
-            BlockSet wr = blocks_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1), rd;
-            if (zt) (c.zmsk ? rd : wr) |= blocks_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-            if (c.tme) {
-                rd |= blocks_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
-                if (indexed(c.tpsm))
-                    for (std::uint32_t i = clo; i < clo + cn; ++i) {
-                        const Draws::ClutEntry &e = D.clut[i & 511u];
-                        if (e.src >= 0 && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != A.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7) rd.set_run(e.v >> 8, 1);
-                    }
+            // Written: the frame, and Z unless masked. Read: Z when masked, the texture and the CLUT entries it reads in targets.
+            const bool zw = zt && !c.zmsk, zr = zt && c.zmsk;
+            const auto writes = [&](const BlockSet &s) {
+                return rect_hits(s, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1) || (zw && rect_hits(s, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1));
+            };
+            if (writes(D.def_w) || writes(D.def_r) || (color.tex == D.def_cw_tex && writes(D.def_cw))) {
+                why = "write over deferred";
+            } else {
+                bool rd = zr && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
+                if (!rd && c.tme) {
+                    rd = rect_hits(D.def_w, c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
+                    if (indexed(c.tpsm))
+                        for (std::uint32_t i = clo; i < clo + cn && !rd; ++i) {
+                            const Draws::ClutEntry &e = D.clut[i & 511u];
+                            rd = e.src >= 0 && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != A.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 && D.def_w.any_run(e.v >> 8, 1);
+                        }
+                }
+                if (rd) why = "read of deferred";
             }
-            if (wr.intersects(D.def_w) || wr.intersects(D.def_r) || (color.tex == D.def_cw_tex && wr.intersects(D.def_cw))) why = "write over deferred";
-            else if (rd.intersects(D.def_w)) why = "read of deferred";
         }
         if (!why && A.dirty.any()) {
             const PageSet tp = c.tme ? hwpages::pages_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1) : PageSet{};
@@ -4204,13 +4299,13 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         // A strip's work waits for the pass over its target; anything else that would be a strip is recorded now, after the work that waited before it.
         const bool defer_this = rt.strip && plan.view.clut_addr && plan.srcs[2] == D.atlas.tex && plan.copies.empty() && !depth && variants.size() == 1;
         if (rt.strip && !defer_this) settle("strip fallback");
-        BlockSet strip_w, strip_r;
-        if (defer_this) {
+        // What a deferred strip writes (its frame) and reads (Z, a texture read from the targets), marked in the hazard sets when it is queued.
+        const auto mark_strip = [&] {
             const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
-            strip_w = blocks_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
-            if (zt) strip_r |= blocks_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-            if (plan.tsrc >= 2) strip_r |= blocks_of(c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
-        }
+            rect_mark(D.def_w, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
+            if (zt) rect_mark(D.def_r, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
+            if (plan.tsrc >= 2) rect_mark(D.def_r, c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
+        };
 
         const double sx = D.options.scale_x, sy = D.options.scale_y;
         // The viewport reaches past the target by a margin (GS vertices lie anywhere in +-2048 and a triangle half off the screen is common: UI quads, floors). The rasteriser clips
@@ -4349,7 +4444,9 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                                   B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso && B.dstate == ds && B.per == per &&
                                   B.mgx == mgx && B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 &&
                                   B.srcs[0] == plan.srcs[0] && B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &v, sizeof v) == 0 &&
-                                  std::memcmp(&B.view, &plan.view, sizeof plan.view) == 0 && std::memcmp(B.clut, plan.clut, sizeof plan.clut) == 0;
+                                  std::memcmp(&B.view, &plan.view, sizeof plan.view) == 0 && B.has_clut == plan.has_clut &&
+                                  (!plan.has_clut || (B.clut_lo == plan.clut_lo && B.clut_n == plan.clut_n &&
+                                                      std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0));
                 if (!same) {
                     flush_batch();
                     B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso, B.dstate = ds, B.per = per;
@@ -4358,12 +4455,13 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                     B.mgx = mgx, B.mgy = mgy, B.sc[0] = sc_x0, B.sc[1] = sc_y0, B.sc[2] = sc_x1 - sc_x0, B.sc[3] = sc_y1 - sc_y0;
                     for (int si = 0; si < 3; ++si) B.srcs[si] = plan.srcs[si];
                     B.v = v, B.view = plan.view;
-                    std::memcpy(B.clut, plan.clut, sizeof B.clut);
+                    B.has_clut = plan.has_clut, B.clut_lo = plan.clut_lo, B.clut_n = plan.clut_n;
+                    if (plan.has_clut) std::memcpy(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4);
                 }
                 B.verts.insert(B.verts.end(), ring, ring + nverts);
                 ++B.prims;
                 ++D.cur.draws;
-                if (defer_this) D.def_w |= strip_w, D.def_r |= strip_r, ++D.atlas.strips;
+                if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant must follow the first in order, and a region copy is overwritten by the next one.
                 if (p.checked || D.options.check_targets || variants.size() > 1 || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
                 if (D.early_calls && D.since_commit >= D.early_calls) submit(false);
@@ -5151,11 +5249,24 @@ int finish() {
         std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
                              "(a copy of the region first, %.1f Mpixels copied); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
                      u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
-        for (const auto &[k, n] : T.x_kinds) std::fprintf(stderr, "[hw]   %s: %llu\n", k.c_str(), u(n));
+        // Printed by name, in name order.
+        const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
+            std::map<std::string, std::uint64_t> out;
+            for (const auto &[k, n] : m) {
+                char b[96];
+                const std::uint32_t a = k & 0xFFu, o = (k >> 8) & 0xFFu;
+                const bool ad = (k >> 16) & 1u, od = (k >> 17) & 1u, f = (k >> 18) & 1u;
+                if (conv) std::snprintf(b, sizeof b, "%s %02X from %s %02X%s", ad ? "Z" : "colour", a, od ? "Z" : "colour", o, f ? " (same layout)" : "");
+                else std::snprintf(b, sizeof b, "PSM %02X from %s %02X%s, %s", a, ad ? "Z" : "colour", o, od ? " and another target" : "", f ? "in place" : "through GS addresses");
+                out[b] += n;
+            }
+            for (const auto &[k, n] : out) std::fprintf(stderr, "[hw]   %s: %llu\n", k.c_str(), u(n));
+        };
+        named(T.x_kinds, false);
         std::fprintf(stderr, "[hw] pages a draw needs that another target owns (#81): %llu converted on the GPU in %llu passes, %llu of them from a target with the same layout (read at the scale); "
                              "%llu loaded from GS memory because a Z24 target owns them (it does not keep the byte above the 24 bits), as are %llu textures and %llu CLUT entries over its pages\n",
                      u(T.x_conv_pages), u(T.x_conv_passes), u(T.x_conv_same), u(T.x_z24_pages), u(T.x_z24_tex), u(T.x_z24_clut));
-        for (const auto &[k, n] : T.x_conv_kinds) std::fprintf(stderr, "[hw]   %s: %llu\n", k.c_str(), u(n));
+        named(T.x_conv_kinds, true);
         std::fprintf(stderr, "[hw] CLUTs (#82): %llu loads, %llu with entries in a target (read there by the shader); %llu snapshots (entries copied out before their target was drawn over, or gathered "
                              "from several places); %llu draws with GS memory's indices and a palette from a target; %llu value entries read by checked draws DIFFER from the CPU renderer's CLUT\n",
                      u(T.x_cluts), u(T.x_clut_from), u(T.x_snaps), u(T.x_indexed), u(T.x_clut_bad));
