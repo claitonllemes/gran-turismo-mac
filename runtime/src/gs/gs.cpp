@@ -277,6 +277,41 @@ void exact_download() {
     }
 }
 
+// #114: the bits of GS memory a host upload writes, for hwdraw's merge of the upload into the target that owns a page. The same addresses as write_px, a mask instead of the value.
+std::uint8_t *g_wmask = nullptr;
+std::uint32_t g_wmask_lo = ~0u, g_wmask_hi = 0;
+
+void mark_bits(std::uint32_t a, std::uint32_t bytes, std::uint32_t bits) {
+    for (std::uint32_t i = 0; i < bytes; ++i) {
+        const std::uint32_t at = wrap(a + i);
+        g_wmask[at] |= static_cast<std::uint8_t>(bits >> (8 * i));
+        g_wmask_lo = std::min(g_wmask_lo, at), g_wmask_hi = std::max(g_wmask_hi, at + 1);
+    }
+}
+
+[[gnu::noinline]] void mask_px(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
+    switch (psm) {
+    case PSMCT32: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0xFFFFFFFFu); break;
+    case PSMZ32: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_offz32[y & 31][x & 63], 4, 0xFFFFFFFFu); break;
+    case PSMCT24: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0x00FFFFFFu); break;
+    case PSMZ24: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_offz32[y & 31][x & 63], 4, 0x00FFFFFFu); break;
+    case PSMCT16: mark_bits(page_address(bp, bw, x, y, 64, 64) + g_off16[y & 63][x & 63], 2, 0xFFFFu); break;
+    case PSMCT16S: mark_bits(page_address(bp, bw, x, y, 64, 64) + g_off16s[y & 63][x & 63], 2, 0xFFFFu); break;
+    case PSMZ16: mark_bits(page_address(bp, bw, x, y, 64, 64) + g_offz16[y & 63][x & 63], 2, 0xFFFFu); break;
+    case PSMZ16S: mark_bits(page_address(bp, bw, x, y, 64, 64) + g_offz16s[y & 63][x & 63], 2, 0xFFFFu); break;
+    case PSMT8: mark_bits(page_address(bp, bw, x, y, 128, 64) + g_off8[y & 63][x & 127], 1, 0xFFu); break;
+    case PSMT4: {
+        const std::uint32_t n = g_off4[y & 127][x & 127];
+        mark_bits(page_address(bp, bw, x, y, 128, 128) + n / 2, 1, (n & 1u) ? 0xF0u : 0x0Fu);
+        break;
+    }
+    case PSMT8H: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0xFF000000u); break;
+    case PSMT4HL: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0x0F000000u); break;
+    case PSMT4HH: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0xF0000000u); break;
+    default: mark_bits(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63], 4, 0xFFFFFFFFu); break;
+    }
+}
+
 void transfer_pixel(std::uint32_t value) {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
     const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu;
@@ -288,6 +323,7 @@ void transfer_pixel(std::uint32_t value) {
     const std::uint32_t rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     if (!g_transfer.active || !rrw) return;
     write_pixel(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, value);
+    if (g_wmask) [[unlikely]] mask_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu);
     if (++g_transfer.x >= rrw) {
         g_transfer.x = 0;
         if (++g_transfer.y >= rrh) g_transfer.active = false;
@@ -316,6 +352,7 @@ void feed_run(const std::uint8_t *data, std::size_t bytes) {
         } else if constexpr (Bits == 8) v = data[i];
         else v = (data[i / 2] >> ((i & 1u) * 4)) & 15u;
         write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, v);
+        if (g_wmask) [[unlikely]] mask_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu);
         if (++x >= rrw) {
             x = 0;
             if (++y >= rrh) active = false;
@@ -348,6 +385,7 @@ void feed_pixels(const std::uint8_t *data, std::size_t bytes, std::uint32_t psm)
             std::uint32_t v;
             std::memcpy(&v, data + i * 4, 4);
             write_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, v);
+            if (g_wmask) [[unlikely]] mask_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu);
             if (++g_transfer.x >= rrw) {
                 g_transfer.x = 0;
                 if (++g_transfer.y >= rrh) g_transfer.active = false;
@@ -506,6 +544,15 @@ void swizzle_tables(std::vector<std::uint32_t> &out) {
 std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
     return wrap(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63]);
 }
+
+void set_write_mask(std::uint8_t *mask) {
+    g_wmask = mask;
+    if (mask) g_wmask_lo = ~0u, g_wmask_hi = 0;  // the range stays readable after the mask is taken away
+}
+
+void write_mask_range(std::uint32_t &lo, std::uint32_t &hi) { lo = g_wmask_lo, hi = g_wmask_hi; }
+
+bool upload_active() { return g_transfer.active && (g_state.trxdir & 3u) == 0; }
 
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
     switch (psm) {
