@@ -1154,7 +1154,7 @@ struct Pending {
 };
 
 struct Totals {
-    std::uint64_t draws = 0, textured = 0, unsupported = 0, drawn = 0, checked = 0;
+    std::uint64_t draws = 0, textured = 0, unsupported = 0, drawn = 0, checked = 0, fast = 0;  // fast: primitives of a run (#103)
     std::uint64_t by_prim[4] = {};
     std::uint64_t pixels = 0, changed = 0, any_diff = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0;
     std::uint64_t line_z = 0, z_aliased = 0, z_pixels = 0, z_diff1 = 0, z_defect = 0, z_noise = 0, draws_bad = 0, draws_z_bad = 0;
@@ -1413,6 +1413,22 @@ struct Draws {
         bool defer = false;
     } batch;
     bool recording = false;  // flush_batch is recording `batch` in place
+    // A run of primitives with one GS setup (#103): most primitives (88% in the race) differ from the one before only in their vertices. After a primitive took the full path
+    // with nothing that depends on its vertices beyond its rectangle, the next one with the same setup (gs.cpp's g_setup_generation) and nothing else in between (`epoch`) only
+    // checks what its vertices change (rectangle, pages, the alpha bound of a fixed-function blend) and appends them to the batch. Cleared by flush_batch and every other event.
+    struct Run {
+        bool live = false;
+        std::uint32_t setup = 0;
+        std::uint64_t epoch = 0;
+        Cfg c{};
+        Target *color = nullptr, *zt = nullptr;
+        int nverts = 0;
+        bool sched = false, zwrite = false, atlas = false;  // atlas: draws of the palette scratch into its atlas slot (#90)
+        PageSet cpages, zpages, tex;  // pages the run drew into its colour and Z targets; every page its texture reads (all levels)
+        bool alpha_key = false, fixed = false;  // the fixed-function blend depends on the vertices' alpha (alpha_bound), and what it was
+        std::uint32_t tex_alpha = 0;
+    } run;
+    std::uint64_t epoch = 0;  // bumped by every hwdraw event other than a primitive the Metal path drew
     // The palette scratch atlas and the deferred strips (#90, step 3). The colour-tile loop draws, per tile, a 64x32 palette scratch (48 sprites reading the scene tile through a
     // palette), loads 8 CLUTs from it and draws 8 strips into the scene tile with them. Every tile's scratch goes to its own slot of one atlas texture, so that the CLUT entries
     // never need a snapshot and consecutive tiles' scratch draws are one render pass; the strips (and the conversions of the pages they draw into) wait in `deferred` and are
@@ -2727,6 +2743,7 @@ void record_batch(Draws::Batch &b) {
 // Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3).
 void flush_batch() {
     if (!g || !g->batch.prims || g->recording) return;  // (record_batch's stage_alloc flushes: the batch being recorded is already out of the way)
+    g->run.live = false;
     Draws::Batch &B = g->batch;
     if (B.defer) {
         g->deferred.push_back([b = std::make_shared<Draws::Batch>(B)] { record_batch(*b); });
@@ -4468,6 +4485,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         // `how`: which pipelines draw the primitive. Auto is the configured mode: the specialised pipeline when it is ready, else the ubershader (async); the specialised one built on
         // this thread (sync); the ubershader only (uber).
         enum class How { Auto, Uber, Specialised };
+        bool used_uber = false;
         const auto encode = [&](How how) -> bool {
             if (p.checked) blit_stage();  // the staged rectangle is 1x data from GS memory: only checked runs have it (D.stage is null at other scales)
             if (!plan.copies.empty()) {
@@ -4495,6 +4513,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                     break;
                 }
                 if (how == How::Auto) ++(uber ? D.totals.draws_uber : D.totals.draws_spec);
+                used_uber = used_uber || uber;
                 // The discrete state, for the ubershader (a specialised pipeline has it in its function constants and ignores these).
                 DrawUniforms v = u;
                 v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = static_cast<std::uint32_t>(c.atst);
@@ -4590,7 +4609,132 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         }
         if (!encode(How::Auto)) return true;
         mark();
+        // The run this primitive starts or continues (#103): only when nothing of the full path depends on its vertices beyond the rectangle and the alpha bound.
+        Draws::Run &R = D.run;
+        const bool zwrite = zt && !c.zmsk;
+        // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && variants.size() == 1 && plan.copies.empty() && !rt.strip &&
+                      !defer_this && D.batch.prims && (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
+        // before_write is a no-op on any page only while no CLUT entry lives in these targets.
+        for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);
+        if (!simple) {
+            R.live = false;
+            return true;
+        }
+        const bool more = R.live && R.setup == g_setup_generation && R.epoch == D.epoch && R.color == &color && R.zt == zt && R.atlas == rt.atlas;
+        if (!more) {
+            R.cpages = PageSet{}, R.zpages = PageSet{}, R.tex = PageSet{};
+            if (c.tme) {
+                const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
+                for (std::uint32_t n = 0; n <= c.mxl; ++n)
+                    R.tex |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
+            }
+        }
+        R.cpages |= color_pages;
+        if (zwrite) R.zpages |= z_pages;
+        // A texture over pages the run writes is planned differently once they are written (ownership, feedback copies).
+        if (R.tex.intersects(R.cpages) || R.tex.intersects(R.zpages)) {
+            R.live = false;
+            return true;
+        }
+        R.live = true, R.setup = g_setup_generation, R.epoch = D.epoch, R.c = c, R.color = &color, R.zt = zt, R.nverts = nverts, R.sched = sched, R.zwrite = zwrite, R.atlas = rt.atlas;
+        R.alpha_key = c.abe && !c.pabe && c.colclamp && fclass != 2 && c.c == 0 && fixed_blend(c.a, c.b, c.d).ok;
+        R.tex_alpha = tex ? tex->max_alpha : c.tme ? 255u : 0u;
+        R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
     }
+    return true;
+}
+
+// The next primitive of a run (#103), when what its vertices change keeps it in the run: the same as the full path would record, without planning it again.
+bool draw_fast(const Vertex *v, int count) {
+    Draws &D = *g;
+    Draws::Run &R = D.run;
+    if (!R.live || R.setup != g_setup_generation || R.epoch != D.epoch || !D.batch.prims) return false;
+    const Cfg &c = R.c;
+    if (c.prim >= 3 && c.prim <= 5 && count < 3) return false;
+    const int nverts = R.nverts;
+    Rect r = draw_rect(c, v, nverts);
+    if (r.empty()) return false;
+    const Rect r_margin = r;
+    bool tight = false;
+    if (R.sched && c.prim == 6) {
+        const std::int32_t x0 = static_cast<std::int32_t>(v[0].x) - c.ofx, x1 = static_cast<std::int32_t>(v[1].x) - c.ofx, y0 = static_cast<std::int32_t>(v[0].y) - c.ofy,
+                           y1 = static_cast<std::int32_t>(v[1].y) - c.ofy;
+        if (((x0 | x1 | y0 | y1) & 15) == 0) {
+            const Rect t{std::max(std::min(x0, x1) / 16, r.x0), std::max(std::min(y0, y1) / 16, r.y0), std::min(std::max(x0, x1) / 16 - 1, r.x1), std::min(std::max(y0, y1) / 16 - 1, r.y1)};
+            if (!t.empty() && std::min(x0, x1) >= 0 && std::min(y0, y1) >= 0) r = t, tight = true;
+        }
+    }
+    Target &color = *R.color;
+    Target *zt = R.zt;
+    // target_for would grow a target the rectangle reaches past.
+    const auto fits = [&](const Target &t) {
+        std::uint32_t pw, ph;
+        hwpages::page_dims(t.psm, pw, ph);
+        const std::uint32_t rows = static_cast<std::uint32_t>(std::max(c.scay1 + 1, r.y1 + 1));
+        return std::min<std::uint32_t>((rows + ph - 1) / ph * ph, 4096) <= t.h1;
+    };
+    if (!fits(color) || (zt && !fits(*zt))) return false;
+    const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
+    const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
+    // Pages the run has not drawn yet are drawn the full way below (owner, the other targets' copies), unless the run's texture reads them (planned differently then).
+    const PageSet new_color = color_pages.without(R.cpages);
+    if (new_color.intersects(R.tex)) return false;
+    // schedule_pre's part that depends on the rectangle (the rest is the setup's: the texture and CLUT reads, which nothing in a run changes): writes over waiting work, pages
+    // whose newest contents are in the atlas, and for a draw into the atlas slot the slot's bounds.
+    if (R.atlas && !(tight && r.x0 >= 0 && r.y0 >= 0 && r.x1 <= 63 && r.y1 <= 31)) return false;
+    if (!D.deferred.empty()) {
+        const auto writes = [&](const BlockSet &s) {
+            return rect_hits(s, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1) || (R.zwrite && rect_hits(s, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1));
+        };
+        if (writes(D.def_w) || writes(D.def_r) || (color.tex == D.def_cw_tex && writes(D.def_cw))) return false;
+        if (zt && !R.zwrite && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1)) return false;
+    }
+    const auto held = [&](const Target &t, std::uint32_t psm, std::uint32_t bp, const PageSet &pages) {  // ensure() would load nothing
+        const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1),
+                                                          static_cast<std::uint32_t>(r_margin.y1))
+                                      : pages;
+        return !(touched & t.pages).without(t.valid).any();
+    };
+    if (!held(color, c.fpsm, c.fbp, color_pages)) return false;
+    PageSet z_pages;
+    if (zt) {
+        z_pages = hwpages::pages_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
+        if ((R.zwrite && z_pages.without(R.zpages).intersects(R.tex)) || !held(*zt, c.zpsm, c.zbp, z_pages)) return false;
+    }
+    if (!R.atlas && D.atlas.dirty.any() && (color_pages.intersects(D.atlas.dirty) || (R.zwrite && z_pages.intersects(D.atlas.dirty)))) return false;
+    std::uint32_t vertex_alpha_max = 0;
+    for (int i = 0; i < nverts; ++i) vertex_alpha_max = std::max<std::uint32_t>(vertex_alpha_max, v[i].a);
+    if (R.alpha_key && (alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80) != R.fixed) return false;
+    // What the full path records for it: its vertices in the batch, its pages drawn (already the run's: only their serials move).
+    Draws::Batch &B = D.batch;
+    for (int i = 0; i < nverts; ++i) {
+        const Vertex &s = v[i];
+        B.verts.push_back(HwVertex{s.x, s.y, s.z, static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) | (static_cast<std::uint32_t>(s.a) << 24),
+                                   s.f, s.q, s.s, s.t, s.u, s.v});
+    }
+    ++B.prims;
+    ++D.cur.draws;
+    Totals &T = D.totals;
+    ++T.draws, ++T.drawn, ++T.fast;
+    D.pending.active = false;
+    if (R.atlas) atlas_cover(c, r);
+    // drawn(), cheaper on the run's pages: they are this target's already and no other target holds them.
+    const auto mark = [&](Target &t, const PageSet &pages, const PageSet &fresh, PageSet &run_pages) {
+        if (fresh.any()) {
+            drawn(t, pages);
+            run_pages |= fresh;
+            return;
+        }
+        bump(pages);
+        D.synced.remove(pages);
+        T.t_draw_pages += pages.count();
+    };
+    mark(color, color_pages, new_color, R.cpages);
+    if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages);
+    if (R.atlas) D.atlas.dirty |= color_pages;
+    D.drew = true;
+    if (B.verts.size() >= 65536) flush_batch();
     return true;
 }
 
@@ -4599,8 +4743,11 @@ bool before(const State &st, const Vertex *v, int count) {
     checkpoint();
     if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
     g->drew = false;
+    static const bool no_fast = std::getenv("PS2_HW_NO_FAST") != nullptr;
+    if (!no_fast && draw_fast(v, count)) return true;
     const bool taken = draw_metal(st, v, count);
     if (!g->drew) {
+        ++g->epoch;
         settle("cpu draw");  // pages the CPU renderer writes are GS memory's again: the work waiting on them is recorded first
         cpu_draw(st, v, count);
     }
@@ -5032,12 +5179,14 @@ void after() {
 
 void flush() {
     if (!g) return;
+    ++g->epoch;
     settle("present");
     submit(false);
 }
 
 void vblank(std::uint64_t frame) {
     if (!g) return;
+    ++g->epoch;
     Totals &T = g->totals;
     settle("vblank");
     g->atlas.tid = 0, g->atlas.target = nullptr, g->atlas.slot_valid = false;  // the targets may be dropped below: the next frame's loop starts over
@@ -5068,6 +5217,7 @@ void scale(double &x, double &y) {
 
 bool page_target(std::uint32_t page, PageTarget &out) {
     if (!g) return false;
+    ++g->epoch;
     settle("present");
     const Target *t = g->owner[page % kPages];
     if (!t || t->depth || !t->tex) return false;
@@ -5077,6 +5227,7 @@ bool page_target(std::uint32_t page, PageTarget &out) {
 
 void transfer(const State &s, std::uint64_t dir) {
     if (!g) return;
+    ++g->epoch;
     Draws &D = *g;
     Totals &T = D.totals;
     settle("transfer");
@@ -5122,11 +5273,12 @@ void transfer(const State &s, std::uint64_t dir) {
 }
 
 void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
-    if (g) clut_load_impl(tex0, texclut);
+    if (g) ++g->epoch, clut_load_impl(tex0, texclut);
 }
 
 void memory_loaded() {
     if (!g) return;
+    ++g->epoch;
     Draws &D = *g;
     settle("memory");
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
@@ -5143,6 +5295,7 @@ void memory_loaded() {
 
 void save_memory() {
     if (!g) return;
+    ++g->epoch;
     PageSet all;
     for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
     write_back(all, Back::State);
@@ -5243,6 +5396,9 @@ void et_report() {
 
 void waits_report() {
     if (!g) return;
+    if (g_trace_waits)
+        std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n", static_cast<unsigned long long>(g->totals.drawn),
+                     static_cast<unsigned long long>(g->totals.fast));
     if (g_trace_waits) {
         const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
         std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());
