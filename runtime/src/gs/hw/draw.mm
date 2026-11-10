@@ -1322,6 +1322,16 @@ struct Draws {
     std::vector<ClutSrc> clut_kept;
     ClutEntry clut[512];
     std::uint32_t clut_values[512] = {};   // the values of the value entries (for the CPU decode and its key)
+    // CLUT loads' entry lists by TEX0 / TEXCLUT (#104): the slots, GS addresses and pages of a load depend on its registers only, and the race repeats ~1600 loads per frame
+    // over a few dozen keys. Direct-mapped, the full key compared.
+    struct ClutPlan {
+        std::uint64_t key = ~0ull;
+        std::uint32_t n = 0;
+        std::uint16_t slot[256];
+        std::uint32_t a[256];
+        PageSet pages;
+    };
+    std::array<ClutPlan, 64> clut_plans;
     id<MTLRenderPipelineState> snap_pso = nil;
     id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
     id<MTLRenderPipelineState> load_pso_z = nil, conv_pso_z = nil;  // the depth kind inside a draw pass (a colour attachment with no write)
@@ -3393,40 +3403,49 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     const std::uint32_t cformat = cpsm == 0 ? PSMCT32 : cpsm;
     const bool half = cformat == PSMCT16 || cformat == PSMCT16S, rgb = cformat == PSMCT24;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
-    const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t tc = static_cast<std::uint32_t>(texclut), cbw = tc & 0x3Fu, cou = (tc >> 6) & 0x3Fu, cov = (tc >> 12) & 0x3FFu;
-    struct E { std::uint32_t slot, x, y, bw, a; };
-    E list_buf[256];  // (a vector here was an allocation per load: ~1600 loads per race frame, #100)
-    std::uint32_t list_n = 0;
-    for (std::uint32_t i = 0; i < entries; ++i) {
-        E e{};
-        if (csm) {
-            e.x = cou * 16 + i, e.y = cov, e.bw = cbw, e.slot = (csa * 16 + i) & 511u;
-        } else {
-            if (eight) {
-                const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
-                e.x = j & 15u, e.y = j >> 4;
+    // The entry list (slot, GS address of each entry) and its pages, from the plan cache (#104).
+    const std::uint64_t key = cbp | (static_cast<std::uint64_t>(cformat) << 14) | (static_cast<std::uint64_t>(csm) << 18) | (static_cast<std::uint64_t>(csa) << 19) |
+                              (static_cast<std::uint64_t>(eight) << 24) | (csm ? static_cast<std::uint64_t>(tc & 0x3FFFFFu) << 25 : 0ull);
+    Draws::ClutPlan &P = D.clut_plans[(key ^ (key >> 17) ^ (key >> 31)) % D.clut_plans.size()];
+    if (P.key != key) {
+        const std::uint32_t entries = eight ? 256u : 16u;
+        P.key = key, P.n = entries, P.pages = PageSet{};
+        for (std::uint32_t i = 0; i < entries; ++i) {
+            std::uint32_t x, y, bw, slot;
+            if (csm) {
+                x = cou * 16 + i, y = cov, bw = cbw, slot = (csa * 16 + i) & 511u;
             } else {
-                e.x = i & 7u, e.y = i >> 3;
+                if (eight) {
+                    const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+                    x = j & 15u, y = j >> 4;
+                } else {
+                    x = i & 7u, y = i >> 3;
+                }
+                bw = 1, slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
             }
-            e.bw = 1, e.slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
+            P.slot[i] = static_cast<std::uint16_t>(slot);
+            P.a[i] = pixel_address(cformat, cbp, bw, x, y);
+            P.pages.set((P.a[i] >> 13) % kPages);
         }
-        e.a = pixel_address(cformat, cbp, e.bw, e.x, e.y);
-        list_buf[list_n++] = e;
     }
-    const std::span<const E> list(list_buf, list_n);
+    const std::uint32_t n = P.n;
     ++T.x_cluts;
     // The entries this load replaces are dead from here: nothing copies them out when their pages are drawn over.
     // Compacted only when that changes something: an entry that pointed at a source died, or something left the sources uncompacted (#100: two compactions per load, ~1600
     // loads per race frame).
     bool killed = false;
-    for (const E &e : list) killed = killed || D.clut[e.slot].src >= 0, D.clut[e.slot] = {-1, 0u, half, rgb};
+    for (std::uint32_t i = 0; i < n; ++i) {
+        Draws::ClutEntry &c = D.clut[P.slot[i]];
+        killed = killed || c.src >= 0;
+        c = {-1, 0u, half, rgb};
+    }
     if (killed || !D.clut_compact) compact_clut();
     if (checked_run()) {
         // The reference's entries (see checked_run): the owned pages it reads loaded again from GS memory.
         std::vector<std::pair<Target *, PageSet>> by;
-        for (const E &e : list) {
-            const std::uint32_t p = (e.a >> 13) % kPages;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::uint32_t p = (P.a[i] >> 13) % kPages;
             Target *o = D.owner[p];
             if (!o || keeps_no_high_byte(o)) continue;
             auto it = std::find_if(by.begin(), by.end(), [&](const auto &b) { return b.first == o; });
@@ -3435,11 +3454,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
         }
         for (auto &[o, pages] : by) seed(*o, pages, true);
     }
-    {
-        PageSet cp;
-        for (const E &e : list) cp.set((e.a >> 13) % kPages);
-        z24_to_memory(cp);
-    }
+    z24_to_memory(P.pages);
     bool from = false;
     // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.
     // (Unretained: ARC retained and released the texture per entry otherwise. The sources keep it alive.)
@@ -3454,21 +3469,46 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
         if (at >= 0) last_tex = tex, last_ox = ox, last_oy = oy, last_at = at;
         return at;
     };
-    for (const E &e : list) {
-        Draws::ClutEntry &c = D.clut[e.slot];
-        Target *o = D.owner[(e.a >> 13) % kPages];
-        if (keeps_no_high_byte(o)) o = nullptr, ++T.x_z24_clut;
+    const std::uint8_t *mem = memory();
+    Draws::Atlas &A = D.atlas;
+    // The owner of the page the entries are in, resolved once per page (consecutive entries share it).
+    std::uint32_t cur_p = ~0u;
+    Target *o = nullptr;
+    std::uint32_t kind = 0, slot_lo = 0;
+    bool atlas_owner = false, z24 = false;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const std::uint32_t a = P.a[i], p = (a >> 13) % kPages;
+        Draws::ClutEntry &c = D.clut[P.slot[i]];
+        if (p != cur_p) {
+            cur_p = p;
+            o = D.owner[p];
+            z24 = keeps_no_high_byte(o);
+            if (z24) o = nullptr;
+            if (o) {
+                kind = src_kind(*o);
+                slot_lo = o->bp * 256u;  // the scratch's own 64 x 32 pixels: the first logical page
+                atlas_owner = A.tid && o->id == A.tid && A.slot_valid && A.dirty.test(p);
+            }
+        }
+        T.x_z24_clut += z24;
         if (!o) {
-            c = {-1, read_pixel(cformat, cbp, e.bw, e.x, e.y), half, rgb};
-            D.clut_values[e.slot] = c.v;
+            // The value GS memory has, as read_pixel reads it at this address (16 bits for CT16 / CT16S, 24 for CT24, else 32).
+            std::uint32_t v;
+            if (half) {
+                std::uint16_t h;
+                std::memcpy(&h, mem + a, 2);
+                v = h;
+            } else {
+                std::memcpy(&v, mem + a, 4);
+                if (rgb) v &= 0xFFFFFFu;
+            }
+            c = {-1, v, half, rgb};
+            D.clut_values[P.slot[i]] = v;
             continue;
         }
         from = true;
-        const std::uint32_t kind = src_kind(*o);
         int at = -1;
-        Draws::Atlas &A = D.atlas;
-        const std::uint32_t slot_lo = o->bp * 256u;  // the scratch's own 64 x 32 pixels: the first logical page
-        if (A.tid && o->id == A.tid && A.slot_valid && e.a >= slot_lo && e.a < slot_lo + 8192u && A.dirty.test((e.a >> 13) % kPages)) {
+        if (atlas_owner && a >= slot_lo && a < slot_lo + 8192u) {
             // The scratch's newest contents are in the current slot of the atlas (#90, step 3): the entries are read there, and nothing copies them out when the next tile's scratch is drawn.
             const std::int32_t ox = -static_cast<std::int32_t>((A.cur % A.cols) * A.slot_w), oy = -static_cast<std::int32_t>((A.cur / A.cols) * A.slot_h);
             at = find_src(A.tex, ox, oy);
@@ -3482,7 +3522,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
             at = find_src(o->tex, 0, 0);
             if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({o->tex, o->bp, o->bw, kind});
         }
-        c = {at, e.a, half, rgb};
+        c = {at, a, half, rgb};
     }
     T.x_clut_from += from;
     if (from) compact_clut();  // (entries set to values only leave the sources as compact as they were)
