@@ -953,6 +953,9 @@ Cfg decode(const State &st) {
     s.datm = (c.test >> 15) & 1u;
     s.zte = (c.test >> 16) & 1u;
     s.ztst = static_cast<int>(c.test >> 17) & 3;
+    // A Z test that always passes with Z writes masked neither reads nor writes the Z buffer: the draw has none (#119). GT4's car select points ZBUF at the frame buffer
+    // (Z32 over CT24 at bp 0) with ZTST ALWAYS and ZMSK, and kept the Z target's pages current for nothing: ~190 page conversions per frame, each a pass of its own.
+    if (s.zte && s.ztst == 1 && s.zmsk) s.zte = false;
     s.a = static_cast<int>(c.alpha) & 3;
     s.b = static_cast<int>(c.alpha >> 2) & 3;
     s.c = static_cast<int>(c.alpha >> 4) & 3;
