@@ -2,7 +2,7 @@
 //! launcher and assembles the bundle (Info.plist, icon, kit) itself.
 //!
 //! The app carries the engine kit in Contents/Resources/kit: recompilers,
-//! Ninja, runtime, runner, SDL2 and wgpu-native. On the player's Mac, preparing
+//! Ninja, runtime, runner and SDL2. On the player's Mac, preparing
 //! the game only needs the Xcode Command Line Tools. The version comes from the
 //! launcher's `Cargo.toml` and the build number from the commit count.
 //!

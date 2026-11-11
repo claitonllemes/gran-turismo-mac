@@ -1,8 +1,8 @@
 // gs-replay diff (#66): finds the step (a primitive, a local copy or a piece of an upload) after
 // which two replays of one capture stop having the same GS memory, and reports it.
 //
-// Each side is a gs-replay process (the same binary with other variables, such as PS2_GS=cpu or
-// PS2_GS_SHADER, or another build) that replays up to a step and saves a snapshot. A bisection over
+// Each side is a gs-replay process (the same binary with other variables, such as PS2_HW_* settings
+// with --renderer hw, or another build) that replays up to a step and saves a snapshot. A bisection over
 // the steps finds n with the same memory after n - 1 and a different one after n. The search starts
 // from the end, so a difference that later drawing covers up can hide an earlier one; running the
 // diff again on a capture cut before the step finds those.
@@ -84,11 +84,7 @@ bool run(const GsDiff &d, std::uint64_t stop_after, Pair &out) {
     return true;
 }
 
-// The scaled copies count only when both sides have one at the same scale (two GPU builds).
-bool same(const Pair &p) {
-    if (p.a.memory != p.b.memory) return false;
-    return p.a.vram.size() != p.b.vram.size() || p.a.scale != p.b.scale || p.a.vram == p.b.vram;
-}
+bool same(const Pair &p) { return p.a.memory == p.b.memory; }
 
 const char *kind_name(Step k) {
     switch (k) {
@@ -188,13 +184,7 @@ void report(const GsDiff &d, const Pair &p, std::uint64_t steps) {
     print_state(p.a.state, p.a.kind);
     std::size_t bytes = 0;
     for (std::size_t i = 0; i < p.a.memory.size(); ++i) bytes += p.a.memory[i] != p.b.memory[i];
-    std::printf("Local memory at 1x: %zu bytes differ", bytes);
-    if (p.a.vram.size() == p.b.vram.size() && p.a.scale == p.b.scale && !p.a.vram.empty()) {
-        std::size_t words = 0;
-        for (std::size_t i = 0; i < p.a.vram.size(); ++i) words += p.a.vram[i] != p.b.vram[i];
-        std::printf("; scaled GPU copy: %zu words differ", words);
-    }
-    std::printf("\n");
+    std::printf("Local memory at 1x: %zu bytes differ\n", bytes);
     int n = 0;
     for (const Target &t : targets_of(p.a.state, p.a.kind)) {
         if (t.x1 < t.x0 || t.y1 < t.y0 || t.x1 - t.x0 >= 2048 || t.y1 - t.y0 >= 2048) continue;
@@ -231,14 +221,13 @@ void report(const GsDiff &d, const Pair &p, std::uint64_t steps) {
 }
 
 int diff_gs(const GsDiff &d) {
-    // Only read_pixel is needed here, so the GPU stays off in this process; the sides get the
+    // Only read_pixel is needed here, so the Metal backend stays off in this process; the sides get the
     // variable as it was.
-    const char *was = std::getenv("PS2_GS");
+    const char *was = std::getenv("PS2_GS_RENDERER");
     const std::string saved = was ? was : "";
-    setenv("PS2_GS", "cpu", 1);
+    unsetenv("PS2_GS_RENDERER");
     gs::init();
-    if (was) setenv("PS2_GS", saved.c_str(), 1);
-    else unsetenv("PS2_GS");
+    if (was) setenv("PS2_GS_RENDERER", saved.c_str(), 1);
     Pair p;
     if (!run(d, 0, p)) return 1;
     if (p.a.steps != p.b.steps) {

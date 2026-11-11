@@ -110,13 +110,12 @@ void resize_window(std::uint32_t width, std::uint32_t height);
 bool present();
 bool present(const DisplayRegs &regs);
 void start_thread();
-void flush_and_wait();
 void post_present();
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms);
 double gpu_busy_ms();
 // How the window was fed (#61), running totals. `histogram[n]` counts the frames the system presented n ms after the previous one (the last
 // bucket is 63 ms and over); `repeats` are display ticks that had no new picture, `dropped` pictures replaced before a tick showed them,
-// `skipped` ticks with no window pass free, `system_dropped` drawables the system never showed. All zero with the compute renderer.
+// `skipped` ticks with no window pass free, `system_dropped` drawables the system never showed. All zero without the Metal backend.
 constexpr int kPresentPacingBuckets = 64;
 struct PresentPacing {
     std::uint64_t ticks = 0, repeats = 0, dropped = 0, skipped = 0, system_dropped = 0;

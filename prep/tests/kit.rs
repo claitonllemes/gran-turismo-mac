@@ -17,7 +17,6 @@ fn fake_kit(name: &str, id: &str) -> PathBuf {
         "lib/libgt4runner.a",
         "lib/libgt4hooks.a",
         "lib/libSDL2.a",
-        "lib/libwgpu_native.a",
         "include/ps2/generated.hpp",
     ] {
         let path = kit.join(file);

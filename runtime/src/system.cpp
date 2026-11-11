@@ -2,7 +2,6 @@
 #include "gs/gif.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
-#include "gs/gpu/gpu.hpp"
 #include "gs/gs.hpp"
 #include "gs/queue.hpp"
 #include "hw.hpp"
@@ -139,10 +138,8 @@ void time_frames() {
     static const std::uint64_t count = std::strchr(spec, ',') ? std::strtoull(std::strchr(spec, ',') + 1, nullptr, 10) : 500;
     static std::chrono::steady_clock::time_point start;
     if (g_frames == from) {
-        gs::flush_and_wait();
         start = std::chrono::steady_clock::now();
     } else if (g_frames == from + count) {
-        gs::flush_and_wait();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         std::fprintf(stderr, "[time] frames %llu-%llu: %.2f ms per frame\n", static_cast<unsigned long long>(from), static_cast<unsigned long long>(from + count), ms / static_cast<double>(count));
     }

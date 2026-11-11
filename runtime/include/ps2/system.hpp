@@ -108,7 +108,7 @@ struct WindowTarget {
     std::uint32_t width = 0, height = 0;
 };
 
-// Lets the WebGPU renderer present straight to the window instead of handing frames back.
+// Lets the hardware renderer present straight to the window instead of handing frames back.
 bool attach_window(const WindowTarget &target);
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present_frame();

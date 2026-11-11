@@ -44,8 +44,8 @@ renderer) is the current one, #17 and #45 hold the speed numbers.
 ## Layout
 
 - `recomp/`: `eerecomp` (EE/R5900 to C++) and `vurecomp` (VU1 microprograms to C++).
-- `runtime/`: the simulated PS2. `runtime/src/gs/` is the GS: `raster.cpp` (CPU reference), `gpu/` (wgpu compute
-  renderer, to be removed in #62), `hw/` (Metal hardware renderer, see its own CLAUDE.md). `runtime/tools/gs_replay.cpp`
+- `runtime/`: the simulated PS2. `runtime/src/gs/` is the GS: `raster.cpp` (CPU reference, `PS2_GS=cpu`), `hw/`
+  (Metal hardware renderer, the only GPU one since #62; see its own CLAUDE.md). `runtime/tools/gs_replay.cpp`
   is `gs-replay`.
 - `runner/`: `gt4-run` window, audio, controller and the in-game menu (SDL2 + CAMetalLayer).
 - `gt4/`: native hooks in C++ (`widescreen.cpp`, `video.cpp`) listed by address in `gt4/hooks/<disc code>.txt`.
@@ -77,7 +77,8 @@ The installed game lives in `~/Library/Application Support/GT4/` (`build/`, `kit
   hooks.
 - Speed measurements: a game launched from a shell is not frontmost and runs slow (App Nap, occluded surface skips
   presents), so windowed fps is unreliable. Use a save state at frame 5300 (about 35 s per run) with
-  `--load-state`, or headless GPU profiling with `PS2_GPU_PROFILE`. Runs are deterministic, so `cmp` of dumped frames
+  `--load-state`, or headless GPU time per encoder with `gs-replay <capture> --renderer hw --hw-game` and
+  `PS2_HW_ETIME=1`. Runs are deterministic, so `cmp` of dumped frames
   proves "no visible change". `--frames-dir` needs an existing directory.
 - `gt4-run` lives in `build/GT4.app/Contents/MacOS/gt4-run`, with the launcher's identifier: macOS 27 keeps the
   controller's Home button unless the app is in System Settings' Home Button Overrides (#120). On a cold cache the hw

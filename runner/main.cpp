@@ -21,7 +21,7 @@ int usage() {
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive]\n"
                  "              [--patches file]\n"
-                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx] [--renderer compute|hw]\n");
+                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx] [--renderer hw|cpu]\n");
     return 2;
 }
 
@@ -33,6 +33,8 @@ int main(int argc, char **argv) {
     bool window = false, fullscreen = false;
     std::string load_path, controls, states_dir, stamp_file;
     std::uint64_t run_frames = 0;
+    // The Metal backend draws and presents in every run (#62); --renderer cpu (PS2_GS=cpu) leaves the drawing to the CPU rasteriser at 1x.
+    setenv("PS2_GS_RENDERER", "hw", 1);
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--arg" && i + 1 < argc) args.push_back(argv[++i]);
@@ -47,10 +49,10 @@ int main(int argc, char **argv) {
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--progressive") ps2::g_options.progressive = true;
         else if (a == "--renderer" && i + 1 < argc) {
-            // compute: the wgpu compute renderer (default); hw: the Metal backend (#57)
+            // hw: the hardware renderer (default, epic #63); cpu: the CPU rasteriser (raster.cpp, 1x), the reference
             const std::string which = argv[++i];
-            if (which != "compute" && which != "hw") return usage();
-            setenv("PS2_GS_RENDERER", which.c_str(), 1);
+            if (which != "hw" && which != "cpu") return usage();
+            if (which == "cpu") setenv("PS2_GS", "cpu", 1);
         }
         else if (a == "--upscale" && i + 1 < argc) {
             const std::string how = argv[++i];

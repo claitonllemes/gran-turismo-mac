@@ -81,12 +81,13 @@ struct Page {
 Page g_pages[512];
 std::uint64_t g_stamp = 0;
 
-// The CPU copy of GS memory is only kept with the software renderer (PS2_GS=cpu or both). Then
-// texture and CLUT identity come from page contents; otherwise from the write stamps, which count
-// a re-upload of the same data as new.
+// GS memory is current wherever the CPU rasteriser draws every primitive: gs-replay, PS2_GS=cpu and PS2_HW_CPU=1. Then texture and CLUT
+// identity come from page contents; in a hardware renderer game run (PS2_GS_RENDERER=hw, the CPU rasteriser off) from the write stamps,
+// which count a re-upload of the same data as new.
 const bool g_content = [] {
-    const char *gs = std::getenv("PS2_GS");
-    return gs && (std::strcmp(gs, "cpu") == 0 || std::strcmp(gs, "both") == 0);
+    const char *renderer = std::getenv("PS2_GS_RENDERER"), *gs = std::getenv("PS2_GS");
+    const bool hw_game = renderer && std::strcmp(renderer, "hw") == 0 && !(gs && std::strcmp(gs, "cpu") == 0) && !std::getenv("PS2_HW_CPU");
+    return !hw_game;
 }();
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {

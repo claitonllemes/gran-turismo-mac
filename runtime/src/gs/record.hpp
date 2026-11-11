@@ -52,11 +52,8 @@ struct Snapshot {
     std::uint64_t primitives = 0;
     Step kind = Step::primitive;
     State state{};
-    // Local memory at 1x, as the CPU renderer has it or as the GPU resolves it.
+    // Local memory at 1x, as the CPU renderer has it.
     std::vector<std::uint8_t> memory;
-    // The GPU's own copy at its scale (gpu::read_state); empty on the CPU renderer.
-    std::uint32_t scale = 0;
-    std::vector<std::uint32_t> vram;
 };
 
 bool write_snapshot(const std::string &path, const Snapshot &s);

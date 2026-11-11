@@ -4,8 +4,7 @@
 //!
 //! ```text
 //! bin/       eerecomp, vurecomp and ninja
-//! lib/       libps2runtime.a, libgt4runner.a, libgt4hooks.a, libSDL2.a and
-//!            libwgpu_native.a
+//! lib/       libps2runtime.a, libgt4runner.a, libgt4hooks.a and libSDL2.a
 //! hooks/     native hooks for each game version (`<disc code>.txt`)
 //! include/   runtime headers, which the generated C++ includes
 //! licenses/  licenses for what goes in the app
@@ -34,7 +33,7 @@ pub const TARGETS: [&str; 7] = [
 ];
 
 /// Files a complete kit has.
-const FILES: [&str; 10] = [
+const FILES: [&str; 9] = [
     "bin/eerecomp",
     "bin/vurecomp",
     "bin/ninja",
@@ -42,7 +41,6 @@ const FILES: [&str; 10] = [
     "lib/libgt4runner.a",
     "lib/libgt4hooks.a",
     "lib/libSDL2.a",
-    "lib/libwgpu_native.a",
     "include/ps2/generated.hpp",
     "id",
 ];
@@ -124,12 +122,11 @@ const CXXFLAGS: &str = "-O3 -DNDEBUG -std=gnu++20 -arch arm64 \
                         -Wno-unused-label -Wno-unused-variable";
 
 /// The kit's libraries, relative to it.
-const LIBS: [&str; 5] = [
+const LIBS: [&str; 4] = [
     "lib/libgt4runner.a",
     "lib/libgt4hooks.a",
     "lib/libps2runtime.a",
     "lib/libSDL2.a",
-    "lib/libwgpu_native.a",
 ];
 
 /// Runtime frameworks (`ps2runtime` in `CMakeLists.txt`) and static SDL2's

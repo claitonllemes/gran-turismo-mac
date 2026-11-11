@@ -11,8 +11,8 @@
 #endif
 
 // The Metal backend of the hardware renderer (#57, epic #63). It has its own MTLDevice and command queue
-// and presents to the window's CAMetalLayer itself; the wgpu compute renderer (gpu.cpp) stays as it is,
-// unchanged, until #62 removes both. Chosen at start with PS2_GS_RENDERER=hw (gt4-run --renderer hw).
+// and presents to the window's CAMetalLayer itself. On with PS2_GS_RENDERER=hw, which gt4-run always sets (#62);
+// with PS2_GS=cpu it only presents GS memory as the CPU rasteriser draws it. gs-replay leaves it off.
 //
 // Presenting (#87): the picture is read out of the hardware renderer's targets, not decoded by the CPU rasteriser. Each page of the PCRTC
 // rectangle comes from the colour target that owns it (#80's table, sampled at the internal scale) or, when GS memory has its newest
@@ -21,7 +21,7 @@
 // MTLBuffers here, ready to be written in place; the MSL is compiled at runtime on a worker thread and kept in an MTLBinaryArchive.
 namespace ps2::gs::hwmetal {
 
-// PS2_GS_RENDERER=hw and the device came up. False means the caller keeps the default renderer.
+// PS2_GS_RENDERER=hw and the device came up. False means no Metal backend: the CPU rasteriser draws, nothing is presented.
 bool init();
 bool active();
 

@@ -2,7 +2,6 @@
 
 #include "census.hpp"
 #include "gif.hpp"
-#include "gpu/gpu.hpp"
 #include "hw/draw.hpp"
 #include "hw/metal.hpp"
 #include "hw/proto.hpp"
@@ -97,55 +96,6 @@ void start(std::uint64_t frame, const DisplayRegs &regs) {
     g_out = f;
 }
 
-// Sums PS2_GPU_PROFILE's lines (frame, index, pipeline, ns, ...) per frame and per pipeline.
-void summarize_profile(const std::string &path, std::uint64_t from, std::uint64_t to) {
-    std::fflush(nullptr);
-    std::FILE *f = std::fopen(path.c_str(), "r");
-    if (!f) {
-        std::fprintf(stderr, "[profile] no profile in %s (the CPU renderer has none)\n", path.c_str());
-        return;
-    }
-    struct Sum {
-        double ns = 0;
-        std::uint64_t passes = 0;
-    };
-    std::map<std::uint64_t, Sum> frames;
-    std::map<std::string, Sum> kinds;
-    char line[1024];
-    while (std::fgets(line, sizeof line, f)) {
-        unsigned long long frame = 0, ns = 0;
-        unsigned index = 0;
-        char kind[32];
-        if (std::sscanf(line, "%llu %u %31s %llu", &frame, &index, kind, &ns) != 4 || frame < from || frame > to) continue;
-        frames[frame].ns += static_cast<double>(ns);
-        ++frames[frame].passes;
-        kinds[kind].ns += static_cast<double>(ns);
-        ++kinds[kind].passes;
-    }
-    std::fclose(f);
-    if (frames.empty()) {
-        std::fprintf(stderr, "[profile] no passes timed (the adapter may lack timestamp queries)\n");
-        return;
-    }
-    double total = 0, lo = 1e30, hi = 0;
-    std::uint64_t passes = 0;
-    for (const auto &[n, s] : frames) {
-        total += s.ns;
-        passes += s.passes;
-        lo = std::min(lo, s.ns);
-        hi = std::max(hi, s.ns);
-    }
-    const double count = static_cast<double>(frames.size());
-    std::fprintf(stderr, "[profile] frames %llu-%llu (%zu): GPU %.2f ms per frame (%.2f-%.2f), %.0f passes per frame, profile mode\n",
-                 static_cast<unsigned long long>(frames.begin()->first), static_cast<unsigned long long>(frames.rbegin()->first), frames.size(), total / count / 1e6,
-                 lo / 1e6, hi / 1e6, static_cast<double>(passes) / count);
-    std::vector<std::pair<std::string, Sum>> sorted(kinds.begin(), kinds.end());
-    std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.second.ns > b.second.ns; });
-    for (const auto &[kind, s] : sorted)
-        std::fprintf(stderr, "[profile]   %-10s %7.2f ms %5.1f%%  %6.0f passes per frame\n", kind.c_str(), s.ns / count / 1e6, 100.0 * s.ns / total,
-                     static_cast<double>(s.passes) / count);
-}
-
 void write_ppm(const std::string &dir, std::uint64_t frame, const Video &video) {
     std::vector<std::uint32_t> rgba;
     std::uint32_t w = 0, h = 0;
@@ -190,12 +140,7 @@ Snapshot take_snapshot(Step kind) {
     s.kind = kind;
     s.state = g_state;
     s.memory.resize(kMemorySize);
-    if (gpu::mode() == gpu::Mode::primary) gpu::download(s.memory.data());
-    else std::memcpy(s.memory.data(), memory(), kMemorySize);
-    if (gpu::mode() != gpu::Mode::off) {
-        std::vector<std::uint32_t> clut;
-        gpu::read_state(s.vram, s.scale, clut);
-    }
+    std::memcpy(s.memory.data(), memory(), kMemorySize);
     return s;
 }
 
@@ -211,7 +156,7 @@ void count(Step kind) {
 bool write_snapshot(const std::string &path, const Snapshot &s) {
     std::FILE *f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
-    const std::uint64_t memory_bytes = s.memory.size(), vram_words = s.vram.size();
+    const std::uint64_t memory_bytes = s.memory.size();
     std::fwrite(kSnapshotMagic, 1, sizeof kSnapshotMagic, f);
     std::fwrite(&s.step, sizeof s.step, 1, f);
     std::fwrite(&s.steps, sizeof s.steps, 1, f);
@@ -219,11 +164,8 @@ bool write_snapshot(const std::string &path, const Snapshot &s) {
     std::fwrite(&s.primitives, sizeof s.primitives, 1, f);
     std::fwrite(&s.kind, sizeof s.kind, 1, f);
     std::fwrite(&s.state, sizeof s.state, 1, f);
-    std::fwrite(&s.scale, sizeof s.scale, 1, f);
     std::fwrite(&memory_bytes, sizeof memory_bytes, 1, f);
     std::fwrite(s.memory.data(), 1, s.memory.size(), f);
-    std::fwrite(&vram_words, sizeof vram_words, 1, f);
-    std::fwrite(s.vram.data(), 4, s.vram.size(), f);
     return std::fclose(f) == 0;
 }
 
@@ -231,21 +173,16 @@ bool read_snapshot(const std::string &path, Snapshot &s) {
     std::FILE *f = std::fopen(path.c_str(), "rb");
     if (!f) return false;
     char magic[8];
-    std::uint64_t memory_bytes = 0, vram_words = 0;
+    std::uint64_t memory_bytes = 0;
     bool ok = std::fread(magic, 1, sizeof magic, f) == sizeof magic && std::memcmp(magic, kSnapshotMagic, sizeof magic) == 0 &&
               std::fread(&s.step, sizeof s.step, 1, f) == 1 && std::fread(&s.steps, sizeof s.steps, 1, f) == 1 &&
               std::fread(&s.frame, sizeof s.frame, 1, f) == 1 && std::fread(&s.primitives, sizeof s.primitives, 1, f) == 1 &&
               std::fread(&s.kind, sizeof s.kind, 1, f) == 1 &&
-              std::fread(&s.state, sizeof s.state, 1, f) == 1 && std::fread(&s.scale, sizeof s.scale, 1, f) == 1 &&
+              std::fread(&s.state, sizeof s.state, 1, f) == 1 &&
               std::fread(&memory_bytes, sizeof memory_bytes, 1, f) == 1 && memory_bytes == kMemorySize;
     if (ok) {
         s.memory.resize(memory_bytes);
-        ok = std::fread(s.memory.data(), 1, s.memory.size(), f) == s.memory.size() && std::fread(&vram_words, sizeof vram_words, 1, f) == 1 &&
-             vram_words <= (64ull << 20);
-    }
-    if (ok) {
-        s.vram.resize(vram_words);
-        ok = std::fread(s.vram.data(), 4, s.vram.size(), f) == s.vram.size();
+        ok = std::fread(s.memory.data(), 1, s.memory.size(), f) == s.memory.size();
     }
     std::fclose(f);
     return ok;
@@ -391,7 +328,6 @@ int replay_gs(const GsReplay &options) {
         std::fprintf(stderr, "gs-replay: %s is not a GS capture\n", options.capture.c_str());
         return 1;
     }
-    if (!options.profile.empty()) setenv("PS2_GPU_PROFILE", ("0,18446744073709551615," + options.profile).c_str(), 1);
     const bool metal = !options.metal.empty();
     if (metal) setenv("PS2_GS", "cpu", 1);
     if (options.hw) setenv("PS2_GS_RENDERER", "hw", 1);
@@ -482,7 +418,6 @@ int replay_gs(const GsReplay &options) {
                     in.set_version(record::kStateVersion);
                     render_state(in);
                 }
-                if (gpu::mode() != gpu::Mode::off) gpu::flush();
                 if (!warm) ++frames;
                 break;
             }
@@ -494,16 +429,6 @@ int replay_gs(const GsReplay &options) {
         }
     };
 
-    // The GPU renderer keeps uploads in a cache keyed by content, which the game has warm and a
-    // fresh replay does not: the first ~10 frames would time cache misses the game never has. For
-    // timing, a first pass fills it, and the state is loaded again for the timed one.
-    if (!options.profile.empty() && gpu::mode() != gpu::Mode::off) {
-        gpu::set_profile_window(~0ull, ~0ull);
-        play(true);
-        flush_and_wait();
-        gpu::set_profile_window(0, ~0ull);
-        if (failed) return 1;
-    }
     if (snapshot) {
         record::g_counting = true;
         record::g_steps = 0;
@@ -514,7 +439,6 @@ int replay_gs(const GsReplay &options) {
     const auto start = std::chrono::steady_clock::now();
     play(false);
     if (failed) return 1;
-    flush_and_wait();
     if (snapshot && !record::g_stopped) {
         record::g_counting = false;
         if (options.stop_after) {
@@ -539,7 +463,6 @@ int replay_gs(const GsReplay &options) {
         o.dump_dir = options.metal_dump;
         return hwproto::run(o);
     }
-    if (!options.profile.empty()) record::summarize_profile(options.profile, first + 1, frame);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() - dump_ms;
     std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n",
                  static_cast<unsigned long long>(first), static_cast<unsigned long long>(frame), static_cast<unsigned long long>(messages), ms,

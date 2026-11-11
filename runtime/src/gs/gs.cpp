@@ -9,7 +9,6 @@
 #include "raster.hpp"
 #include "record.hpp"
 #include "../hw.hpp"
-#include "gpu/gpu.hpp"
 
 #include "ps2/state.hpp"
 #include "ps2/video.hpp"
@@ -44,15 +43,20 @@ std::uint64_t g_csr = 0x551B4000ull, g_imr = 0x7F00ull, g_busdir, g_siglblid;
 std::uint32_t g_finish_pending = 0;
 std::uint64_t g_primitives = 0;
 
-bool gpu_on() { return gpu::mode() != gpu::Mode::off; }
-bool cpu_raster() { return gpu::mode() != gpu::Mode::primary; }
+// PS2_GS=cpu: the CPU rasteriser (raster.cpp, 1x) draws every primitive, the reference (#62). In a window the Metal backend only presents GS memory.
+bool cpu_only() {
+    static const bool on = [] {
+        const char *gs = std::getenv("PS2_GS");
+        return gs && std::strcmp(gs, "cpu") == 0;
+    }();
+    return on;
+}
 
 bool trace_display() {
     static const bool enabled = std::getenv("PS2_TRACE_DISPLAY") != nullptr;
     return enabled;
 }
 std::uint64_t g_writes[128];
-std::vector<std::uint32_t> g_gpu_frame;
 bool g_odd_field = false;
 
 struct Transfer {
@@ -183,51 +187,6 @@ void remember(const DownloadKey &key, const std::uint8_t *data, std::size_t byte
 void forget(const DownloadKey &key) {
     std::lock_guard lock(g_cache_mutex);
     std::erase_if(g_download_cache, [&](const CachedDownload &c) { return c.key == key; });
-}
-
-std::vector<std::pair<std::uint32_t, std::uint32_t>> g_seen_ranges;
-// Downloads the compute renderer read back from the GPU synchronously (the hardware renderer counts its own: hwdraw::readbacks).
-std::atomic<std::uint64_t> g_gpu_readbacks{0};
-std::uint32_t g_transfer_serial = 0, g_stale_first = 0, g_stale_bytes = 0;
-bool g_transfer_stale = false;
-
-void download_source(const State &s) {
-    const std::uint32_t sbp = static_cast<std::uint32_t>(s.bitbltbuf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(s.bitbltbuf >> 16) & 0x3Fu;
-    const std::uint32_t spsm = static_cast<std::uint32_t>(s.bitbltbuf >> 24) & 0x3Fu;
-    const std::uint32_t x = static_cast<std::uint32_t>(s.trxpos) & 0x7FFu, y = static_cast<std::uint32_t>(s.trxpos >> 16) & 0x7FFu;
-    const std::uint32_t w = static_cast<std::uint32_t>(s.trxreg) & 0xFFFu, h = static_cast<std::uint32_t>(s.trxreg >> 32) & 0xFFFu;
-    const bool half = bits_per_pixel(spsm) == 16;
-    const std::uint32_t pw = spsm == PSMT8 || spsm == PSMT4 ? 128 : 64, ph = spsm == PSMT4 ? 128 : spsm == PSMT8 || half ? 64 : 32;
-    const std::uint32_t first = page_address(sbp, sbw, x, y, pw, ph);
-    const std::uint32_t end = page_address(sbp, sbw, x + w - 1, y + h - 1, pw, ph) + 8192;
-    ++g_transfer_serial;
-    g_transfer_stale = false;
-    if (!w || !h || x + w > 2048 || y + h > 2048 || end > kMemorySize) {
-        gpu::download(g_memory);
-        g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-    const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
-    if (queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
-        gpu::download_async(g_memory, first, end - first, g_transfer_serial);
-        g_transfer_stale = true;
-        g_stale_first = first;
-        g_stale_bytes = end - first;
-        return;
-    }
-    gpu::download(g_memory, first, end - first);
-    g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
-    g_seen_ranges.push_back(range);
-    if (g_seen_ranges.size() > 8) g_seen_ranges.erase(g_seen_ranges.begin());
-}
-
-void exact_download() {
-    if (!g_transfer_stale) return;
-    g_transfer_stale = false;
-    if (!gpu::finish_download(g_transfer_serial)) {
-        gpu::download(g_memory, g_stale_first, g_stale_bytes);
-        g_gpu_readbacks.fetch_add(1, std::memory_order_relaxed);
-    }
 }
 
 // write_pixel, inlined where the format is known per call (feed_image, #104).
@@ -406,8 +365,6 @@ std::uint8_t g_carry[4];
 std::size_t g_carried = 0;
 
 void feed_image_now(const std::uint8_t *data, std::size_t bytes) {
-    if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
-    if (!cpu_raster()) return;
     if (!g_transfer.active || (g_state.trxdir & 3u) != 0) return;
     const std::uint32_t psm = static_cast<std::uint32_t>(g_state.bitbltbuf >> 56) & 0x3Fu;
     const std::uint32_t bits = bits_per_pixel(psm);
@@ -502,8 +459,6 @@ void load_clut(std::uint64_t tex0) {
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;
     const std::uint32_t csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
-    if (gpu_on()) gpu::load_clut(tex0, g_state.texclut);
-    if (!cpu_raster()) return;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t texclut = static_cast<std::uint32_t>(g_state.texclut);
@@ -593,21 +548,14 @@ void init() {
     if (built) return;
     build_tables();
     built = true;
-    // PS2_GS_RENDERER=hw: the Metal backend (#57) owns the window and presents from the hardware renderer's targets (#87). The draw path starts with
-    // the first primitive (start_hw_draws); the CPU rasteriser still draws every primitive too, so GS memory stays current for what reads it (#59).
-    if (hwmetal::init()) {
-        std::fprintf(stderr, "[gs] hardware renderer: Metal draws and presents, the CPU rasteriser keeps GS memory current\n");
-        return;
-    }
-    const char *backend = std::getenv("PS2_GS");
-    const gpu::Mode wanted = !backend || std::strcmp(backend, "gpu") == 0 ? gpu::Mode::primary : std::strcmp(backend, "both") == 0 ? gpu::Mode::mirror : gpu::Mode::off;
-    if (wanted != gpu::Mode::off && !gpu::init(wanted)) std::fprintf(stderr, "[gs] WebGPU unavailable, using the software renderer\n");
+    // PS2_GS_RENDERER=hw (every gt4-run, #62): the Metal backend (#57) owns the window and presents from the hardware renderer's targets (#87). The
+    // draw path starts with the first primitive (start_hw_draws); the CPU rasteriser draws only what it declines (#97). Without it (gs-replay, or
+    // PS2_GS_RENDERER unset), the CPU rasteriser draws everything at 1x: the reference.
+    if (hwmetal::init()) std::fprintf(stderr, cpu_only() ? "[gs] CPU renderer (PS2_GS=cpu), presented through Metal\n" : "[gs] hardware renderer: Metal draws and presents\n");
 }
 
 void render_reset() {
     record::message(record::kReset, 0);
-    g_seen_ranges.clear();
-    g_transfer_stale = false;
     init();
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
@@ -698,7 +646,6 @@ bool active() {
 void dump_target(std::uint64_t frame, int rows, const char *why) {
     const std::uint32_t fbp = static_cast<std::uint32_t>(frame) & 0x1FFu, fbw = static_cast<std::uint32_t>(frame >> 16) & 0x3Fu, psm = static_cast<std::uint32_t>(frame >> 24) & 0x3Fu;
     if (!fbw || rows <= 0) return;
-    if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
     const std::uint32_t w = std::min<std::uint32_t>(fbw * 64u, 2048u), h = static_cast<std::uint32_t>(std::min(rows, 2048));
     char name[96];
     std::snprintf(name, sizeof name, "%06llu_fbp%03X_psm%02X.ppm", static_cast<unsigned long long>(g_images++), fbp, psm);
@@ -825,6 +772,7 @@ void start_hw_draws() {
     static bool tried = false;
     if (tried) return;
     tried = true;
+    if (cpu_only()) return;
     hwdraw::Options o;
     o.check = false;
     // PS2_HW_CPU=1 keeps the CPU rasteriser drawing every primitive too (GS memory then stays current, as in a replay): the reference for comparisons.
@@ -849,9 +797,8 @@ void kick(bool draw) {
         // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
         const bool hw_drawn = hwdraw::g_on && [&] { MsgScope m(16); return hwdraw::before(s, s.queue, needed); }();
         // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
-        if (cpu_raster() && !(hw_drawn && hwdraw::cpu_left_out())) { MsgScope m(17); raster::draw(s, s.queue, needed); }
+        if (!(hw_drawn && hwdraw::cpu_left_out())) { MsgScope m(17); raster::draw(s, s.queue, needed); }
         if (hw_drawn) { MsgScope m(18); hwdraw::after(); }
-        if (gpu_on()) gpu::draw(s, s.queue, needed);
         capture::prim(s, needed);
         if (census::g_on) census::draw(s, s.queue, needed);
         ++g_primitives;
@@ -992,9 +939,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x36: case 0x37: s.ctx[reg - 0x36].miptbp2 = value; break;
     case 0x3B: s.texa = value; break;
     case 0x3D: s.fogcol = value; break;
-    case 0x3F:
-        if (gpu_on()) gpu::texflush();
-        break;
+    case 0x3F: break;
     case 0x40: case 0x41: s.ctx[reg - 0x40].scissor = value; break;
     case 0x42: case 0x43: s.ctx[reg - 0x42].alpha = value; break;
     case 0x44: s.dimx = value; break;
@@ -1020,14 +965,9 @@ void write(std::uint32_t reg, std::uint64_t value) {
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
-        if (gpu_on()) {
-            if ((value & 3u) == 0) gpu::image_begin(s);
-            else if ((value & 3u) == 2) gpu::local_copy(s);
-            else if ((value & 3u) == 1 && !cpu_raster()) download_source(s);
-        }
         if ((value & 3u) == 0) g_transfer.active = true;
         else if ((value & 3u) == 2) {
-            if (cpu_raster()) local_copy();
+            local_copy();
             record::step(record::Step::copy);
         } else if ((value & 3u) == 1) g_transfer.active = true;
         break;
@@ -1118,7 +1058,7 @@ std::atomic<std::uint64_t> g_download_misses{0}, g_download_hits{0};
 void download_counts(std::uint64_t &misses, std::uint64_t &hits, std::uint64_t &readbacks) {
     misses = g_download_misses.load(std::memory_order_relaxed);
     hits = g_download_hits.load(std::memory_order_relaxed);
-    readbacks = g_gpu_readbacks.load(std::memory_order_relaxed) + hwdraw::readbacks();
+    readbacks = hwdraw::readbacks();
 }
 
 void read_image(std::uint8_t *data, std::uint32_t qwords) {
@@ -1319,7 +1259,6 @@ void vblank(bool start) {
         else {
             if (census::g_on) census::vblank(frame_count());
             if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count()); }
-            if (gpu_on()) gpu::flush();
             record::vblank(frame_count(), regs);
         }
     }
@@ -1328,14 +1267,11 @@ void vblank(bool start) {
 bool interlaced_odd_field() { return g_odd_field; }
 
 bool attach_window(void *layer, std::uint32_t width, std::uint32_t height) {
-    if (hwmetal::active()) return hwmetal::attach_surface(layer, width, height);
-    if (gpu::mode() != gpu::Mode::primary) return false;
-    return gpu::attach_surface(gpu::SurfaceTarget{layer, width, height});
+    return hwmetal::active() && hwmetal::attach_surface(layer, width, height);
 }
 
 void resize_window(std::uint32_t width, std::uint32_t height) {
-    if (hwmetal::active()) return hwmetal::resize_surface(width, height);
-    gpu::resize_surface(width, height);
+    if (hwmetal::active()) hwmetal::resize_surface(width, height);
 }
 
 RenderProfile render_profile() {
@@ -1349,10 +1285,7 @@ RenderProfile render_profile() {
     return p;
 }
 
-double gpu_busy_ms() {
-    if (hwmetal::active()) return hwmetal::busy_ms();
-    return gpu::busy_ms();
-}
+double gpu_busy_ms() { return hwmetal::active() ? hwmetal::busy_ms() : 0.0; }
 
 PresentPacing present_pacing() { return hwmetal::active() ? hwmetal::present_pacing() : PresentPacing{}; }
 
@@ -1398,7 +1331,6 @@ bool display_source(const DisplayRegs &r, DisplaySource &out) {
 
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) {
     if (hwmetal::active()) hwmetal::set_overlay(rgba, width, height);
-    else gpu::set_overlay(rgba, width, height);
 }
 
 bool present(const DisplayRegs &r) {
@@ -1409,16 +1341,7 @@ bool present(const DisplayRegs &r) {
         if (!display_source(r, src)) return true;
         return hwmetal::present(src, ps2::g_options.widescreen, (ps2::video_options() & ps2::kVideoMetalFx) != 0);
     }
-    if (!gpu::has_surface()) return false;
-    const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
-    if (circuit < 0) return true;
-    const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
-    const std::uint32_t magh = (static_cast<std::uint32_t>(disp >> 23) & 0xFu) + 1, magv = (static_cast<std::uint32_t>(disp >> 27) & 3u) + 1;
-    const std::uint32_t width = ((static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1) / magh, height = shown_lines((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1, static_cast<std::uint32_t>(disp >> 12) & 0x7FFu, r.smode2) / magv;
-    if (!width || !height || width > 2048 || height > 2048) return true;
-    const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
-                                 static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, width, height, (r.smode2 & 3u) == 3u};
-    return gpu::present(src);
+    return false;
 }
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
@@ -1444,13 +1367,6 @@ bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32
     height = dh / magv;
     if (!width || !height || width > 2048 || height > 2048) return false;
     const bool halved = (r.smode2 & 3u) == 3u;
-    if (gpu_on()) {
-        const gpu::DisplaySource src{fbp * 32, fbw, psm, dbx, dby, width, height, halved};
-        if (!cpu_raster()) return gpu::display(src, rgba, width, height);
-        static const bool compare = std::getenv("PS2_GS_COMPARE") != nullptr;
-        std::uint32_t gw = 0, gh = 0;
-        if (compare) g_gpu_frame.clear(), gpu::display(src, g_gpu_frame, gw, gh);
-    }
     rgba.resize(static_cast<std::size_t>(width) * height);
     for (std::uint32_t y = 0; y < height; ++y)
         for (std::uint32_t x = 0; x < width; ++x) {
@@ -1459,19 +1375,6 @@ bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32
                 c = ((c & 0x1Fu) << 3) | ((c & 0x3E0u) << 6) | ((c & 0x7C00u) << 9) | 0xFF000000u;
             rgba[static_cast<std::size_t>(y) * width + x] = c | 0xFF000000u;
         }
-    if (!g_gpu_frame.empty() && g_gpu_frame.size() == rgba.size()) {
-        std::size_t differ = 0;
-        int worst = 0;
-        for (std::size_t i = 0; i < rgba.size(); ++i) {
-            int delta = 0;
-            for (int ch = 0; ch < 24; ch += 8)
-                delta = std::max(delta, std::abs(static_cast<int>((rgba[i] >> ch) & 0xFFu) - static_cast<int>((g_gpu_frame[i] >> ch) & 0xFFu)));
-            if (delta > 2) ++differ;
-            worst = std::max(worst, delta);
-        }
-        std::fprintf(stderr, "[gs] gpu differs in %zu of %zu pixels (max %d)\n", differ, rgba.size(), worst);
-        if (std::strcmp(std::getenv("PS2_GS_COMPARE"), "show") == 0) rgba.swap(g_gpu_frame);
-    }
     return true;
 }
 
@@ -1479,20 +1382,7 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 
 bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
     static std::vector<std::uint32_t> previous;
-    bool got = false;
-    if (gpu_on() && !cpu_raster()) {
-        const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
-        if (circuit < 0) return false;
-        const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
-        const std::uint32_t magh = (static_cast<std::uint32_t>(disp >> 23) & 0xFu) + 1, magv = (static_cast<std::uint32_t>(disp >> 27) & 3u) + 1;
-        const std::uint32_t w = ((static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1) / magh, h = ((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1) / magv;
-        if (!w || !h || w > 2048 || h > 2048) return false;
-        const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
-                                     static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, w, h, (r.smode2 & 3u) == 3u};
-        got = gpu::display_async(src, rgba, width, height);
-    } else
-        got = display(r, rgba, width, height);
-    if (!got) return false;
+    if (!display(r, rgba, width, height)) return false;
     if (previous.size() != rgba.size()) {
         previous = rgba;
         return true;
@@ -1510,9 +1400,6 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
 std::atomic<std::uint32_t> g_presented{0};
 std::uint32_t g_posted_presents = 0;
 
-void flush_and_wait() {
-    if (gpu_on()) gpu::wait_idle();
-}
 
 void start_thread() { queue::render().start(32u << 20); }
 
@@ -1542,7 +1429,6 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             finish_deferred_download();
             if (census::g_on) census::vblank(h.arg0);
             if (hwdraw::g_on) hwdraw::vblank(h.arg0);
-            if (gpu_on()) gpu::flush();
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
             record::vblank(h.arg0, regs);
@@ -1559,7 +1445,6 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kDownload: {
             std::uintptr_t target;
             std::memcpy(&target, payload, sizeof target);
-            exact_download();
             render_read_image(reinterpret_cast<std::uint8_t *>(target), h.arg0);
             g_downloads.fetch_add(1);
             queue::notify(g_downloads);
@@ -1606,7 +1491,6 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
 std::uint64_t primitives_drawn() { return g_primitives; }
 
 void dump_region(const char *spec) {
-    if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
     unsigned bp = 0, bw = 0, psm = 0, w = 0, h = 0;
     char path[256] = {};
     if (std::sscanf(spec, "%x,%u,%u,%u,%u,%255s", &bp, &bw, &psm, &w, &h, path) != 6) return;
@@ -1624,7 +1508,6 @@ void dump_region(const char *spec) {
 
 void stats() {
     if (const char *spec = std::getenv("PS2_DUMP_VRAM")) dump_region(spec);
-    gpu::stats();
     hwmetal::stats();
     if (hwdraw::g_on) hwdraw::waits_report();
     print_msg_times();
@@ -1647,7 +1530,6 @@ std::string g_state_error;
 
 void render_state(ps2::state::Stream &s) {
     finish_deferred_download();  // the transfer and the download cache as they stand (#105)
-    flush_and_wait();
     s.pod(g_state);
     ++g_setup_generation;
     s.pod(g_pmode);
@@ -1674,12 +1556,10 @@ void render_state(ps2::state::Stream &s) {
     s.pod(g_transfer);
     s.pod(g_carry);
     s.size(g_carried);
+    // The compute renderer's copy of GS memory at its scale and its CLUT (removed in #62): saved empty and skipped on load, so the format and states
+    // made by the compute renderer still load (GS memory below is complete in them).
     std::vector<std::uint32_t> vram, clut;
     std::uint32_t scale = 1;
-    if (s.saving() && gpu_on()) {
-        gpu::download(g_memory);
-        gpu::read_state(vram, scale, clut);
-    }
     // The hardware renderer's targets hold the newest contents of the pages they drew: written back at 1x first, so the state is GS memory as every renderer writes it (#88).
     if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.bytes(g_memory, kMemorySize);
@@ -1687,22 +1567,15 @@ void render_state(ps2::state::Stream &s) {
     s.pod(scale);
     s.vec(vram);
     s.vec(clut);
-    if (s.loading() && gpu_on()) {
-        if (vram.empty()) {
-            vram.resize(kMemorySize / 4);
-            std::memcpy(vram.data(), g_memory, kMemorySize);
-            clut.assign(g_state.clut, g_state.clut + 512);
-            scale = 1;
-        }
-        gpu::write_state(vram, scale, clut);
-    }
 }
 
 void render_extra_state(ps2::state::Stream &s) {
     s.tag("gsextra");
     s.pod(cbp0);
     s.pod(cbp1);
-    gpu::rendered_state(s);
+    // Which pages the compute renderer had drawn (removed in #62): kept in the format, unused.
+    bool rendered[512] = {};
+    s.pod(rendered);
 }
 
 void serve_state(const void *payload) {

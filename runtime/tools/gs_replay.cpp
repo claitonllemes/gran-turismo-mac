@@ -1,14 +1,12 @@
 // gs-replay: runs a GS capture (PS2_GS_RECORD, #66) through the renderer without the game.
 //
-//   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>]
-//             [--snapshot <file> [--stop-after <step>]]
+//   gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--snapshot <file> [--stop-after <step>]]
 //   gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]
 //   gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets] [--hw-states <n>]
 //   gs-replay diff <capture> [--a NAME=value]... [--b NAME=value]... [--a-exe <gs-replay>]
 //                  [--b-exe <gs-replay>] [--work <dir>]
 //
-// PS2_GS=cpu|gpu|both picks the renderer and PS2_SCALE the scale, as in gt4-run;
-// PS2_GS_CENSUS and PS2_GPU_PROFILE work on the replayed frames. `diff` finds the first step after
+// The CPU renderer (raster.cpp, 1x) replays every capture; PS2_GS_CENSUS works on the replayed frames. `diff` finds the first step after
 // which two replays differ (by default this binary on both sides, with each side's variables) and
 // prints its GS state; it exits with 0 when they match all the way and 2 when they differ.
 // `--renderer hw` (#69) draws every untextured primitive with Metal render pipelines from the memory the
@@ -36,7 +34,7 @@
 namespace {
 
 const char *kUsage =
-    "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--profile <file>] [--snapshot <file> [--stop-after <step>]]\n"
+    "usage: gs-replay <capture> [--frames-dir <dir>] [--every <n>] [--snapshot <file> [--stop-after <step>]]\n"
     "       gs-replay <capture> --metal <out.tsv> [--metal-scales 1,2.5,4,5] [--metal-repeats <n>] [--metal-dump <dir>]\n"
     "       gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out <tsv>] [--hw-pipelines async|uber|sync|compare] [--hw-keys <file>] [--hw-check-targets] [--hw-states <n>]\n"
     "       gs-replay --renderer hw --hw-selftest <primitives> [--hw-seed <n>] [--hw-scale ...]\n"
@@ -85,7 +83,6 @@ int main(int argc, char **argv) {
         else if (a == "--every" && i + 1 < argc) options.every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--snapshot" && i + 1 < argc) options.snapshot = argv[++i];
         else if (a == "--stop-after" && i + 1 < argc) options.stop_after = std::strtoull(argv[++i], nullptr, 10);
-        else if (a == "--profile" && i + 1 < argc) options.profile = argv[++i];
         else if (a == "--metal" && i + 1 < argc) options.metal = argv[++i];
         else if (a == "--metal-repeats" && i + 1 < argc) options.metal_repeats = std::max(1, std::atoi(argv[++i]));
         else if (a == "--metal-dump" && i + 1 < argc) options.metal_dump = argv[++i];

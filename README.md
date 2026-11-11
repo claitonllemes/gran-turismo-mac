@@ -28,7 +28,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 - Homebrew: `brew install cmake ninja`
 - Rust: `curl https://sh.rustup.rs -sSf | sh`
 
-CMake downloads and builds SDL2, Ninja and wgpu-native at the versions pinned in `CMakeLists.txt`.
+CMake downloads and builds SDL2 and Ninja at the versions pinned in `CMakeLists.txt`. The GS draws with Metal and MetalFX, which come with macOS.
 
 ## App and DMG
 
@@ -62,7 +62,7 @@ cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 
 `prep` reads the disc, decompresses `CORE.GT4`, translates the code to C++, runs the game without a window to find functions and VU1 microprograms that static translation missed, and compiles `gt4-run`. Everything lives in `~/Library/Application Support/GT4/` (`--out` changes the folder). At the end it prints the command to play.
 
-The engine comes from a **kit**: `eerecomp`, `vurecomp`, `ninja`, the static libraries of the runtime, the runner, the GT4 hooks, SDL2 and wgpu-native, the runtime headers and the hook lists. From the repository, `prep` builds the kit with CMake in `engine/` and installs it in `kit/` in the output folder; `--kit <folder>` uses a ready-made kit, such as the app's. The game is compiled by a `build.ninja` that `prep` writes in `build/`. `prep kit <folder>` only builds the kit, in `<folder>/kit`.
+The engine comes from a **kit**: `eerecomp`, `vurecomp`, `ninja`, the static libraries of the runtime, the runner, the GT4 hooks and SDL2, the runtime headers and the hook lists. From the repository, `prep` builds the kit with CMake in `engine/` and installs it in `kit/` in the output folder; `--kit <folder>` uses a ready-made kit, such as the app's. The game is compiled by a `build.ninja` that `prep` writes in `build/`. `prep kit <folder>` only builds the kit, in `<folder>/kit`.
 
 The exploration presses start and then X every 300 frames. With a memory card that has a GT4 save, this script reaches a race at the Nürburgring. `prep` looks for the save in `--memcard`, then in `~/Library/Application Support/GT4/memcard.ps2`, and then in the `save.ps2` it generated earlier. With none, the first round starts from an empty card, formats it, types the name and writes the save, and keeps that card as `save.ps2` for the following rounds and preparations. `prep` only uses copies and never changes your `memcard.ps2`.
 
@@ -75,11 +75,15 @@ To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line
 Changes to the game are C++ in `gt4/`, not memory patches: the EE code is already compiled C++, and writing instructions to memory while the game runs would have no effect. `gt4/hooks/<disc code>.txt` lists `address instruction name`, and `eerecomp --hooks` makes the translated code call `gt4::<name>(c)` before the instruction at that address. The hook sees the EE registers and the memory; it returns `false` to continue with the game or `true` to leave the function with `c.pc` already set. A hook whose instruction does not match the disc (another game version) is left out with a warning. Since `gt4/` goes into the stamp, changing a hook requires preparing again.
 
 - **Widescreen** (`widescreen.cpp`): with `gt4-run --widescreen` (the launcher's Widescreen option), GT4 stays in its own 16:9 mode even with a 4:3 save, so the HUD and menus use the 16:9 layout; the text, which the game leaves stretched in 16:9, comes out at the right aspect ratio. The 3D camera takes the projection ratio from the current video preset (4:3 or 16:9), and loading the save put 4:3 back over 16:9; with `--widescreen` the 16:9 preset comes back after loading and, when saving, the save gets back the preset it had, so the race and the 3D screens come out in 16:9 without changing the save. Without `--widescreen` the game's own screen option applies.
-- **Metal backend** (`runtime/src/gs/hw/metal.mm`, #57, epic #63): `gt4-run --renderer hw` (or `PS2_GS_RENDERER=hw`) gives the hardware renderer its own `MTLDevice`, queue and `CAMetalLayer`, next to the wgpu compute renderer, which stays the default until #62. For now the pass is clear and display: the CPU rasteriser still draws, the picture goes through a Metal render pass (and MetalFX on the same command buffer with `--upscale metalfx`), and headless `--frames-dir` dumps are read back through it. GS local memory and the vertex ring are shared `MTLBuffer`s waiting for the draw passes (#58); the MSL is compiled at runtime on a worker thread and kept in an `MTLBinaryArchive` under `~/Library/Caches/GT4`. The launcher has no switch for it (`hardware_renderer` in the settings file).
-- **Hardware draw path, untextured** (`runtime/src/gs/hw/draw.mm`, #69, epic #63): colour (RGBA8) and Z (Depth32Float, R32Uint for Z32) render targets per (base, width, format) at a scale per axis, GS fixed-point vertices in the shared ring, sprites, lines and points expanded to quads in the vertex shader, pipelines specialised from the GS state with function constants, blending and masks exact through framebuffer fetch. `build/gs-replay <capture> --renderer hw [--hw-scale 2.5|6x5] [--hw-out tsv]` checks every untextured primitive against the CPU renderer at 1x; `--hw-selftest <n> [--hw-seed s]` does the same on random GS state. Textured draws are the next sub-issue of #58.
 - **Progressive** (`video.cpp`): GT4's Screen Settings has a Video Output option (Normal, Progressive 480p, HDTV 1080i) that applies only while racing. With `gt4-run --progressive` (the launcher's Progressive option, on by default) races run in 480p even when the save says Normal, so each race frame is a full 640x448 picture instead of two line-doubled 224-line fields. Menus stay 480i, as on a PS2. The save does not change.
 
 `--json` replaces the text with one JSON event per line (step, build progress, exploration rounds, done or error).
+
+## GS renderer
+
+The GS is drawn by the GPU's own rasteriser through Metal (epic #63): `runtime/src/gs/hw/metal.mm` has its own `MTLDevice`, queue and `CAMetalLayer` and presents, `runtime/src/gs/hw/draw.mm` draws. Render targets per (base, width, format) at an internal scale per axis (`PS2_SCALE`, `2.5` or `6x5`), raw GS vertices in a shared ring converted in the vertex shader, textures decoded and cached on the GPU, blending, masks and the destination alpha test exact through framebuffer fetch. The MSL is compiled at run time (the player's Mac has only the Command Line Tools) on worker threads: an ubershader draws any GS state at once while the pipeline specialised for it compiles, and the pipelines are kept in an `MTLBinaryArchive` under `~/Library/Caches/GT4`. Every `gt4-run` uses it; the notes that decide its design are in `runtime/src/gs/hw/CLAUDE.md`.
+
+`raster.cpp`, the CPU rasteriser at 1x, is the reference: `gt4-run --renderer cpu` (or `PS2_GS=cpu`) draws with it alone, and Metal only presents GS memory. `build/gs-replay <capture>` replays a GS capture (`PS2_GS_RECORD`) on it; `--renderer hw` adds the Metal draw path and checks every draw against it at 1x (`--hw-scale 2.5|6x5` for other scales, `--hw-game` to draw as a game run does).
 
 ## In-game menu
 
@@ -98,15 +102,13 @@ With the menu open the PS2 receives nothing from the keyboard or the controller,
 
 ## MetalFX
 
-With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the GS frame is not stretched by the shader up to the window: the blit pass draws it at the internal resolution, with edge antialiasing, and Apple's `MTLFXSpatialScaler` scales it up to the size of the image in the window, where the game menu is drawn on top. Edges and text come out sharper; new detail only comes from 2x and 3x. If MetalFX rejects the sizes (the window smaller than the internal resolution, for example), the frame goes out through the normal path.
-
-MetalFX runs on wgpu-native's own textures and needs its command queue, so Metal orders the work. wgpu-native v29 returns NULL from `wgpuQueueGetNativeMetalCommandQueue`, so the runtime keeps the queue that wgpu creates during `wgpuAdapterRequestDevice` (`runtime/src/gs/gpu/metalfx.mm`).
+With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the picture read out at the internal resolution is not stretched up to the window: Apple's `MTLFXSpatialScaler` scales it to the size of the image in the window, on the same command buffer as the read-out, and the game menu is drawn on top. MetalFX only upscales: a picture that already fills the window, or one whose sizes MetalFX rejects, goes out through the linear fit.
 
 ## Credits
 
 The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause).
 
-The app includes [SDL2](https://www.libsdl.org) (zlib), [Ninja](https://ninja-build.org) (Apache 2.0) and [wgpu-native](https://github.com/gfx-rs/wgpu-native) (MIT); the licenses go in `Contents/Resources/kit/licenses`.
+The app includes [SDL2](https://www.libsdl.org) (zlib) and [Ninja](https://ninja-build.org) (Apache 2.0); the licenses go in `Contents/Resources/kit/licenses`.
 
 Gran Turismo and PlayStation are trademarks of Sony Interactive Entertainment. This project is not affiliated with or endorsed by Sony or Polyphony Digital.
 

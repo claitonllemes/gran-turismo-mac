@@ -5,15 +5,16 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
 
 - The host code is Objective-C++ (`.mm`, ARC) because the Metal API only has Objective-C and Swift interfaces. It
   stays C++/Objective-C++; it is not rewritten in Rust.
-- Rust is `launcher/` (GPUI), `prep/` and `package/`. It was never the GS compute: the compute renderer is C++
-  (`gpu.cpp`) over the prebuilt wgpu-native, with WGSL shaders. wgpu-native, WGSL and the compute renderer are removed
-  together in #62; the Rust programs stay. Until then the compute renderer is the reference at any scale; afterwards
-  `raster.cpp` (CPU, 1x) is the reference behind `PS2_GS=cpu`.
+- Rust is `launcher/` (GPUI), `prep/` and `package/`. It was never the GS: the compute renderer was C++ (`gpu.cpp`)
+  over the prebuilt wgpu-native, with WGSL shaders, and it left with wgpu-native and WGSL in #62. This renderer is the
+  only GPU one and draws every `gt4-run`; `raster.cpp` (CPU, 1x) is the reference, behind `PS2_GS=cpu`
+  (`gt4-run --renderer cpu`) and in `gs-replay`. Comparisons below "against the compute renderer" are from before #62
+  and cannot be repeated.
 - Shaders are MSL, compiled at run time with `newLibraryWithSource` on a worker thread, and the pipelines are cached in
   a `MTLBinaryArchive` keyed by the source hash (`metal.mm`), so the compile cost is paid once per source change. This
   is decided in epic #63: the player's Mac needs only the Command Line Tools, which have no `metal` compiler, so there
   is no offline `.metallib`.
-- MSL stays in raw strings inside the `.mm` files. Moving it to `.metal` files embedded by CMake (like the WGSL) was
+- MSL stays in raw strings inside the `.mm` files. Moving it to `.metal` files embedded by CMake (as the WGSL was) was
   considered on 2026-11-05 and judged an editing convenience only, with no performance gain. Revisit for `draw.mm`
   once its MSL has grown with textures (#58).
 - Design: ubershader plus specialized pipelines (no stutter), raw GS vertices in a shared ring converted in the vertex

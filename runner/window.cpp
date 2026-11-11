@@ -152,7 +152,7 @@ void toggle_fullscreen() {
     SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
 }
 
-// The GS presents straight to the window's CAMetalLayer through wgpu-native.
+// The GS presents straight to the window's CAMetalLayer through the hardware renderer's Metal backend.
 bool attach_gpu() {
     SDL_MetalView view = SDL_Metal_CreateView(g_window);
     if (!view) {

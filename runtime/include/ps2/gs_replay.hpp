@@ -6,8 +6,8 @@
 
 namespace ps2 {
 
-// Replays a GS capture (PS2_GS_RECORD, #66) without the game. The renderer and scale come from
-// the usual variables (PS2_GS, PS2_SCALE), and the census and GPU profile work as in the game.
+// Replays a GS capture (PS2_GS_RECORD, #66) without the game, on the CPU renderer (raster.cpp, 1x);
+// `hw` adds the hardware renderer's draw path. The census works as in the game.
 struct GsReplay {
     std::string capture;
     // Where to write frame_<n>.ppm, named as `gt4-run --frames-dir` names them; empty for none.
@@ -19,11 +19,6 @@ struct GsReplay {
     // upload), or at the end of the replay when it is 0. For `gs-replay diff`.
     std::string snapshot;
     std::uint64_t stop_after = 0;
-    // Where to write the GPU profile of every replayed frame (PS2_GPU_PROFILE's format, one line
-    // per pass); a summary per frame and per kind of pass is printed at the end. The compute
-    // renderer gives every pass its own timestamps in this mode, so compare shares and runs made
-    // the same way, not totals against normal mode.
-    std::string profile;
     // Metal prototype (#56 part 2): replays on the CPU renderer while recording every batch, then
     // draws the recorded frames with Metal at each scale and writes GPU time per frame here.
     std::string metal;

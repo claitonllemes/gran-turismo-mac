@@ -25,9 +25,8 @@ use crate::kit::Engine;
 pub const FORMAT: u32 = 2;
 
 /// What goes into `gt4-run`, relative to the repository root.
-pub const SOURCES: [&str; 6] = [
+pub const SOURCES: [&str; 5] = [
     "CMakeLists.txt",
-    "cmake",
     "recomp",
     "runtime",
     "runner",
