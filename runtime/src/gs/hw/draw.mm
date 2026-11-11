@@ -1985,7 +1985,7 @@ std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t 
     const std::uint64_t key = mix(psm | (static_cast<std::uint64_t>(bp) << 8) | (static_cast<std::uint64_t>(bw) << 24), w | (static_cast<std::uint64_t>(h) << 16));
     auto [it, fresh] = D.sources.try_emplace(key);
     Draws::Source &s = it->second;
-    if (fresh) s.pages = hwpages::pages_of(psm, bp, bw, 0, 0, w - 1, h - 1);
+    if (fresh) s.pages = hwpages::pages_exact(psm, bp, bw, 0, 0, w - 1, h - 1);
     std::uint64_t newest = 0;
     s.pages.each([&](std::uint32_t p) { newest = std::max(newest, D.serial[p]); });
     if (newest != s.seen) {
@@ -3563,7 +3563,9 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     w.tbp = c.tbp, w.tbw = c.tbw, w.tpsm = c.tpsm, w.cpsm = c.cpsm, w.csa = c.csa, w.ta0 = c.ta0, w.ta1 = c.ta1, w.aem = c.aem ? 1u : 0u;
     for (SrcUniforms &s : w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
     const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-    PageSet tp = hwpages::pages_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
+    // To the block (#121): a texture at a base inside a page does not take the next page's owner unless it reads it. A mipmapped one also reads its levels.
+    PageSet tp = hwpages::pages_exact(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
+    for (std::uint32_t n = 1; n <= c.mxl; ++n) tp |= hwpages::pages_exact(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
     std::vector<Target *> owners;
     bool z24 = false;
     tp.each([&](std::uint32_t p) {
