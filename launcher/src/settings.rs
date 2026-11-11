@@ -13,18 +13,14 @@ pub const FILE: &str = "launcher.json";
 pub struct Settings {
     /// ISO chosen by the player.
     pub iso: Option<PathBuf>,
-    /// Internal GS resolution, 1x to 3x: 1, 2, 2.5 or 3 from the screen (`PS2_SCALE`).
-    pub scale: f32,
-    /// Upscales the image to the window with MetalFX (`gt4-run --upscale metalfx`).
+    /// Output resolution; the GS draws at the internal scale it maps to (`PS2_SCALE`, #62).
+    pub resolution: Resolution,
+    /// Upscales the image to the window with MetalFX (`gt4-run --upscale metalfx`) when the window
+    /// is larger than the picture.
     pub metalfx: bool,
     pub widescreen: bool,
     /// Races in the game's own 480p mode, full 448-line frames (`gt4-run --progressive`, #65).
     pub progressive: bool,
-    /// The Metal hardware renderer (`gt4-run --renderer hw`, epic #63). On by default and not on the
-    /// settings screen: the compute renderer it replaces runs the race at ~36 fps on an M3 Pro, against
-    /// 60 fps for this one. The field stays in the settings file so a developer can switch back to the
-    /// compute renderer (the reference) until #62 removes it.
-    pub hardware_renderer: bool,
     pub fullscreen: bool,
     pub controls: Controls,
 }
@@ -33,16 +29,64 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             iso: None,
-            // #52: on an M3 Pro, 2x is the highest scale that holds 60 fps in races, and MetalFX takes it to
-            // the screen at no measurable cost.
-            scale: 2.0,
-            metalfx: true,
+            // #62: the hardware renderer draws 1080p natively at 60 fps on an M3 Pro (epic #63), which replaces
+            // #52's 2x + MetalFX.
+            resolution: Resolution::P1080,
+            metalfx: false,
             widescreen: true,
             progressive: true,
-            hardware_renderer: true,
             fullscreen: false,
             controls: Controls::default(),
         }
+    }
+}
+
+/// The output resolutions the launcher offers (epic #63): each one is the internal scale whose 448 lines
+/// first reach the output's lines, so the picture is drawn at least as tall as the screen it is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Resolution {
+    #[default]
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    #[serde(rename = "4k")]
+    P2160,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 3] = [Resolution::P1080, Resolution::P1440, Resolution::P2160];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::P1080 => "1080p",
+            Resolution::P1440 => "1440p",
+            Resolution::P2160 => "4K",
+        }
+    }
+
+    /// Internal scale (horizontal, vertical). Vertically 2.5x is 1120 lines, 3.25x 1456, 5x 2240. In 4:3 the
+    /// same scale covers the output's width too (1600 >= 1440 columns). In widescreen the 640 columns are
+    /// shown 16:9, so the horizontal scale is the output's width over 640: 3x for 1920, 4x for 2560, 6x for 3840.
+    pub fn scale(self, widescreen: bool) -> (f32, f32) {
+        let (wide, y) = match self {
+            Resolution::P1080 => (3.0, 2.5),
+            Resolution::P1440 => (4.0, 3.25),
+            Resolution::P2160 => (6.0, 5.0),
+        };
+        (if widescreen { wide } else { y }, y)
+    }
+
+    /// `PS2_SCALE` for `gt4-run`: "2.5", or "6x5" when the axes differ.
+    pub fn ps2_scale(self, widescreen: bool) -> String {
+        let (x, y) = self.scale(widescreen);
+        if x == y { format!("{x}") } else { format!("{x}x{y}") }
+    }
+
+    /// The internal picture size, the PS2's 640×448 times the scale, rounded up as `gt4-run` does.
+    pub fn internal_size(self, widescreen: bool) -> String {
+        let (x, y) = self.scale(widescreen);
+        format!("{}×{}", (640. * x).ceil() as u32, (448. * y).ceil() as u32)
     }
 }
 
@@ -123,10 +167,11 @@ impl Settings {
         fs::rename(partial, root.join(FILE))
     }
 
-    /// Limits the values to what `gt4-run` accepts.
-    /// The settings in one line, for the log: "2x, MetalFX, widescreen, window".
+    /// The settings in one line, for the log: "1080p (3x2.5), widescreen, window" or "4K (5x), 4:3, window".
     pub fn describe(&self) -> String {
-        let mut parts = vec![format!("{}x", self.scale)];
+        let scale = self.resolution.ps2_scale(self.widescreen);
+        let scale = if scale.contains('x') { scale } else { format!("{scale}x") };
+        let mut parts = vec![format!("{} ({scale})", self.resolution.label())];
         if self.metalfx {
             parts.push("MetalFX".into());
         }
@@ -146,15 +191,6 @@ impl Settings {
         );
         parts.join(", ")
     }
-
-    pub fn sanitize(mut self) -> Settings {
-        self.scale = if self.scale.is_finite() {
-            self.scale.clamp(1.0, 3.0)
-        } else {
-            1.0
-        };
-        self
-    }
 }
 
 #[cfg(test)]
@@ -173,23 +209,44 @@ mod tests {
 
     #[test]
     fn missing_fields_take_defaults() {
-        let settings: Settings = serde_json::from_str(r#"{"scale": 9}"#).unwrap();
-        let settings = settings.sanitize();
-        assert_eq!(settings.scale, 3.0);
+        // A settings file from before #62: `scale` and `hardware_renderer` are gone, the saved MetalFX stays.
+        let settings: Settings =
+            serde_json::from_str(r#"{"scale": 2.0, "metalfx": true, "hardware_renderer": true}"#)
+                .unwrap();
+        assert_eq!(settings.resolution, Resolution::P1080);
         assert!(settings.metalfx);
         assert!(settings.widescreen);
         assert!(settings.progressive);
-        assert!(settings.hardware_renderer);
         assert!(!settings.fullscreen);
-        assert_eq!(Settings::default().scale, 2.0);
+        assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");
     }
 
     #[test]
-    fn fractional_scale_survives_a_save() {
-        let settings: Settings = serde_json::from_str(r#"{"scale": 2.5}"#).unwrap();
-        assert_eq!(settings.clone().sanitize().scale, 2.5);
-        assert_eq!(settings.scale.to_string(), "2.5");
-        assert_eq!(settings.describe().split(',').next(), Some("2.5x"));
+    fn resolutions_map_to_scales() {
+        let scales: Vec<String> = Resolution::ALL
+            .into_iter()
+            .map(|r| r.ps2_scale(false))
+            .collect();
+        assert_eq!(scales, ["2.5", "3.25", "5"]);
+        let sizes: Vec<String> = Resolution::ALL
+            .into_iter()
+            .map(|r| r.internal_size(false))
+            .collect();
+        assert_eq!(sizes, ["1600×1120", "2080×1456", "3200×2240"]);
+        let wide: Vec<String> = Resolution::ALL
+            .into_iter()
+            .map(|r| r.ps2_scale(true))
+            .collect();
+        assert_eq!(wide, ["3x2.5", "4x3.25", "6x5"]);
+    }
+
+    #[test]
+    fn resolution_survives_a_save() {
+        let settings: Settings = serde_json::from_str(r#"{"resolution": "4k"}"#).unwrap();
+        assert_eq!(settings.resolution, Resolution::P2160);
+        let text = serde_json::to_string(&settings).unwrap();
+        assert!(text.contains(r#""resolution":"4k""#));
+        assert_eq!(settings.describe().split(',').next(), Some("4K (6x5)"));
     }
 }

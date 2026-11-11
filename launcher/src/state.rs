@@ -98,7 +98,7 @@ impl Backend {
         }
         let root = pipeline::default_root().expect("sem $HOME");
         crate::logs::startup(&root, &format!("{engine:?}"));
-        let settings = Settings::load(&root).sanitize();
+        let settings = Settings::load(&root);
         log::info!("settings: {}", settings.describe());
         Backend {
             root,
@@ -304,7 +304,7 @@ impl Backend {
             } else {
                 "--window"
             })
-            .env("PS2_SCALE", settings.scale.to_string())
+            .env("PS2_SCALE", settings.resolution.ps2_scale(settings.widescreen))
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
@@ -316,9 +316,6 @@ impl Backend {
         }
         if settings.metalfx {
             command.args(["--upscale", "metalfx"]);
-        }
-        if settings.hardware_renderer {
-            command.args(["--renderer", "hw"]);
         }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
@@ -341,7 +338,7 @@ impl Backend {
     /// Writes the settings; the ISO changes only through [`Backend::choose_iso`], which
     /// checks the disc.
     pub fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
-        let mut settings = settings.sanitize();
+        let mut settings = settings;
         settings.iso = self.settings.iso.clone();
         if settings.describe() != self.settings.describe() {
             log::info!("settings: {}", settings.describe());

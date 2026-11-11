@@ -1,4 +1,4 @@
-//! The Settings screen: internal resolution, MetalFX, widescreen, full screen and logs.
+//! The Settings screen: resolution, MetalFX, widescreen, full screen and logs.
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -13,7 +13,7 @@ use gpui_component::checkbox::Checkbox;
 use prep::i18n::t;
 
 use crate::app::Launcher;
-use crate::settings::Settings;
+use crate::settings::{Resolution, Settings};
 use crate::theme::Palette;
 use crate::ui::{self, any, card, small};
 
@@ -30,21 +30,21 @@ pub fn render(
     vec![
         any(card(
             p,
-            t("Resolução interna", "Internal resolution"),
+            t("Resolução", "Resolution"),
             vec![
                 any(div()
                     .flex()
                     .flex_row()
-                    .child(segmented(p, settings.scale, cx))),
+                    .child(segmented(p, &settings, cx))),
                 any(small(
                     p,
                     t(
-                        "1x é a resolução do PS2. 2x é o padrão: roda a 60 fps nas corridas num \
-                     M3 Pro. 2.5x e 3x deixam a imagem mais nítida, mas pesam mais na GPU e \
-                     ficam abaixo de 60 fps (cerca de 48 e 39 numa corrida).",
-                        "1x is the PS2 resolution. 2x is the default: it runs races at 60 fps on an \
-                     M3 Pro. 2.5x and 3x make the image sharper, but weigh more on the GPU and \
-                     run below 60 fps (about 48 and 39 in a race).",
+                        "O jogo é desenhado na GPU com pelo menos as linhas da resolução escolhida \
+                     (o tamanho embaixo de cada uma). 1080p é o padrão. 1440p e 4K deixam a \
+                     imagem mais nítida e pesam mais na GPU.",
+                        "The game is drawn on the GPU with at least the lines of the chosen \
+                     resolution (the size under each one). 1080p is the default. 1440p and 4K \
+                     make the image sharper and weigh more on the GPU.",
                     ),
                 )
                 .mt(px(12.))),
@@ -53,10 +53,12 @@ pub fn render(
                     "metalfx",
                     "MetalFX",
                     t(
-                        "Amplia a imagem para o tamanho da janela com o MetalFX da Apple: \
-                     bordas e texto mais definidos. Não acrescenta detalhe como 2x e 3x.",
-                        "Scales the image to the window size with Apple's MetalFX: \
-                     crisper edges and text. It does not add detail like 2x and 3x.",
+                        "Quando a janela é maior que a imagem, amplia com o MetalFX da Apple: \
+                     bordas e texto mais definidos. Não acrescenta detalhe como uma \
+                     resolução maior.",
+                        "When the window is larger than the image, scales it up with Apple's \
+                     MetalFX: crisper edges and text. It does not add detail like a higher \
+                     resolution.",
                     ),
                     settings.metalfx,
                     |s, on| s.metalfx = on,
@@ -158,10 +160,10 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
     this.attempt(result, cx);
 }
 
-/// The scales side by side: a border around them, a line between them and the
+/// The resolutions side by side: a border around them, a line between them and the
 /// chosen one in red.
-fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div {
-    const SCALES: [f32; 4] = [1.0, 2.0, 2.5, 3.0];
+fn segmented(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> gpui::Div {
+    const ALL: [Resolution; 3] = Resolution::ALL;
     // The inner radius: 9 px of the border minus 1 px of the line.
     let inner = px(8.);
     div()
@@ -170,11 +172,11 @@ fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div
         .border_1()
         .border_color(p.line)
         .rounded(px(9.))
-        .children(SCALES.into_iter().enumerate().map(|(i, scale)| {
-            let active = (scale - current).abs() < 0.01;
-            let size = resolution(scale);
-            let label = SharedString::from(format!("{scale}x"));
-            Button::new(SharedString::from(format!("scale-{scale}")))
+        .children(ALL.into_iter().enumerate().map(|(i, resolution)| {
+            let active = resolution == settings.resolution;
+            let size = resolution.internal_size(settings.widescreen);
+            let label = SharedString::from(resolution.label());
+            Button::new(SharedString::from(format!("resolution-{}", resolution.label())))
                 .accessibility_label(format!("{label}, {size}"))
                 .toggled(active)
                 .map(|b| if active { b.primary() } else { b.ghost() })
@@ -183,7 +185,7 @@ fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div
                 .px(px(22.))
                 .py(px(8.))
                 .when(i == 0, |b| b.rounded_l(inner))
-                .when(i == SCALES.len() - 1, |b| b.rounded_r(inner))
+                .when(i == ALL.len() - 1, |b| b.rounded_r(inner))
                 .when(i > 0, |b| b.border_l_1().border_color(p.line))
                 .child(
                     div()
@@ -194,16 +196,9 @@ fn segmented(p: &Palette, current: f32, cx: &mut Context<Launcher>) -> gpui::Div
                         .child(div().text_size(px(11.)).opacity(0.75).child(size)),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    change(this, cx, |s| s.scale = scale);
+                    change(this, cx, |s| s.resolution = resolution);
                 }))
         }))
-}
-
-/// The image size at a scale: the PS2's 640×448 times the scale, rounded
-/// up the way `gt4-run` does it.
-fn resolution(scale: f32) -> String {
-    let side = |pixels: f32| (pixels * scale).ceil() as u32;
-    format!("{}×{}", side(640.), side(448.))
 }
 
 /// A checkbox with its name and the hint below it.
@@ -235,15 +230,4 @@ fn toggle(
             let on = *on;
             let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
         }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolution;
-
-    #[test]
-    fn scales_show_the_ps2_resolution_times_the_scale() {
-        let sizes: Vec<String> = [1.0, 2.0, 2.5, 3.0].into_iter().map(resolution).collect();
-        assert_eq!(sizes, ["640×448", "1280×896", "1600×1120", "1920×1344"]);
-    }
 }

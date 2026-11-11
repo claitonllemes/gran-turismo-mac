@@ -170,9 +170,9 @@ pub fn render(
         items.push(any(small(
             p,
             tr!(
-                "{}x{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
-                "{}x{} · {} · {} · Esc opens the in-game menu, F11 toggles fullscreen",
-                settings.scale,
+                "{}{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
+                "{}{} · {} · {} · Esc opens the in-game menu, F11 toggles fullscreen",
+                settings.resolution.label(),
                 if settings.metalfx { " + MetalFX" } else { "" },
                 if settings.widescreen {
                     "widescreen"
