@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use prep::kit::Engine;
+use prep::kit::{self, Engine};
 use prep::pipeline::{self, Pending};
 use prep::stamp::{self, Freshness, Stamp};
 
@@ -26,9 +26,10 @@ fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 fn prepare(source: &Path, root: &Path, iso: &Path) {
-    fs::create_dir_all(root.join("build")).unwrap();
+    let runner = root.join("build").join(kit::RUNNER);
+    fs::create_dir_all(runner.parent().unwrap()).unwrap();
     fs::write(root.join("core.elf"), "elf").unwrap();
-    fs::write(root.join("build/gt4-run"), "jogo").unwrap();
+    fs::write(&runner, "jogo").unwrap();
     Stamp::current(&Engine::Source(source.to_path_buf()), iso, "SCUS-97328")
         .unwrap()
         .write(root)
@@ -110,13 +111,13 @@ fn other_disc_needs_prepare() {
 fn missing_or_old_preparation() {
     let (source, root, iso) = fixture("stamp-old");
     prepare(&source, &root, &iso);
-    fs::remove_file(root.join("build/gt4-run")).unwrap();
+    fs::remove_file(root.join("build").join(kit::RUNNER)).unwrap();
     assert_eq!(
         stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),
         Freshness::Incomplete
     );
 
-    fs::write(root.join("build/gt4-run"), "jogo").unwrap();
+    fs::write(root.join("build").join(kit::RUNNER), "jogo").unwrap();
     Stamp::remove(&root).unwrap();
     assert_eq!(
         stamp::check(&root, &Engine::Source(source.clone()), &iso).unwrap(),

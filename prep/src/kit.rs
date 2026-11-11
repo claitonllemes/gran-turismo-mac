@@ -140,6 +140,45 @@ const FRAMEWORKS: &str = "-framework Metal -framework MetalFX -framework QuartzC
      -framework AudioToolbox -framework AVFoundation -framework GameController \
      -weak_framework CoreHaptics -lobjc";
 
+/// `gt4-run` inside its app bundle, relative to `build/`. The bundle gives it a bundle identifier: macOS 27 stores
+/// the controller's per-app Home button setting by identifier, and without one it never lets the game take the
+/// button (#120).
+pub const RUNNER: &str = "GT4.app/Contents/MacOS/gt4-run";
+
+/// The runner bundle's identifier: the launcher's (`package`'s `IDENTIFIER`). The player allows the Home button
+/// once, for "Gran Turismo 4", the app in Applications, which is easy to add to System Settings' Home Button
+/// Overrides; a separate identifier would mean finding this bundle in a hidden folder. Sharing it with the running
+/// launcher leaves the game an empty Metal shader cache, which costs nothing because the renderer keeps its
+/// pipelines in its own binary archive (`~/Library/Caches/GT4`).
+pub const RUNNER_IDENTIFIER: &str = "com.github.claitonllemes.gt4";
+
+/// The runner bundle's `Info.plist`. The category and the GameController keys declare a game: with them, a Home
+/// press the game did not get brings up the Game Overlay over the game instead of the Games app.
+pub fn runner_info_plist(version: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>gt4-run</string>
+    <key>CFBundleIdentifier</key><string>{RUNNER_IDENTIFIER}</string>
+    <key>CFBundleName</key><string>Gran Turismo 4</string>
+    <key>CFBundleIconFile</key><string>icon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>{version}</string>
+    <key>LSMinimumSystemVersion</key><string>{MACOS}</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.racing-games</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>GCSupportsControllerUserInteraction</key><true/>
+    <key>GCSupportsGameMode</key><true/>
+    <key>GCSupportedGameControllers</key>
+    <array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
+</dict>
+</plist>
+"#
+    )
+}
+
 /// The game's `build.ninja`, run in `build/`: `kit` is a link to the kit and
 /// the generated C++ is in `../generated`, so no path has a space. `units`
 /// are the names of the generated `.cpp` files.
@@ -174,7 +213,7 @@ pub fn build_ninja(units: &[String]) -> String {
         objects.push(object);
     }
     out.push_str(&format!(
-        "\nbuild gt4-run: link {} | {}\ndefault gt4-run\n",
+        "\nbuild {RUNNER}: link {} | {}\ndefault {RUNNER}\n",
         objects.join(" "),
         LIBS.map(|lib| format!("kit/{lib}")).join(" ")
     ));

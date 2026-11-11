@@ -45,9 +45,10 @@ fn stamp_follows_kit_id() {
     let base = kit.ancestors().nth(4).unwrap().to_path_buf();
     let root = base.join("out");
     let iso = base.join("gt4.iso");
-    fs::create_dir_all(root.join("build")).unwrap();
+    let runner = root.join("build").join(kit::RUNNER);
+    fs::create_dir_all(runner.parent().unwrap()).unwrap();
     fs::write(&iso, "disco").unwrap();
-    fs::write(root.join("build/gt4-run"), "jogo").unwrap();
+    fs::write(&runner, "jogo").unwrap();
     let engine = Engine::Kit(kit.clone());
     Stamp::current(&engine, &iso, "SCUS-97328")
         .unwrap()
@@ -71,10 +72,10 @@ fn build_ninja_compiles_every_unit_and_links() {
     let text = kit::build_ninja(&units);
     assert!(text.contains("build obj/table.o: cxx ../generated/table.cpp\n"));
     assert!(text.contains("build obj/unit_0000.o: cxx ../generated/unit_0000.cpp\n"));
-    assert!(text.contains("build gt4-run: link obj/table.o obj/unit_0000.o | kit/lib/"));
+    assert!(text.contains("build GT4.app/Contents/MacOS/gt4-run: link obj/table.o obj/unit_0000.o | kit/lib/"));
     assert!(text.contains("-Wl,-force_load,kit/lib/libgt4runner.a"));
     assert!(text.contains("-Ikit/include"));
-    assert!(text.contains("default gt4-run\n"));
+    assert!(text.contains("default GT4.app/Contents/MacOS/gt4-run\n"));
 }
 
 #[test]

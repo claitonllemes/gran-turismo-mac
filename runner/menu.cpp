@@ -104,7 +104,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -113,6 +113,7 @@ Config g_config;
 Actions g_actions;
 std::atomic<bool> g_open{false};
 int g_row = 0, g_slot = 0, g_volume = 100;
+int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 Uint32 g_toast_until = 0;
 
@@ -173,6 +174,7 @@ void close() {
 void open() {
     g_row = kContinue;
     g_toast.clear();
+    g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
     g_open.store(true);
     render();
 }
@@ -221,6 +223,13 @@ void activate() {
     case kSave: save(); return;
     case kLoad: load(); return;
     case kFullscreen: change(kFullscreen, 1); break;
+    case kHomeButton:
+        // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
+        if (g_home_button != 0 && g_actions.open_home_button_settings) {
+            g_actions.open_home_button_settings();
+            say("PERMITA O GRAN TURISMO 4");
+        }
+        break;
     case kQuit:
         g_open.store(false);
         if (g_actions.quit) g_actions.quit();
@@ -238,6 +247,7 @@ std::string row_label(int row) {
     case kLoad: return "CARREGAR ESTADO";
     case kFullscreen: return "TELA CHEIA";
     case kVolume: return "VOLUME";
+    case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
 }
@@ -246,6 +256,7 @@ std::string row_value(int row) {
     if (row == kSlot) return "< " + std::to_string(g_slot + 1) + " >";
     if (row == kFullscreen) return g_actions.fullscreen && g_actions.fullscreen() ? "SIM" : "NAO";
     if (row == kVolume) return "< " + std::to_string(g_volume) + "% >";
+    if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }
 
@@ -259,7 +270,7 @@ void render() {
     }
     Canvas canvas(width, height);
     if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 440, row_h = 40, scale = 3;
+        constexpr int panel_w = 520, panel_h = 480, row_h = 40, scale = 3;
         const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
         canvas.rect(0, 0, width, height, {0, 0, 0, 90});
         canvas.rect(px, py, panel_w, panel_h, kPanel);
@@ -267,12 +278,13 @@ void render() {
         canvas.text(px + (panel_w - Canvas::text_width("PAUSA", 4)) / 2, py + 22, "PAUSA", 4, kAccent);
         for (int row = 0; row < kRows; ++row) {
             const int y = py + 80 + row * row_h;
-            const bool disabled = !states_enabled() && (row == kSave || row == kLoad);
+            const bool disabled = (!states_enabled() && (row == kSave || row == kLoad)) || (row == kHomeButton && g_home_button == 0);
             if (row == g_row) canvas.rect(px + 16, y, panel_w - 32, row_h - 4, kSelected);
             const Color color = disabled ? kDim : kText;
             canvas.text(px + 32, y + 8, row_label(row), scale, color);
             const std::string value = row_value(row);
-            if (!value.empty()) canvas.text(px + panel_w - 32 - Canvas::text_width(value, scale), y + 8, value, scale, color);
+            const Color value_color = row == kHomeButton && g_home_button == 1 ? kAccent : color;
+            if (!value.empty()) canvas.text(px + panel_w - 32 - Canvas::text_width(value, scale), y + 8, value, scale, value_color);
         }
         std::string info = "SLOT " + std::to_string(g_slot + 1) + ": ";
         std::string when;
@@ -305,6 +317,12 @@ void init(const Config &config, Actions actions) {
 }
 
 bool is_open() { return g_open.load(); }
+
+void refocus() {
+    if (!g_open.load()) return;
+    g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
+    render();
+}
 
 void toggle() {
     if (g_open.load()) close();

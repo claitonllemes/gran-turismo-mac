@@ -779,6 +779,7 @@ double busy_ms() {
 
 void stats() {
     if (!g) return;
+    hwdraw::save_archive();  // a game run's end: the specialised pipelines compiled while playing
     const double total = g->gpu_ms_total + g->gpu_ms.load();
     const std::uint64_t frames = g->frames.load();
     if (frames) std::fprintf(stderr, "[hw] %llu command buffers, %.3f ms GPU each\n", static_cast<unsigned long long>(frames), total / static_cast<double>(frames));

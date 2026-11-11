@@ -16,7 +16,7 @@
 //!                (`PS2_VU_RECORD`)
 //! engine/        the engine's CMake tree (repository only)
 //! kit/           engine kit installed from it (repository only; see `kit`)
-//! build/         the game's build.ninja and the game at build/gt4-run
+//! build/         the game's build.ninja and the game at build/GT4.app/Contents/MacOS/gt4-run
 //! explore/       last round: log, misses, memory card and frames
 //! logs/          output of CMake, Ninja and the recompilers
 //! prep.stamp     what produced the build, written at the end (see `stamp`)
@@ -120,8 +120,12 @@ impl Layout {
     pub fn build(&self) -> PathBuf {
         self.root.join("build")
     }
+    /// The app bundle `gt4-run` runs from (#120).
+    pub fn runner_app(&self) -> PathBuf {
+        self.build().join("GT4.app")
+    }
     pub fn runner(&self) -> PathBuf {
-        self.build().join("gt4-run")
+        self.build().join(kit::RUNNER)
     }
     pub fn explore(&self) -> PathBuf {
         self.root.join("explore")
@@ -376,6 +380,11 @@ impl Pipeline<'_> {
 
         self.step(Step::Build);
         self.build_game()?;
+        self.info(crate::i18n::t(
+            "compilando os shaders do renderer (só demora quando eles mudam)",
+            "compiling the renderer's shaders (slow only when they change)",
+        ));
+        self.warm_shaders()?;
         let mut stamp = Stamp::current(&self.config.engine, &self.config.iso, &serial)?;
         stamp.vu_programs = Some(recorded);
         stamp.write(&self.layout.root)?;
@@ -471,8 +480,74 @@ impl Pipeline<'_> {
             &build.join("build.ninja"),
             kit::build_ninja(&units).as_bytes(),
         )?;
+        // Earlier versions linked a bare `build/gt4-run`.
+        remove(&build.join("gt4-run"))?;
+        let app = self.layout.runner_app();
+        let contents = app.join("Contents");
+        fs::create_dir_all(contents.join("Resources"))?;
+        write_if_changed(
+            &contents.join("Info.plist"),
+            kit::runner_info_plist(env!("CARGO_PKG_VERSION")).as_bytes(),
+        )?;
+        // The app's icon sits next to its kit; the repository's kit has none.
+        if let Some(icon) = self.kit.root.parent().map(|dir| dir.join("icon.icns")) {
+            if icon.is_file() {
+                write_if_changed(&contents.join("Resources/icon.icns"), &fs::read(icon)?)?;
+            }
+        }
         self.out
-            .ninja(&self.kit.ninja(), &build, &["gt4-run"], "gt4-run")
+            .ninja(&self.kit.ninja(), &build, &[kit::RUNNER], "gt4-run")?;
+        // Seals the Info.plist with the binary; the linker only signs the binary.
+        self.out.tool(
+            "codesign",
+            Command::new("codesign")
+                .args(["--sign", "-", "--force"])
+                .arg(&app),
+        )?;
+        Ok(())
+    }
+
+    /// Opens the game once without a window on the hardware renderer, so its ubershaders are compiled into the
+    /// renderer's binary archive now, with progress on screen, instead of on the player's first launch, where the
+    /// window would stay black for minutes. Seconds when the archive already has them.
+    fn warm_shaders(&mut self) -> Result<()> {
+        let dir = self.layout.build().join("warm");
+        fs::create_dir_all(&dir)?;
+        let log_path = self.layout.prep_logs().join("warm.log");
+        let log = fs::File::create(&log_path)?;
+        let started = Instant::now();
+        let child = Command::new(self.layout.runner())
+            .arg(self.layout.elf())
+            .arg("--disc")
+            .arg(self.layout.disc())
+            // The renderer starts once the game's IOP modules are up, a few dozen frames in.
+            .args(["--frames", "120", "--renderer", "hw"])
+            .arg("--frames-dir")
+            .arg(&dir)
+            .env("PS2_GPU_LOW_POWER", "1")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .map_err(|error| missing_tool("gt4-run", error))?;
+        let status = wait_with_timeout(child, Duration::from_secs(900))?;
+        let _ = fs::remove_dir_all(&dir);
+        let ready = fs::read_to_string(&log_path).is_ok_and(|text| text.contains("[hw] draw pipelines"));
+        if ready {
+            self.info(crate::tr!(
+                "shaders do renderer prontos em {} s",
+                "renderer shaders ready in {} s",
+                started.elapsed().as_secs()
+            ));
+        } else {
+            // Not fatal: the game still runs, the first launch compiles them instead.
+            self.warn(crate::tr!(
+                "os shaders não foram compilados agora ({}); a primeira abertura do jogo vai demorar",
+                "the shaders were not compiled now ({}); the game's first launch will take long",
+                status.map_or_else(|| "timeout".to_string(), describe)
+            ));
+        }
+        Ok(())
     }
 
     fn explore(&mut self, serial: &str) -> Result<()> {

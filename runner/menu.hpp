@@ -14,6 +14,10 @@ struct Actions {
     std::function<bool()> fullscreen;
     std::function<void(int percent)> set_volume;
     std::function<void()> quit;
+    // The controller's Home button (#120): 0 nothing to set, 1 macOS keeps it, 2 the game has it. Read when the menu opens.
+    std::function<int()> home_button;
+    // Opens System Settings where the player lets the game take the Home button.
+    std::function<void()> open_home_button_settings;
 };
 
 struct Config {
@@ -34,5 +38,7 @@ void key(SDL_Scancode key);
 void pad(SDL_GameControllerButton button);
 // Shows what a finished save or load reports and takes it off the screen after a moment.
 void tick();
+// The window got the focus back, for instance from System Settings: reads the Home button setting again.
+void refocus();
 
 }

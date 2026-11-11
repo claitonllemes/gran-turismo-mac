@@ -269,7 +269,25 @@ void poll_port(int port) {
 void poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) ps2::halt("window closed");
+        if (e.type == SDL_QUIT) {
+            // Cmd+Q, the window's close button or macOS asking the app to quit: SDL does not say which.
+            std::fprintf(stderr, "[window] quit requested by the system, frontmost app %s\n", runner::frontmost_app().c_str());
+            ps2::halt("window closed");
+        }
+        if (e.type == SDL_WINDOWEVENT) {
+            const char *what = e.window.event == SDL_WINDOWEVENT_FOCUS_LOST     ? "lost focus"
+                               : e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED ? "gained focus"
+                               : e.window.event == SDL_WINDOWEVENT_MINIMIZED    ? "minimized"
+                               : e.window.event == SDL_WINDOWEVENT_RESTORED     ? "restored"
+                               : e.window.event == SDL_WINDOWEVENT_HIDDEN       ? "hidden"
+                               : e.window.event == SDL_WINDOWEVENT_SHOWN        ? "shown"
+                               : e.window.event == SDL_WINDOWEVENT_CLOSE        ? "close requested"
+                                                                                 : nullptr;
+            if (what) std::fprintf(stderr, "[window] %s at %u ms, frontmost app %s\n", what, SDL_GetTicks(), runner::frontmost_app().c_str());
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) menu::refocus();
+        }
+        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE)
+            std::fprintf(stderr, "[window] Home button pressed at %u ms (pad %d)\n", SDL_GetTicks(), e.cbutton.which);
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) menu::toggle();
         else if (e.type == SDL_KEYDOWN && menu::is_open()) menu::key(e.key.keysym.scancode);
@@ -585,7 +603,12 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
     actions.set_volume = [](int percent) { g_volume.store(percent); };
-    actions.quit = [] { ps2::halt("window closed"); };
+    actions.quit = [] {
+        std::fprintf(stderr, "[window] Quit chosen in the in-game menu\n");
+        ps2::halt("window closed");
+    };
+    actions.home_button = [] { return static_cast<int>(runner::home_button()); };
+    actions.open_home_button_settings = [] { runner::open_home_button_settings(); };
     menu::init(config, std::move(actions));
     return true;
 }

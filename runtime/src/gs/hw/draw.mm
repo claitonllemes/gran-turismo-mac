@@ -1270,6 +1270,7 @@ struct Draws {
     NSURL *archive_url = nil;
     std::mutex archive_mutex;
     std::atomic<int> archive_added{0};
+    int archive_saved = 0;  // archive_added when the archive was last written, under archive_mutex
     std::atomic<int> archive_hits{0};
     std::map<int, id<MTLDepthStencilState>> depth_states;
     std::unordered_map<std::uint64_t, Target> colors, depths;
@@ -4085,6 +4086,16 @@ MTLCompareFunction depth_compare(int ztst) {
 
 }
 
+void save_archive() {
+    if (!g || !g->archive || !g->archive_url) return;
+    std::lock_guard<std::mutex> lock(g->archive_mutex);
+    const int added = g->archive_added.load();
+    if (added == g->archive_saved) return;
+    NSError *error = nil;
+    if ([g->archive serializeToURL:g->archive_url error:&error]) g->archive_saved = added;
+    else std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
+}
+
 bool start(const Options &o) {
     if (g) return true;
     if (!hwmetal::active()) return false;
@@ -4359,6 +4370,9 @@ bool start(const Options &o) {
         }
         g = d;
         g_on = true;
+        // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
+        // before its end still keeps them, and the next launch makes them from the archive.
+        save_archive();
     }
     std::fprintf(stderr, "[hw] draw pipelines: scale %gx%g\n", o.scale_x, o.scale_y);
     return true;
@@ -6245,10 +6259,7 @@ int finish() {
                          T.ab_worst[0], static_cast<unsigned long long>(T.ab_diff[1]), static_cast<unsigned long long>(T.ab_draws_diff[1]), T.ab_worst[1], static_cast<unsigned long long>(T.ab_z_diff),
                          static_cast<unsigned long long>(T.ab_draws_z_diff));
         }
-        if (g->archive && g->archive_added > 0 && g->archive_url) {
-            NSError *error = nil;
-            if (![g->archive serializeToURL:g->archive_url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
-        }
+        save_archive();
         if (!g->options.keys_out.empty()) write_keys(g->options.keys_out.c_str());
     }
     std::fprintf(stderr, "[hw] %llu primitives: %llu drawn with Metal (%llu points, %llu lines, %llu triangles, %llu sprites), %llu textured, %llu unsupported\n",

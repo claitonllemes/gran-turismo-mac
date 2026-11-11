@@ -87,7 +87,10 @@ Changes to the game are C++ in `gt4/`, not memory patches: the EE code is alread
 
 - **Slot** (1 to 4), **Save state** and **Load state**: quick states in `~/Library/Application Support/GT4/states/slotN.state`, with the `prep.stamp` of whoever saved them next to it (`slotN.stamp`). A state from another preparation appears as "from another preparation" and does not load, because the runtime and the generated code may have changed.
 - **Full screen** and **Volume** (0 to 100%, in steps of 10).
+- **Center button**: whether macOS lets the game keep the controller's center button. On macOS 27 a press of it goes to the system (the Games app, or the Game Overlay) unless the game is allowed in System Settings, Game Controllers; "PERMITIR" there opens that screen, where you add Gran Turismo 4 (the app in Applications) to Home Button Overrides. Allowed once, the button only opens this menu.
 - **Back to the launcher**, which closes the game.
+
+`prep` builds `gt4-run` inside an app bundle (`build/GT4.app`) with the launcher's identifier, because macOS stores that setting per identifier and never applies it to a bare executable; the one Overrides entry, Gran Turismo 4, covers both. The hardware renderer keeps its compiled pipelines in its own binary archive (`~/Library/Caches/GT4/hw-draw-*.archive`), written as soon as the ubershaders are built and again when the game ends, and `prep` opens the game once without a window to build it: on a cold cache the ubershaders are minutes of compile, the black screen of a first launch.
 
 With the menu open the PS2 receives nothing from the keyboard or the controller, and whatever was held when it closed stays muted until released, so the Enter of "Continue" does not become a Start in the game. The menu is drawn by the blit pass: the runner builds an RGBA image with a bitmap font (`ps2::set_overlay`) and the shader blends it over the frame. The launcher passes `--states <folder> --stamp <prep.stamp>`; without `--states`, saving and loading are disabled.
 

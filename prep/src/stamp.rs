@@ -191,7 +191,7 @@ impl Freshness {
 
 /// Compares the output folder `root` with the engine and the ISO.
 pub fn check(root: &Path, engine: &Engine, iso: &Path) -> Result<Freshness> {
-    let runner = root.join("build/gt4-run");
+    let runner = root.join("build").join(crate::kit::RUNNER);
     let Some(stamp) = Stamp::read(root) else {
         return Ok(if runner.is_file() {
             Freshness::NoStamp
