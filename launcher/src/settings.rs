@@ -65,16 +65,17 @@ impl Resolution {
         }
     }
 
-    /// Internal scale (horizontal, vertical). Vertically 2.5x is 1120 lines, 3.25x 1456, 5x 2240. In 4:3 the
-    /// same scale covers the output's width too (1600 >= 1440 columns). In widescreen the 640 columns are
-    /// shown 16:9, so the horizontal scale is the output's width over 640: 3x for 1920, 4x for 2560, 6x for 3840.
-    pub fn scale(self, widescreen: bool) -> (f32, f32) {
-        let (wide, y) = match self {
-            Resolution::P1080 => (3.0, 2.5),
-            Resolution::P1440 => (4.0, 3.25),
-            Resolution::P2160 => (6.0, 5.0),
+    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456, 5x 2240. In widescreen the 640
+    /// columns are stretched to 16:9; a larger horizontal scale (3x, 4x, 6x: the output's width over 640) was
+    /// measured in #62 at 12-20% more GPU time, and there is no headroom for it (1080p is already above 8 ms on
+    /// the grid), so it is left to `PS2_SCALE` ("6x5") for development.
+    pub fn scale(self, _widescreen: bool) -> (f32, f32) {
+        let s = match self {
+            Resolution::P1080 => 2.5,
+            Resolution::P1440 => 3.25,
+            Resolution::P2160 => 5.0,
         };
-        (if widescreen { wide } else { y }, y)
+        (s, s)
     }
 
     /// `PS2_SCALE` for `gt4-run`: "2.5", or "6x5" when the axes differ.
@@ -167,7 +168,7 @@ impl Settings {
         fs::rename(partial, root.join(FILE))
     }
 
-    /// The settings in one line, for the log: "1080p (3x2.5), widescreen, window" or "4K (5x), 4:3, window".
+    /// The settings in one line, for the log: "1080p (2.5x), MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let scale = self.resolution.ps2_scale(self.widescreen);
         let scale = if scale.contains('x') { scale } else { format!("{scale}x") };
@@ -238,7 +239,7 @@ mod tests {
             .into_iter()
             .map(|r| r.ps2_scale(true))
             .collect();
-        assert_eq!(wide, ["3x2.5", "4x3.25", "6x5"]);
+        assert_eq!(wide, ["2.5", "3.25", "5"]);
     }
 
     #[test]
@@ -247,6 +248,6 @@ mod tests {
         assert_eq!(settings.resolution, Resolution::P2160);
         let text = serde_json::to_string(&settings).unwrap();
         assert!(text.contains(r#""resolution":"4k""#));
-        assert_eq!(settings.describe().split(',').next(), Some("4K (6x5)"));
+        assert_eq!(settings.describe().split(',').next(), Some("4K (5x)"));
     }
 }

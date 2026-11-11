@@ -48,7 +48,7 @@ The launcher, written in Rust with [GPUI](https://github.com/zed-industries/zed/
 
 - **Home:** picks the ISO, shows the disc's code and region, checks the tools (Command Line Tools; with `cargo run`, also CMake and Ninja) and says whether the game is ready or why it needs to be prepared again. **Play** opens `gt4-run` and hides the launcher until the game closes.
 - **Prepare:** runs `prep` as a library, with the progress of each step and the log.
-- **Settings:** resolution 1080p, 1440p or 4K, MetalFX, widescreen and full screen. Each resolution is an internal scale per axis whose lines reach the output's (2.5x, 3.25x and 5x vertically; in widescreen 3x, 4x and 6x horizontally, the output's width over 640), passed to `gt4-run` as `PS2_SCALE`. The default is 1080p in widescreen without MetalFX (#62).
+- **Settings:** resolution 1080p, 1440p or 4K, MetalFX, widescreen and full screen. Each resolution is the internal scale whose lines first reach the output's (2.5x, 3.25x and 5x), passed to `gt4-run` as `PS2_SCALE`. The default is 1080p in widescreen without MetalFX (#62).
 - **Controls:** each PS2 button on a key and on a controller button.
 - **Memory card:** the card's saves, backup, import and export in PCSX2's format.
 
