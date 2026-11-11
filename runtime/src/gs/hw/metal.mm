@@ -88,10 +88,12 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 }
 )MSL";
 
-// One frame in flight: its read-out, the GS memory staging texture behind it and the woven picture (window without MetalFX). The CPU writes
-// `stage` only after the frame that used it last has completed (the in-flight semaphore).
+// One frame in flight: its read-out, the GS memory staging texture behind it, the woven picture (window without MetalFX) and MetalFX's output.
+// The CPU writes `stage` only after the frame that used it last has completed (the in-flight semaphore). The picture a slot publishes (read-out,
+// weave or MetalFX output) stays untouched until the slot comes round again, three presents later; the display link's queue holds at most two
+// pictures (#115), so a queued picture is never the one being drawn.
 struct Slot {
-    id<MTLTexture> picture = nil, stage = nil, scene = nil;
+    id<MTLTexture> picture = nil, stage = nil, scene = nil, fx_out = nil;
 };
 
 // One window pass in flight (#61): its copy of the menu overlay. The CPU writes it only after the pass that used it last has completed.
@@ -125,13 +127,18 @@ struct Backend {
     std::atomic<bool> built{false};
     bool ok = false;
 
-    Slot slots[kFramesInFlight];
+    // The ring `present` publishes from, plus one slot of its own for `display` (frame dumps), which must not touch a picture still queued.
+    Slot slots[kFramesInFlight + 1];
     int next_slot = 0;
     dispatch_semaphore_t in_flight = nullptr;
 
     // The display link (#61). The render thread never asks for a drawable: it publishes each finished picture in `mail`, and the display link's
-    // thread draws the newest one into the drawable it is handed at every tick of the display. `last_tick_ns` says the window is being displayed
-    // (an occluded or minimised window gets no ticks), and then the render thread skips the read-out altogether.
+    // thread draws the next one in line into the drawable it is handed at every tick of the display. At most `mail_depth` pictures wait and one
+    // more drops the oldest. The default, 1, shows the newest picture: one late for its tick is repeated once and replaced by the next. With
+    // `PS2_PRESENT_QUEUE=2` (#115, opt-in) the late picture is shown at the next tick and the one after it waits, which avoids the drop but keeps
+    // a frame of latency from then on (the game clock on the ticks never lets the queue empty). The tick holds `mail_mutex` from taking a picture to committing its pass, and
+    // `present` takes it before drawing into a slot, so a picture is never overwritten before its pass is on the queue. `last_tick_ns` says the
+    // window is being displayed (an occluded or minimised window gets no ticks), and then the render thread skips the read-out altogether.
     GT4DisplayDelegate *delegate = nil;
     CAMetalDisplayLink *link = nil;
     bool link_started = false;
@@ -139,22 +146,24 @@ struct Backend {
     int next_dslot = 0;
     dispatch_semaphore_t disp_inflight = nullptr;
     std::mutex mail_mutex;
-    Shown mail;
+    Shown mail[2];
+    int mail_n = 0, mail_depth = 1;
     std::uint64_t mail_seq = 0;
-    std::uint64_t shown_seq = 0;  // the display link's thread only
+    Shown shown;  // the picture the last tick drew; the display link's thread only
     std::atomic<std::int64_t> last_tick_ns{0};
     // The display ticks as a clock for the game (#61): `tick_ns` is the smoothed interval between ticks, and the emulation thread waits on `tick_cv` for the next one.
     std::atomic<double> tick_ns{0.0};
     std::mutex tick_mutex;
     std::condition_variable tick_cv;
-    std::atomic<std::uint64_t> ticks{0}, repeats{0}, dropped{0}, skipped{0}, system_dropped{0};
+    // `behind`: ticks that drew a picture while the next one already waited (the queue's extra frame of latency).
+    std::atomic<std::uint64_t> ticks{0}, repeats{0}, dropped{0}, skipped{0}, system_dropped{0}, behind{0};
     std::atomic<std::uint32_t> hist[kPacingBuckets] = {};
     std::mutex presented_mutex;
     double last_presented = 0.0;
 
     // MetalFX, rebuilt when a size changes.
     id<MTLFXSpatialScaler> scaler = nil;
-    id<MTLTexture> fx_in = nil, fx_out = nil;
+    id<MTLTexture> fx_in = nil;  // the output is per slot (`Slot::fx_out`)
     std::uint32_t fx_in_w = 0, fx_in_h = 0, fx_out_w = 0, fx_out_h = 0;
     bool fx_refused = false;
 
@@ -419,7 +428,7 @@ bool prepare_fx(std::uint32_t in_w, std::uint32_t in_h, std::uint32_t out_w, std
     if (g->fx_refused || ![MTLFXSpatialScalerDescriptor supportsDevice:g->device]) return false;
     if (g->scaler && g->fx_in_w == in_w && g->fx_in_h == in_h && g->fx_out_w == out_w && g->fx_out_h == out_h) return true;
     g->scaler = nil;
-    g->fx_in = g->fx_out = nil;
+    g->fx_in = nil;
     MTLFXSpatialScalerDescriptor *d = [[MTLFXSpatialScalerDescriptor alloc] init];
     d.inputWidth = in_w;
     d.inputHeight = in_h;
@@ -436,7 +445,6 @@ bool prepare_fx(std::uint32_t in_w, std::uint32_t in_h, std::uint32_t out_w, std
         return false;
     }
     g->fx_in = texture(MTLPixelFormatRGBA8Unorm, in_w, in_h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | scaler.colorTextureUsage, MTLStorageModePrivate);
-    g->fx_out = texture(MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | scaler.outputTextureUsage, MTLStorageModePrivate);
     g->scaler = scaler;
     g->fx_in_w = in_w;
     g->fx_in_h = in_h;
@@ -514,6 +522,7 @@ bool init() {
         b->vertex_ring.label = @"Vertex ring";
         b->in_flight = dispatch_semaphore_create(kFramesInFlight);
         b->disp_inflight = dispatch_semaphore_create(kFramesInFlight);
+        if (const char *q = std::getenv("PS2_PRESENT_QUEUE")) b->mail_depth = std::clamp(std::atoi(q), 1, 2);
         b->ready = dispatch_group_create();
         g = b;
         dispatch_group_async(b->ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ build_pipelines(); });
@@ -581,6 +590,8 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
         Slot &slot = g->slots[g->next_slot];
         g->next_slot = (g->next_slot + 1) % kFramesInFlight;
+        // A tick that took this slot's picture three presents ago has committed its pass once it lets go of the mailbox (#115).
+        { std::lock_guard<std::mutex> mail(g->mail_mutex); }
         std::uint32_t W = 0, H = 0;
         id<MTLTexture> picture = read_out(cb, slot, src, W, H);
         // The interlace weave: in field mode the previous read-out (the other field) is blended in, as the CPU path's copy_frame does.
@@ -593,12 +604,14 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         if (metalfx && vw >= W && vh >= H && (vw > W || vh > H) && prepare_fx(W, H, vw, vh)) {
             // The woven picture at the internal size, scaled by MetalFX, all on this command buffer.
             draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+            if (!slot.fx_out || slot.fx_out.width != vw || slot.fx_out.height != vh)
+                slot.fx_out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
             g->scaler.colorTexture = g->fx_in;
-            g->scaler.outputTexture = g->fx_out;
+            g->scaler.outputTexture = slot.fx_out;
             g->scaler.inputContentWidth = W;
             g->scaler.inputContentHeight = H;
             [g->scaler encodeToCommandBuffer:cb];
-            shown = g->fx_out;
+            shown = slot.fx_out;
         } else if (blend) {
             if (!slot.scene || slot.scene.width != W || slot.scene.height != H)
                 slot.scene = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
@@ -609,15 +622,21 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         g->previous_halved = src.halved;
         finish(cb);
         [cb commit];
-        // Published after the commit: the display link's pass, committed later, runs after this frame on the queue.
+        // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A full queue drops its oldest.
         std::lock_guard<std::mutex> mail(g->mail_mutex);
-        g->mail = Shown{shown, widescreen, ++g->mail_seq};
+        if (g->mail_n == g->mail_depth) {
+            for (int i = 1; i < g->mail_n; ++i) g->mail[i - 1] = g->mail[i];
+            --g->mail_n;
+            g->dropped.fetch_add(1);
+        }
+        g->mail[g->mail_n++] = Shown{shown, widescreen, ++g->mail_seq};
     }
     return true;
 }
 
-// One tick of the display (#61): the newest picture the render thread published, fitted into the drawable with the menu overlay over it. Cheap (one
-// pass), on the display link's thread, and it never waits: with no free pass in flight the tick is skipped and counted.
+// One tick of the display (#61): the next picture the render thread published (#115), or the last one again when none waits, fitted into the
+// drawable with the menu overlay over it. Cheap (one pass), on the display link's thread, and it never waits: with no free pass in flight the
+// tick is skipped and counted, and the queue is left as it is.
 void display_tick(CAMetalDisplayLinkUpdate *update) {
     Backend *b = g;
     if (!b) return;
@@ -633,15 +652,20 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
     @autoreleasepool {
         id<CAMetalDrawable> drawable = update.drawable;
         if (!drawable) return;
-        Shown f;
-        {
-            std::lock_guard<std::mutex> lock(b->mail_mutex);
-            f = b->mail;
-        }
         if (dispatch_semaphore_wait(b->disp_inflight, DISPATCH_TIME_NOW) != 0) {
             b->skipped.fetch_add(1);
             return;
         }
+        // Held until the pass is committed: `present` does not draw into a slot while a tick may still be reading it.
+        std::lock_guard<std::mutex> lock(b->mail_mutex);
+        if (b->mail_n) {
+            b->shown = b->mail[0];
+            for (int i = 1; i < b->mail_n; ++i) b->mail[i - 1] = b->mail[i];
+            if (--b->mail_n) b->behind.fetch_add(1);
+        } else if (b->shown.texture) {
+            b->repeats.fetch_add(1);
+        }
+        const Shown &f = b->shown;
         id<MTLCommandBuffer> cb = [b->queue commandBuffer];
         cb.label = @"Window";
         if (!f.texture || !b->built) {
@@ -649,12 +673,6 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             enc.label = @"Clear";
             [enc endEncoding];
         } else {
-            if (f.seq == b->shown_seq) {
-                b->repeats.fetch_add(1);
-            } else {
-                if (b->shown_seq && f.seq > b->shown_seq + 1) b->dropped.fetch_add(f.seq - b->shown_seq - 1);
-                b->shown_seq = f.seq;
-            }
             const std::uint32_t sw = static_cast<std::uint32_t>(drawable.texture.width), sh = static_cast<std::uint32_t>(drawable.texture.height);
             const float aspect = f.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
             const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(sw), static_cast<float>(sh) * aspect)));
@@ -715,9 +733,7 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
         id<MTLTexture> picture = nil;
         std::uint32_t W = 0, H = 0;
         if (compose) {
-            Slot &slot = g->slots[g->next_slot];
-            g->next_slot = (g->next_slot + 1) % kFramesInFlight;
-            picture = read_out(cb, slot, src, W, H);
+            picture = read_out(cb, g->slots[kFramesInFlight], src, W, H);
         } else if (g->previous) {
             picture = g->previous;
             W = static_cast<std::uint32_t>(picture.width), H = static_cast<std::uint32_t>(picture.height);
@@ -787,9 +803,9 @@ void stats() {
     std::uint64_t shown = 0;
     for (int i = 0; i < kPacingBuckets; ++i) shown += p.histogram[i];
     if (shown) {
-        std::fprintf(stderr, "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
+        std::fprintf(stderr, "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu behind (queue %d), %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
                      static_cast<unsigned long long>(shown), static_cast<unsigned long long>(p.ticks), static_cast<unsigned long long>(p.repeats), static_cast<unsigned long long>(p.dropped),
-                     static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
+                     static_cast<unsigned long long>(g->behind.load()), g->mail_depth, static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
         for (int i = 0; i < kPacingBuckets; ++i)
             if (p.histogram[i]) std::fprintf(stderr, " %d%s: %u", i, i == kPacingBuckets - 1 ? "+" : "", p.histogram[i]);
         std::fprintf(stderr, "\n");
