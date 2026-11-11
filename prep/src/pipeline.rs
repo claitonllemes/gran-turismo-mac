@@ -507,9 +507,10 @@ impl Pipeline<'_> {
         Ok(())
     }
 
-    /// Opens the game once without a window on the hardware renderer, so its ubershaders are compiled into the
-    /// renderer's binary archive now, with progress on screen, instead of on the player's first launch, where the
-    /// window would stay black for minutes. Seconds when the archive already has them.
+    /// Opens the game once without a window on the hardware renderer, so its ubershaders, and the specialised
+    /// pipelines earlier games recorded (#62), are compiled into the renderer's binary archive now, with progress on
+    /// screen, instead of on the player's first launch, where the window would stay black for minutes. Seconds when
+    /// the archive already has them.
     fn warm_shaders(&mut self) -> Result<()> {
         let dir = self.layout.build().join("warm");
         fs::create_dir_all(&dir)?;
@@ -525,6 +526,9 @@ impl Pipeline<'_> {
             .arg("--frames-dir")
             .arg(&dir)
             .env("PS2_GPU_LOW_POWER", "1")
+            // #62: the pipelines recorded by earlier games (after a runtime update, a new archive) are all built
+            // before the run ends and writes the archive.
+            .env("PS2_HW_PREBUILD_WAIT", "1")
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)

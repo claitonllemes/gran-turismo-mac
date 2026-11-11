@@ -1069,7 +1069,25 @@ struct PipeKey {
         put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1), put(tsrc, 2);
         return k;
     }
+
+    // pack() undone, for the keys recorded in a past run (#62). The same fields in the same order.
+    static PipeKey unpack(std::uint64_t k) {
+        PipeKey p;
+        int at = 0;
+        const auto get = [&](int bits) { const std::uint64_t v = (k >> at) & ((1ull << bits) - 1); at += bits; return v; };
+        const auto u = [&](std::uint32_t &f, int bits) { f = static_cast<std::uint32_t>(get(bits)); };
+        const auto b = [&](bool &f) { f = get(1) != 0; };
+        u(p.prim, 2), u(p.fpsm, 2), b(p.iip), b(p.fge), b(p.abe), b(p.pabe), b(p.colclamp), b(p.ate), u(p.atst, 3), b(p.fail_draw);
+        b(p.date), b(p.datm), b(p.fba), u(p.abcd, 8), b(p.z32), u(p.ztst, 2), b(p.zwrite), b(p.rgb_only), b(p.fetch), b(p.depth), b(p.color_write);
+        b(p.tme), b(p.tcc), b(p.bilinear), b(p.fst), u(p.tfx, 2), u(p.wms, 2), u(p.wmt, 2);
+        b(p.fixed), u(p.bop, 2), u(p.bsf, 2), u(p.bdf, 2), u(p.wmask, 4), b(p.uber), b(p.mip), u(p.tsrc, 2);
+        return p;
+    }
 };
+
+// The layout of pack() in the recorded keys' file name (#62). Bump it whenever pack() changes: a file of keys packed another way is then not read
+// (its keys would decode to pipelines no draw uses, compiled for nothing).
+constexpr int kKeyLayout = 1;
 
 using hwpages::PageSet;
 using hwpages::kPages;
@@ -1269,6 +1287,14 @@ struct Draws {
         std::uint64_t draws = 0;
     };
     std::map<std::uint64_t, Seen> seen;  // the keys of the drawn primitives, for the precompile (#62)
+    // The recorded keys (#62, Options::keys): every specialised key a game run asked for, in Caches/GT4/hw-keys-v<kKeyLayout>.txt, kept across runs and across shader
+    // changes. A game run builds them all at start on worker threads, so a new archive (a changed MSL source) is filled before the draws that need it, not while they wait.
+    NSURL *keys_url = nil;
+    std::unordered_set<std::uint64_t> keys_known;  // in the file, under spec_mutex
+    dispatch_group_t prebuilding = nullptr;
+    std::size_t prebuild_count = 0;
+    std::chrono::steady_clock::time_point prebuild_t0;
+    std::atomic<std::int64_t> prebuild_us{0};  // from prebuild_t0 to the end of the last build done so far
     id<MTLBinaryArchive> archive = nil;
     NSURL *archive_url = nil;
     std::mutex archive_mutex;
@@ -4117,7 +4143,99 @@ MTLCompareFunction depth_compare(int ztst) {
 
 }
 
+namespace {
+
+// Adds the specialised keys asked for since the last write to the recorded keys' file (#62); nothing when there are none.
+void save_keys() {
+    if (!g || !g->keys_url) return;
+    std::vector<std::uint64_t> all;
+    {
+        std::lock_guard<std::mutex> lock(g->spec_mutex);
+        std::size_t added = 0;
+        for (const auto &kv : g->specs)
+            if (kv.second.state != 2) added += g->keys_known.insert(kv.first).second;
+        if (!added) return;
+        all.assign(g->keys_known.begin(), g->keys_known.end());
+    }
+    std::sort(all.begin(), all.end());
+    const std::string path = g->keys_url.path.UTF8String, partial = path + ".partial";
+    std::FILE *f = std::fopen(partial.c_str(), "w");
+    if (!f) {
+        std::fprintf(stderr, "[hw] cannot write %s\n", partial.c_str());
+        return;
+    }
+    for (const std::uint64_t k : all) std::fprintf(f, "%016llx\n", static_cast<unsigned long long>(k));
+    const bool ok = std::fclose(f) == 0;
+    if (!ok || std::rename(partial.c_str(), path.c_str()) != 0) std::fprintf(stderr, "[hw] cannot write %s\n", path.c_str());
+}
+
+// Reads the recorded keys and builds each one's specialised pipeline on the worker threads, a few at a time so the game keeps most of the cores (#62).
+// Each key is in `specs` as building from now on: a draw that meets one first uses the ubershader, as it would for a key seen for the first time.
+void prebuild() {
+    Draws &D = *g;
+    NSArray<NSURL *> *dirs = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask];
+    if (!dirs.count) return;
+    NSURL *dir = [dirs.firstObject URLByAppendingPathComponent:@"GT4" isDirectory:true];
+    [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:true attributes:nil error:nil];
+    D.keys_url = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"hw-keys-v%d.txt", kKeyLayout]];
+    std::vector<std::uint64_t> keys;
+    if (std::FILE *f = std::fopen(D.keys_url.path.UTF8String, "r")) {
+        unsigned long long k = 0;
+        while (std::fscanf(f, "%llx", &k) == 1) keys.push_back(k);
+        std::fclose(f);
+    }
+    std::vector<std::uint64_t> fresh;
+    {
+        std::lock_guard<std::mutex> lock(D.spec_mutex);
+        for (const std::uint64_t k : keys) {
+            if (PipeKey::unpack(k).uber || PipeKey::unpack(k).pack() != k) continue;  // not a key this layout makes
+            D.keys_known.insert(k);
+            if (D.specs.try_emplace(k).second) fresh.push_back(k);
+        }
+    }
+    if (fresh.empty()) return;
+    D.prebuild_count = fresh.size();
+    D.prebuild_t0 = std::chrono::steady_clock::now();
+    D.prebuilding = dispatch_group_create();
+    // Expected, not measured: a third of the cores (4 on an M3 Pro) leaves the EE, the audio and the drawing thread theirs while a cold archive is filled.
+    const long width = std::max<long>(2, static_cast<long>([NSProcessInfo processInfo].activeProcessorCount) / 3);
+    dispatch_semaphore_t slots = dispatch_semaphore_create(width);
+    dispatch_queue_t feeder = dispatch_queue_create("ps2.gs.prebuild", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    std::fprintf(stderr, "[hw] building %zu recorded draw pipelines, %ld at a time\n", fresh.size(), width);
+    dispatch_group_t group = D.prebuilding;
+    dispatch_queue_t workers = D.build_queue;
+    dispatch_group_async(group, feeder, ^{
+        for (const std::uint64_t key : fresh) {
+            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            dispatch_group_async(group, workers, ^{
+                double ms = 0.0;
+                bool hit = false;
+                id<MTLRenderPipelineState> pso = make_pipeline(PipeKey::unpack(key), &ms, &hit);
+                store_spec(key, pso, ms, hit);
+                const std::int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - g->prebuild_t0).count();
+                for (std::int64_t at = g->prebuild_us.load(); at < us && !g->prebuild_us.compare_exchange_weak(at, us);) {}
+                dispatch_semaphore_signal(slots);
+            });
+        }
+    });
+}
+
+}
+
+void wait_prebuild() {
+    if (!g || !g->prebuilding) return;
+    dispatch_group_wait(g->prebuilding, DISPATCH_TIME_FOREVER);
+    std::size_t ready = 0, hits = 0;
+    {
+        std::lock_guard<std::mutex> lock(g->spec_mutex);
+        for (const auto &kv : g->specs) ready += kv.second.state == 1, hits += kv.second.archive_hit;
+    }
+    const double s = static_cast<double>(g->prebuild_us.load()) / 1e6;
+    std::fprintf(stderr, "[hw] %zu recorded draw pipelines built in %.1f s; %zu specialised pipelines ready, %zu of them from the archive\n", g->prebuild_count, s, ready, hits);
+}
+
 void save_archive() {
+    save_keys();
     if (!g || !g->archive || !g->archive_url) return;
     std::lock_guard<std::mutex> lock(g->archive_mutex);
     const int added = g->archive_added.load();
@@ -4404,6 +4522,7 @@ bool start(const Options &o) {
         // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
         // before its end still keeps them, and the next launch makes them from the archive.
         save_archive();
+        if (o.keys && o.pipelines == Options::Pipelines::Async && !std::getenv("PS2_HW_NO_PREBUILD")) prebuild();
     }
     std::fprintf(stderr, "[hw] draw pipelines: scale %gx%g\n", o.scale_x, o.scale_y);
     return true;

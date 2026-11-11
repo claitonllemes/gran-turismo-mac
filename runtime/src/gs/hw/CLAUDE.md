@@ -39,6 +39,10 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   (`Caches/GT4/hw-draw-<hash>.archive`, `PS2_HW_NO_ARCHIVE=1` skips it). `gs-replay --renderer hw --hw-pipelines async|uber|sync|compare` and `--hw-keys <file>` (keys seen, for
   the precompile of #62). Metal's own shader cache keys on the compiled code, so a comment edit in the MSL does not make a run cold; a real change does. `compare` is slow
   (every draw twice, one wait each): about 20 minutes for the six captures.
+- Recorded keys (#62): a game run (`Options::keys`) writes every specialised key it asked for to `Caches/GT4/hw-keys-v<kKeyLayout>.txt` (with the archive: at start and at the
+  end of the run) and, at start, builds the keys earlier runs recorded on the worker threads, a third of the cores at a time, before any draw needs them. That file outlives a
+  shader change, which starts a new, empty archive: the next run (or prep's warm-up, which waits for them with `PS2_HW_PREBUILD_WAIT=1`) fills it again. Bump `kKeyLayout`
+  whenever `PipeKey::pack()` changes. With a warm archive 79 race keys take 0.2 s; gs-replay records nothing (its selftest states are random).
 - Mipmaps (#73): LOD = -log2(|Q|) * 2^L + K / 16 (K / 16 alone with LCM, Q = 1 with UV), taken per PS2 pixel (the shader carries Q from the fragment to the integer GS pixel with the screen derivatives, so a higher scale
   keeps the level). LOD below 0 magnifies the base level with MMAG; otherwise MMIN: 0/1 base level, 2/4 the level of the rounded LOD (the GS manual does not say round or truncate: decided as round, the same in all three
   renderers), 3/5 the two levels around LOD blended by its fraction; the level is clamped to MXL. Levels come from MIPTBP1/2 and the CLAMP region halves with the level. The texture is an `MTLTexture` with levels,

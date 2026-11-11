@@ -795,7 +795,8 @@ double busy_ms() {
 
 void stats() {
     if (!g) return;
-    hwdraw::save_archive();  // a game run's end: the specialised pipelines compiled while playing
+    if (std::getenv("PS2_HW_PREBUILD_WAIT")) hwdraw::wait_prebuild();  // prep's warm-up (#62): every recorded pipeline in the archive before it is written
+    hwdraw::save_archive();  // a game run's end: the specialised pipelines compiled while playing, and the keys they were for
     const double total = g->gpu_ms_total + g->gpu_ms.load();
     const std::uint64_t frames = g->frames.load();
     if (frames) std::fprintf(stderr, "[hw] %llu command buffers, %.3f ms GPU each\n", static_cast<unsigned long long>(frames), total / static_cast<double>(frames));

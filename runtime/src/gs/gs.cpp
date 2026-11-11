@@ -775,6 +775,7 @@ void start_hw_draws() {
     if (cpu_only()) return;
     hwdraw::Options o;
     o.check = false;
+    o.keys = true;  // #62: record the keys seen and build the ones earlier runs recorded
     // PS2_HW_CPU=1 keeps the CPU rasteriser drawing every primitive too (GS memory then stays current, as in a replay): the reference for comparisons.
     o.cpu_off = std::getenv("PS2_HW_CPU") == nullptr;
     if (const char *scale = std::getenv("PS2_SCALE")) {

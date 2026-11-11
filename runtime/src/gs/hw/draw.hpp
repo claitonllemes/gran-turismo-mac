@@ -83,6 +83,9 @@ struct Options {
     // A game run (#97): the CPU rasteriser does not draw what the Metal path drew, so GS memory holds a target's pages only after a write-back (Z24 pages read as textures or
     // palettes, local copies, the pages a draw left to the CPU renderer reads, the rest of a page a transfer writes part of). gs-replay keeps it false (the CPU renderer is the reference) except with --hw-game (#117).
     bool cpu_off = false;
+    // A game run (#62): the specialised keys it asks for are recorded in Caches/GT4/hw-keys-v<layout>.txt (by save_archive), and the keys recorded by earlier runs are built
+    // at start on worker threads (PS2_HW_NO_PREBUILD=1 skips that). gs-replay keeps it false: its selftest's random states are no game's, and its timings stay its own.
+    bool keys = false;
 };
 
 // True when the CPU rasteriser does not draw the primitives the Metal path drew (Options::cpu_off).
@@ -135,10 +138,13 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut);
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.
 int finish();
-// Writes the pipelines' binary archive when pipelines were added since the last write. Called after the
+// Writes the pipelines' binary archive when pipelines were added since the last write, and the recorded keys (Options::keys) when keys were added. Called after the
 // ubershaders are built, by finish() and when a game run ends: the archive is what spares the next launch the
 // compile, whatever the process's Metal shader cache holds (#120).
 void save_archive();
+// Waits for the keys recorded by earlier runs to be built (Options::keys) and reports them. prep's shader warm-up does it (PS2_HW_PREBUILD_WAIT=1)
+// before the archive is written for the last time, so the player's first race finds every recorded pipeline in it.
+void wait_prebuild();
 // PS2_HW_WAITS=1: the drawing thread's waits on the GPU by reason (#99), printed at exit by a game run.
 void waits_report();
 // Running totals of the drawing thread's GPU waits in ms (all of them, and the in-flight semaphore alone); zero without PS2_HW_WAITS.
