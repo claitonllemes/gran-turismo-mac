@@ -13,7 +13,12 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <string>
 #include <vector>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace ps2::iop::sio2 {
 
@@ -330,17 +335,46 @@ void reset() {
     load_card();
 }
 
-void flush_cards() {
+namespace {
+
+// Writes the whole card next to the file, flushes it to the drive and renames it over the file, so a crash or a
+// forced quit at any point leaves either the previous card or the new one, never a half-written one.
+// F_FULLFSYNC asks the drive to empty its own cache too (fsync on macOS does not); fsync is the fallback.
+bool write_card_file(const std::string &path, const std::vector<std::uint8_t> &data) {
+    const std::string tmp = path + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    bool ok = true;
+    for (std::size_t done = 0; ok && done < data.size();) {
+        const ssize_t n = ::write(fd, data.data() + done, data.size() - done);
+        if (n > 0) done += static_cast<std::size_t>(n);
+        else if (n < 0 && errno == EINTR) continue;
+        else ok = false;
+    }
+    if (ok && ::fcntl(fd, F_FULLFSYNC) == -1 && ::fsync(fd) == -1) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (ok && ::rename(tmp.c_str(), path.c_str()) != 0) ok = false;
+    if (!ok) ::unlink(tmp.c_str());
+    return ok;
+}
+
+} // namespace
+
+void flush_cards(bool at_exit) {
     Card &c = g_card;
-    if (!c.dirty || ++c.quiet < 50) return;
-    c.dirty = false;
-    std::ofstream out(g_options.memcard_path, std::ios::binary | std::ios::trunc);
-    if (out) out.write(reinterpret_cast<const char *>(c.data.data()), static_cast<std::streamsize>(c.data.size()));
-    if (!out) {
-        std::fprintf(stderr, "[mc] cannot write %s\n", g_options.memcard_path.c_str());
+    // While playing, a card is written once it has been quiet for 50 vblanks, so a save in progress is never written
+    // half done. At exit the wait is 10 vblanks: a save that just finished is kept, one still being written is not.
+    if (!c.dirty) return;
+    if (at_exit ? c.quiet < 10 : ++c.quiet < 50) {
+        if (at_exit) std::fprintf(stderr, "[mc] not written at exit: the card was being written %u vblanks ago\n", c.quiet);
         return;
     }
-    out.close();
+    c.dirty = false;
+    if (!write_card_file(g_options.memcard_path, c.data)) {
+        std::fprintf(stderr, "[mc] cannot write %s: %s\n", g_options.memcard_path.c_str(), std::strerror(errno));
+        c.dirty = true;
+        return;
+    }
     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
 }
 

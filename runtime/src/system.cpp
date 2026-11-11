@@ -461,6 +461,7 @@ int run() {
         if (c.budget <= 0) refill(c);
         dispatch(c, 0, 0);
     }
+    iop::sio2::flush_cards(true); // a save made just before quitting (within 50 vblanks) would be lost otherwise
     kernel::dump();
     iop::dump();
     sif::dump();
