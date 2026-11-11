@@ -40,11 +40,13 @@ pub fn render(
                     p,
                     t(
                         "O jogo é desenhado na GPU com pelo menos as linhas da resolução escolhida \
-                     (o tamanho embaixo de cada uma). 1080p é o padrão. 1440p e 4K deixam a \
-                     imagem mais nítida e pesam mais na GPU.",
+                     (o tamanho embaixo de cada uma). 1080p é o padrão; 1440p deixa a imagem mais \
+                     nítida e pesa mais na GPU. 4K desenha como 1440p e amplia com o MetalFX, para \
+                     manter 60 fps.",
                         "The game is drawn on the GPU with at least the lines of the chosen \
-                     resolution (the size under each one). 1080p is the default. 1440p and 4K \
-                     make the image sharper and weigh more on the GPU.",
+                     resolution (the size under each one). 1080p is the default; 1440p makes the \
+                     image sharper and weighs more on the GPU. 4K draws as 1440p and scales up \
+                     with MetalFX, to keep 60 fps.",
                     ),
                 )
                 .mt(px(12.))),

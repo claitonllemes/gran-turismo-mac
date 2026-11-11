@@ -65,17 +65,22 @@ impl Resolution {
         }
     }
 
-    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456, 5x 2240. In widescreen the 640
-    /// columns are stretched to 16:9; a larger horizontal scale (3x, 4x, 6x: the output's width over 640) was
-    /// measured in #62 at 12-20% more GPU time, and there is no headroom for it (1080p is already above 8 ms on
-    /// the grid), so it is left to `PS2_SCALE` ("6x5") for development.
+    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456. 4K is drawn at 3.25x too and
+    /// taken to the window by MetalFX ([`Resolution::metalfx`]): native 5x measured 24-32 ms of GPU per frame on
+    /// an M3 Pro in #62, about 30-40 fps, against 11-15 ms at 3.25x. In widescreen the 640 columns are stretched
+    /// to 16:9; a larger horizontal scale (the output's width over 640) costs 12-20% more GPU time with no
+    /// headroom for it, so it is left to `PS2_SCALE` ("6x5") for development.
     pub fn scale(self, _widescreen: bool) -> (f32, f32) {
         let s = match self {
             Resolution::P1080 => 2.5,
-            Resolution::P1440 => 3.25,
-            Resolution::P2160 => 5.0,
+            Resolution::P1440 | Resolution::P2160 => 3.25,
         };
         (s, s)
+    }
+
+    /// True when the resolution needs MetalFX to reach its size (4K), whatever the MetalFX setting says.
+    pub fn metalfx(self) -> bool {
+        self == Resolution::P2160
     }
 
     /// `PS2_SCALE` for `gt4-run`: "2.5", or "6x5" when the axes differ.
@@ -84,10 +89,12 @@ impl Resolution {
         if x == y { format!("{x}") } else { format!("{x}x{y}") }
     }
 
-    /// The internal picture size, the PS2's 640×448 times the scale, rounded up as `gt4-run` does.
+    /// The internal picture size, the PS2's 640×448 times the scale, rounded up as `gt4-run` does, and
+    /// "+ MetalFX" when the resolution needs it.
     pub fn internal_size(self, widescreen: bool) -> String {
         let (x, y) = self.scale(widescreen);
-        format!("{}×{}", (640. * x).ceil() as u32, (448. * y).ceil() as u32)
+        let size = format!("{}×{}", (640. * x).ceil() as u32, (448. * y).ceil() as u32);
+        if self.metalfx() { format!("{size} + MetalFX") } else { size }
     }
 }
 
@@ -168,12 +175,17 @@ impl Settings {
         fs::rename(partial, root.join(FILE))
     }
 
+    /// Whether `gt4-run` gets `--upscale metalfx`: the setting, or a resolution that needs it (4K).
+    pub fn upscale(&self) -> bool {
+        self.metalfx || self.resolution.metalfx()
+    }
+
     /// The settings in one line, for the log: "1080p (2.5x), MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let scale = self.resolution.ps2_scale(self.widescreen);
         let scale = if scale.contains('x') { scale } else { format!("{scale}x") };
         let mut parts = vec![format!("{} ({scale})", self.resolution.label())];
-        if self.metalfx {
+        if self.upscale() {
             parts.push("MetalFX".into());
         }
         if self.widescreen {
@@ -229,17 +241,17 @@ mod tests {
             .into_iter()
             .map(|r| r.ps2_scale(false))
             .collect();
-        assert_eq!(scales, ["2.5", "3.25", "5"]);
+        assert_eq!(scales, ["2.5", "3.25", "3.25"]);
         let sizes: Vec<String> = Resolution::ALL
             .into_iter()
             .map(|r| r.internal_size(false))
             .collect();
-        assert_eq!(sizes, ["1600×1120", "2080×1456", "3200×2240"]);
+        assert_eq!(sizes, ["1600×1120", "2080×1456", "2080×1456 + MetalFX"]);
         let wide: Vec<String> = Resolution::ALL
             .into_iter()
             .map(|r| r.ps2_scale(true))
             .collect();
-        assert_eq!(wide, ["2.5", "3.25", "5"]);
+        assert_eq!(wide, ["2.5", "3.25", "3.25"]);
     }
 
     #[test]
@@ -248,6 +260,8 @@ mod tests {
         assert_eq!(settings.resolution, Resolution::P2160);
         let text = serde_json::to_string(&settings).unwrap();
         assert!(text.contains(r#""resolution":"4k""#));
-        assert_eq!(settings.describe().split(',').next(), Some("4K (5x)"));
+        assert!(!settings.metalfx && settings.upscale());
+        assert_eq!(settings.describe().split(", ").nth(1), Some("MetalFX"));
+        assert_eq!(settings.describe().split(',').next(), Some("4K (3.25x)"));
     }
 }

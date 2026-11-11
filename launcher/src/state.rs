@@ -314,7 +314,7 @@ impl Backend {
         if settings.progressive {
             command.arg("--progressive");
         }
-        if settings.metalfx {
+        if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
         }
         self.claim(Busy::Playing)?;

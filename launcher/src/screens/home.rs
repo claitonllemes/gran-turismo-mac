@@ -173,7 +173,7 @@ pub fn render(
                 "{}{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
                 "{}{} · {} · {} · Esc opens the in-game menu, F11 toggles fullscreen",
                 settings.resolution.label(),
-                if settings.metalfx { " + MetalFX" } else { "" },
+                if settings.upscale() { " + MetalFX" } else { "" },
                 if settings.widescreen {
                     "widescreen"
                 } else {
