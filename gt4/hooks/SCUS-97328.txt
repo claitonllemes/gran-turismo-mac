@@ -13,3 +13,8 @@
 
 # Video output (video.cpp): races in 480p with --progressive
 00436660 10720009 race_video   # beq v1, s2: v1 is the race video mode just loaded from the screen object
+
+# License demo guard (license.cpp): a demo our FPU decrypts in the wrong phase plays without its inputs instead of
+# crashing (#68, #141). Both sites are the block right before the loader's call into the demo-input virtual.
+001101C8 8E820064 license_demo   # lw v0, 0x64(s4), in 0x001100D0 (demo inputs)
+00110328 8E820064 license_demo   # lw v0, 0x64(s4), in 0x00110230 (replay inputs)
