@@ -3610,20 +3610,16 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         note_left("mipmapped", c, tp);
         return false;
     }
-    if (owners.size() > 2) {
-        ++T.x_left_many;
-        note_left("over more than two targets", c, tp);
-        return false;
-    }
     {
-        // Pages that GS memory has and no source could load (outside every owner's pages): the texture is limited to what the vertices' UVs reach, when that leaves none (#98;
-        // the race's CT16 1024 x 1024 reads of the scene buffer at bp 0).
+        // Pages that GS memory has and no source could load (outside every owner's pages), or more than two owners: the texture is limited to what the vertices' UVs reach, when
+        // that leaves none and at most two owners (#98: the race's CT16 1024 x 1024 reads of the scene buffer at bp 0; #119: the car select's CT32 1024 x 1024 reads at bp 0x2700,
+        // over three targets).
         PageSet cover;
         for (const Target *o : owners) cover |= o->pages;
         bool uncovered = false;
         tp.each([&](std::uint32_t p) { uncovered = uncovered || ((!D.owner[p] || keeps_no_high_byte(D.owner[p])) && !cover.test(p)); });
         PageSet box;
-        if (uncovered && uv_box_pages(c, v, nverts, tw, th, box)) {
+        if ((uncovered || owners.size() > 2) && uv_box_pages(c, v, nverts, tw, th, box)) {
             std::vector<Target *> in_box;
             box.each([&](std::uint32_t p) {
                 Target *o = D.owner[p];
@@ -3631,6 +3627,11 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             });
             if (!in_box.empty() && in_box.size() <= 2) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
         }
+    }
+    if (owners.size() > 2) {
+        ++T.x_left_many;
+        note_left("over more than two targets", c, tp);
+        return false;
     }
     // Pages no target owns (GS memory has them) and no source holds: loaded into a source that covers them.
     PageSet rest;
