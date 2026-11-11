@@ -6211,8 +6211,7 @@ void waits_report() {
         std::sort(ms.begin(), ms.end());
         if (!ms.empty()) std::fprintf(stderr, "[waits]   wait ms per frame: p50 %.2f p90 %.2f max %.2f\n", ms[ms.size() / 2], ms[ms.size() * 9 / 10], ms.back());
     }
-    // PS2_HW_ETIME=1 in a game run (#108): the per-encoder table of the frames drawn, as gs-replay prints it. gs-replay's own GPU time at 2.5x is not the game's since the early
-    // commits (#99: 40 ms against 14 in the grid), so the grid's GPU profile comes from here.
+    // PS2_HW_ETIME=1 in a game run (#108): the per-encoder table of the frames drawn, as gs-replay prints it (`gs-replay --hw-game` matches the game's GPU time since #117).
     if (g->et.on) {
         settle("exit");
         submit(true);

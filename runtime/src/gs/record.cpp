@@ -311,7 +311,8 @@ void check_display(DisplayCheck &k, const gs::record::Video &video, const std::s
     std::uint32_t w = 0, h = 0, cw = 0, ch = 0;
     if (!display_source(video.regs, src) || !hwmetal::display(src, hw, w, h)) return;
     ++k.frames;
-    if (display(video.regs, cpu, cw, ch)) {
+    // Without the CPU rasteriser (--hw-game, #117) GS memory is not the picture: nothing to compare with.
+    if (!hwdraw::cpu_left_out() && display(video.regs, cpu, cw, ch)) {
         if (cw == w && ch == h) {
             ++k.compared;
             for (std::size_t i = 0; i < hw.size(); ++i) {
@@ -401,6 +402,10 @@ int replay_gs(const GsReplay &options) {
         o.scale_y = options.hw_scale_y;
         o.out = options.hw_out;
         o.check = !options.hw_game;
+        // --hw-game draws as a game run does (#117): the CPU rasteriser leaves out what the Metal path drew, unless PS2_HW_CPU=1 as in gt4-run. With the CPU renderer
+        // drawing every primitive the replay took ~190 ms of CPU per frame in the grid, the GPU idled between the small early-commit buffers (#99) and each pass cost ~3x the
+        // game's, so the replay's GPU time was not the game's.
+        o.cpu_off = options.hw_game && std::getenv("PS2_HW_CPU") == nullptr;
         if (!apply_pipelines(options, o)) return 64;
         if (!hwdraw::start(o)) {
             std::fprintf(stderr, "gs-replay: the Metal draw path did not start\n");

@@ -40,8 +40,8 @@ struct GsReplay {
     // How the draws get their pipelines (#72): async (default), uber, sync or compare; and where to write the list of keys seen.
     std::string hw_pipelines;
     std::string hw_keys;
-    // Draw at 1x the way a game run does (#87, --hw-game): from the target table alone, without staging each draw from GS memory or reading it back. The picture read out
-    // of the targets is still compared with the CPU renderer's at each vblank.
+    // Draw the way a game run does (#87, --hw-game): at 1x from the target table alone, without staging each draw from GS memory or reading it back, and without the CPU
+    // rasteriser (#117), so the GPU is fed and timed as in the game. PS2_HW_CPU=1 keeps the CPU rasteriser and the 1x compare of the picture with its read-out.
     bool hw_game = false;
     // Check the hardware renderer's target table against the CPU renderer's GS memory (#80): slow.
     bool hw_check_targets = false;

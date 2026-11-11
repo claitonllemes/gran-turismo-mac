@@ -81,7 +81,7 @@ struct Options {
     // the way other scales do, from the target table alone.
     bool check = true;
     // A game run (#97): the CPU rasteriser does not draw what the Metal path drew, so GS memory holds a target's pages only after a write-back (Z24 pages read as textures or
-    // palettes, local copies, the pages a draw left to the CPU renderer reads, the rest of a page a transfer writes part of). gs-replay keeps it false: the CPU renderer is the reference.
+    // palettes, local copies, the pages a draw left to the CPU renderer reads, the rest of a page a transfer writes part of). gs-replay keeps it false (the CPU renderer is the reference) except with --hw-game (#117).
     bool cpu_off = false;
 };
 
