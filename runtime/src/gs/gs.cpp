@@ -898,11 +898,56 @@ void vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f, b
     kick(draw);
 }
 
+namespace {
+
+// The state register that `reg` assigns, or null for a vertex register, an event (TRXDIR, HWREG, TEXFLUSH, the signals) or one with no state.
+std::uint64_t *setup_reg(State &s, std::uint32_t reg) {
+    switch (reg) {
+    case 0x00: return &s.prim;
+    case 0x06: case 0x07: return &s.ctx[reg - 6].tex0;
+    case 0x08: case 0x09: return &s.ctx[reg - 8].clamp;
+    case 0x14: case 0x15: return &s.ctx[reg - 0x14].tex1;
+    case 0x18: case 0x19: return &s.ctx[reg - 0x18].xyoffset;
+    case 0x1A: return &s.prmodecont;
+    case 0x1B: return &s.prmode;
+    case 0x1C: return &s.texclut;
+    case 0x22: return &s.scanmsk;
+    case 0x34: case 0x35: return &s.ctx[reg - 0x34].miptbp1;
+    case 0x36: case 0x37: return &s.ctx[reg - 0x36].miptbp2;
+    case 0x3B: return &s.texa;
+    case 0x3D: return &s.fogcol;
+    case 0x40: case 0x41: return &s.ctx[reg - 0x40].scissor;
+    case 0x42: case 0x43: return &s.ctx[reg - 0x42].alpha;
+    case 0x44: return &s.dimx;
+    case 0x45: return &s.dthe;
+    case 0x46: return &s.colclamp;
+    case 0x47: case 0x48: return &s.ctx[reg - 0x47].test;
+    case 0x49: return &s.pabe;
+    case 0x4A: case 0x4B: return &s.ctx[reg - 0x4A].fba;
+    case 0x4C: case 0x4D: return &s.ctx[reg - 0x4C].frame;
+    case 0x4E: case 0x4F: return &s.ctx[reg - 0x4E].zbuf;
+    case 0x50: return &s.bitbltbuf;
+    case 0x51: return &s.trxpos;
+    case 0x52: return &s.trxreg;
+    default: return nullptr;
+    }
+}
+
+}
+
 void write(std::uint32_t reg, std::uint64_t value) {
     State &s = g_state;
     ++g_writes[reg & 127u];
     constexpr std::uint64_t kVertexRegs = (1ull << 0x01) | (1ull << 0x02) | (1ull << 0x03) | (1ull << 0x04) | (1ull << 0x05) | (1ull << 0x0A) | (1ull << 0x0C) | (1ull << 0x0D);
-    if (reg >= 64 || !((kVertexRegs >> reg) & 1u)) ++g_setup_generation;
+    if (reg >= 64 || !((kVertexRegs >> reg) & 1u)) {
+        // A state register written with the value it holds leaves the setup as it was (#124): GT4 writes PRIM again, unchanged, at the start of most strips (~920 per frame in
+        // Tsukuba's rolling start), and each one ended a run of the hardware path (#103). TEX2 changes part of TEX0, so it is compared on the TEX0 it makes. A CLUT load that a
+        // TEX0 / TEX2 write starts is an event of its own (hwdraw::clut_load).
+        const std::uint64_t *at = reg == 0x16 || reg == 0x17 ? &s.ctx[reg - 0x16].tex0 : setup_reg(s, reg);
+        const std::uint64_t mask = 0xFFFFFFE0'03F00000ull;
+        const std::uint64_t now = reg == 0x16 || reg == 0x17 ? (*at & ~mask) | (value & mask) : value;
+        if (!at || *at != now) ++g_setup_generation;
+    }
     static const char *seq = std::getenv("PS2_TRACE_GSSEQ");
     if (seq) {
         static std::uint64_t n = 0, start = std::strtoull(seq, nullptr, 10);

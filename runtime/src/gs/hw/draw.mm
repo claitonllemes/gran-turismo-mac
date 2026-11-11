@@ -1500,6 +1500,12 @@ struct Draws {
         std::int32_t ox = 0, oy = 0;
         double vw = 0, vh = 0;
         bool defer = false;
+        // A primitive whose failed alpha test still writes (AFAIL, #124) is two draws: the pass variant, then the fail variant. A batch of them (`two`) keeps the fail variant's
+        // pipeline, depth state and uniforms here and records both draws primitive by primitive, so every pixel sees the writes in the order of one draw call per variant.
+        bool two = false;
+        id<MTLRenderPipelineState> pso2 = nil;
+        id<MTLDepthStencilState> dstate2 = nil;
+        DrawUniforms v2{};
     } batch;
     bool recording = false;  // flush_batch is recording `batch` in place
     // A run of primitives with one GS setup (#103): most primitives (88% in the race) differ from the one before only in their vertices. After a primitive took the full path
@@ -2940,8 +2946,9 @@ void record_batch(Draws::Batch &b) {
     const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
     std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);
-    ++D.cur.calls;
-    ++D.since_commit;
+    const std::uint32_t calls = b.two ? 2 * b.prims : 1;  // (the early commits of #99 count draw calls)
+    D.cur.calls += calls;
+    D.since_commit += calls;
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
     [enc setViewport:MTLViewport{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
@@ -2958,7 +2965,25 @@ void record_batch(Draws::Batch &b) {
     [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
     [enc setRenderPipelineState:b.pso];
     if (b.dstate) [enc setDepthStencilState:b.dstate];
-    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:static_cast<NSUInteger>(b.prims) * b.vcount];
+    if (!b.two) {
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:static_cast<NSUInteger>(b.prims) * b.vcount];
+        return;
+    }
+    // Pass then fail variant, primitive by primitive (#124).
+    for (std::uint32_t i = 0; i < b.prims; ++i) {
+        if (i) {
+            [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
+            [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
+            [enc setRenderPipelineState:b.pso];
+            if (b.dstate) [enc setDepthStencilState:b.dstate];
+        }
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:static_cast<NSUInteger>(i) * b.vcount vertexCount:b.vcount];
+        [enc setVertexBytes:&b.v2 length:sizeof b.v2 atIndex:1];
+        [enc setFragmentBytes:&b.v2 length:sizeof b.v2 atIndex:1];
+        [enc setRenderPipelineState:b.pso2];
+        if (b.dstate2) [enc setDepthStencilState:b.dstate2];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:static_cast<NSUInteger>(i) * b.vcount vertexCount:b.vcount];
+    }
 }
 
 // Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3).
@@ -2978,8 +3003,8 @@ void flush_batch() {
     B.verts.clear();
     B.color = B.depth = B.zsrc = B.tex = nil;
     B.srcs[0] = B.srcs[1] = B.srcs[2] = nil;
-    B.pso = nil;
-    B.dstate = nil;
+    B.pso = B.pso2 = nil;
+    B.dstate = B.dstate2 = nil;
 }
 
 // Records the work that waited (in the order of the stream) and the atlas slot's contents into the scratch target's own texture, so that whoever reads what was deferred, or the
@@ -4953,6 +4978,11 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                          destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
             bool ok = true;
+            // Two variants are one batch entry (#124), except in checked runs, which read every draw back.
+            const bool pair = variants.size() == 2 && !p.checked && !D.options.check_targets;
+            id<MTLRenderPipelineState> pso0 = nil;
+            id<MTLDepthStencilState> ds0 = nil;
+            DrawUniforms v0{};
             for (std::size_t vi = 0; vi < variants.size() && ok; ++vi) {
                 const Variant &var = variants[vi];
                 const PipeKey &k = keys[vi];
@@ -4984,26 +5014,37 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
                 id<MTLDepthStencilState> ds = depth ? depth_state(depth_compare(c.ztst), var.zwrite) : nil;
+                if (pair && vi == 0) {
+                    pso0 = pso, ds0 = ds, v0 = v;
+                    continue;
+                }
+                // The batch's first draw: the pass variant of a pair (this one is then its fail variant), else this one.
+                id<MTLRenderPipelineState> pso_a = pair ? pso0 : pso;
+                id<MTLDepthStencilState> ds_a = pair ? ds0 : ds;
+                const DrawUniforms &va = pair ? v0 : v;
                 id<MTLTexture> zsrc = z32 ? zt->tex : nil;
                 id<MTLTexture> ttex = tex ? tex->tex : nil;
                 const std::uint32_t per = static_cast<std::uint32_t>(nverts);
                 id<MTLTexture> bcolor = rt.atlas ? D.atlas.tex : color.tex;
                 const double vw = color.tex.width, vh = color.tex.height;
                 const bool same = B.prims && B.color == bcolor && B.ox == rt.ox && B.oy == rt.oy && B.vw == vw && B.vh == vh && B.defer == defer_this &&
-                                  B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso && B.dstate == ds && B.per == per &&
+                                  B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso_a && B.dstate == ds_a && B.per == per &&
                                   B.mgx == mgx && B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 &&
-                                  B.srcs[0] == plan.srcs[0] && B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &v, sizeof v) == 0 &&
+                                  B.srcs[0] == plan.srcs[0] && B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &va, sizeof va) == 0 &&
                                   std::memcmp(&B.view, &plan.view, sizeof plan.view) == 0 && B.has_clut == plan.has_clut &&
                                   (!plan.has_clut || (B.clut_lo == plan.clut_lo && B.clut_n == plan.clut_n &&
-                                                      std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0));
+                                                      std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0)) &&
+                                  B.two == pair && (!pair || (B.pso2 == pso && B.dstate2 == ds && std::memcmp(&B.v2, &v, sizeof v) == 0));
                 if (!same) {
                     flush_batch();
-                    B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso, B.dstate = ds, B.per = per;
+                    B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso_a, B.dstate = ds_a, B.per = per;
+                    B.two = pair, B.pso2 = pair ? pso : nil, B.dstate2 = pair ? ds : nil;
+                    if (pair) B.v2 = v;
                     B.ox = rt.ox, B.oy = rt.oy, B.vw = vw, B.vh = vh, B.defer = defer_this;
                     B.vcount = c.prim == 3 || c.prim == 4 || c.prim == 5 ? 3 : 6;
                     B.mgx = mgx, B.mgy = mgy, B.sc[0] = sc_x0, B.sc[1] = sc_y0, B.sc[2] = sc_x1 - sc_x0, B.sc[3] = sc_y1 - sc_y0;
                     for (int si = 0; si < 3; ++si) B.srcs[si] = plan.srcs[si];
-                    B.v = v, B.view = plan.view;
+                    B.v = va, B.view = plan.view;
                     B.has_clut = plan.has_clut, B.clut_lo = plan.clut_lo, B.clut_n = plan.clut_n;
                     if (plan.has_clut) std::memcpy(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4);
                 }
@@ -5011,9 +5052,10 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
                 ++B.prims;
                 ++D.cur.draws;
                 px_note(c, r);
+                if (pair) ++D.cur.draws, px_note(c, r);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
-                // A checked draw is read back next, a second variant must follow the first in order, and a region copy is overwritten by the next one.
-                if (p.checked || D.options.check_targets || variants.size() > 1 || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
+                // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
+                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
                 if (D.early_calls && D.since_commit >= D.early_calls) submit(false);
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
@@ -5071,7 +5113,7 @@ bool draw_metal(const State &st, const Vertex *v, int count) {
         Draws::Run &R = D.run;
         const bool zwrite = zt && !c.zmsk;
         // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
-        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && variants.size() == 1 && plan.copies.empty() && !plan.uv_box && !rt.strip &&
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) && plan.copies.empty() && !plan.uv_box && !rt.strip &&
                       !defer_this && D.batch.prims && (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
         // before_write is a no-op on any page only while no CLUT entry lives in these targets.
         for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);
@@ -5174,6 +5216,7 @@ bool draw_fast(const Vertex *v, int count) {
     ++B.prims;
     ++D.cur.draws;
     px_note(c, r);
+    if (B.two) ++D.cur.draws, px_note(c, r);  // the fail variant's draw (#124)
     Totals &T = D.totals;
     ++T.draws, ++T.drawn, ++T.fast;
     D.pending.active = false;
