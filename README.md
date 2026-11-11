@@ -106,7 +106,7 @@ With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the picture re
 
 ## Credits
 
-The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause).
+The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause). Several fixes and much of the GT4 knowledge come from [GT4Recomp](https://github.com/moesuito/gt4-staticrecomp) (MIT, João Alano and GT4Recomp contributors), the Windows recompilation of the same game: the SPU2 release fix, the license demo guard (`gt4/license.cpp`) and addresses and findings cited in the issues.
 
 The app includes [SDL2](https://www.libsdl.org) (zlib) and [Ninja](https://ninja-build.org) (Apache 2.0); the licenses go in `Contents/Resources/kit/licenses`.
 
