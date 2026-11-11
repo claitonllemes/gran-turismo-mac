@@ -41,7 +41,13 @@ struct Envelope {
         if (++counter < cycles) return;
         counter = 0;
         int delta = (decrease ? -8 + (rate & 3) : 7 - (rate & 3)) << std::max(0, 11 - shift);
-        if (exponential && decrease) delta = delta * level / 0x8000;
+        // Exponential decrease scales the step by the level. Truncated to 0, the step would stop a release above zero:
+        // the voice is never turned off and keeps playing (GT Auto's oil change and car wash bubbles). While the level
+        // is above zero a decreasing step moves at least one unit. Same fix as moesuito/gt4-staticrecomp (MIT).
+        if (exponential && decrease) {
+            delta = delta * level / 0x8000;
+            if (delta == 0 && level > 0) delta = -1;
+        }
         level = std::clamp(level + delta, 0, 0x7FFF);
     }
 };
