@@ -78,8 +78,8 @@ The installed game lives in `~/Library/Application Support/GT4/` (`build/`, `kit
 - Speed measurements: a game launched from a shell is not frontmost and runs slow (App Nap, occluded surface skips
   presents), so windowed fps is unreliable. Use a save state at frame 5300 (about 35 s per run) with
   `--load-state`, or headless GPU time per encoder with `gs-replay <capture> --renderer hw --hw-game` and
-  `PS2_HW_ETIME=1`. Runs are deterministic, so `cmp` of dumped frames
-  proves "no visible change". `--frames-dir` needs an existing directory.
+  `PS2_HW_ETIME=1`. Runs with synchronous pipelines are deterministic, so `cmp` of dumped frames
+  proves "no visible change": `tools/frame-gate/frame-gate.sh` does it for all states and captures in ~3 min (#142). `--frames-dir` needs an existing directory.
 - `gt4-run` lives in `build/GT4.app/Contents/MacOS/gt4-run`, with the launcher's identifier: macOS 27 keeps the
   controller's Home button unless the app is in System Settings' Home Button Overrides (#120). On a cold cache the hw
   ubershaders take minutes to compile; the renderer's binary archive in `~/Library/Caches/GT4` makes that a 2 s start,

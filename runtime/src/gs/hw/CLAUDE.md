@@ -39,6 +39,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   (`Caches/GT4/hw-draw-<hash>.archive`, `PS2_HW_NO_ARCHIVE=1` skips it). `gs-replay --renderer hw --hw-pipelines async|uber|sync|compare` and `--hw-keys <file>` (keys seen, for
   the precompile of #62). Metal's own shader cache keys on the compiled code, so a comment edit in the MSL does not make a run cold; a real change does. `compare` is slow
   (every draw twice, one wait each): about 20 minutes for the six captures.
+  A game run takes the same choice from `PS2_HW_PIPELINES=async|sync|uber` (#142). Async runs are not reproducible: the ubershader and a specialised pipeline differ
+  by a few bits on some pixels, and which one draws depends on timing; frame dumps meant for `cmp` or the frame gate use `sync`.
 - Recorded keys (#62): a game run (`Options::keys`) writes every specialised key it asked for to `Caches/GT4/hw-keys-v<kKeyLayout>.txt` (with the archive: at start and at the
   end of the run) and, at start, builds the keys earlier runs recorded on the worker threads, a third of the cores at a time, before any draw needs them. That file outlives a
   shader change, which starts a new, empty archive: the next run (or prep's warm-up, which waits for them with `PS2_HW_PREBUILD_WAIT=1`) fills it again. Bump `kKeyLayout`

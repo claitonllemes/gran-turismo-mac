@@ -778,6 +778,14 @@ void start_hw_draws() {
     o.keys = true;  // #62: record the keys seen and build the ones earlier runs recorded
     // PS2_HW_CPU=1 keeps the CPU rasteriser drawing every primitive too (GS memory then stays current, as in a replay): the reference for comparisons.
     o.cpu_off = std::getenv("PS2_HW_CPU") == nullptr;
+    // PS2_HW_PIPELINES=sync|uber (#142), as gs-replay --hw-pipelines: async (the default) draws with the ubershader until a specialised pipeline is
+    // compiled, so which one drew a frame depends on timing and dumps are not reproducible; sync compiles each one when first needed.
+    if (const char *how = std::getenv("PS2_HW_PIPELINES")) {
+        const std::string h = how;
+        if (h == "sync") o.pipelines = hwdraw::Options::Pipelines::Sync;
+        else if (h == "uber") o.pipelines = hwdraw::Options::Pipelines::Uber;
+        else if (h != "async") std::fprintf(stderr, "[gs] PS2_HW_PIPELINES is async, sync or uber; using async\n");
+    }
     if (const char *scale = std::getenv("PS2_SCALE")) {
         char *end = nullptr;
         o.scale_x = o.scale_y = std::strtod(scale, &end);
