@@ -260,7 +260,12 @@ void arm_hard_timer(std::uint32_t id) {
 
 void fire_alarm(std::uint64_t key) {
     auto it = g_alarms.find(key);
-    if (it == g_alarms.end() || !it->second.active) return;
+    if (it == g_alarms.end()) return;
+    if (!it->second.active) {
+        // Cancelled before CancelAlarm erased its entries (#151): a save state from before the fix still holds them.
+        g_alarms.erase(it);
+        return;
+    }
     const Alarm a = it->second;
     g_alarms.erase(it);
     const std::uint32_t again = call_guest(a.handler, a.arg);
@@ -492,8 +497,14 @@ void install_thbase() {
     def("thbase", 35, "SetAlarm", set_alarm);
     def("thbase", 36, "iSetAlarm", set_alarm);
     auto cancel_alarm = [](Cpu &c) {
-        for (auto &[k, a] : g_alarms)
-            if (a.handler == arg(c, 0) && a.arg == arg(c, 1)) a.active = false;
+        // Erase, not just deactivate: a driver that cancels and re-arms an alarm on every poll (GT4's wheel driver
+        // LGDEV.IRX, every 8 ms) would otherwise grow the map without bound, and this scan with it (#151).
+        for (auto it = g_alarms.begin(); it != g_alarms.end();) {
+            if (it->second.handler == arg(c, 0) && it->second.arg == arg(c, 1))
+                it = g_alarms.erase(it);
+            else
+                ++it;
+        }
         c.r[2] = 0;
     };
     def("thbase", 37, "CancelAlarm", cancel_alarm);
