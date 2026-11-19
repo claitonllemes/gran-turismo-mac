@@ -141,6 +141,7 @@ struct VOut {
     float fog [[center_no_perspective]];
     float zraw [[center_no_perspective]];
     float3 stq [[center_no_perspective]];   // S, T, Q or U, V, 1: linear in screen space, divided per pixel
+    float4 cells [[flat]];   // a sprite: the GS pixels it covers (first x, first y, last x, last y), for kFlagSpritePoint
 };
 
 inline float2 gs_xy(GsVertex v, constant Draw &d) {
@@ -156,6 +157,7 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
     float2 g;
     GsVertex src, last;
     float3 stq = float3(0.0);
+    float4 cells = float4(-1e9, -1e9, 1e9, 1e9);
     if (s.prim == 2) {
         src = verts[vid];
         last = verts[(vid / 3) * 3 + 2];
@@ -174,6 +176,8 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         const float3 sa = vstq(a, s), sb = vstq(b, s);
         const bool xa = (k & 1) ? pa.x >= pb.x : pa.x <= pb.x, ya = (k & 2) ? pa.y >= pb.y : pa.y <= pb.y;
         stq = float3(xa ? sa.x : sb.x, ya ? sa.y : sb.y, sb.z);
+        // The GS draws the pixels whose centres lie in [min, max) on each axis.
+        cells = float4(ceil(min(pa, pb)), ceil(max(pa, pb)) - 1.0);
     } else if (s.prim == 1) {
         // Line: the samples of the CPU renderer's DDA, a pixel wide, as a quad along the major axis.
         const uint p = vid / 6, c = vid % 6;
@@ -226,6 +230,7 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
     o.fog = float(src.f);
     o.zraw = float(src.z);
     o.stq = stq;
+    o.cells = cells;
     return o;
 }
 
@@ -543,8 +548,14 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             const bool fst = (d.flags & kFlagFst) != 0;
             const float q = in.stq.z != 0.0 ? in.stq.z : 1.0;
             const float ku = fst ? 1.0 / 16.0 : float(d.texw) / q, kv = fst ? 1.0 / 16.0 : float(d.texh) / q;   // S, T to texels (Q is constant across a sprite)
-            if (abs(sx3.x * ku) * d.sx >= 0.999) shift.x = centre.x;
-            if (abs(sy3.y * kv) * d.sy >= 0.999) shift.y = centre.y;
+            // The centre of a GS pixel the sprite does not draw is not one of its samples: above 1x a sprite with an edge on a whole GS coordinate also covers the
+            // first target pixels of the GS pixel past its far edge (the edge runs through that pixel's centre), and their UVs taken at that centre were the texel
+            // past the sprite's last one (#125: GT4's colour-tile strips, 8 texels wide, read texel 8, which wraps, and left thin seams every 8 GS pixels). Those
+            // target pixels take the centre of the last GS pixel the sprite draws.
+            const float2 at = floor((in.position.xy - float2(d.sox, d.soy)) / float2(d.sx, d.sy));   // the GS pixel, in the draw's own coordinates (an atlas slot starts at sox, soy)
+            const float2 inside = centre + (clamp(at, in.cells.xy, in.cells.zw) - at) * float2(d.sx, d.sy);
+            if (abs(sx3.x * ku) * d.sx >= 0.999) shift.x = inside.x;
+            if (abs(sy3.y * kv) * d.sy >= 0.999) shift.y = inside.y;
         }
         istq += sx3 * shift.x + sy3 * shift.y;
         const float4 cx = dfdx(in.color), cy = dfdy(in.color);
@@ -3553,8 +3564,9 @@ void note_left(const char *why, const Cfg &c, const PageSet &tp) {
 // The pages of a draw's texture its vertices' UVs reach (#98): the texels a point sample (floor(u)) or a bilinear one (floor(u - 0.5) and the next) can read from the UV range,
 // through the wrap mode (repeat wraps the range around, in at most two parts per axis); false when that is the whole extent anyway (region repeat, a Q that is not positive,
 // a range as wide as the texture). FST: u / 16. STQ: s / q * 2^TW over every pair of a vertex's s and q (a sprite takes its Q from one vertex), which holds the
-// perspective-correct interpolation of any point of the primitive, with one more texel each side for float rounding.
-bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, PageSet &out) {
+// perspective-correct interpolation of any point of the primitive, with one more texel each side for float rounding. uv_texels gives the texel ranges per axis
+// (xs[i] = {lo, hi}, nx of them), uv_box_pages the pages they cover.
+bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, long xs[2][2], int &nx, long ys[2][2], int &ny) {
     if (nverts <= 0) return false;
     double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
     double slack = 0.0;
@@ -3603,13 +3615,21 @@ bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, s
         return true;
     };
     Range xr[2], yr[2];
-    int nx = 0, ny = 0;
     if (!ranges(u0, u1, c.wms, tw, c.minu, c.maxu, xr, nx) || !ranges(v0, v1, c.wmt, th, c.minv, c.maxv, yr, ny)) return false;
+    for (int i = 0; i < nx; ++i) xs[i][0] = xr[i].lo, xs[i][1] = xr[i].hi;
+    for (int i = 0; i < ny; ++i) ys[i][0] = yr[i].lo, ys[i][1] = yr[i].hi;
+    return true;
+}
+
+bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, PageSet &out) {
+    long xr[2][2], yr[2][2];
+    int nx = 0, ny = 0;
+    if (!uv_texels(c, v, nverts, tw, th, xr, nx, yr, ny)) return false;
     out = PageSet{};
     for (int i = 0; i < nx; ++i)
         for (int j = 0; j < ny; ++j)
-            out |= hwpages::pages_of(c.tpsm, c.tbp, c.tbw, static_cast<std::uint32_t>(xr[i].lo), static_cast<std::uint32_t>(yr[j].lo), static_cast<std::uint32_t>(xr[i].hi),
-                                     static_cast<std::uint32_t>(yr[j].hi));
+            out |= hwpages::pages_of(c.tpsm, c.tbp, c.tbw, static_cast<std::uint32_t>(xr[i][0]), static_cast<std::uint32_t>(yr[j][0]), static_cast<std::uint32_t>(xr[i][1]),
+                                     static_cast<std::uint32_t>(yr[j][1]));
     return true;
 }
 
@@ -3779,7 +3799,9 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         }
     }
     if (idx) pl.clut_drawn = plan_clut(c, pl, color, zt);
-    // Read in place when the texture has the target's layout: the same format class and page width, a whole number of pages in, inside the target.
+    // Read in place when the texture has the target's layout: the same format class and page width, a whole number of pages in, inside the target. A texture whose
+    // 2^TW x 2^TH extent is larger than the target but whose UVs reach only texels inside it (one range per axis, no wrap) is read in place too (#125): the car select
+    // copies its 640 x 224 scene at 0x2700 as a 1024 x 1024 CT32 texture, which through GS addresses read the target at 1x.
     bool direct = false;
     if (!s1) {
         const std::uint32_t kind = src_kind(*s0);
@@ -3792,6 +3814,10 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             const std::uint32_t dp = (c.tbp - s0->bp) / 32;
             w.dx = static_cast<std::int32_t>((dp % pr) * pw), w.dy = static_cast<std::int32_t>((dp / pr) * ph);
             direct = static_cast<std::uint32_t>(w.dx) + tw <= pr * pw && static_cast<std::uint32_t>(w.dy) + th <= s0->h1;
+            long xr[2][2], yr[2][2];
+            int nx = 0, ny = 0;
+            if (!direct && uv_texels(c, v, nverts, tw, th, xr, nx, yr, ny) && nx == 1 && ny == 1 && xr[0][0] >= 0 && yr[0][0] >= 0)
+                direct = static_cast<std::uint32_t>(w.dx) + static_cast<std::uint32_t>(xr[0][1]) < pr * pw && static_cast<std::uint32_t>(w.dy) + static_cast<std::uint32_t>(yr[0][1]) < s0->h1;
         }
         if (!direct) w.dx = w.dy = 0;
     }
@@ -5189,13 +5215,17 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 used_uber = used_uber || uber;
                 // The discrete state, for the ubershader (a specialised pipeline has it in its function constants and ignores these).
                 DrawUniforms v = u;
+                // A texture read in place above 1x has a texel per target pixel, not per GS pixel: a sprite reads it at the fragment, so a 1:1 copy keeps the scaled picture.
+                // Moved to the GS pixel's centre (#60), every target pixel of a GS pixel read the same texel, and the car select's scene, copied twice by such sprites before
+                // the display, came out at 1x at every scale (#125).
+                const bool scaled_in_place = c.tme && plan.tsrc == 3u && (D.options.scale_x != 1.0 || D.options.scale_y != 1.0);
                 v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = static_cast<std::uint32_t>(c.atst);
                 v.abcd = static_cast<std::uint32_t>(c.a | (c.b << 2) | (c.c << 4) | (c.d << 6));
                 v.tfx = static_cast<std::uint32_t>(c.tfx), v.wms = static_cast<std::uint32_t>(c.wms), v.wmt = static_cast<std::uint32_t>(c.wmt), v.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
                 v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
-                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) ? kFlagSpritePoint : 0u) | (no_snap() ? kFlagNoSnap : 0u);
+                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) && !scaled_in_place ? kFlagSpritePoint : 0u) | (no_snap() ? kFlagNoSnap : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
