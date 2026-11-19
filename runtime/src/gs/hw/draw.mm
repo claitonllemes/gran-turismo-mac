@@ -3737,21 +3737,22 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         return false;
     }
     {
-        // Pages that GS memory has and no source could load (outside every owner's pages), or more than two owners: the texture is limited to what the vertices' UVs reach, when
+        // Pages that GS memory has and no source could load (outside every owner's pages), or more than one owner: the texture is limited to what the vertices' UVs reach, when
         // that leaves none and at most two owners (#98: the race's CT16 1024 x 1024 reads of the scene buffer at bp 0; #119: the car select's CT32 1024 x 1024 reads at bp 0x2700,
-        // over three targets).
+        // over three targets), or one owner instead of two (#152: the race copies its 640 x 448 CT32 scene at 0x1A40 to the CT16 display buffers as a 1024 x 512 texture whose
+        // lower rows are the 256 x 256 target at 0x2BC0; with two sources it is read through GS addresses, one target pixel per texel, so the display got 1x pixels at any scale).
         PageSet cover;
         for (const Target *o : owners) cover |= o->pages;
         bool uncovered = false;
         tp.each([&](std::uint32_t p) { uncovered = uncovered || ((!D.owner[p] || keeps_no_high_byte(D.owner[p])) && !cover.test(p)); });
         PageSet box;
-        if ((uncovered || owners.size() > 2) && uv_box_pages(c, v, nverts, tw, th, box)) {
+        if ((uncovered || owners.size() > 1) && uv_box_pages(c, v, nverts, tw, th, box)) {
             std::vector<Target *> in_box;
             box.each([&](std::uint32_t p) {
                 Target *o = D.owner[p];
                 if (o && !keeps_no_high_byte(o) && std::find(in_box.begin(), in_box.end(), o) == in_box.end()) in_box.push_back(o);
             });
-            if (!in_box.empty() && in_box.size() <= 2) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
+            if (!in_box.empty() && in_box.size() <= 2 && (uncovered || in_box.size() < owners.size())) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
         }
     }
     if (owners.size() > 2) {
