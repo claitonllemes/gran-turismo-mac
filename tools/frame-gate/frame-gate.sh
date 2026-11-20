@@ -25,9 +25,10 @@ STATES="race-5300|states/race-5300.state|5300:cross:2200
 grid-5360|states/grid-5360.state|5300:cross:2200
 laguna-4400|states/laguna-4400.state|4400:cross:2200
 tsukuba-4100|states/tsukuba-4100.state|4100:cross:2200
+route5-5300|states/route5-5300.state|5300:cross:2200
 car-select|frame-gate/car-select.state|"
 # Capture runs: every frame of each capture, gs-replay --renderer hw --hw-game at each scale.
-CAPTURES="carselect grid lagunaseca_race menu race replay start title tsukuba_race video"
+CAPTURES="carselect grid lagunaseca_race menu race replay route5_race start title tsukuba_race video"
 CAPTURE_SCALES="1 2.5"
 
 usage() {

@@ -188,7 +188,10 @@ void remember(const DownloadKey &key, const std::uint8_t *data, std::size_t byte
 // Only GT4's flare visibility table (64x8 CT32, read once per frame) may be answered from the cache (#143). Its one reader is a VU1 DMA REF tag, so the previous
 // frame's bytes are safe there (#131). Every other download (rank-list car icons, the loading picture, the screen thumbnail, photo-mode autofocus Z, photo
 // tiles) can repeat a key with different pixels behind it, and the EE uses the answer at once: those wait for the real pixels.
+// PS2_EXACT_DOWNLOADS=1 makes the flare table wait for its real pixels too, as headless runs always do (#131: what the exact read costs in a windowed night race).
 bool cacheable(const DownloadKey &key) {
+    static const bool exact = std::getenv("PS2_EXACT_DOWNLOADS") != nullptr;
+    if (exact) return false;
     const std::uint32_t spsm = static_cast<std::uint32_t>(key.buf >> 24) & 0x3Fu;
     const std::uint32_t rrw = static_cast<std::uint32_t>(key.reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(key.reg >> 32) & 0xFFFu;
     return spsm == PSMCT32 && rrw == 64 && rrh == 8;
@@ -1085,25 +1088,28 @@ void download_counts(std::uint64_t &misses, std::uint64_t &hits, std::uint64_t &
 }
 
 // PS2_TRACE_DOWNLOADS=1: one line per GS-to-host download with its shape, whether its key repeats an earlier download's (the cases the cache would
-// answer with old bytes if it took every key), whether it may be cached and whether it was answered from the cache (#143). Headless runs have no GS thread:
-// the key there is the transfer registers and the transfer's progress, from GS state.
+// answer with old bytes if it took every key), whether it may be cached, whether it was answered from the cache (#143) and an FNV-1a hash of the bytes the
+// EE got (#131: two runs' traces show whether a renderer, a scale or the cache changed what the game read). Headless runs have no GS thread: the key there is
+// the transfer registers and the transfer's progress, from GS state.
 const bool g_trace_downloads = std::getenv("PS2_TRACE_DOWNLOADS") != nullptr;
 std::vector<DownloadKey> g_traced_keys;
 
-void trace_download(const DownloadKey &key, bool hit) {
+void trace_download(const DownloadKey &key, bool hit, const std::uint8_t *data) {
     const bool repeat = std::find(g_traced_keys.begin(), g_traced_keys.end(), key) != g_traced_keys.end();
     if (!repeat) g_traced_keys.push_back(key);
-    std::fprintf(stderr, "[download] frame %llu psm 0x%02X %ux%u dbp 0x%04X qwords %u offset %u repeat %d cacheable %d hit %d\n",
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(key.qwords) * 16; ++i) hash = (hash ^ data[i]) * 0x100000001B3ull;
+    std::fprintf(stderr, "[download] frame %llu psm 0x%02X %ux%u dbp 0x%04X qwords %u offset %u repeat %d cacheable %d hit %d bytes %016llX\n",
                  static_cast<unsigned long long>(ps2::frame_count()), static_cast<unsigned>((key.buf >> 24) & 0x3Fu), static_cast<unsigned>(key.reg & 0xFFFu),
                  static_cast<unsigned>((key.reg >> 32) & 0xFFFu), static_cast<unsigned>(key.buf & 0x3FFFu), key.qwords, key.offset, repeat ? 1 : 0,
-                 cacheable(key) ? 1 : 0, hit ? 1 : 0);
+                 cacheable(key) ? 1 : 0, hit ? 1 : 0, static_cast<unsigned long long>(hash));
 }
 
 void read_image(std::uint8_t *data, std::uint32_t qwords) {
     if (!queue::active()) {
-        if (g_trace_downloads)
-            trace_download(DownloadKey{g_state.bitbltbuf, g_state.trxpos, g_state.trxreg, g_transfer.y << 16 | g_transfer.x, qwords}, false);
+        const DownloadKey key{g_state.bitbltbuf, g_state.trxpos, g_state.trxreg, g_transfer.y << 16 | g_transfer.x, qwords};
         render_read_image(data, qwords);
+        if (g_trace_downloads) trace_download(key, false, data);
         return;
     }
     DownloadKey key = g_shadow;
@@ -1119,16 +1125,16 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
             it->used = ++g_cache_clock;
             g_download_hits.fetch_add(1, std::memory_order_relaxed);
             queue::post(queue::kDownloadAsync, qwords, 0, &key, sizeof key);
-            if (g_trace_downloads) trace_download(key, true);
+            if (g_trace_downloads) trace_download(key, true, data);
             return;
         }
     }
-    if (g_trace_downloads) trace_download(key, false);
     g_download_misses.fetch_add(1, std::memory_order_relaxed);
     const std::uint32_t seen = g_downloads.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(data);
     queue::post(queue::kDownload, qwords, 0, &target, sizeof target);
     while (g_downloads.load() == seen) queue::wait(g_downloads, seen, queue::Why::Download);
+    if (g_trace_downloads) trace_download(key, false, data);
     if (keep) remember(key, data, bytes);
 }
 

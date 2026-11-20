@@ -442,13 +442,18 @@ inline uint4 tex_fetch(texture2d<uint> tex, int x, int y, constant Draw &d, St s
 }
 
 // tsrc 3 above 1x: the target at its own resolution. Target pixel X belongs to the texel under its centre; the GS's wrap and clamp move that texel, the place in it stays.
+// The pixel read is one whose centre lies in the moved texel (#131): at a scale that is not whole, the place carried over can land on the texel's edge, and the pixel there
+// belongs to the next texel (2.5x, CLAMP at texel 0: the bilinear neighbour X = -1 sits at 0.8 of texel 0, 0.8 * 2.5 = 2.0 is pixel 2, whose centre is in texel 1). GT4's flare
+// table reads its 1 x 1 visibility texel that way and took the uncleared colour of the texel beside it.
 inline uint4 direct_px(int2 X, constant Draw &d, St s, thread const Mem &m) {
     constant Src &c = m.w->src[0];
     const float2 sc = float2(c.sx, c.sy);
     const float2 g = (float2(X) + 0.5) / sc;
     const float2 t = floor(g);
     const int2 tw = int2(wrap_coord(int(t.x), int(d.texw), s.wms, d.minu, d.maxu), wrap_coord(int(t.y), int(d.texh), s.wmt, d.minv, d.maxv));
-    const int2 q = int2(floor((float2(tw + int2(m.w->dx, m.w->dy)) + (g - t)) * sc)) - int2(c.ox, c.oy);
+    const float2 at = float2(tw + int2(m.w->dx, m.w->dy));
+    const float2 first = ceil(at * sc - 0.5), last = ceil((at + 1.0) * sc - 0.5) - 1.0;   // the target pixels whose centres are in the texel
+    const int2 q = int2(clamp(floor((at + (g - t)) * sc), first, last)) - int2(c.ox, c.oy);
     return rgba_bytes(texel_of(m, src_texel(m, 0u, uint2(clamp(q, int2(0), int2(int(c.w) - 1, int(c.h) - 1))))));
 }
 
