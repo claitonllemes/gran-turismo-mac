@@ -25,6 +25,9 @@ pub fn render(
     let busy = this.backend.busy;
     let settings = this.backend.settings.clone();
     let mut out = Vec::new();
+    if let Some(reset) = &this.backend.settings_note {
+        out.push(any(note(p, Tone::Warn, reset.clone())));
+    }
     if !s.tools.ready() {
         out.push(any(tools(this, p, cx)));
     }
@@ -69,16 +72,6 @@ pub fn render(
     }
     if let Some(error) = &s.disc_error {
         items.push(any(note(p, Tone::Error, error.clone())));
-    }
-    if disc.as_ref().is_some_and(|disc| !disc.tested) {
-        items.push(any(note(
-            p,
-            Tone::Warn,
-            t(
-                "Só a versão americana (SCUS-97328) foi testada.",
-                "Only the US version (SCUS-97328) has been tested.",
-            ),
-        )));
     }
     items.push(any(row().child(
         ui::button(

@@ -156,12 +156,7 @@ impl Launcher {
     fn summary(&self) -> String {
         let s = &self.status;
         let disc = match (&s.disc, &s.disc_error) {
-            (Some(disc), _) => format!(
-                "{} ({}{})",
-                disc.serial,
-                disc.region,
-                if disc.tested { "" } else { ", untested" }
-            ),
+            (Some(disc), _) => format!("{} ({})", disc.serial, disc.region),
             (None, Some(error)) => format!("error: {error}"),
             (None, None) => "none".into(),
         };

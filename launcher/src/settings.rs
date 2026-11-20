@@ -161,11 +161,37 @@ impl Controls {
 }
 
 impl Settings {
-    pub fn load(root: &Path) -> Settings {
-        fs::read_to_string(root.join(FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    /// The saved settings, or the defaults. A file that cannot be read or parsed is kept as `launcher.json.bad`
+    /// before the next save replaces it, and comes back as a note for the player (#148).
+    pub fn load(root: &Path) -> (Settings, Option<String>) {
+        let path = root.join(FILE);
+        let error = match fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(settings) => return (settings, None),
+                Err(error) => error.to_string(),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (Settings::default(), None);
+            }
+            Err(error) => error.to_string(),
+        };
+        let bad = root.join(format!("{FILE}.bad"));
+        match fs::rename(&path, &bad) {
+            Ok(()) => log::warn!(
+                "{FILE} unreadable ({error}): kept as {}, settings reset",
+                bad.display()
+            ),
+            Err(rename) => {
+                log::warn!("{FILE} unreadable ({error}), not kept ({rename}): settings reset")
+            }
+        }
+        let note = prep::tr!(
+            "As configurações foram redefinidas: o {} não pôde ser lido (guardado como {}.bad).",
+            "Settings were reset: {} could not be read (kept as {}.bad).",
+            FILE,
+            FILE
+        );
+        (Settings::default(), Some(note))
     }
 
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
@@ -233,6 +259,23 @@ mod tests {
         assert!(!settings.fullscreen);
         assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_and_noted() {
+        let root = std::env::temp_dir().join(format!("gt4-settings-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        assert!(Settings::load(&root).1.is_none(), "no file is not a reset");
+        fs::write(root.join(FILE), r#"{"iso": "/x.iso", "widescreen": tru"#).unwrap();
+        let (settings, note) = Settings::load(&root);
+        assert!(settings.iso.is_none() && note.is_some());
+        assert!(!root.join(FILE).exists());
+        assert!(
+            fs::read_to_string(root.join(format!("{FILE}.bad")))
+                .unwrap()
+                .contains("/x.iso")
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

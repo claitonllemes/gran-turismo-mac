@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::cnf::{Region, SystemCnf};
 use crate::core_gt4::Core;
 use crate::events::{Event, Step};
 use crate::explore;
@@ -278,6 +277,11 @@ impl Pipeline<'_> {
                 source.display()
             )));
         }
+        // A wrong, cut or modified disc is refused before anything of the current preparation is removed (#148).
+        let image = Image::open(&self.config.iso)?;
+        let bytes = fs::metadata(&self.config.iso)?.len();
+        let disc = crate::disc::identify(&image, bytes)?
+            .map_err(|problem| invalid(problem.to_string()))?;
         for dir in [
             self.layout.root.clone(),
             self.layout.generated(),
@@ -289,16 +293,12 @@ impl Pipeline<'_> {
         Stamp::remove(&self.layout.root)?;
 
         self.step(Step::Disc);
-        let image = Image::open(&self.config.iso)?;
-        let cnf = SystemCnf::read(&image)?;
-        let serial = cnf.serial();
-        self.info(format!("{serial}, {}", cnf.region().name()));
-        if cnf.region() != Region::NorthAmerica {
-            self.warn(crate::i18n::t(
-                "só a versão americana (SCUS-97328) foi testada",
-                "only the US version (SCUS-97328) has been tested",
-            ));
-        }
+        let serial = disc.serial.clone();
+        self.info(format!(
+            "{serial} v{}, {}",
+            crate::disc::VERSION,
+            disc.region.name()
+        ));
         link_disc(&self.config.iso, &self.layout.disc())?;
 
         self.step(Step::Core);

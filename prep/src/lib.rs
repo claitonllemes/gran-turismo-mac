@@ -3,6 +3,7 @@
 
 pub mod cnf;
 pub mod core_gt4;
+pub mod disc;
 pub mod events;
 pub mod explore;
 pub mod i18n;

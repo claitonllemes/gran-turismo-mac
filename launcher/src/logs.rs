@@ -3,10 +3,12 @@
 //! `logs/launcher.log` receives everything the launcher records (and panics);
 //! the previous run is kept in `launcher.prev.log`. The bundle is a `.zip` with
 //! the logs, the settings, the `prep` stamp, a summary of the Mac and the recent
-//! macOS crash reports.
+//! macOS crash reports, with the home folder and the user name taken out of every
+//! file (#148).
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -118,6 +120,8 @@ pub fn export(root: &Path, summary: &str, dest: &Path) -> Result<(), String> {
 }
 
 fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
+    let redact = Redact::current();
+    let copy = |file: &Path, dir: &Path| copy(&redact, file, dir);
     let logs = bundle.join("logs");
     fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     for file in files(&dir(root), "log") {
@@ -134,7 +138,8 @@ fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
     // The last exploration of the full preparation.
     let explore = root.join("explore/run.log");
     if explore.is_file() {
-        fs::copy(&explore, logs.join("explore.log")).map_err(|e| e.to_string())?;
+        let data = fs::read(&explore).map_err(|e| e.to_string())?;
+        fs::write(logs.join("explore.log"), redact.apply(&data)).map_err(|e| e.to_string())?;
     }
     for name in ["launcher.json", "prep.stamp", "controls.txt"] {
         let file = root.join(name);
@@ -150,7 +155,8 @@ fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
             copy(file, &dir)?;
         }
     }
-    fs::write(bundle.join("system.txt"), system(summary, crashes.len())).map_err(|e| e.to_string())
+    let system = system(summary, crashes.len());
+    fs::write(bundle.join("system.txt"), redact.apply(system.as_bytes())).map_err(|e| e.to_string())
 }
 
 fn zip(bundle: &Path, dest: &Path) -> Result<(), String> {
@@ -172,13 +178,101 @@ fn zip(bundle: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
-fn copy(file: &Path, dir: &Path) -> Result<(), String> {
+fn copy(redact: &Redact, file: &Path, dir: &Path) -> Result<(), String> {
     let name = file
         .file_name()
         .ok_or(prep::i18n::t("arquivo sem nome", "file without a name"))?;
-    fs::copy(file, dir.join(name))
-        .map(|_| ())
+    fs::read(file)
+        .and_then(|data| fs::write(dir.join(name), redact.apply(&data)))
         .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Takes the player out of the bundle: the home folder becomes `~` (in the logs' paths and the crash
+/// reports' `/Users/<name>/...`), then the user name left anywhere else, as a whole word, becomes `user`.
+struct Redact {
+    home: Vec<u8>,
+    /// Lowercase; names shorter than 3 letters are left alone, they would hit ordinary words.
+    names: Vec<Vec<u8>>,
+}
+
+impl Redact {
+    fn current() -> Redact {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let user = std::env::var_os("USER");
+        let names = home.file_name().into_iter().chain(user.as_deref());
+        Redact::new(
+            home.as_os_str().as_bytes(),
+            names.map(|name| name.as_bytes()),
+        )
+    }
+
+    fn new<'a>(home: &[u8], names: impl IntoIterator<Item = &'a [u8]>) -> Redact {
+        let mut home = home.to_vec();
+        while home.len() > 1 && home.ends_with(b"/") {
+            home.pop();
+        }
+        if home.len() <= 1 {
+            home.clear();
+        }
+        let mut names: Vec<Vec<u8>> = names
+            .into_iter()
+            .filter(|name| name.len() >= 3)
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        names.sort();
+        names.dedup();
+        Redact { home, names }
+    }
+
+    fn apply(&self, data: &[u8]) -> Vec<u8> {
+        let mut out = replace(data, &self.home, b"~");
+        for name in &self.names {
+            out = replace_word(&out, name, b"user");
+        }
+        out
+    }
+}
+
+fn replace(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    if from.is_empty() {
+        return data.to_vec();
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        if data[i..].starts_with(from) {
+            out.extend_from_slice(to);
+            i += from.len();
+        } else {
+            out.push(data[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Replaces `word` (lowercase) in any case, only where it is not part of a longer word.
+fn replace_word(data: &[u8], word: &[u8], to: &[u8]) -> Vec<u8> {
+    let inner = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        let end = i + word.len();
+        if end <= data.len()
+            && data[i..end].eq_ignore_ascii_case(word)
+            && (i == 0 || !inner(data[i - 1]))
+            && data.get(end).is_none_or(|&next| !inner(next))
+        {
+            out.extend_from_slice(to);
+            i = end;
+        } else {
+            out.push(data[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// The `*.ext` files of a folder, without descending.
@@ -293,16 +387,73 @@ mod tests {
     }
 
     #[test]
+    fn the_player_is_taken_out() {
+        let redact = Redact::new(
+            b"/Users/ana.souza/",
+            [&b"ana.souza"[..], b"ana.souza", b"x"],
+        );
+        let text = "data in /Users/ana.souza/Library/Application Support/GT4\n\
+                    \"procPath\":\"/Users/ana.souza/Applications/GT4.app\", user ANA.SOUZA, \
+                    host ana.souzas-mac, Mexico";
+        let out = String::from_utf8(redact.apply(text.as_bytes())).unwrap();
+        assert_eq!(
+            out,
+            "data in ~/Library/Application Support/GT4\n\
+             \"procPath\":\"~/Applications/GT4.app\", user user, host ana.souzas-mac, Mexico"
+        );
+        assert_eq!(Redact::new(b"/", []).apply(b"/Users"), b"/Users");
+    }
+
+    /// The bundle of this Mac's real logs and crash reports has no trace of the player:
+    /// `cargo test -- --ignored real_bundle`.
+    #[test]
+    #[ignore]
+    fn real_bundle_has_no_user_name() {
+        let root = prep::pipeline::default_root().unwrap();
+        let bundle = std::env::temp_dir().join(format!("gt4-real-bundle-{}", std::process::id()));
+        fill(&root, "", &bundle).unwrap();
+        let user = std::env::var("USER").unwrap().to_ascii_lowercase();
+        let mut checked = 0;
+        let mut stack = vec![bundle.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).to_ascii_lowercase();
+                assert!(
+                    !text.contains(&user),
+                    "{} has the user name",
+                    path.display()
+                );
+                checked += 1;
+            }
+        }
+        eprintln!("{checked} files checked");
+        fs::remove_dir_all(&bundle).unwrap();
+    }
+
+    #[test]
     fn the_bundle_has_the_logs_and_the_summary() {
         let root = std::env::temp_dir().join(format!("gt4-export-test-{}", std::process::id()));
         fs::create_dir_all(dir(&root)).unwrap();
-        fs::write(dir(&root).join("gt4-run.log"), "[ee] stopped").unwrap();
+        let home = std::env::var("HOME").unwrap();
+        fs::write(
+            dir(&root).join("gt4-run.log"),
+            format!("[ee] stopped in {home}/GT4"),
+        )
+        .unwrap();
         fs::create_dir_all(dir(&root).join("prep")).unwrap();
         fs::write(dir(&root).join("prep/cmake.log"), "-- Configuring done").unwrap();
         fs::write(root.join("launcher.json"), "{}").unwrap();
         let bundle = root.join("out");
         fill(&root, "disco: SCUS-97328", &bundle).unwrap();
-        assert!(bundle.join("logs/gt4-run.log").is_file());
+        assert_eq!(
+            fs::read_to_string(bundle.join("logs/gt4-run.log")).unwrap(),
+            "[ee] stopped in ~/GT4"
+        );
         assert!(bundle.join("logs/prep/cmake.log").is_file());
         assert!(bundle.join("launcher.json").is_file());
         let system = fs::read_to_string(bundle.join("system.txt")).unwrap();

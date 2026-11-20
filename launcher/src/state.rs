@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
-use prep::cnf::{Region, SystemCnf};
-use prep::iso::Image;
 use prep::kit::Engine;
 use prep::pipeline::{self, Config, Layout, Pending};
 use prep::stamp;
@@ -34,8 +32,6 @@ pub struct Disc {
     pub path: PathBuf,
     pub serial: String,
     pub region: String,
-    /// Only the American version was tested.
-    pub tested: bool,
 }
 
 /// What the Home screen shows.
@@ -87,6 +83,8 @@ pub struct Backend {
     /// The kit inside the app or, without it, the repository.
     pub engine: Engine,
     pub settings: Settings,
+    /// Why the settings were reset at start, shown on Home.
+    pub settings_note: Option<String>,
     pub busy: Busy,
 }
 
@@ -98,12 +96,13 @@ impl Backend {
         }
         let root = pipeline::default_root().expect("sem $HOME");
         crate::logs::startup(&root, &format!("{engine:?}"));
-        let settings = Settings::load(&root);
+        let (settings, settings_note) = Settings::load(&root);
         log::info!("settings: {}", settings.describe());
         Backend {
             root,
             engine,
             settings,
+            settings_note,
             busy: Busy::Idle,
         }
     }
@@ -395,22 +394,14 @@ impl Backend {
     }
 }
 
+/// The disc, only if it is the tested one, whole and unmodified (#148): anything else is refused with its own
+/// message before a preparation can start.
 fn inspect(path: &Path) -> Result<Disc, String> {
-    let image = Image::open(path).map_err(|e| e.to_string())?;
-    let cnf = SystemCnf::read(&image).map_err(|e| e.to_string())?;
-    if image.find("CORE.GT4").map_err(|e| e.to_string())?.is_none() {
-        return Err(tr!(
-            "{} ({}) não é o Gran Turismo 4: falta o CORE.GT4",
-            "{} ({}) is not Gran Turismo 4: no CORE.GT4",
-            cnf.serial(),
-            cnf.region().name()
-        ));
-    }
+    let disc = prep::disc::check(path)?;
     Ok(Disc {
         path: path.to_path_buf(),
-        serial: cnf.serial(),
-        region: cnf.region().name().into(),
-        tested: cnf.region() == Region::NorthAmerica,
+        serial: disc.serial,
+        region: disc.region.name().into(),
     })
 }
 
