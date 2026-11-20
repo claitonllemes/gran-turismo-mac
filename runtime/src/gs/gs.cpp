@@ -1316,7 +1316,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
-            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count()); }
+            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count(), (regs.smode2 & 3u) == 3u); }
             movie::vblank();
             record::vblank(frame_count(), regs);
         }
@@ -1487,9 +1487,9 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kVblank: {
             finish_deferred_download();
             if (census::g_on) census::vblank(h.arg0);
-            if (hwdraw::g_on) hwdraw::vblank(h.arg0);
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
+            if (hwdraw::g_on) hwdraw::vblank(h.arg0, (regs.smode2 & 3u) == 3u);
             movie::vblank();
             record::vblank(h.arg0, regs);
             break;
@@ -1628,7 +1628,7 @@ void render_state(ps2::state::Stream &s) {
     // The hardware renderer's targets hold the newest contents of the pages they drew: written back at 1x first, so the state is GS memory as every renderer writes it (#88).
     if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.bytes(g_memory, kMemorySize);
-    if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded();
+    if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded(), hwdraw::display_mode((g_smode2 & 3u) == 3u);
     if (s.loading()) movie::reset();
     s.pod(scale);
     s.vec(vram);

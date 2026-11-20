@@ -93,12 +93,18 @@ bool cpu_left_out();
 
 // The scale of the targets (1 before start()).
 void scale(double &x, double &y);
+// True while the targets are at the field mode's vertical scale (#126): above 1x, while the PCRTC shows interlaced fields (SMODE2 INT and FFMD), the targets are drawn at up
+// to twice the vertical scale asked for (within 12.5 target pixels per GS pixel and 8 rows per GS row, never below it), so a 224-row field has up to as many target rows as
+// a progressive frame and is read out without line doubling or a weave (metal.mm). vblank() switches the scale when the mode changes. PS2_NO_FIELD_SCALE=1 keeps the scale
+// asked for in both modes; PS2_HW_FIELD_LOG=1 prints each switch.
+bool field_rows();
 
 #ifdef __OBJC__
 // The colour target that holds page `page`'s newest contents (#80's owner), for presenting from the targets (#87). False when GS memory has them or a Z target owns the page.
 struct PageTarget {
     id<MTLTexture> tex = nil;
     std::uint32_t bp = 0, bw = 0, psm = 0, w1 = 0, h1 = 0;  // base block, width in 64-pixel units, format, size in GS pixels
+    bool bottom = false;  // its last draw was offset as the bottom field (XYOFFSET's OFY half a row or more past the whole row, #126)
 };
 bool page_target(std::uint32_t page, PageTarget &out);
 #endif
@@ -110,7 +116,10 @@ bool start(const Options &o);
 bool before(const State &s, const Vertex *v, int count);
 // After the CPU renderer drew it: reads the Metal targets back and compares.
 void after();
-void vblank(std::uint64_t frame);
+// `field`: the PCRTC shows interlaced fields (SMODE2 INT and FFMD), for the vertical scale above (#126).
+void vblank(std::uint64_t frame, bool field);
+// The display mode now (#126), outside a vblank: a state load sets the scale its mode needs before the first frame is drawn.
+void display_mode(bool field);
 // Commits the draws recorded so far (#86); the presenter calls it before it reads the targets. Nothing waits for them.
 void flush();
 // TRXDIR was written (#80): a host upload or a local copy is about to write GS memory over its destination, a download to read its source.

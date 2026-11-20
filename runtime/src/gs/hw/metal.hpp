@@ -16,7 +16,8 @@
 //
 // Presenting (#87): the picture is read out of the hardware renderer's targets, not decoded by the CPU rasteriser. Each page of the PCRTC
 // rectangle comes from the colour target that owns it (#80's table, sampled at the internal scale) or, when GS memory has its newest
-// contents, from GS memory at 1x. Then the interlace weave (the previous read-out blended in field mode), optionally MetalFX, and the
+// contents, from GS memory at 1x. Then the interlace weave (the previous read-out blended in field mode, unless the targets are at the field mode's
+// vertical scale, #126, where a field is a whole picture and the bottom field is read out half a field row lower), optionally MetalFX, and the
 // fit to the window with the menu overlay on top, all on one command buffer. The GS local memory and the vertex ring are shared
 // MTLBuffers here, ready to be written in place; the MSL is compiled at runtime on a worker thread and kept in an MTLBinaryArchive.
 namespace ps2::gs::hwmetal {

@@ -1167,7 +1167,8 @@ struct Target {
     std::uint32_t bp = 0, bw = 0, psm = 0;  // base block (FBP or ZBP in blocks), width in 64-pixel units, format
     PageSet pages, valid;
     std::uint64_t used = 0;  // the last frame a draw went into it
-    mutable std::uint32_t snaps = 0;       // CLUT snapshots made because it was about to be drawn over
+    bool bottom = false;     // its last draw was offset as the bottom field: XYOFFSET's OFY a half GS row or more past the whole row (#126)
+    mutable std::uint32_t snaps = 0;     // CLUT snapshots made because it was about to be drawn over
     mutable std::uint32_t clut_reads = 0;  // CLUT loads that took entries from it: a small target drawn over between such loads is a palette scratch (#90, step 3)
     // (#105) A small target written back for a CPU read before: every frame command buffer that writes it copies its texture into a shared buffer as its last work (one per arena
     // slot), so the next write-back reads that copy instead of a GPU round trip.
@@ -1328,6 +1329,9 @@ struct Draws {
     id<MTLBuffer> ring = nil;
     id<MTLLibrary> lib = nil;
     Options options;
+    // The vertical scale asked for at start, and whether the targets are at the field mode's (#126: up to twice that, in interlaced field mode above 1x).
+    double base_y = 1.0;
+    bool field_rows = false;
     // Specialised pipelines (#72): built on worker threads, looked up by the drawing thread. state: 0 building, 1 ready, 2 failed.
     struct Spec {
         id<MTLRenderPipelineState> pso = nil;
@@ -4545,6 +4549,7 @@ bool start(const Options &o) {
         auto *d = new Draws;
         std::memset(d->batch.clut, 0, sizeof d->batch.clut);  // left uninitialised by Batch (only a range of it is written per batch): what the GPU gets stays deterministic
         d->options = o;
+        d->base_y = o.scale_y;
         d->device = hwmetal::device();
         d->queue = hwmetal::queue();
         d->back_queue = [d->device newCommandQueue];
@@ -5315,6 +5320,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         u.tw = static_cast<float>(color.tex.width + 2 * mgx), u.th = static_cast<float>(color.tex.height + 2 * mgy);
         u.mx = static_cast<float>(mgx), u.my = static_cast<float>(mgy);
         u.ofx = c.ofx, u.ofy = c.ofy;
+        color.bottom = (c.ofy & 15) >= 8;
         u.sox = static_cast<std::uint32_t>(rt.ox), u.soy = static_cast<std::uint32_t>(rt.oy);
         u.dimx_lo = static_cast<std::uint32_t>(c.dimx), u.dimx_hi = static_cast<std::uint32_t>(c.dimx >> 32);
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
@@ -6709,8 +6715,62 @@ void flush() {
     submit(false);
 }
 
-void vblank(std::uint64_t frame) {
+namespace {
+
+// The vertical scale of the targets in a display mode (#126): in interlaced field mode above 1x, twice the scale asked for, within a budget of 12.5 target pixels per GS
+// pixel (2.5x5) and 8 rows per GS row (Metal's 16384 texels for a 2048-row target), never below the scale asked for; the scale asked for otherwise. The budget is the car
+// select's GPU time (2026-11-20, headless, 300 frames from the frame gate's car-select state, GPU busy per frame): 2.5x 9.5 -> 12.7 ms at 2.5x5, but 3.25x 11.1 -> 20.0 ms
+// at 3.25x6.5 and 15.9 at 3.25x5, its full-screen passes being fragment-bound. PS2_NO_FIELD_SCALE=1 keeps the scale asked for in both modes.
+double field_scale(bool field) {
+    const Draws &D = *g;
+    static const bool off = std::getenv("PS2_NO_FIELD_SCALE") != nullptr;
+    if (!field || off || (D.options.scale_x == 1.0 && D.base_y == 1.0)) return D.base_y;
+    return std::max(D.base_y, std::min({2.0 * D.base_y, 12.5 / D.options.scale_x, 8.0}));
+}
+
+// The targets go to vertical scale `sy` (#126). Every page a target owns is written back into GS memory at 1x (a game run; gs-replay's GS memory is the CPU renderer's and
+// already current), CLUT entries held in targets are copied into a snapshot, and the targets are dropped: draws make them again at the new scale and load their pages from
+// GS memory, as after a state load. Costs one GPU wait; the game changes mode between scenes (menus to race and back), not within one.
+void rescale(double sy, bool field) {
+    Draws &D = *g;
+    tone_end();
+    merge_now();
+    ++D.epoch;
+    settle("rescale");
+    if (D.options.cpu_off) {
+        PageSet all;
+        for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
+        write_back(all, Back::State);
+    }
+    bool held = false;
+    for (const Draws::ClutEntry &e : D.clut) held = held || (e.src >= 0 && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7);
+    if (held) snapshot_clut(-1, true);
+    compact_clut();
+    submit(false);
+    for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.expect[p] = nullptr, D.serial[p] = ++D.clock;
+    D.synced = PageSet{};
+    D.dl_src = PageSet{}, D.dl_pieces.clear();
+    D.colors.clear(), D.depths.clear();
+    D.all_stale = true;
+    Draws::Atlas &A = D.atlas;
+    A.tex = nil, A.enabled = true, A.tid = 0, A.target = nullptr, A.slot_valid = false, A.slot_read = false, A.dirty = PageSet{}, A.cov_n = 0;
+    std::memset(A.cov, 0, sizeof A.cov);
+    D.options.scale_y = sy;
+    D.field_rows = field && sy != D.base_y;
+    static const bool log = std::getenv("PS2_HW_FIELD_LOG") != nullptr;  // one line per switch
+    if (log) std::fprintf(stderr, "[hw] frame %llu: %s mode, targets at %gx%g\n", static_cast<unsigned long long>(D.frame), field ? "field" : "frame", D.options.scale_x, sy);
+}
+
+}  // namespace
+
+void display_mode(bool field) {
     if (!g) return;
+    if (const double sy = field_scale(field); sy != g->options.scale_y) rescale(sy, field);
+}
+
+void vblank(std::uint64_t frame, bool field) {
+    if (!g) return;
+    display_mode(field);
     tone_end();
     merge_now();
     ++g->epoch;
@@ -6748,6 +6808,8 @@ void scale(double &x, double &y) {
     y = g ? g->options.scale_y : 1.0;
 }
 
+bool field_rows() { return g && g->field_rows; }
+
 bool page_target(std::uint32_t page, PageTarget &out) {
     if (!g) return false;
     tone_end();
@@ -6756,7 +6818,7 @@ bool page_target(std::uint32_t page, PageTarget &out) {
     settle("present");
     const Target *t = g->owner[page % kPages];
     if (!t || t->depth || !t->tex) return false;
-    out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1};
+    out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1, t->bottom};
     return true;
 }
 

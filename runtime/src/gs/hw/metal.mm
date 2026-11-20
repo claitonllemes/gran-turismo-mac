@@ -361,6 +361,15 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
 // the targets, where target pixel X belongs to GS pixel floor((X + 0.5) / scale).
 std::uint32_t edge(double v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); }
 
+// The size of the read-out of `d` at the targets' scale. A field at the field mode's vertical scale (#126, hwdraw::field_rows) has a picture row per target row; otherwise
+// a field's rows are shown twice, so a field and a progressive frame have the same picture size.
+void picture_size(const DisplaySource &d, std::uint32_t &W, std::uint32_t &H) {
+    double sx = 1.0, sy = 1.0;
+    hwdraw::scale(sx, sy);
+    W = std::max(1u, edge(d.width, sx));
+    H = std::max(1u, d.halved && hwdraw::field_rows() ? edge((d.height + 1) / 2, sy) : edge(d.height, sy));
+}
+
 // The PCRTC read-out into the slot's picture at the internal scale (#87). Each page of the read rectangle comes from the colour target that
 // owns it (#80), sampled at the scale, or from GS memory (decoded at 1x into the staging texture) when GS memory has its newest contents. A
 // page owned by a target whose layout does not match the read-out (another page size, a base inside a page, past the texture) is shown from
@@ -371,8 +380,9 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
     hwdraw::scale(sx, sy);
     const std::uint32_t fy = d.halved ? 2u : 1u;
     const std::uint32_t w = d.width, hs = (d.height + fy - 1) / fy;  // the buffer rows the read-out shows
-    W = std::max(1u, edge(w, sx));
-    H = std::max(1u, edge(d.height, sy));
+    // A field at the field mode's vertical scale (#126): one picture row per target row, no line doubling.
+    const bool rows = d.halved && hwdraw::field_rows();
+    picture_size(d, W, H);
     if (!slot.picture || slot.picture.width != W || slot.picture.height != H)
         slot.picture = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
 
@@ -387,6 +397,7 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
     const std::uint32_t pr = per_row(d.bw, pw);
     const std::uint32_t gx1 = d.dbx + w - 1, gy1 = d.dby + hs - 1;
     bool memory_pages = false;
+    bool bottom = false;  // a target of the read-out was last drawn as the bottom field
     ReadoutStats &st = g->readouts;
     ++st.readouts;
     for (std::uint32_t r = d.dby / ph; r <= gy1 / ph; ++r)
@@ -405,6 +416,7 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
                     usable = tx + pw <= t.w1 && ty + ph <= t.h1;
                     if (usable) {
                         pc.tex = t.tex;
+                        bottom = bottom || t.bottom;
                         pc.ox = static_cast<double>(tx) - static_cast<double>(col * pw);
                         pc.oy = static_cast<double>(ty) - static_cast<double>(r * ph);
                     }
@@ -439,7 +451,10 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
     enc.label = @"Read-out";
     [enc setViewport:MTLViewport{0.0, 0.0, double(W), double(H), 0.0, 1.0}];
     [enc setRenderPipelineState:g->readout_rgba];
-    const double ys = sy * fy;  // picture rows per buffer row
+    const double ys = rows ? sy : sy * fy;  // picture rows per buffer row
+    // The bottom field of a field at the field mode's scale is shown half a field row lower, where a CRT shows it (#126): the game draws it with its scene half a row
+    // higher (XYOFFSET's OFY a half row on), so the two fields then show one picture at the same place and no weave is needed.
+    const double shift = rows && bottom ? 0.5 : 0.0;
     for (const Piece &pc : pieces) {
         const double rx0 = pc.x0 - d.dbx, ry0 = pc.y0 - d.dby;
         const std::uint32_t X0 = std::min(edge(rx0, sx), W), X1 = std::min(edge(pc.x1 - d.dbx + 1.0, sx), W);
@@ -450,10 +465,10 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
         } args;
         if (pc.tex) {
             // Picture pixel X shows buffer x = dbx + (X + 0.5) / sx, which is target texel floor((x + ox) * sx).
-            args = {{static_cast<float>((d.dbx + pc.ox) * sx), static_cast<float>((d.dby + pc.oy) * sy)}, {1.0f, 1.0f / static_cast<float>(fy)}};
+            args = {{static_cast<float>((d.dbx + pc.ox) * sx), static_cast<float>((d.dby + pc.oy - shift) * sy)}, {1.0f, rows ? 1.0f : 1.0f / static_cast<float>(fy)}};
             [enc setFragmentTexture:pc.tex atIndex:0];
         } else {
-            args = {{0.0f, 0.0f}, {static_cast<float>(1.0 / sx), static_cast<float>(1.0 / ys)}};
+            args = {{0.0f, static_cast<float>(-shift)}, {static_cast<float>(1.0 / sx), static_cast<float>(1.0 / ys)}};
             [enc setFragmentTexture:slot.stage atIndex:0];
         }
         [enc setFragmentBytes:&args length:sizeof args atIndex:0];
@@ -730,7 +745,8 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         id<MTLTexture> picture = shown ? nil : read_out(cb, slot, src, W, H);
         // The interlace weave: in field mode the previous read-out (the other field) is blended in, as the CPU path's copy_frame does.
         static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-        const bool blend = !shown && src.halved && g->previous_halved && g->previous && g->previous.width == W && g->previous.height == H && !weave_off;
+        // A field at the field mode's scale (#126) is a whole picture: no weave.
+        const bool blend = !shown && src.halved && !hwdraw::field_rows() && g->previous_halved && g->previous && g->previous.width == W && g->previous.height == H && !weave_off;
         const std::uint32_t blend_arg = blend ? 1u : 0u;
         const MTLViewport full{0, 0, double(W), double(H), 0, 1};
         if (!shown) {
@@ -872,9 +888,7 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
             // A movie (#154): its picture at the size the read-out would have.
             movie::Field mf[4];
             if (const int mn = movie_fields(src, mf)) {
-                double sx = 1.0, sy = 1.0;
-                hwdraw::scale(sx, sy);
-                W = std::max(1u, edge(src.width, sx)), H = std::max(1u, edge(src.height, sy));
+                picture_size(src, W, H);
                 picture = movie_picture(cb, g->slots[kFramesInFlight], mf, mn, W, H);
             } else {
                 picture = read_out(cb, g->slots[kFramesInFlight], src, W, H);
