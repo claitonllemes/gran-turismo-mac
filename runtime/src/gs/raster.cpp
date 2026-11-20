@@ -24,6 +24,8 @@ struct Setup {
     int a, b, c, d;
     std::uint32_t fix;
     bool pabe, colclamp, fba;
+    // DIMX when DTHE is set and the frame is CT16 / CT16S (dithering applies only to 16-bit frames), else 0: 16 signed 3-bit values, row y & 3 at bits 16 * row, column x & 3 at 4 * column.
+    std::uint64_t dimx;
     int scax0, scax1, scay0, scay1;
     int ofx, ofy;
     std::uint32_t tbp, tbw, tpsm, tw, th, cpsm, csa;
@@ -49,6 +51,12 @@ struct Attr {
 };
 
 int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+// The DIMX entry of frame pixel (x, y): a signed 3-bit value, -4 to 3.
+int dimx_at(std::uint64_t dimx, int x, int y) {
+    const int v = static_cast<int>((dimx >> ((y & 3) * 16 + (x & 3) * 4)) & 7u);
+    return (v ^ 4) - 4;
+}
 
 std::uint32_t expand16(std::uint32_t c, const Setup &s) {
     const std::uint32_t r = (c & 0x1Fu) << 3, g = ((c >> 5) & 0x1Fu) << 3, b = ((c >> 10) & 0x1Fu) << 3;
@@ -296,13 +304,24 @@ void plot(const Setup &s, int x, int y, const Attr &at) {
                 const int av = s.a == 0 ? cs[i] : s.a == 1 ? cd[i] : 0;
                 const int bv = s.b == 0 ? cs[i] : s.b == 1 ? cd[i] : 0;
                 const int dv = s.d == 0 ? cs[i] : s.d == 1 ? cd[i] : 0;
-                const int v = (((av - bv) * cc) >> 7) + dv;
-                out[i] = s.colclamp ? clamp255(v) : (v & 0xFF);
+                out[i] = (((av - bv) * cc) >> 7) + dv;
             }
             r = out[0];
             g = out[1];
             b = out[2];
-        } else if (!s.colclamp) {
+        }
+        // Dithering (#130): the DIMX value of the pixel is added to the blended colour, before the clamp (or wrap) and the 16-bit truncation.
+        if (s.dimx) {
+            const int dm = dimx_at(s.dimx, x, y);
+            r += dm;
+            g += dm;
+            b += dm;
+        }
+        if (s.colclamp) {
+            r = clamp255(r);
+            g = clamp255(g);
+            b = clamp255(b);
+        } else {
             r &= 0xFF;
             g &= 0xFF;
             b &= 0xFF;
@@ -355,6 +374,7 @@ Setup make_setup(const State &st) {
     s.pabe = st.pabe & 1u;
     s.colclamp = st.colclamp & 1u;
     s.fba = c.fba & 1u;
+    s.dimx = ((st.dthe & 1u) && (s.fpsm == PSMCT16 || s.fpsm == PSMCT16S)) ? st.dimx : 0u;
     s.scax0 = static_cast<int>(c.scissor & 0x7FFu);
     s.scax1 = static_cast<int>((c.scissor >> 16) & 0x7FFu);
     s.scay0 = static_cast<int>((c.scissor >> 32) & 0x7FFu);

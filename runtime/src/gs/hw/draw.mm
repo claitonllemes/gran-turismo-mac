@@ -83,6 +83,7 @@ struct Draw {
     uint mip;     // MXL | MMIN << 3 | LCM << 6 | L << 7 (0 without mipmaps)
     int mipk;     // TEX1.K, signed, in sixteenths
     uint sox, soy;   // where the draw's target starts in the texture it renders into (a slot of the scratch atlas, #90; 0 otherwise): the fragment position minus this is the target pixel
+    uint dimx_lo, dimx_hi;   // DIMX when DTHE is set on a CT16 frame, else 0 (#130): rows 0-1 and 2-3, a signed 3-bit value per pixel of the 4 x 4 matrix
 };
 
 constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
@@ -90,6 +91,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
               kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16,
               kFlagNoSnap = 1u << 19,   // PS2_HW_NO_SNAP: attributes at the fragment centre, without the grid anchored on the GS pixel's centre (#60), for comparisons
               kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
+              kFlagDitherGs = 1u << 20,   // PS2_HW_DITHER=gs: the DIMX matrix is indexed by the GS pixel instead of the target pixel (#130), for comparisons
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
 
 // The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
@@ -660,13 +662,30 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             const int av = ka == 0 ? cs[i] : ka == 1 ? cd[i] : 0;
             const int bv = kb == 0 ? cs[i] : kb == 1 ? cd[i] : 0;
             const int dv = kd == 0 ? cs[i] : kd == 1 ? cd[i] : 0;
-            const int v = (((av - bv) * cc) >> 7) + dv;
-            out[i] = s.colclamp ? clamp255(v) : (v & 0xFF);
+            out[i] = (((av - bv) * cc) >> 7) + dv;
         }
         r = out[0];
         g = out[1];
         b = out[2];
-    } else if (!s.colclamp) {
+    }
+    // Dithering (#130): on a CT16 frame with DTHE the DIMX value of the pixel is added before the clamp (or wrap) and the 16-bit truncation. The matrix is indexed by
+    // the target pixel: at 1x that is the GS pixel; above it, indexed by the GS pixel the 4 x 4 pattern grows with the scale and showed as horizontal bands across the
+    // race's sky at 2.5x (cells of 2 and 3 target pixels), while per target pixel it stays a 4-pixel grain. A write-back then takes the value of the target pixel at the
+    // GS pixel's centre, one 5-bit step from the GS's on some pixels. PS2_HW_DITHER=gs indexes it by the GS pixel, for comparisons.
+    if (s.fpsm == 2) {
+        const float2 tp = in.position.xy - float2(d.sox, d.soy);
+        const uint2 p = (d.flags & kFlagDitherGs) ? uint2(floor(tp / float2(d.sx, d.sy))) : uint2(tp);
+        const uint sh = (p.y & 1u) * 16u + (p.x & 3u) * 4u;
+        const int dm = int(((((p.y & 2u) != 0u ? d.dimx_hi : d.dimx_lo) >> sh) & 7u) ^ 4u) - 4;
+        r += dm;
+        g += dm;
+        b += dm;
+    }
+    if (s.colclamp) {
+        r = clamp255(r);
+        g = clamp255(g);
+        b = clamp255(b);
+    } else {
         r &= 0xFF;
         g &= 0xFF;
         b &= 0xFF;
@@ -908,8 +927,9 @@ struct DrawUniforms {
     std::uint32_t mip;
     std::int32_t mipk;
     std::uint32_t sox, soy;
+    std::uint32_t dimx_lo, dimx_hi;
 };
-static_assert(sizeof(DrawUniforms) == 140);
+static_assert(sizeof(DrawUniforms) == 148);
 
 // The MSL's Src and View (#81, #82): where a draw's texels and CLUT come from.
 struct SrcUniforms {
@@ -929,6 +949,7 @@ enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
     kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
     kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18, kFlagNoSnap = 1u << 19,
+    kFlagDitherGs = 1u << 20,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -942,6 +963,7 @@ struct Cfg {
     int a, b, c, d;
     std::uint32_t fix;
     bool pabe, colclamp, fba;
+    std::uint64_t dimx;   // DIMX when DTHE is set and the frame is CT16 / CT16S, else 0 (raster.cpp make_setup)
     int scax0, scax1, scay0, scay1, ofx, ofy;
     std::uint32_t fogcol;
     int scanmsk;
@@ -993,6 +1015,7 @@ Cfg decode(const State &st) {
     s.pabe = st.pabe & 1u;
     s.colclamp = st.colclamp & 1u;
     s.fba = c.fba & 1u;
+    s.dimx = ((st.dthe & 1u) && (s.fpsm == PSMCT16 || s.fpsm == PSMCT16S)) ? st.dimx : 0u;
     s.scax0 = static_cast<int>(c.scissor & 0x7FFu);
     s.scax1 = static_cast<int>((c.scissor >> 16) & 0x7FFu);
     s.scay0 = static_cast<int>((c.scissor >> 32) & 0x7FFu);
@@ -3501,6 +3524,15 @@ bool no_snap() {
     return off;
 }
 
+// PS2_HW_DITHER=gs: the DIMX matrix indexed by the GS pixel instead of the target pixel (#130), for comparisons above 1x.
+bool dither_gs() {
+    static const bool on = [] {
+        const char *e = std::getenv("PS2_HW_DITHER");
+        return e && std::strcmp(e, "gs") == 0;
+    }();
+    return on;
+}
+
 bool sprite_point(const Cfg &c) {
     const bool direct = c.tpsm == 0x00 || c.tpsm == 0x01 || c.tpsm == 0x02 || c.tpsm == 0x0A || c.tpsm >= 0x30;
     return c.prim == 6 && c.tme && (!c.bilinear || direct);
@@ -5202,6 +5234,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         u.mx = static_cast<float>(mgx), u.my = static_cast<float>(mgy);
         u.ofx = c.ofx, u.ofy = c.ofy;
         u.sox = static_cast<std::uint32_t>(rt.ox), u.soy = static_cast<std::uint32_t>(rt.oy);
+        u.dimx_lo = static_cast<std::uint32_t>(c.dimx), u.dimx_hi = static_cast<std::uint32_t>(c.dimx >> 32);
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
         u.fogcol = c.fogcol, u.aref = c.aref, u.fix = c.fix, u.fbmsk = c.fbmsk, u.scanmsk = static_cast<std::uint32_t>(c.scanmsk), u.zmax = z_max(c.zpsm);
         u.texw = 1u << c.tw, u.texh = 1u << c.th, u.minu = c.minu, u.maxu = c.maxu, u.minv = c.minv, u.maxv = c.maxv;
@@ -5319,7 +5352,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
-                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) && !scaled_in_place ? kFlagSpritePoint : 0u) | (no_snap() ? kFlagNoSnap : 0u);
+                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) && !scaled_in_place ? kFlagSpritePoint : 0u) | (no_snap() ? kFlagNoSnap : 0u) |
+                          (dither_gs() ? kFlagDitherGs : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
@@ -6230,13 +6264,16 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
                 const int av = c.a == 0 ? cs[i] : c.a == 1 ? cd[i] : 0;
                 const int bv = c.b == 0 ? cs[i] : c.b == 1 ? cd[i] : 0;
                 const int dv = c.d == 0 ? cs[i] : c.d == 1 ? cd[i] : 0;
-                const int v = (((av - bv) * cc) >> 7) + dv;
-                out[i] = c.colclamp ? std::clamp(v, 0, 255) : (v & 0xFF);
+                out[i] = (((av - bv) * cc) >> 7) + dv;
             }
             r = out[0], g = out[1], b = out[2];
-        } else if (!c.colclamp) {
-            r &= 0xFF, g &= 0xFF, b &= 0xFF;
         }
+        if (c.dimx) {
+            const int dv = static_cast<int>((c.dimx >> ((y & 3) * 16 + (x & 3) * 4)) & 7u), dm = (dv ^ 4) - 4;
+            r += dm, g += dm, b += dm;
+        }
+        if (c.colclamp) r = std::clamp(r, 0, 255), g = std::clamp(g, 0, 255), b = std::clamp(b, 0, 255);
+        else r &= 0xFF, g &= 0xFF, b &= 0xFF;
         std::uint32_t out_a = static_cast<std::uint32_t>(a & 0xFF);
         if (c.fba) out_a |= 0x80u;
         std::uint32_t v = static_cast<std::uint32_t>(r) | (static_cast<std::uint32_t>(g) << 8) | (static_cast<std::uint32_t>(b) << 16) | (out_a << 24);
