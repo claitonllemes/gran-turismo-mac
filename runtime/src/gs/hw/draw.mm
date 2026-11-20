@@ -4495,8 +4495,11 @@ void write_archive() {
     // #127: an archive loaded from its file, with pipelines added since, fails to write now and then with the same error even when nothing is compiling (short runs from
     // the 2.5x grid state: 14 of 16 failed, the failing pipeline's number moving between runs; an archive made from nothing in the run was written in 8 of 8). The loaded file
     // stays as it was, so the pipelines added are lost in every later run too. The archive is then made again from nothing with every pipeline this run has (the
-    // ubershaders and the specialised pipelines ready), from Metal's compiler cache, and that one is written instead; a recorded key not built in this run is built and
-    // added by the next.
+    // ubershaders and the specialised pipelines ready), and that one is written instead; a recorded key not built in this run is built and added by the next. Each
+    // descriptor lists the archive file opened again, then the archive that failed (this run's additions), so the binaries are copied, not compiled (#157). Without the
+    // file opened again a pipeline that came from it was compiled unless Metal's compiler cache had it (the archive that failed to write no longer answers lookups), and
+    // a game started from the app (its own compiler cache, where the ubershaders were never compiled) spent minutes at quit on the ubershaders (72 s for the first), with
+    // the window unable to close. Measured 2026-11-20, app bundles with an empty compiler cache, grid state: 168 pipelines in 0.6 s in 3 of 3 runs (171 s before).
     std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<PipeKey> keys{uber_key(0), uber_key(1), uber_key(2)};
@@ -4508,11 +4511,19 @@ void write_archive() {
     MTLBinaryArchiveDescriptor *ad = [[MTLBinaryArchiveDescriptor alloc] init];
     error = nil;
     id<MTLBinaryArchive> fresh = [g->device newBinaryArchiveWithDescriptor:ad error:&error];
+    // The file as it was loaded (a failed write leaves it as it is), opened again: the archive that failed to write is listed after it, for this run's additions.
+    NSArray<id<MTLBinaryArchive>> *from = @[ g->archive ];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:g->archive_url.path]) {
+        MTLBinaryArchiveDescriptor *od = [[MTLBinaryArchiveDescriptor alloc] init];
+        od.url = g->archive_url;
+        if (id<MTLBinaryArchive> file = [g->device newBinaryArchiveWithDescriptor:od error:nil]) from = @[ file, g->archive ];
+    }
     int put = 0;
     for (const PipeKey &k : keys) {
         @autoreleasepool {
             NSError *e = nil;
             MTLRenderPipelineDescriptor *d = fresh ? pipeline_descriptor(k, &e) : nil;
+            if (d) d.binaryArchives = from;  // the binaries come from the archives, not from a compile (above)
             put += d && [fresh addRenderPipelineFunctionsWithDescriptor:d error:&e];
         }
     }

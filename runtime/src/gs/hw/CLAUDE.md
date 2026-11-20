@@ -47,7 +47,9 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   whenever `PipeKey::pack()` changes. With a warm archive 79 race keys take 0.2 s; gs-replay records nothing (its selftest states are random).
   Metal fails to write an archive loaded from its file once pipelines were added to it in most runs ("expecting 'fragment' stage in pipeline no. N", the number moving
   between runs, with nothing compiling; an archive made from nothing in the run always writes), so `write_archive` then makes the archive again from nothing with
-  the run's ubershaders and ready specialised pipelines (`pipeline_descriptor`, from Metal's compiler cache: 134 pipelines in 0.4-0.5 s) and writes that (#155).
+  the run's ubershaders and ready specialised pipelines (`pipeline_descriptor`) and writes that (#155). Each descriptor lists the archive file opened again (the archive whose write
+  failed no longer answers lookups), so the binaries are copied, not compiled: from an app bundle, whose compiler cache never compiled the ubershaders, the rebuild took
+  minutes and the window could not close (#157); now 168 pipelines in 0.6 s on an empty compiler cache.
 - Mipmaps (#73): LOD = -log2(|Q|) * 2^L + K / 16 (K / 16 alone with LCM, Q = 1 with UV), taken per PS2 pixel (the shader carries Q from the fragment to the integer GS pixel with the screen derivatives, so a higher scale
   keeps the level). LOD below 0 magnifies the base level with MMAG; otherwise MMIN: 0/1 base level, 2/4 the level of the rounded LOD (the GS manual does not say round or truncate: decided as round, the same in all three
   renderers), 3/5 the two levels around LOD blended by its fraction; the level is clamped to MXL. Levels come from MIPTBP1/2 and the CLAMP region halves with the level. The texture is an `MTLTexture` with levels,
