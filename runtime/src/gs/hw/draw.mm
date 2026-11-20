@@ -4149,58 +4149,73 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     if (from) compact_clut();  // (entries set to values only leave the sources as compact as they were)
 }
 
-// The pipeline for a key, made on whatever thread calls this. The binary archive is asked first (a hit costs no compile); a miss compiles and adds the result to the archive.
+// The ubershader's key for a depth attachment kind (none, Depth32Float, an integer Z texture).
+PipeKey uber_key(int kind) {
+    PipeKey k;
+    k.uber = true, k.fetch = true, k.z32 = kind == 2, k.depth = kind == 1;
+    return k;
+}
+
+// The pipeline descriptor of a key (no binary archive listed), or nil with `error` set.
 // The ubershader (`k.uber`) gives every discrete-state constant a dummy value and sets kUber: the shader then reads the state from the uniforms.
+MTLRenderPipelineDescriptor *pipeline_descriptor(const PipeKey &k, NSError **error) {
+    Draws &D = *g;
+    const std::uint64_t key = k.pack();
+    MTLFunctionConstantValues *fc = [[MTLFunctionConstantValues alloc] init];
+    const auto u = [&](std::uint32_t v, int at) { [fc setConstantValue:&v type:MTLDataTypeUInt atIndex:at]; };
+    const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
+    if (k.uber) {
+        for (int i = 0; i < 26; ++i) {
+            // The constants of the bool kind are 2..7, 9..12, 16..18, 20..22; the others are uints.
+            const bool is_bool = (i >= 2 && i <= 7) || (i >= 9 && i <= 12) || (i >= 16 && i <= 18) || (i >= 20 && i <= 22) || i == 14 || i == 25;
+            if (is_bool) b(i == 14 ? k.z32 : false, i);
+            else u(0, i);
+        }
+        b(true, 26);
+        b(false, 27);
+        u(0, 28);
+    } else {
+        u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
+        b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
+        b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26), b(k.mip, 27), u(k.tsrc, 28);
+    }
+    id<MTLFunction> vs = [D.lib newFunctionWithName:@"vs" constantValues:fc error:error];
+    id<MTLFunction> fs = vs ? [D.lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:error] : nil;
+    if (!vs || !fs) return nil;
+    MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
+    d.vertexFunction = vs;
+    d.fragmentFunction = fs;
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
+                                                                                       ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
+                                                      : MTLColorWriteMaskNone;
+    if (k.fixed) {
+        // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
+        const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
+        const MTLBlendOperation ops[3] = {MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract};
+        MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
+        ca.blendingEnabled = YES;
+        ca.rgbBlendOperation = ops[k.bop];
+        ca.sourceRGBBlendFactor = factors[k.bsf];
+        ca.destinationRGBBlendFactor = factors[k.bdf];
+        ca.alphaBlendOperation = MTLBlendOperationAdd;
+        ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
+        ca.destinationAlphaBlendFactor = MTLBlendFactorZero;
+    }
+    if (k.depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    d.label = [NSString stringWithFormat:@"GS %@ %016llx", k.uber ? @"uber" : @"draw", static_cast<unsigned long long>(key)];
+    return d;
+}
+
+// The pipeline for a key, made on whatever thread calls this. The binary archive is asked first (a hit costs no compile); a miss compiles and adds the result to the archive.
 id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit) {
     Draws &D = *g;
     id<MTLRenderPipelineState> pso = nil;
     @autoreleasepool {
         const auto t0 = std::chrono::steady_clock::now();
         const std::uint64_t key = k.pack();
-        MTLFunctionConstantValues *fc = [[MTLFunctionConstantValues alloc] init];
-        const auto u = [&](std::uint32_t v, int at) { [fc setConstantValue:&v type:MTLDataTypeUInt atIndex:at]; };
-        const auto b = [&](bool v, int at) { [fc setConstantValue:&v type:MTLDataTypeBool atIndex:at]; };
-        if (k.uber) {
-            for (int i = 0; i < 26; ++i) {
-                // The constants of the bool kind are 2..7, 9..12, 16..18, 20..22; the others are uints.
-                const bool is_bool = (i >= 2 && i <= 7) || (i >= 9 && i <= 12) || (i >= 16 && i <= 18) || (i >= 20 && i <= 22) || i == 14 || i == 25;
-                if (is_bool) b(i == 14 ? k.z32 : false, i);
-                else u(0, i);
-            }
-            b(true, 26);
-            b(false, 27);
-            u(0, 28);
-        } else {
-            u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
-            b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
-            b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26), b(k.mip, 27), u(k.tsrc, 28);
-        }
         NSError *error = nil;
-        id<MTLFunction> vs = [D.lib newFunctionWithName:@"vs" constantValues:fc error:&error];
-        id<MTLFunction> fs = vs ? [D.lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:&error] : nil;
-        if (vs && fs) {
-            MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
-            d.vertexFunction = vs;
-            d.fragmentFunction = fs;
-            d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-            d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
-                                                                                               ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
-                                                              : MTLColorWriteMaskNone;
-            if (k.fixed) {
-                // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
-                const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
-                const MTLBlendOperation ops[3] = {MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract};
-                MTLRenderPipelineColorAttachmentDescriptor *ca = d.colorAttachments[0];
-                ca.blendingEnabled = YES;
-                ca.rgbBlendOperation = ops[k.bop];
-                ca.sourceRGBBlendFactor = factors[k.bsf];
-                ca.destinationRGBBlendFactor = factors[k.bdf];
-                ca.alphaBlendOperation = MTLBlendOperationAdd;
-                ca.sourceAlphaBlendFactor = MTLBlendFactorOne;
-                ca.destinationAlphaBlendFactor = MTLBlendFactorZero;
-            }
-            if (k.depth) d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-            d.label = [NSString stringWithFormat:@"GS %@ %016llx", k.uber ? @"uber" : @"draw", static_cast<unsigned long long>(key)];
+        if (MTLRenderPipelineDescriptor *d = pipeline_descriptor(k, &error)) {
             bool from_archive = false;
             if (D.archive) {
                 d.binaryArchives = @[ D.archive ];
@@ -4441,8 +4456,42 @@ void write_archive() {
     const int added = g->archive_added.load();
     if (added == g->archive_saved) return;
     NSError *error = nil;
-    if ([g->archive serializeToURL:g->archive_url error:&error]) g->archive_saved = added;
-    else std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
+    if ([g->archive serializeToURL:g->archive_url error:&error]) {
+        g->archive_saved = added;
+        return;
+    }
+    // #127: an archive loaded from its file, with pipelines added since, fails to write now and then with the same error even when nothing is compiling (short runs from
+    // the 2.5x grid state: 14 of 16 failed, the failing pipeline's number moving between runs; an archive made from nothing in the run was written in 8 of 8). The loaded file
+    // stays as it was, so the pipelines added are lost in every later run too. The archive is then made again from nothing with every pipeline this run has (the
+    // ubershaders and the specialised pipelines ready), from Metal's compiler cache, and that one is written instead; a recorded key not built in this run is built and
+    // added by the next.
+    std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<PipeKey> keys{uber_key(0), uber_key(1), uber_key(2)};
+    {
+        std::lock_guard<std::mutex> lock(g->spec_mutex);
+        for (const auto &kv : g->specs)
+            if (kv.second.state == 1) keys.push_back(PipeKey::unpack(kv.first));
+    }
+    MTLBinaryArchiveDescriptor *ad = [[MTLBinaryArchiveDescriptor alloc] init];
+    error = nil;
+    id<MTLBinaryArchive> fresh = [g->device newBinaryArchiveWithDescriptor:ad error:&error];
+    int put = 0;
+    for (const PipeKey &k : keys) {
+        @autoreleasepool {
+            NSError *e = nil;
+            MTLRenderPipelineDescriptor *d = fresh ? pipeline_descriptor(k, &e) : nil;
+            put += d && [fresh addRenderPipelineFunctionsWithDescriptor:d error:&e];
+        }
+    }
+    if (fresh && [fresh serializeToURL:g->archive_url error:&error]) {
+        g->archive = fresh;  // later additions (the write after the ubershaders is the only one before a run's end) go to an archive not loaded from a file
+        g->archive_saved = added;
+        std::fprintf(stderr, "[hw] archive written again from nothing: %d of %zu pipelines in %.1f s\n", put, keys.size(),
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    } else {
+        std::fprintf(stderr, "[hw] archive written again from nothing: failed too (%s)\n", error ? error.localizedDescription.UTF8String : "no archive");
+    }
 }
 
 void save_archive() {
@@ -4536,9 +4585,7 @@ bool start(const Options &o) {
             // The ubershaders, one per depth attachment (none, Depth32Float, an integer Z texture): they draw any key at once, so they are made before the first draw, not on demand.
             const auto t0 = std::chrono::steady_clock::now();
             for (int kind = 0; kind < 3; ++kind) {
-                PipeKey k;
-                k.uber = true, k.fetch = true, k.z32 = kind == 2, k.depth = kind == 1;
-                d->uber[kind] = make_pipeline(k, nullptr, nullptr);
+                d->uber[kind] = make_pipeline(uber_key(kind), nullptr, nullptr);
                 if (!d->uber[kind]) {
                     g = nullptr;
                     delete d;
