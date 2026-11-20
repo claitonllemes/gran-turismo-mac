@@ -638,16 +638,45 @@ std::string generate(const Program &p, std::string &name) {
     return local_vi(o);
 }
 
+// Where a program can be entered from a lower instruction besides its branch targets: the return address after a
+// BAL or JALR, and a code address loaded into a VI register from vi0 (IADDIU), which a later JR or JALR jumps to.
+void call_targets(std::uint32_t lo, std::uint32_t pc, std::set<std::uint32_t> &out) {
+    const std::uint32_t op = lo >> 25;
+    if (op == 0x21 || op == 0x25) out.insert((pc + 16u) & kMask);
+    if (op == 0x08 && ((lo >> 11) & 15u) == 0) out.insert(((((lo >> 10) & 0x7800u) | (lo & 0x7FFu)) * 8u) & kMask);
+}
+
+// Every address a program in a whole microcode image may start at (#147): address 0, the address after an E bit's
+// delay slot (the next MSCNT), branch targets, the address after each branch or jump, the call targets above, and
+// the delay slot of each BAL. GT4 jumps through a register (JR vi1, the address read from data memory) into a table
+// of five-instruction slots at 0x1B10 that each start in the previous slot's BAL delay slot.
+std::set<std::uint32_t> image_entries(const std::vector<std::uint8_t> &code) {
+    std::set<std::uint32_t> out{0};
+    for (std::uint32_t pc = 0; pc <= kMask; pc += 8) {
+        const std::uint32_t lo = word(code, pc), hi = word(code, pc + 4);
+        if (hi & 0x40000000u) out.insert((pc + 16u) & kMask);
+        if (hi & 0x80000000u) continue;
+        if (ps2::vu::is_branch(lo)) {
+            if (!ps2::vu::is_jump_register(lo)) out.insert(ps2::vu::branch_target(lo, pc, kMask));
+            out.insert((pc + 16u) & kMask);
+            if (ps2::vu::lower_major(lo) == 0x21) out.insert((pc + 8u) & kMask);
+        }
+        call_targets(lo, pc, out);
+    }
+    return out;
+}
+
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3) {
-        std::fprintf(stderr, "usage: vurecomp <recorded programs dir> <out dir>\n");
+    if (argc != 3 && !(argc == 5 && std::strcmp(argv[3], "--image") == 0)) {
+        std::fprintf(stderr, "usage: vurecomp <recorded programs dir> <out dir> [--image <16 KB microcode image>]\n");
         return 1;
     }
     const fs::path in_dir = argv[1], out_dir = argv[2];
     std::vector<Program> programs;
-    for (const auto &e : fs::directory_iterator(in_dir)) {
+    // A fresh install has recorded nothing yet: with --image there is still the whole microcode to compile.
+    for (const auto &e : fs::is_directory(in_dir) ? fs::directory_iterator(in_dir) : fs::directory_iterator()) {
         if (e.path().extension() != ".bin") continue;
         unsigned long long key = 0;
         unsigned entry = 0;
@@ -666,14 +695,34 @@ int main(int argc, char **argv) {
     std::set<std::uint64_t> keys;
     for (const Program &p : programs) keys.insert(p.key);
     const std::size_t recorded = programs.size();
+    // The whole microcode the game uploads, when prep could read it from the ELF: its programs are compiled
+    // whether or not a run recorded them (#147). Entries whose first instruction is a branch in a branch's delay
+    // slot are refused, as recorded ones are.
+    std::size_t from_image = 0, refused = 0;
+    if (argc == 5) {
+        std::vector<std::uint8_t> image(kMask + 1);
+        std::ifstream f(argv[4], std::ios::binary);
+        if (!f.read(reinterpret_cast<char *>(image.data()), static_cast<std::streamsize>(image.size()))) {
+            std::fprintf(stderr, "%s: not a %u-byte microcode image\n", argv[4], kMask + 1);
+            return 1;
+        }
+        for (std::uint32_t entry : image_entries(image)) {
+            if (ps2::vu::branch_in_delay_slot(image.data(), kMask, entry)) {
+                ++refused;
+                continue;
+            }
+            const std::uint64_t key = ps2::vu::program_key(image.data(), ps2::vu::reachable(image.data(), kMask, entry), entry);
+            if (keys.insert(key).second) {
+                programs.push_back(Program{key, entry, image});
+                ++from_image;
+            }
+        }
+    }
     for (std::size_t i = 0; i < recorded; ++i) {
         std::set<std::uint32_t> targets;
         for (std::uint32_t pc : ps2::vu::reachable(programs[i].code.data(), kMask, programs[i].entry)) {
             const std::uint32_t lo = word(programs[i].code, pc), hi = word(programs[i].code, pc + 4);
-            if (hi & 0x80000000u) continue;
-            const std::uint32_t op = lo >> 25;
-            if (op == 0x21 || op == 0x25) targets.insert((pc + 16u) & kMask);
-            if (op == 0x08 && ((lo >> 11) & 15u) == 0) targets.insert(((((lo >> 10) & 0x7800u) | (lo & 0x7FFu)) * 8u) & kMask);
+            if (!(hi & 0x80000000u)) call_targets(lo, pc, targets);
         }
         for (std::uint32_t target : targets) {
             const std::uint64_t key = ps2::vu::program_key(programs[i].code.data(), ps2::vu::reachable(programs[i].code.data(), kMask, target), target);
@@ -704,6 +753,7 @@ int main(int argc, char **argv) {
     if (programs.empty()) table += "    {0, nullptr},\n";
     table += std::format("}};\n\n}}\n\nvoid register_generated_vu() {{ ps2::vu::register_programs(gen::kVuPrograms, {}u); }}\n", programs.size());
     std::ofstream(out_dir / "vu1_table.cpp") << table;
-    std::printf("%zu VU1 programs, %zu of them jump targets\n", programs.size(), programs.size() - recorded);
+    std::printf("%zu VU1 programs: %zu recorded, %zu more from the microcode image (%zu entries refused), %zu jump targets\n", programs.size(), recorded, from_image,
+                refused, programs.size() - recorded - from_image);
     return 0;
 }

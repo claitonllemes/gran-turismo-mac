@@ -9,6 +9,7 @@ pub mod explore;
 pub mod i18n;
 pub mod iso;
 pub mod kit;
+pub mod microcode;
 pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
