@@ -4431,6 +4431,11 @@ void prebuild() {
             });
         }
     });
+    // When the last one is ready (#127): until then the draws of a recorded key not built yet go to the ubershader.
+    const std::size_t count = fresh.size();
+    dispatch_group_notify(group, feeder, ^{
+        std::fprintf(stderr, "[hw] %zu recorded draw pipelines ready %.2f s after the start of the build\n", count, static_cast<double>(g->prebuild_us.load()) / 1e6);
+    });
 }
 
 }
@@ -4501,6 +4506,13 @@ void save_archive() {
     if (g->prebuilding) dispatch_group_wait(g->prebuilding, DISPATCH_TIME_FOREVER);
     if (g->building) dispatch_group_wait(g->building, DISPATCH_TIME_FOREVER);
     write_archive();
+}
+
+void pipeline_report() {
+    if (!g) return;
+    const Totals &T = g->totals;
+    std::fprintf(stderr, "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
+                 static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
 }
 
 bool start(const Options &o) {

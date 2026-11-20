@@ -146,6 +146,8 @@ void save_archive();
 // Waits for the keys recorded by earlier runs to be built (Options::keys) and reports them. prep's shader warm-up does it (PS2_HW_PREBUILD_WAIT=1)
 // before the archive is written for the last time, so the player's first race finds every recorded pipeline in it.
 void wait_prebuild();
+// A game run's exit line (#127): how many draws the specialised pipelines and the ubershader drew (a pipeline not ready yet, as on a cold archive). gs-replay prints it in finish().
+void pipeline_report();
 // PS2_HW_WAITS=1: the drawing thread's waits on the GPU by reason (#99), printed at exit by a game run.
 void waits_report();
 // Running totals of the drawing thread's GPU waits in ms (all of them, and the in-flight semaphore alone); zero without PS2_HW_WAITS.
