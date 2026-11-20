@@ -313,6 +313,9 @@ impl Backend {
         if settings.progressive {
             command.arg("--progressive");
         }
+        if settings.color32 {
+            command.env("PS2_HW_COLOR32", "1");
+        }
         if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
         }

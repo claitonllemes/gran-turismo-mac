@@ -21,6 +21,9 @@ pub struct Settings {
     pub widescreen: bool,
     /// Races in the game's own 480p mode, full 448-line frames (`gt4-run --progressive`, #65).
     pub progressive: bool,
+    /// Races with 8 bits per colour channel instead of the 16-bit display buffers' 5 (`PS2_HW_COLOR32=1`, #145).
+    /// Beyond the PS2, so off by default.
+    pub color32: bool,
     pub fullscreen: bool,
     pub controls: Controls,
 }
@@ -35,6 +38,7 @@ impl Default for Settings {
             metalfx: false,
             widescreen: true,
             progressive: true,
+            color32: false,
             fullscreen: false,
             controls: Controls::default(),
         }
@@ -220,6 +224,9 @@ impl Settings {
         if self.progressive {
             parts.push("progressive".into());
         }
+        if self.color32 {
+            parts.push("32-bit colour".into());
+        }
         parts.push(
             if self.fullscreen {
                 "fullscreen"
@@ -256,6 +263,7 @@ mod tests {
         assert!(settings.metalfx);
         assert!(settings.widescreen);
         assert!(settings.progressive);
+        assert!(!settings.color32);
         assert!(!settings.fullscreen);
         assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");

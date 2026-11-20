@@ -1,4 +1,4 @@
-//! The Settings screen: resolution, MetalFX, widescreen, full screen and logs.
+//! The Settings screen: resolution, MetalFX, 32-bit colour, widescreen, full screen and logs.
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -66,6 +66,22 @@ pub fn render(
                     |s, on| s.metalfx = on,
                     cx,
                 ))),
+                toggle(
+                    p,
+                    "color32",
+                    t("Cor de 32 bits", "32-bit colour"),
+                    t(
+                        "As corridas saem com 8 bits por cor, em vez dos 5 bits da tela do PS2: \
+                     céu e pintura sem faixas nem pontilhado. Os menus não mudam. Vai além do \
+                     PS2; desligado, a imagem fica como no console.",
+                        "Races show 8 bits per colour instead of the PS2 screen's 5 bits: skies \
+                     and paint without banding or dither dots. The menus do not change. It goes \
+                     beyond the PS2; off, the image stays as on the console.",
+                    ),
+                    settings.color32,
+                    |s, on| s.color32 = on,
+                    cx,
+                ),
             ],
         )),
         any(card(
