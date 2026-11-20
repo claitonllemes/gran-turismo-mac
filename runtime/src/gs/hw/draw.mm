@@ -1282,7 +1282,7 @@ struct Totals {
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
     // the CPU renderer (mipmaps over drawn pages, more than two targets, pages no target covers). CLUT loads, how many took entries from a target, the snapshots made because the
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
-    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0, x_self = 0;
+    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0, x_uv_merged = 0, x_self = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
@@ -3796,6 +3796,20 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
                 Target *o = D.owner[p];
                 if (o && !keeps_no_high_byte(o) && std::find(in_box.begin(), in_box.end(), o) == in_box.end()) in_box.push_back(o);
             });
+            // Two targets of one layout at the same base and width hold each GS pixel at the same place (#153: the scene at 0x1A40 is drawn as CT32 and as CT24, and the CT24
+            // target owns its first page, so the copy's strips x 0-63 had two sources and went through GS addresses at 1x). The pages the smaller owner has in the box are
+            // converted into the other, a copy at the scale, and the texture is read from that one alone.
+            if (in_box.size() == 2) {
+                PageSet mine[2];
+                box.each([&](std::uint32_t p) { mine[D.owner[p] == in_box[1]].set(p); });
+                const int a = mine[1].count() > mine[0].count() ? 1 : 0;
+                Target *ta = in_box[a], *tb = in_box[1 - a];
+                if (layout_class(*ta) == layout_class(*tb) && ta->bp == tb->bp && ta->bw == tb->bw && ta->depth == tb->depth && (box & ta->pages) == box) {
+                    ensure(*ta, mine[1 - a]);
+                    in_box = {ta};
+                    ++T.x_uv_merged;
+                }
+            }
             if (!in_box.empty() && in_box.size() <= 2 && (uncovered || in_box.size() < owners.size())) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
         }
     }
@@ -7072,8 +7086,8 @@ int finish() {
     {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
-                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
-                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
+                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98) (%llu after a second owner's pages of the same layout were converted into the first, #153); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
+                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_uv_merged), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
         // Printed by name, in name order.
         const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
             std::map<std::string, std::uint64_t> out;
