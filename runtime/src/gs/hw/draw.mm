@@ -273,6 +273,8 @@ inline int wrap_coord(int v, int size, uint mode, uint mn, uint mx) {
 //      of the target's format) read at the scale, then the texture's conversion (TEXA, the byte or nibble of an indexed format, the palette);
 //   3  one target read in place: the texture has the target's layout (the same 32-, 16-bit or Z format and width, a whole number of pages in), so the scaled target is sampled
 //      at its own resolution.
+//   4  the target the draw draws into, each fragment reading its own pixel (#129): a 1:1 point-sampled sprite whose in-place read (3) would land on the fragment's own
+//      target pixel at this scale. The texel is the framebuffer fetch (Mem::dst), so the draw needs no copy of the region and does not end the pass.
 // A source: a target's texture with its GS layout. kind: 0 32-bit colour (CT32, and CT24, whose alpha is GS memory's byte above), 1 CT16, 2 CT16S, 3 Z32 (integer), 4 Z24,
 // 5 Z16, 6 Z16S (Depth32Float), 7 a CLUT snapshot (entry i at (i, 0), 1x). (ox, oy) is where the texture starts in the target's scaled pixels (a copy of a region).
 struct Src { uint bp, bw, kind, w, h; float sx, sy; int ox, oy; };
@@ -294,6 +296,7 @@ struct Mem {
     array<texture2d<float>, 3> f;
     array<texture2d<uint>, 3> u;
     array<depth2d<float>, 3> d;
+    float4 dst;   // the framebuffer fetch (fs_fetch only): the texel of kTsrc 4
 };
 
 inline bool src16(uint kind) { return kind == 1u || kind == 2u || kind == 5u || kind == 6u; }
@@ -306,6 +309,13 @@ inline uint src_texel(thread const Mem &m, uint i, uint2 q) {
     const uint4 c = uint4(m.f[i].read(q) * 255.0 + 0.5);
     const uint v = c.r | (c.g << 8) | (c.b << 16) | (c.a << 24);
     return src16(kind) ? pack16(v) : v;
+}
+
+// kTsrc 4: the fragment's own pixel of the target it draws into, as src_texel reads it there (#129).
+inline uint own_texel(thread const Mem &m) {
+    const uint4 c = uint4(m.dst * 255.0 + 0.5);
+    const uint v = c.r | (c.g << 8) | (c.b << 16) | (c.a << 24);
+    return src16(m.w->src[0].kind) ? pack16(v) : v;
 }
 
 // GS pixel p of source i, read at its centre at the scale.
@@ -455,6 +465,7 @@ inline int4 direct_sample(float u, float v, constant Draw &d, St s, thread const
 // The GS's point and bilinear rules, as the CPU renderer does them. A point sample is the texel under (u, v); the interpolated u of a 1:1 sprite
 // lands within a few millionths of the integer, so a 256th is added before the floor (a texel boundary is not decided finer than that).
 inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, St s, thread const Mem &m) {
+    if (s.tsrc == 4u) return int4(rgba_bytes(texel_of(m, own_texel(m))));
     if (s.tsrc == 3u && (m.w->src[0].sx != 1.0 || m.w->src[0].sy != 1.0)) return direct_sample(u, v, d, s, m);
     if (!s.bilinear) return int4(tex_fetch(tex, int(floor(u + 0.00390625)), int(floor(v + 0.00390625)), d, s, m));
     u -= 0.5;
@@ -682,7 +693,8 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
 
 #define MEM_ARGS constant View &w [[buffer(2)]], const device uint *tab [[buffer(3)]], constant uint *clut [[buffer(4)]], \
     array<texture2d<float>, 3> sf [[texture(2)]], array<texture2d<uint>, 3> su [[texture(5)]], array<depth2d<float>, 3> sd [[texture(8)]]
-#define MEM_MAKE const Mem m{&w, tab, clut, sf, su, sd};
+#define MEM_MAKE const Mem m{&w, tab, clut, sf, su, sd, float4(0.0)};
+#define MEM_MAKE_DST const Mem m{&w, tab, clut, sf, su, sd, dst};
 
 struct DualOut {
     float4 color [[color(0), index(0)]];
@@ -742,7 +754,7 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
 
 fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], float4 dst [[color(0)]], MEM_ARGS,
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
-    MEM_MAKE
+    MEM_MAKE_DST
     float unused = 0.0;
     const St s = gs_state(d);
     if (kZ32) {
@@ -1083,7 +1095,7 @@ struct PipeKey {
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
-        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1), put(tsrc, 2);
+        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1), put(tsrc, 3);
         return k;
     }
 
@@ -1097,14 +1109,14 @@ struct PipeKey {
         u(p.prim, 2), u(p.fpsm, 2), b(p.iip), b(p.fge), b(p.abe), b(p.pabe), b(p.colclamp), b(p.ate), u(p.atst, 3), b(p.fail_draw);
         b(p.date), b(p.datm), b(p.fba), u(p.abcd, 8), b(p.z32), u(p.ztst, 2), b(p.zwrite), b(p.rgb_only), b(p.fetch), b(p.depth), b(p.color_write);
         b(p.tme), b(p.tcc), b(p.bilinear), b(p.fst), u(p.tfx, 2), u(p.wms, 2), u(p.wmt, 2);
-        b(p.fixed), u(p.bop, 2), u(p.bsf, 2), u(p.bdf, 2), u(p.wmask, 4), b(p.uber), b(p.mip), u(p.tsrc, 2);
+        b(p.fixed), u(p.bop, 2), u(p.bsf, 2), u(p.bdf, 2), u(p.wmask, 4), b(p.uber), b(p.mip), u(p.tsrc, 3);
         return p;
     }
 };
 
 // The layout of pack() in the recorded keys' file name (#62). Bump it whenever pack() changes: a file of keys packed another way is then not read
 // (its keys would decode to pipelines no draw uses, compiled for nothing).
-constexpr int kKeyLayout = 1;
+constexpr int kKeyLayout = 2;
 
 using hwpages::PageSet;
 using hwpages::kPages;
@@ -1270,7 +1282,7 @@ struct Totals {
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
     // the CPU renderer (mipmaps over drawn pages, more than two targets, pages no target covers). CLUT loads, how many took entries from a target, the snapshots made because the
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
-    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0;
+    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0, x_self = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
@@ -3468,6 +3480,7 @@ struct TexPlan {
     bool clut_drawn = false;
     bool loop = false;                 // see Pending
     bool uv_box = false;               // the texture's pages are those its vertices' UVs reach (#98): the next primitive may reach others, so no run starts from it
+    bool by_uv = false;                // the plan was decided by the vertices' UVs (the UV box tried, taken or not; read in place because the UVs stay inside the target): no run
     int reads = 0;                     // 1: targets; 2: also the target it draws into
     // Copies of the regions of the targets the draw writes that it reads, made in its command buffer before the pass (scaled pixels).
     struct Copy {
@@ -3489,6 +3502,36 @@ bool no_snap() {
 bool sprite_point(const Cfg &c) {
     const bool direct = c.tpsm == 0x00 || c.tpsm == 0x01 || c.tpsm == 0x02 || c.tpsm == 0x0A || c.tpsm >= 0x30;
     return c.prim == 6 && c.tme && (!c.bilinear || direct);
+}
+
+// Whether a sprite's in-place read (kTsrc 3) of the target it draws into lands, for every target pixel it covers, on that pixel itself (#129), along one axis: `a0`, `a1`
+// are the vertices' coordinates (GS 12.4, the offset taken off), `t0`, `t1` their FST texel coordinates (12.4), `s` the scale. The shader's arithmetic, at the fragment of
+// target pixel X in GS pixel p = floor((X + 0.5) / s): u = (X + 0.5 + snap(p)) / s + d, with d the texture's offset from the pixel's own coordinate (a 1:1 sprite drawn
+// as GS draws it, u = x + 0.5 at the pixel centre, has d = 0), and the texel is target pixel floor(u * s + s / 256) = floor(X + 0.5 + snap + d * s + s / 256). It is X
+// when 0 <= 0.5 + snap + d * s + s / 256 < 1, which depends on the scale: the 12.4 offsets are coarse, and above 1x half a GS texel off is a neighbouring target pixel,
+// so the test runs on the scaled grid, GS pixel by GS pixel. The texel the GS reads, p, must also be one the wrap mode leaves where it is.
+bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, std::uint32_t limit) {
+    if (static_cast<std::int64_t>(t0) - a0 != static_cast<std::int64_t>(t1) - a1 || a0 == a1 || wrap == 3) return false;
+    const double d = (static_cast<double>(static_cast<std::int64_t>(t0) - a0) - 8.0) / 16.0;
+    // Target pixels whose centre lies in the sprite (gpix = GS coordinate + 0.5), ties on both edges included: a superset of what the rasteriser covers.
+    const double lo = std::min(a0, a1) / 16.0 + 0.5, hi = std::max(a0, a1) / 16.0 + 0.5;
+    const long X0 = static_cast<long>(std::ceil(lo * s - 0.5)), X1 = static_cast<long>(std::floor(hi * s - 0.5));
+    if (X1 < X0) return false;
+    const long p0 = static_cast<long>(std::floor((X0 + 0.5) / s)), p1 = static_cast<long>(std::floor((X1 + 0.5) / s));
+    const long tlo = wrap == 2 ? static_cast<long>(mn) : 0, thi = wrap == 2 ? static_cast<long>(mx) : static_cast<long>(size) - 1;
+    if (p0 < std::max(tlo, 0l) || p1 > std::min(thi, static_cast<long>(limit) - 1)) return false;
+    const float sf = static_cast<float>(s);
+    const bool snap = !no_snap();
+    for (long p = p0; p <= p1; ++p) {
+        float sn = 0.0f;
+        if (snap) {
+            const float f = (static_cast<float>(p) + 0.5f) * sf;
+            sn = f - std::floor(f) - 0.5f;
+        }
+        const double at = 0.5 + sn + d * s + s / 256.0;
+        if (at < 1.0 / 1024 || at > 1.0 - 1.0 / 64) return false;   // margins for the shader's float arithmetic
+    }
+    return true;
 }
 
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt) {
@@ -3747,6 +3790,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         tp.each([&](std::uint32_t p) { uncovered = uncovered || ((!D.owner[p] || keeps_no_high_byte(D.owner[p])) && !cover.test(p)); });
         PageSet box;
         if ((uncovered || owners.size() > 1) && uv_box_pages(c, v, nverts, tw, th, box)) {
+            pl.by_uv = true;
             std::vector<Target *> in_box;
             box.each([&](std::uint32_t p) {
                 Target *o = D.owner[p];
@@ -3817,10 +3861,27 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             direct = static_cast<std::uint32_t>(w.dx) + tw <= pr * pw && static_cast<std::uint32_t>(w.dy) + th <= s0->h1;
             long xr[2][2], yr[2][2];
             int nx = 0, ny = 0;
-            if (!direct && uv_texels(c, v, nverts, tw, th, xr, nx, yr, ny) && nx == 1 && ny == 1 && xr[0][0] >= 0 && yr[0][0] >= 0)
+            if (!direct && uv_texels(c, v, nverts, tw, th, xr, nx, yr, ny) && nx == 1 && ny == 1 && xr[0][0] >= 0 && yr[0][0] >= 0) {
                 direct = static_cast<std::uint32_t>(w.dx) + static_cast<std::uint32_t>(xr[0][1]) < pr * pw && static_cast<std::uint32_t>(w.dy) + static_cast<std::uint32_t>(yr[0][1]) < s0->h1;
+                pl.by_uv = pl.by_uv || direct;
+            }
         }
         if (!direct) w.dx = w.dy = 0;
+    }
+    // A 1:1 point-sampled sprite over the target it draws into reads every pixel at the pixel itself: the framebuffer fetch is the texel (kTsrc 4, #129), no region copy.
+    // GT4's depth pass over the scene (FBMSK all ones, the alpha test of the frame's own alpha decides the Z write: 20 strips of 32 x 448 per frame) is one.
+    static const bool no_self = std::getenv("PS2_HW_NO_SELF") != nullptr;
+    if (!no_self && direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.bilinear &&
+        own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu, s0->w1) &&
+        own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv, s0->h1)) {
+        w.src[0] = src_of(*s0);
+        pl.srcs[0] = nil;   // an attachment of the pass: never bound as a texture
+        pl.tsrc = 4u;
+        w.tsrc = pl.tsrc;
+        pl.reads = 2;
+        ++T.x_direct, ++T.x_self;
+        ++T.x_kinds[c.tpsm | (s0->psm << 8) | (s0->depth ? 1u << 16 : 0u) | (1u << 18)];
+        return true;
     }
     Target *srcs[2] = {s0, s1};
     const PageSet *assigned[2] = {&in0, &in1};
@@ -5138,9 +5199,9 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 if (fb.ok && c.c == 0) fb.ok = alpha_bound(c, vertex_alpha_max, tex ? tex->max_alpha : c.tme ? 255u : 0u) <= 0x80;
                 if (fb.ok && c.c != 0) fb.ok = c.fix <= 0x80;
             }
-            const bool other_fetch = c.date || !mask_ok;
+            const bool other_fetch = c.date || !mask_ok || plan.tsrc == 4u;   // kTsrc 4 reads its texel from the framebuffer fetch (#129)
             k.fixed = var.color && c.abe && fb.ok && !other_fetch;
-            k.fetch = (var.color && (other_fetch || (c.abe && !k.fixed))) || c.date;
+            k.fetch = (var.color && (other_fetch || (c.abe && !k.fixed))) || c.date || plan.tsrc == 4u;
             if (var.color && !c.date && !mask_ok) ++D.totals.mask_fetch[(static_cast<std::uint64_t>(c.fpsm) << 32) | c.fbmsk];
             if (var.color && c.abe && !other_fetch && !k.fixed)
                 ++D.totals.why[c.c == 1 ? 0 : c.pabe ? 1 : !c.colclamp ? 2 : fclass == 2 ? 3 : !fixed_blend(c.a, c.b, c.d).ok ? 4 : 5];
@@ -5330,7 +5391,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         Draws::Run &R = D.run;
         const bool zwrite = zt && !c.zmsk;
         // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
-        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) && plan.copies.empty() && !plan.uv_box && !rt.strip &&
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) && plan.copies.empty() && !plan.uv_box && !plan.by_uv && plan.tsrc != 4u && !rt.strip &&
                       !defer_this && D.batch.prims && (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
         // before_write is a no-op on any page only while no CLUT entry lives in these targets.
         for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);
@@ -7011,8 +7072,8 @@ int finish() {
     {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
-                             "(a copy of the region first, %.1f Mpixels copied), %llu limited to their UV box (#98); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
-                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_uv_box), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
+                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
+                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
         // Printed by name, in name order.
         const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
             std::map<std::string, std::uint64_t> out;
