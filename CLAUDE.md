@@ -2,8 +2,9 @@
 
 Native GT4 for macOS (Apple Silicon) by static recompilation: the game's R5900 code is translated to C++ and compiled on
 the player's Mac; the rest of the PS2 is a C++ runtime that draws with Metal. The GitHub repo is
-`claitonllemes/gran-turismo-mac`. Reference numbers and decisions live in issues, not here: epic #63 (hardware GS
-renderer) is the current one, #17 and #45 hold the speed numbers.
+`claitonllemes/gran-turismo-mac`. Reference numbers and decisions live in issues, not here: epic #132 (gameplay
+options) is the current one, epic #63 (hardware GS renderer, closed 2026-11-20) holds the renderer's decisions and
+numbers, #17 and #45 hold the speed numbers.
 
 ## Workflow
 
