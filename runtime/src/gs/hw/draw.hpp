@@ -138,9 +138,10 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut);
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.
 int finish();
-// Writes the pipelines' binary archive when pipelines were added since the last write, and the recorded keys (Options::keys) when keys were added. Called after the
-// ubershaders are built, by finish() and when a game run ends: the archive is what spares the next launch the
-// compile, whatever the process's Metal shader cache holds (#120).
+// A run's end: no pipeline build starts after it, the builds in flight are waited for, then the pipelines' binary archive is written when pipelines were added since
+// the last write, and the recorded keys (Options::keys) when keys were added (Metal cannot write the archive while a pipeline that lists it compiles, #144). Called by
+// finish() and when a game run ends; the archive is also written after the ubershaders are built. The archive is what spares the next launch the compile, whatever
+// the process's Metal shader cache holds (#120).
 void save_archive();
 // Waits for the keys recorded by earlier runs to be built (Options::keys) and reports them. prep's shader warm-up does it (PS2_HW_PREBUILD_WAIT=1)
 // before the archive is written for the last time, so the player's first race finds every recorded pipeline in it.

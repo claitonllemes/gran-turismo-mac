@@ -1324,6 +1324,8 @@ struct Draws {
     std::size_t prebuild_count = 0;
     std::chrono::steady_clock::time_point prebuild_t0;
     std::atomic<std::int64_t> prebuild_us{0};  // from prebuild_t0 to the end of the last build done so far
+    // Set by save_archive at a run's end: builds not started yet are skipped (their keys stay recorded, the next run builds them), the ones in flight are waited for.
+    std::atomic<bool> closing{false};
     id<MTLBinaryArchive> archive = nil;
     NSURL *archive_url = nil;
     std::mutex archive_mutex;
@@ -4224,6 +4226,7 @@ id<MTLRenderPipelineState> specialised(const PipeKey &k, bool block) {
     }
     const PipeKey kc = k;
     dispatch_group_async(D.building, D.build_queue, ^{
+        if (g->closing.load()) return;
         double ms = 0.0;
         bool hit = false;
         id<MTLRenderPipelineState> pso = make_pipeline(kc, &ms, &hit);
@@ -4367,6 +4370,10 @@ void prebuild() {
         for (const std::uint64_t key : fresh) {
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
             dispatch_group_async(group, workers, ^{
+                if (g->closing.load()) {
+                    dispatch_semaphore_signal(slots);
+                    return;
+                }
                 double ms = 0.0;
                 bool hit = false;
                 id<MTLRenderPipelineState> pso = make_pipeline(PipeKey::unpack(key), &ms, &hit);
@@ -4393,7 +4400,9 @@ void wait_prebuild() {
     std::fprintf(stderr, "[hw] %zu recorded draw pipelines built in %.1f s; %zu specialised pipelines ready, %zu of them from the archive\n", g->prebuild_count, s, ready, hits);
 }
 
-void save_archive() {
+// Writes the archive. Nothing may be compiling a pipeline that lists the archive meanwhile: Metal then writes a file with a pipeline's fragment stage missing and fails
+// ("expecting 'fragment' stage in pipeline no. N", #144), so every pipeline added in that run is lost.
+void write_archive() {
     save_keys();
     if (!g || !g->archive || !g->archive_url) return;
     std::lock_guard<std::mutex> lock(g->archive_mutex);
@@ -4402,6 +4411,15 @@ void save_archive() {
     NSError *error = nil;
     if ([g->archive serializeToURL:g->archive_url error:&error]) g->archive_saved = added;
     else std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
+}
+
+void save_archive() {
+    if (!g) return;
+    // The run is over: no new build starts, and the ones in flight (a game run quits with recorded keys still building, #144) end before the archive is written.
+    g->closing = true;
+    if (g->prebuilding) dispatch_group_wait(g->prebuilding, DISPATCH_TIME_FOREVER);
+    if (g->building) dispatch_group_wait(g->building, DISPATCH_TIME_FOREVER);
+    write_archive();
 }
 
 bool start(const Options &o) {
@@ -4690,8 +4708,8 @@ bool start(const Options &o) {
         g = d;
         g_on = true;
         // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
-        // before its end still keeps them, and the next launch makes them from the archive.
-        save_archive();
+        // before its end still keeps them, and the next launch makes them from the archive. No build is in flight yet (prebuild starts below).
+        write_archive();
         if (o.keys && o.pipelines == Options::Pipelines::Async && !std::getenv("PS2_HW_NO_PREBUILD")) prebuild();
     }
     std::fprintf(stderr, "[hw] draw pipelines: scale %gx%g\n", o.scale_x, o.scale_y);
