@@ -5,6 +5,7 @@
 #include "hw/metal.hpp"
 #include "hw/proto.hpp"
 #include "gif.hpp"
+#include "movie.hpp"
 #include "queue.hpp"
 #include "raster.hpp"
 #include "record.hpp"
@@ -574,6 +575,7 @@ void render_reset() {
     raster::reset();
     if (census::g_on) census::reset();
     if (hwdraw::g_on) hwdraw::memory_loaded();
+    movie::reset();
 }
 
 // A reset through CSR clears the drawing environment, not just the vertex queue,
@@ -817,6 +819,8 @@ void kick(bool draw) {
         // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
         if (!(hw_drawn && hwdraw::cpu_left_out())) { MsgScope m(17); raster::draw(s, s.queue, needed); }
         if (hw_drawn) { MsgScope m(18); hwdraw::after(); }
+        // A movie uploaded one field per vsync is shown deinterlaced by the presenter (#154).
+        if (hwdraw::g_on) movie::draw(s, needed);
         capture::prim(s, needed);
         if (census::g_on) census::draw(s, s.queue, needed);
         ++g_primitives;
@@ -980,6 +984,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         if (census::g_on) census::transfer(s, value);
         if (hwproto::g_on) hwproto::transfer(s, value);
         if (hwdraw::g_on) { MsgScope m(19); hwdraw::transfer(s, value); }
+        if (hwdraw::g_on) movie::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1297,6 +1302,7 @@ void vblank(bool start) {
         else {
             if (census::g_on) census::vblank(frame_count());
             if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count()); }
+            movie::vblank();
             record::vblank(frame_count(), regs);
         }
     }
@@ -1469,6 +1475,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             if (hwdraw::g_on) hwdraw::vblank(h.arg0);
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
+            movie::vblank();
             record::vblank(h.arg0, regs);
             break;
         }
@@ -1602,6 +1609,7 @@ void render_state(ps2::state::Stream &s) {
     if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.bytes(g_memory, kMemorySize);
     if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded();
+    if (s.loading()) movie::reset();
     s.pod(scale);
     s.vec(vram);
     s.vec(clut);

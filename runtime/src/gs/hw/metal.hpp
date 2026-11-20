@@ -39,6 +39,7 @@ std::size_t vertex_ring_bytes();
 // Reads the picture out of the targets (above), through MetalFX when `metalfx` is set and the scaler accepts the sizes, and publishes it for the
 // display link (#61), which fits it to the aspect ratio in the window at every tick of the display. Runs on the thread that draws (the targets are
 // its). Returns once the command buffer is committed; never waits for the display, and does nothing while the window is not being displayed.
+// A movie uploaded one field per vsync (#154, gs/movie.hpp) is shown deinterlaced and scaled to the window instead of read out.
 bool present(const DisplaySource &src, bool widescreen, bool metalfx);
 
 // The read-out at the internal scale, read back through a shared buffer (frame dumps, headless runs, gs-replay's check). With `compose`

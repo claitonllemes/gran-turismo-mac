@@ -2,6 +2,7 @@
 
 #include "draw.hpp"
 #include "pages.hpp"
+#include "../movie.hpp"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -77,6 +78,64 @@ fragment float4 scene_fs(VOut in [[stage_in]], texture2d<float, access::read> cu
     return float4(c, 1.0);
 }
 
+// Movies uploaded one field per vsync (#154): `movie_deint_fs` builds the full picture from the newest field C and the ones before it (B, then A
+// and D), yadif's rule with past fields only: the missing line is the other field's (B) where the fields agree, else the current field's 4-tap
+// spatial interpolation (bwdif's coefficients), limited to B's value plus or minus the motion seen around it (C against A on the lines above and
+// below, B against D on the line itself) and the interlacing check on B's lines two above and below. With C and B only, the motion terms are
+// zero and the interlacing check alone decides; with C alone it is the spatial interpolation. `movie_scale_fs` is Lanczos-3, one axis per pass.
+struct Deint { uint parity; uint n; };
+
+static float3 field_row(texture2d<float, access::read> t, int x, int r) {
+    return t.read(uint2(x, clamp(r, 0, int(t.get_height()) - 1))).rgb;
+}
+
+fragment float4 movie_deint_fs(VOut in [[stage_in]], texture2d<float, access::read> C [[texture(0)]], texture2d<float, access::read> B [[texture(1)]],
+                               texture2d<float, access::read> A [[texture(2)]], texture2d<float, access::read> D [[texture(3)]], constant Deint &k [[buffer(0)]]) {
+    const int x = int(in.position.x), y = int(in.position.y), p = int(k.parity);
+    if ((y & 1) == p) return float4(field_row(C, x, (y - p) >> 1), 1.0);
+    const int ru = (y - 1 - p) >> 1;  // C's row on the line above
+    const float3 c = field_row(C, x, ru), e = field_row(C, x, ru + 1), c3 = field_row(C, x, ru - 1), e3 = field_row(C, x, ru + 2);
+    const float3 sp = (c + e) * (5077.0 / 8192.0) - (c3 + e3) * (981.0 / 8192.0);
+    if (k.n < 2) return float4(saturate(sp), 1.0);
+    const int rb = (y - 1 + p) >> 1;  // B's row on this line
+    const float3 d = field_row(B, x, rb);
+    float3 diff = float3(0.0);
+    if (k.n >= 3) diff = max(diff, (abs(field_row(A, x, ru) - c) + abs(field_row(A, x, ru + 1) - e)) * 0.5);
+    if (k.n >= 4) diff = max(diff, abs(d - field_row(D, x, rb)) * 0.5);
+    const float3 b = field_row(B, x, rb - 1), f = field_row(B, x, rb + 1);
+    const float3 mx = max(max(d - e, d - c), min(b - c, f - e));
+    const float3 mn = min(min(d - e, d - c), max(b - c, f - e));
+    diff = max(max(diff, mn), -mx);
+    return float4(saturate(clamp(sp, d - diff, d + diff)), 1.0);
+}
+
+struct Scale { float k; uint vertical; };
+
+static float lanczos3(float x) {
+    x = abs(x);
+    if (x < 1e-4) return 1.0;
+    if (x >= 3.0) return 0.0;
+    const float px = M_PI_F * x;
+    return 3.0 * sin(px) * sin(px / 3.0) / (px * px);
+}
+
+fragment float4 movie_scale_fs(VOut in [[stage_in]], texture2d<float, access::read> t [[texture(0)]], constant Scale &k [[buffer(0)]]) {
+    const bool v = k.vertical != 0;
+    const float s = (v ? in.position.y : in.position.x) * k.k - 0.5;  // source pixel centres at whole coordinates
+    const float base = floor(s), f = s - base;
+    const int last = int(v ? t.get_height() : t.get_width()) - 1;
+    const int2 at = int2(in.position.xy);
+    float3 acc = float3(0.0);
+    float wsum = 0.0;
+    for (int i = -2; i <= 3; ++i) {
+        const float w = lanczos3(f - float(i));
+        const int q = clamp(int(base) + i, 0, last);
+        acc += w * t.read(uint2(v ? int2(at.x, q) : int2(q, at.y))).rgb;
+        wsum += w;
+    }
+    return float4(saturate(acc / wsum), 1.0);
+}
+
 fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]], constant uint2 &osize [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = t.sample(s, in.uv).rgb;
@@ -94,6 +153,7 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 // pictures (#115), so a queued picture is never the one being drawn.
 struct Slot {
     id<MTLTexture> picture = nil, stage = nil, scene = nil, fx_out = nil;
+    id<MTLTexture> movie_mid = nil, movie_out = nil;  // a movie's picture scaled across, then down (#154)
 };
 
 // One window pass in flight (#61): its copy of the menu overlay. The CPU writes it only after the pass that used it last has completed.
@@ -124,6 +184,7 @@ struct Backend {
     id<MTLRenderPipelineState> readout_rgba = nil;  // -> the read-out
     id<MTLRenderPipelineState> scene_rgba = nil;    // -> the woven picture, MetalFX's input
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
+    id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
     bool ok = false;
 
@@ -166,6 +227,13 @@ struct Backend {
     id<MTLTexture> fx_in = nil;  // the output is per slot (`Slot::fx_out`)
     std::uint32_t fx_in_w = 0, fx_in_h = 0, fx_out_w = 0, fx_out_h = 0;
     bool fx_refused = false;
+
+    // Movie fields (#154), written by the CPU as they join the history: eight, so a field a command buffer still in flight reads (at most the
+    // four newest of three presents) is never the one overwritten. `movie_frame` is the deinterlaced picture, drawn and read in one command buffer.
+    id<MTLTexture> movie_fields[8] = {};
+    std::uint64_t movie_serial[8] = {};
+    std::uint64_t movie_uploads = 0;
+    id<MTLTexture> movie_frame = nil;
 
     // The read-out last presented, for the weave and for dumps taken while the window runs.
     id<MTLTexture> previous = nil;
@@ -243,7 +311,9 @@ void build_pipelines() {
         g->readout_rgba = make_pipeline(lib, @"readout_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->scene_rgba = make_pipeline(lib, @"scene_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
-        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra;
+        g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
+        g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
+        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -392,6 +462,61 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
     }
     [enc endEncoding];
     return slot.picture;
+}
+
+// The fields of a movie the read-out of `src` shows (#154), 0 when it is not one; PS2_NO_MOVIE=1 reads such fields out as before.
+int movie_fields(const DisplaySource &src, movie::Field (&f)[4]) {
+    static const bool off = std::getenv("PS2_NO_MOVIE") != nullptr;
+    return off ? 0 : movie::fields(src, f);
+}
+
+// A movie shown field by field (#154): the fields `movie::fields` returned (newest first) as textures, uploading the ones not there yet, then the
+// deinterlaced picture (field width x twice its height) scaled to out_w x out_h with Lanczos-3, into `slot`'s textures. Runs where the read-out
+// would: the slot is not in flight.
+id<MTLTexture> movie_picture(id<MTLCommandBuffer> cb, Slot &slot, const movie::Field *f, int n, std::uint32_t out_w, std::uint32_t out_h) {
+    id<MTLTexture> tex[4] = {};
+    for (int i = 0; i < n; ++i) {
+        int at = -1;
+        for (int j = 0; j < 8; ++j)
+            if (g->movie_fields[j] && g->movie_serial[j] == f[i].serial && g->movie_fields[j].width == f[i].width && g->movie_fields[j].height == f[i].height) at = j;
+        if (at < 0) {
+            at = static_cast<int>(g->movie_uploads++ % 8);
+            if (!g->movie_fields[at] || g->movie_fields[at].width != f[i].width || g->movie_fields[at].height != f[i].height)
+                g->movie_fields[at] = texture(MTLPixelFormatRGBA8Unorm, f[i].width, f[i].height, MTLTextureUsageShaderRead, MTLStorageModeShared);
+            [g->movie_fields[at] replaceRegion:MTLRegionMake2D(0, 0, f[i].width, f[i].height) mipmapLevel:0 withBytes:f[i].rgba bytesPerRow:f[i].width * 4u];
+            g->movie_serial[at] = f[i].serial;
+        }
+        tex[i] = g->movie_fields[at];
+    }
+    const std::uint32_t fw = f[0].width, fh = f[0].height * 2;
+    if (!g->movie_frame || g->movie_frame.width != fw || g->movie_frame.height != fh)
+        g->movie_frame = texture(MTLPixelFormatRGBA8Unorm, fw, fh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+    if (!slot.movie_mid || slot.movie_mid.width != out_w || slot.movie_mid.height != fh)
+        slot.movie_mid = texture(MTLPixelFormatRGBA8Unorm, out_w, fh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+    if (!slot.movie_out || slot.movie_out.width != out_w || slot.movie_out.height != out_h)
+        slot.movie_out = texture(MTLPixelFormatRGBA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(g->movie_frame, MTLLoadActionDontCare)];
+    enc.label = @"Movie deinterlace";
+    [enc setViewport:MTLViewport{0, 0, double(fw), double(fh), 0, 1}];
+    [enc setRenderPipelineState:g->movie_deint];
+    for (int i = 0; i < 4; ++i) [enc setFragmentTexture:tex[i] ? tex[i] : tex[0] atIndex:static_cast<NSUInteger>(i)];
+    const struct {
+        std::uint32_t parity, n;
+    } deint{static_cast<std::uint32_t>(f[0].parity), static_cast<std::uint32_t>(n)};
+    [enc setFragmentBytes:&deint length:sizeof deint atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+
+    struct {
+        float k;
+        std::uint32_t vertical;
+    } across{static_cast<float>(double(fw) / out_w), 0u}, down{static_cast<float>(double(fh) / out_h), 1u};
+    draw_picture(cb, g->movie_scale, g->movie_frame, nil, slot.movie_mid, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(fh), 0, 1}, &across,
+                 sizeof across, @"Movie scale across");
+    draw_picture(cb, g->movie_scale, slot.movie_mid, nil, slot.movie_out, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(out_h), 0, 1}, &down,
+                 sizeof down, @"Movie scale down");
+    return slot.movie_out;
 }
 
 // The window pass's copy of the menu overlay, refreshed when the runner changed it; nil and a zero size when there is none.
@@ -593,33 +718,44 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         // A tick that took this slot's picture three presents ago has committed its pass once it lets go of the mailbox (#115).
         { std::lock_guard<std::mutex> mail(g->mail_mutex); }
         std::uint32_t W = 0, H = 0;
-        id<MTLTexture> picture = read_out(cb, slot, src, W, H);
+        id<MTLTexture> shown = nil;
+        // A movie shown field by field (#154): its deinterlaced picture, scaled to the window's picture area, instead of the read-out and the weave.
+        movie::Field mf[4];
+        const int mn = movie_fields(src, mf);
+        if (mn) {
+            shown = movie_picture(cb, slot, mf, mn, vw, vh);
+            g->previous = shown;
+            g->previous_halved = false;
+        }
+        id<MTLTexture> picture = shown ? nil : read_out(cb, slot, src, W, H);
         // The interlace weave: in field mode the previous read-out (the other field) is blended in, as the CPU path's copy_frame does.
         static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-        const bool blend = src.halved && g->previous_halved && g->previous && g->previous.width == W && g->previous.height == H && !weave_off;
+        const bool blend = !shown && src.halved && g->previous_halved && g->previous && g->previous.width == W && g->previous.height == H && !weave_off;
         const std::uint32_t blend_arg = blend ? 1u : 0u;
         const MTLViewport full{0, 0, double(W), double(H), 0, 1};
-        id<MTLTexture> shown = picture;
-        // MetalFX only upscales: a picture at the internal scale that already fills the window (or more) goes to the linear fit (#61's rule).
-        if (metalfx && vw >= W && vh >= H && (vw > W || vh > H) && prepare_fx(W, H, vw, vh)) {
-            // The woven picture at the internal size, scaled by MetalFX, all on this command buffer.
-            draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
-            if (!slot.fx_out || slot.fx_out.width != vw || slot.fx_out.height != vh)
-                slot.fx_out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
-            g->scaler.colorTexture = g->fx_in;
-            g->scaler.outputTexture = slot.fx_out;
-            g->scaler.inputContentWidth = W;
-            g->scaler.inputContentHeight = H;
-            [g->scaler encodeToCommandBuffer:cb];
-            shown = slot.fx_out;
-        } else if (blend) {
-            if (!slot.scene || slot.scene.width != W || slot.scene.height != H)
-                slot.scene = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
-            draw_picture(cb, g->scene_rgba, picture, g->previous, slot.scene, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
-            shown = slot.scene;
+        if (!shown) {
+            shown = picture;
+            // MetalFX only upscales: a picture at the internal scale that already fills the window (or more) goes to the linear fit (#61's rule).
+            if (metalfx && vw >= W && vh >= H && (vw > W || vh > H) && prepare_fx(W, H, vw, vh)) {
+                // The woven picture at the internal size, scaled by MetalFX, all on this command buffer.
+                draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+                if (!slot.fx_out || slot.fx_out.width != vw || slot.fx_out.height != vh)
+                    slot.fx_out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
+                g->scaler.colorTexture = g->fx_in;
+                g->scaler.outputTexture = slot.fx_out;
+                g->scaler.inputContentWidth = W;
+                g->scaler.inputContentHeight = H;
+                [g->scaler encodeToCommandBuffer:cb];
+                shown = slot.fx_out;
+            } else if (blend) {
+                if (!slot.scene || slot.scene.width != W || slot.scene.height != H)
+                    slot.scene = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+                draw_picture(cb, g->scene_rgba, picture, g->previous, slot.scene, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+                shown = slot.scene;
+            }
+            g->previous = picture;
+            g->previous_halved = src.halved;
         }
-        g->previous = picture;
-        g->previous_halved = src.halved;
         finish(cb);
         [cb commit];
         // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A full queue drops its oldest.
@@ -733,7 +869,16 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
         id<MTLTexture> picture = nil;
         std::uint32_t W = 0, H = 0;
         if (compose) {
-            picture = read_out(cb, g->slots[kFramesInFlight], src, W, H);
+            // A movie (#154): its picture at the size the read-out would have.
+            movie::Field mf[4];
+            if (const int mn = movie_fields(src, mf)) {
+                double sx = 1.0, sy = 1.0;
+                hwdraw::scale(sx, sy);
+                W = std::max(1u, edge(src.width, sx)), H = std::max(1u, edge(src.height, sy));
+                picture = movie_picture(cb, g->slots[kFramesInFlight], mf, mn, W, H);
+            } else {
+                picture = read_out(cb, g->slots[kFramesInFlight], src, W, H);
+            }
         } else if (g->previous) {
             picture = g->previous;
             W = static_cast<std::uint32_t>(picture.width), H = static_cast<std::uint32_t>(picture.height);

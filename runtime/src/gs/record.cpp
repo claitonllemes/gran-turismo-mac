@@ -5,6 +5,7 @@
 #include "hw/draw.hpp"
 #include "hw/metal.hpp"
 #include "hw/proto.hpp"
+#include "movie.hpp"
 
 #include "../hw.hpp"
 
@@ -288,6 +289,11 @@ void report_display(const DisplayCheck &k) {
     if (k.compared)
         std::fprintf(stderr, "[hw] display: %llu frames against the CPU renderer's read-out at 1x: %llu pixels, %llu beyond 2 per channel, worst %d\n",
                      static_cast<unsigned long long>(k.compared), static_cast<unsigned long long>(k.pixels), static_cast<unsigned long long>(k.over), k.worst);
+    const gs::movie::Stats m = gs::movie::stats();
+    if (m.snapshots)
+        std::fprintf(stderr, "[hw] movie fields (#154): %llu copies recognised, %llu fields shown deinterlaced in %llu read-outs, %llu cancelled by a later write\n",
+                     static_cast<unsigned long long>(m.snapshots), static_cast<unsigned long long>(m.fields), static_cast<unsigned long long>(m.shown),
+                     static_cast<unsigned long long>(m.cancelled));
 }
 
 }
@@ -408,6 +414,7 @@ int replay_gs(const GsReplay &options) {
                 if (census::g_on && !warm) census::vblank(frame);
                 if (hwproto::g_on && !warm) hwproto::vblank(frame);
                 hwdraw::vblank(frame);
+                movie::vblank();
                 if (options.hw && options.hw_states && !warm && (frame - first) % options.hw_states == 0) {
                     // A state round trip (#88): what a save writes back from the targets is first compared with the CPU renderer's memory, then saved and loaded.
                     hwdraw::compare_memory();
