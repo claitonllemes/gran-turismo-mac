@@ -1555,6 +1555,11 @@ void stats() {
     if (const char *spec = std::getenv("PS2_DUMP_VRAM")) dump_region(spec);
     hwmetal::stats();
     if (hwdraw::g_on) hwdraw::waits_report();
+    const movie::Stats m = movie::stats();
+    if (m.copies)
+        std::fprintf(stderr, "[gs] movie fields (#154): %llu 1:1 copies, %llu without fresh uploads, %llu recognised, %llu fields shown deinterlaced in %llu read-outs, %llu cancelled\n",
+                     static_cast<unsigned long long>(m.copies), static_cast<unsigned long long>(m.stale), static_cast<unsigned long long>(m.snapshots),
+                     static_cast<unsigned long long>(m.fields), static_cast<unsigned long long>(m.shown), static_cast<unsigned long long>(m.cancelled));
     print_msg_times();
     std::fprintf(stderr, "[gs] %llu primitives drawn, register writes:", static_cast<unsigned long long>(g_primitives));
     for (int r = 0; r < 128; ++r)

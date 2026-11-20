@@ -196,6 +196,7 @@ void draw(const State &s, int needed) {
     // Whatever else writes colour there: buffers it overlaps are cancelled (another movie buffer being drawn keeps itself).
     written(p0, p1, movie ? fbp : ~0u);
     if (!movie) return;
+    ++g_stats.copies;
 
     Buffer *buf = nullptr;
     for (Buffer &e : g_buf)
@@ -207,10 +208,25 @@ void draw(const State &s, int needed) {
         if (buf) buf->used = buf->complete = false;  // its earlier field is replaced, not cancelled
         const std::uint32_t tbp = static_cast<std::uint32_t>(tex0) & 0x3FFFu, tbw = static_cast<std::uint32_t>(tex0 >> 14) & 0x3Fu;
         Uploads *up = uploads(tbp, tbw, tpsm, false);
-        const double u0 = std::floor(a * scx0 + b), u1 = std::floor(a * scx1 + b), v0 = std::floor(cc * scy0 + d), v1 = std::floor(cc * (scy1 + 1) + d);
-        if (!up || u0 < 0 || v0 < 0 || u1 >= 1024 || v1 >= 1024 ||
-            !up->all(static_cast<std::uint32_t>(u0) / 8, static_cast<std::uint32_t>(v0) / 8, static_cast<std::uint32_t>(u1) / 8, static_cast<std::uint32_t>(v1) / 8))
+        // The texels the snapshot reads (the scissor plus the row below it), after the texture's wrap mode: GT4's region clamp keeps the row below
+        // a full-field scissor on the field's last row.
+        const std::uint32_t tw = 1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 26) & 0xFu);
+        const std::uint32_t th = 1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 30) & 0xFu);
+        const std::uint32_t wms = static_cast<std::uint32_t>(c.clamp) & 3u, wmt = static_cast<std::uint32_t>(c.clamp >> 2) & 3u;
+        const std::uint32_t minu = static_cast<std::uint32_t>(c.clamp >> 4) & 0x3FFu, maxu = static_cast<std::uint32_t>(c.clamp >> 14) & 0x3FFu;
+        const std::uint32_t minv = static_cast<std::uint32_t>(c.clamp >> 24) & 0x3FFu, maxv = static_cast<std::uint32_t>(c.clamp >> 34) & 0x3FFu;
+        const auto texel = [](double t, std::uint32_t wm, std::uint32_t size, std::uint32_t lo, std::uint32_t hi) {
+            return static_cast<double>(wrap_coord(static_cast<int>(std::floor(t)), wm, size, lo, hi));
+        };
+        // A repeat that wraps inside the range would read the whole texture: not a field copy worth the check.
+        const bool wraps = (wms == 0 && std::floor(a * scx1 + b) - std::floor(a * scx0 + b) >= tw) || (wmt == 0 && std::floor(cc * (scy1 + 1) + d) - std::floor(cc * scy0 + d) >= th);
+        const double u0 = texel(a * scx0 + b, wms, tw, minu, maxu), u1 = texel(a * scx1 + b, wms, tw, minu, maxu);
+        const double v0 = texel(cc * scy0 + d, wmt, th, minv, maxv), v1 = texel(cc * (scy1 + 1) + d, wmt, th, minv, maxv);
+        if (!up || wraps || u0 > u1 || v0 > v1 || u1 >= 1024 || v1 >= 1024 ||
+            !up->all(static_cast<std::uint32_t>(u0) / 8, static_cast<std::uint32_t>(v0) / 8, static_cast<std::uint32_t>(u1) / 8, static_cast<std::uint32_t>(v1) / 8)) {
+            ++g_stats.stale;
             return;
+        }
         up->clear();
         if (!buf) {
             buf = &g_buf[0];
