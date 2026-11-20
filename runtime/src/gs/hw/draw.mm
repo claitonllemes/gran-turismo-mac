@@ -93,6 +93,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
               kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
               kFlagDitherGs = 1u << 20,   // PS2_HW_DITHER=gs: the DIMX matrix is indexed by the GS pixel instead of the target pixel (#130), for comparisons
               kFlagGsTexels = 1u << 21,   // a reduction (#156): an in-place read above 1x takes GS texels at their centres, as at 1x, not the target's own pixels
+              kFlagColor32 = 1u << 22,    // PS2_HW_COLOR32 (#145): a CT16 display buffer keeps 8 bits per colour channel, without the dither or the 5-bit truncation
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
 
 // The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
@@ -678,7 +679,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     // the target pixel: at 1x that is the GS pixel; above it, indexed by the GS pixel the 4 x 4 pattern grows with the scale and showed as horizontal bands across the
     // race's sky at 2.5x (cells of 2 and 3 target pixels), while per target pixel it stays a 4-pixel grain. A write-back then takes the value of the target pixel at the
     // GS pixel's centre, one 5-bit step from the GS's on some pixels. PS2_HW_DITHER=gs indexes it by the GS pixel, for comparisons.
-    if (s.fpsm == 2) {
+    if (s.fpsm == 2 && (d.flags & kFlagColor32) == 0u) {
         const float2 tp = in.position.xy - float2(d.sox, d.soy);
         const uint2 p = (d.flags & kFlagDitherGs) ? uint2(floor(tp / float2(d.sx, d.sy))) : uint2(tp);
         const uint sh = (p.y & 1u) * 16u + (p.x & 3u) * 4u;
@@ -707,7 +708,14 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         v = (v & ~mask) | (dstw & mask);
     } else if (s.fpsm == 2) {
         const uint m16 = pack16(mask) | ((mask & 0x80000000u) ? 0x8000u : 0u);
-        v = unpack16((pack16(v) & ~m16) | (pack16(dstw) & m16));
+        if ((d.flags & kFlagColor32) != 0u) {
+            // #145: the colour keeps its 8 bits; a masked 5-bit field keeps the destination's bits, the lowest one with the 3 below it; the alpha stays CT16's one bit.
+            uint m8 = unpack16(m16);
+            m8 |= ((m8 >> 3) & 0x010101u) * 7u;
+            v = ((v & 0x80FFFFFFu) & ~m8) | (dstw & m8);
+        } else {
+            v = unpack16((pack16(v) & ~m16) | (pack16(dstw) & m16));
+        }
     } else {
         v = (v & ~mask) | (dstw & mask);
     }
@@ -955,7 +963,7 @@ enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
     kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
     kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18, kFlagNoSnap = 1u << 19,
-    kFlagDitherGs = 1u << 20, kFlagGsTexels = 1u << 21,
+    kFlagDitherGs = 1u << 20, kFlagGsTexels = 1u << 21, kFlagColor32 = 1u << 22,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -3534,6 +3542,35 @@ bool no_snap() {
     return off;
 }
 
+// PS2_HW_COLOR32=1 (#145, off by default): the CT16 display buffers keep 8 bits per colour channel. GT4's races reach the PCRTC through the CT16 buffers 0x0 / 0x1180
+// (the CT32 scene at 0x1A40 copied into them, the HUD drawn over it, all dithered), and at 2.5x-5x their 5-bit channels show as banding and the dither's grain in skies and
+// paint gradients; the menus, the title and the car select show a CT24 buffer and do not change. The targets are RGBA8 textures already, so a draw into a CT16 buffer the
+// PCRTC has read out skips the dither (#130) and the truncation, and the read-out shows the 8 bits. The HUD stays where and as it is drawn, and GS memory's layout does not
+// change. The alpha stays one bit, a frame mask keeps whole 5-bit fields, and what leaves the target in GS formats (write-back, reads through GS addresses) is packed to
+// 16 bits as before. Other CT16 targets (the race's 0x34C0 / 0x39E0) are untouched.
+bool color32() {
+    static const bool on = [] {
+        const char *e = std::getenv("PS2_HW_COLOR32");
+        return e && *e && std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+// The frame buffers the PCRTC read out lately (#145): a game double-buffers, so the buffer drawn into is the one shown the frame before. Bases in blocks, ~0 for none.
+std::uint32_t g_shown[4] = {~0u, ~0u, ~0u, ~0u};
+
+void note_shown(const DisplayRegs &r) {
+    for (int i = 0; i < 2; ++i) {
+        if (!((r.pmode >> i) & 1u)) continue;
+        const std::uint32_t bp = (static_cast<std::uint32_t>(r.dispfb[i]) & 0x1FFu) * 32u;
+        if (std::find(std::begin(g_shown), std::end(g_shown), bp) != std::end(g_shown)) continue;
+        std::move(g_shown + 1, std::end(g_shown), g_shown);
+        g_shown[3] = bp;
+    }
+}
+
+bool shown(std::uint32_t fbp) { return std::find(std::begin(g_shown), std::end(g_shown), fbp) != std::end(g_shown); }
+
 // PS2_HW_DITHER=gs: the DIMX matrix indexed by the GS pixel instead of the target pixel (#130), for comparisons above 1x.
 bool dither_gs() {
     static const bool on = [] {
@@ -5327,6 +5364,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         if (sc_x1 <= sc_x0 || sc_y1 <= sc_y0) return true;
         if (rt.atlas) atlas_cover(c, r);
         DrawUniforms u{};
+        const bool wide16 = fclass == 2 && color32() && shown(c.fbp);   // #145
         u.sx = static_cast<float>(sx), u.sy = static_cast<float>(sy);
         u.tw = static_cast<float>(color.tex.width + 2 * mgx), u.th = static_cast<float>(color.tex.height + 2 * mgy);
         u.mx = static_cast<float>(mgx), u.my = static_cast<float>(mgy);
@@ -5453,7 +5491,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
                           (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) |
-                          (no_snap() ? kFlagNoSnap : 0u) | (dither_gs() ? kFlagDitherGs : 0u) | (reduces ? kFlagGsTexels : 0u);
+                          (no_snap() ? kFlagNoSnap : 0u) | (dither_gs() ? kFlagDitherGs : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
@@ -6779,9 +6817,10 @@ void display_mode(bool field) {
     if (const double sy = field_scale(field); sy != g->options.scale_y) rescale(sy, field);
 }
 
-void vblank(std::uint64_t frame, bool field) {
+void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if (!g) return;
-    display_mode(field);
+    if (color32()) note_shown(regs);
+    display_mode((regs.smode2 & 3u) == 3u);
     tone_end();
     merge_now();
     ++g->epoch;

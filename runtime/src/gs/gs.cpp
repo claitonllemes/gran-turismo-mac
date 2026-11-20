@@ -1316,7 +1316,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
-            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count(), (regs.smode2 & 3u) == 3u); }
+            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count(), regs); }
             movie::vblank();
             record::vblank(frame_count(), regs);
         }
@@ -1489,7 +1489,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             if (census::g_on) census::vblank(h.arg0);
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
-            if (hwdraw::g_on) hwdraw::vblank(h.arg0, (regs.smode2 & 3u) == 3u);
+            if (hwdraw::g_on) hwdraw::vblank(h.arg0, regs);
             movie::vblank();
             record::vblank(h.arg0, regs);
             break;

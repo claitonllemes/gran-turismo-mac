@@ -116,8 +116,9 @@ bool start(const Options &o);
 bool before(const State &s, const Vertex *v, int count);
 // After the CPU renderer drew it: reads the Metal targets back and compares.
 void after();
-// `field`: the PCRTC shows interlaced fields (SMODE2 INT and FFMD), for the vertical scale above (#126).
-void vblank(std::uint64_t frame, bool field);
+// `regs`: the display registers at this vblank. Interlaced fields (SMODE2 INT and FFMD) set the vertical scale above (#126); the frame buffers DISPFB reads out are the
+// display buffers PS2_HW_COLOR32 keeps at 8 bits per channel (#145).
+void vblank(std::uint64_t frame, const DisplayRegs &regs);
 // The display mode now (#126), outside a vblank: a state load sets the scale its mode needs before the first frame is drawn.
 void display_mode(bool field);
 // Commits the draws recorded so far (#86); the presenter calls it before it reads the targets. Nothing waits for them.

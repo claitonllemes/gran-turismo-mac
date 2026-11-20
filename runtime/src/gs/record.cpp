@@ -413,7 +413,7 @@ int replay_gs(const GsReplay &options) {
                 if (options.hw && !warm) check_display(display_check, v.video, dump && (frame - first) % every == 0 ? options.frames_dir : std::string(), frame);
                 if (census::g_on && !warm) census::vblank(frame);
                 if (hwproto::g_on && !warm) hwproto::vblank(frame);
-                hwdraw::vblank(frame, (v.video.regs.smode2 & 3u) == 3u);
+                hwdraw::vblank(frame, v.video.regs);
                 movie::vblank();
                 if (options.hw && options.hw_states && !warm && (frame - first) % options.hw_states == 0) {
                     // A state round trip (#88): what a save writes back from the targets is first compared with the CPU renderer's memory, then saved and loaded.
