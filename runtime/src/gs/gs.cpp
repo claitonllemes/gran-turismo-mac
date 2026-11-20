@@ -1103,6 +1103,15 @@ void trace_download(const DownloadKey &key, bool hit, const std::uint8_t *data) 
                  static_cast<unsigned long long>(ps2::frame_count()), static_cast<unsigned>((key.buf >> 24) & 0x3Fu), static_cast<unsigned>(key.reg & 0xFFFu),
                  static_cast<unsigned>((key.reg >> 32) & 0xFFFu), static_cast<unsigned>(key.buf & 0x3FFFu), key.qwords, key.offset, repeat ? 1 : 0,
                  cacheable(key) ? 1 : 0, hit ? 1 : 0, static_cast<unsigned long long>(hash));
+    // PS2_TRACE_DOWNLOADS=bytes also prints the bytes of a download of up to 4 KiB, 32 bytes a line (#156: the flare table is 2 KiB).
+    static const bool bytes = std::strcmp(std::getenv("PS2_TRACE_DOWNLOADS"), "bytes") == 0;
+    const std::size_t n = static_cast<std::size_t>(key.qwords) * 16;
+    if (!bytes || n > 4096) return;
+    for (std::size_t at = 0; at < n; at += 32) {
+        char line[80];
+        for (std::size_t i = 0; i < 32 && at + i < n; ++i) std::snprintf(line + 2 * i, 3, "%02x", data[at + i]);
+        std::fprintf(stderr, "[download]   %04zx %s\n", at, line);
+    }
 }
 
 void read_image(std::uint8_t *data, std::uint32_t qwords) {

@@ -92,6 +92,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
               kFlagNoSnap = 1u << 19,   // PS2_HW_NO_SNAP: attributes at the fragment centre, without the grid anchored on the GS pixel's centre (#60), for comparisons
               kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
               kFlagDitherGs = 1u << 20,   // PS2_HW_DITHER=gs: the DIMX matrix is indexed by the GS pixel instead of the target pixel (#130), for comparisons
+              kFlagGsTexels = 1u << 21,   // a reduction (#156): an in-place read above 1x takes GS texels at their centres, as at 1x, not the target's own pixels
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
 
 // The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
@@ -473,7 +474,7 @@ inline int4 direct_sample(float u, float v, constant Draw &d, St s, thread const
 // lands within a few millionths of the integer, so a 256th is added before the floor (a texel boundary is not decided finer than that).
 inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, St s, thread const Mem &m) {
     if (s.tsrc == 4u) return int4(rgba_bytes(texel_of(m, own_texel(m))));
-    if (s.tsrc == 3u && (m.w->src[0].sx != 1.0 || m.w->src[0].sy != 1.0)) return direct_sample(u, v, d, s, m);
+    if (s.tsrc == 3u && (m.w->src[0].sx != 1.0 || m.w->src[0].sy != 1.0) && !(d.flags & kFlagGsTexels)) return direct_sample(u, v, d, s, m);
     if (!s.bilinear) return int4(tex_fetch(tex, int(floor(u + 0.00390625)), int(floor(v + 0.00390625)), d, s, m));
     u -= 0.5;
     v -= 0.5;
@@ -954,7 +955,7 @@ enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
     kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
     kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18, kFlagNoSnap = 1u << 19,
-    kFlagDitherGs = 1u << 20,
+    kFlagDitherGs = 1u << 20, kFlagGsTexels = 1u << 21,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -3538,6 +3539,23 @@ bool dither_gs() {
     return on;
 }
 
+// A reduction (#156): a bilinear FST sprite that reads the target it draws into in place above 1x (`self_read`) and takes more than one texel per GS pixel on both axes.
+// GT4 measures how visible each light is that way: a 10 x 10 square of the scene's alpha copied into a 64 x 64 target, then halved into itself 10 -> 5 -> 4 -> 2 -> 1,
+// and the one texel left read into the flare table the EE downloads. At the target's own pixels a 2:1 bilinear read averages two target pixels, not two GS texels:
+// with the sample grid's snap (#60) it lands on one pixel at 2x and between the wrong pair at 2.5x, the error grows over the four halvings, and partly occluded lamps
+// flared brighter or dimmer than at 1x (alpha mean |d| 41 at 2x, 17 at 2.5x). Such a draw takes the GS texels at their centres (the pixel `src_at` reads, where
+// write-backs are taken) and its UV at the GS pixel's centre, so every target pixel of a GS pixel holds the 1x value and a later read at any target pixel of it
+// (the table's bilinear read of texel 0, CLAMP) gets that value. The output of a reduction has no detail a GS pixel cannot hold. Not taken: the grid and replay labels'
+// self-reads halve one axis only (picture), and the car select's 2:1 copy of the scene reads another target (picture, read once, no chain). STQ sprites are not taken
+// (none reduces in the captures). PS2_HW_NO_REDUCE=1 reads them at the target's pixels again, for comparisons.
+bool reduction(const Cfg &c, const Vertex *v, bool self_read) {
+    static const bool off = std::getenv("PS2_HW_NO_REDUCE") != nullptr;
+    if (off || !self_read || c.prim != 6 || !c.tme || !c.bilinear || !c.fst) return false;
+    const auto span = [](std::uint32_t a, std::uint32_t b) { return a > b ? a - b : b - a; };
+    const std::uint32_t dx = span(v[0].x, v[1].x), dy = span(v[0].y, v[1].y), du = span(v[0].u, v[1].u), dv = span(v[0].v, v[1].v);   // 12.4 and 14.4 / 16: both 1/16
+    return dx && dy && du > dx && dv > dy;
+}
+
 bool sprite_point(const Cfg &c) {
     const bool direct = c.tpsm == 0x00 || c.tpsm == 0x01 || c.tpsm == 0x02 || c.tpsm == 0x0A || c.tpsm >= 0x30;
     return c.prim == 6 && c.tme && (!c.bilinear || direct);
@@ -5386,6 +5404,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             id<MTLRenderPipelineState> pso0 = nil;
             id<MTLDepthStencilState> ds0 = nil;
             DrawUniforms v0{};
+            const bool reduces = c.tme && plan.tsrc == 3u && (D.options.scale_x != 1.0 || D.options.scale_y != 1.0) && reduction(c, v, plan.reads == 2);
             for (std::size_t vi = 0; vi < variants.size() && ok; ++vi) {
                 const Variant &var = variants[vi];
                 const PipeKey &k = keys[vi];
@@ -5416,8 +5435,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
-                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | (sprite_point(c) && !scaled_in_place ? kFlagSpritePoint : 0u) | (no_snap() ? kFlagNoSnap : 0u) |
-                          (dither_gs() ? kFlagDitherGs : 0u);
+                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) |
+                          (no_snap() ? kFlagNoSnap : 0u) | (dither_gs() ? kFlagDitherGs : 0u) | (reduces ? kFlagGsTexels : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
