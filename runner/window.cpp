@@ -598,7 +598,6 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     menu::Config config;
     config.states_dir = states_dir;
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
-    config.widescreen = ps2::g_options.widescreen;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };

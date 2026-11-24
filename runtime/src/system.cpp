@@ -62,6 +62,8 @@ std::string g_state_path;
 void (*g_state_complete)(bool, bool) = nullptr;
 
 std::atomic<std::uint32_t> g_video_options{0};
+// Constant-initialised: game hooks register it from static initialisers.
+std::atomic<WideQuery> g_wide_query{nullptr};
 
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
@@ -259,6 +261,14 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
 std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+
+void set_wide_query(WideQuery query) { g_wide_query.store(query, std::memory_order_relaxed); }
+
+bool picture_wide() {
+    if (g_options.widescreen) return true;
+    const WideQuery query = g_wide_query.load(std::memory_order_relaxed);
+    return query && query();
+}
 
 namespace {
 

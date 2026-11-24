@@ -25,7 +25,6 @@ struct Config {
     std::string states_dir;
     // The text of prep.stamp: a state only loads under the preparation that wrote it.
     std::string stamp;
-    bool widescreen = false;
     int volume = 100;
 };
 

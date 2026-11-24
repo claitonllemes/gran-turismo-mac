@@ -2,6 +2,7 @@
 
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 
 #include <sys/stat.h>
 
@@ -261,7 +262,8 @@ std::string row_value(int row) {
 }
 
 void render() {
-    const bool wide = g_config.widescreen;
+    // The panel is laid out for the aspect the picture is shown at, which follows the game's own 16:9 mode too (#64).
+    const bool wide = ps2::picture_wide();
     const int width = wide ? 960 : 720, height = 540;
     const bool toast = !g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) < 0;
     if (!g_open.load() && !toast) {
