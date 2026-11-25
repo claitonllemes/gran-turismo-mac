@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, Context, Div, ElementId, FocusHandle, InteractiveElement, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, ParentElement, SharedString, Styled, Window, div,
-    prelude::FluentBuilder, px, relative,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -68,6 +68,10 @@ const PAD_INPUTS: [(&str, &str, &str); 19] = [
     ("touchpad", "Touchpad", "Touchpad"),
     ("misc1", "Share / Capture", "Share / Capture"),
 ];
+
+/// The PS2 column's width; the three input columns share the rest, so the table fits the
+/// window and long names end in "…" instead of running off the card.
+const LABEL_W: f32 = 112.;
 
 /// How long the screen waits for a controller button.
 const PAD_WAIT: Duration = Duration::from_secs(10);
@@ -380,6 +384,7 @@ fn cell_button(
 
 fn cell(p: &Palette) -> Div {
     div()
+        .min_w_0()
         .flex()
         .flex_row()
         .items_center()
@@ -419,13 +424,17 @@ fn pad_cell(
     let current = input.clone();
     let pad_menu = cell_button(
         SharedString::from(format!("pad{suffix}-{id}")),
-        div().text_size(px(13.)).child(pad_text.to_string()),
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(13.))
+            .child(pad_text.to_string()),
         tr!(
             "Controle de {label}: {pad_text}",
             "Controller for {label}: {pad_text}"
         ),
     )
-    .min_w(px(150.))
+    .w_full()
     .dropdown_caret(true)
     .dropdown_menu(move |menu, _, _| {
         let mut menu = menu.min_w(px(220.)).max_h(px(380.)).scrollable(true);
@@ -460,7 +469,12 @@ fn pad_cell(
         button.border_1().border_color(p.accent)
     })
     .on_click(cx.listener(move |this, _, _, cx| capture_pad(this, id, kind, cx)));
-    cell(p).flex_1().child(pad_menu).child(pad_wait)
+    // The menu's popover wraps the button in its own element, which does not take the button's
+    // flex style: this column stretches it to the cell's free width.
+    cell(p)
+        .flex_1()
+        .child(div().flex().flex_col().flex_1().min_w_0().child(pad_menu))
+        .child(pad_wait)
 }
 
 pub fn render(
@@ -479,10 +493,14 @@ pub fn render(
     let mut rows: Vec<AnyElement> = vec![any(div()
         .flex()
         .flex_row()
-        .child(header(p, "PS2").w(relative(0.2)))
-        .child(header(p, t("Teclado", "Keyboard")).flex_1())
-        .child(header(p, t("Controle", "Controller")).flex_1())
-        .child(header(p, t("Controle (outro)", "Controller (other)")).flex_1()))];
+        .child(header(p, "PS2").w(px(LABEL_W)).flex_none())
+        .child(header(p, t("Teclado", "Keyboard")).flex_1().min_w_0())
+        .child(header(p, t("Controle", "Controller")).flex_1().min_w_0())
+        .child(
+            header(p, t("Controle (outro)", "Controller (other)"))
+                .flex_1()
+                .min_w_0(),
+        ))];
     for (id, pt, en) in PS2_BUTTONS {
         let label = t(pt, en);
         let key = controls.keys.get(id).filter(|key| !key.is_empty());
@@ -496,6 +514,8 @@ pub fn render(
         let key_button = cell_button(
             SharedString::from(format!("key-{id}")),
             div()
+                .min_w_0()
+                .truncate()
                 .font_family(ui::MONO)
                 .text_size(px(12.))
                 .when(waiting_key, |text| text.text_color(p.accent_hover))
@@ -505,7 +525,8 @@ pub fn render(
                 "Key for {label}: {key_text}"
             ),
         )
-        .min_w(px(110.))
+        .flex_1()
+        .min_w_0()
         .when(waiting_key, |button| {
             button.border_1().border_color(p.accent)
         })
@@ -523,7 +544,7 @@ pub fn render(
         rows.push(any(div()
             .flex()
             .flex_row()
-            .child(cell(p).w(relative(0.2)).child(label))
+            .child(cell(p).w(px(LABEL_W)).flex_none().child(label))
             .child(cell(p).flex_1().child(key_button).children(clear))
             .child(pad_cell(this, p, &controls.pad, Kind::Pad, id, label, cx))
             .child(pad_cell(

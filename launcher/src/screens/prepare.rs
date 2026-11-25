@@ -23,6 +23,10 @@ use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
+/// About how much of the window sits above and below the log: the Preparation card with its
+/// seven steps, the Log card's title and the screen's padding.
+const LOG_TOP: f32 = 560.;
+
 /// The screen's own state.
 #[derive(Default)]
 pub struct State {
@@ -68,7 +72,7 @@ pub fn before_message(this: &mut Launcher) {
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
     let s = this.status.clone();
@@ -188,9 +192,12 @@ pub fn render(
                 )
         }));
 
+    // The log takes the height the steps leave on a tall window, and at least 220 px on a short
+    // one, where the screen scrolls.
+    let log_height = (window.viewport_size().height - px(LOG_TOP)).max(px(220.));
     let log = div()
         .id("prep-log")
-        .h(px(220.))
+        .h(log_height)
         .overflow_y_scroll()
         .track_scroll(&this.prepare_screen.log)
         .bg(p.nav)

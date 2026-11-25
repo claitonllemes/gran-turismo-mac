@@ -8,7 +8,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants};
 
 use prep::i18n::t;
 use prep::kit::Engine;
@@ -56,14 +56,29 @@ pub struct Launcher {
     pub prepare_screen: screens::prepare::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
+    /// Grows with each status check; only the latest check's result is kept.
+    status_generation: u64,
 }
+
+/// The widest the screen's content gets: on a large window the cards stay readable instead of
+/// stretching across it.
+const CONTENT_MAX_W: f32 = 920.;
 
 impl Launcher {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Launcher {
         cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx))
             .detach();
+        // Coming back to the window checks again: the Command Line Tools may have been installed
+        // or the ISO moved in the meantime.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh(cx);
+            }
+        })
+        .detach();
         let backend = Backend::new();
-        let status = backend.status();
+        // The first check runs before the window shows, so Home never draws an empty state.
+        let status = crate::state::status(&backend.status_inputs());
         Launcher {
             backend,
             screen: Screen::Home,
@@ -76,12 +91,30 @@ impl Launcher {
             prepare_screen: Default::default(),
             controls: Default::default(),
             card: Default::default(),
+            status_generation: 0,
         }
     }
 
+    /// Checks the tools, the disc and the preparation again, on the background executor: it
+    /// reads `CORE.GT4` and runs `xcode-select`. Only what can change the status calls it (the
+    /// ISO, a preparation, the game closing, the window coming back), not every click.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.status = self.backend.status();
-        cx.notify();
+        self.status_generation += 1;
+        let generation = self.status_generation;
+        let inputs = self.backend.status_inputs();
+        let check = cx
+            .background_executor()
+            .spawn(async move { crate::state::status(&inputs) });
+        cx.spawn(async move |this, cx| {
+            let status = check.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.status_generation == generation {
+                    this.status = status;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -91,6 +124,7 @@ impl Launcher {
             screens::controls::on_leave(self);
         }
         self.screen = screen;
+        self.error = None;
         self.notice = None;
         match screen {
             Screen::Home => {}
@@ -102,13 +136,13 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Runs an action; an error becomes the red banner.
+    /// Shows an action's result: an error becomes the red banner, success clears it.
     pub fn attempt(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = &result {
             log::warn!("error on {:?}: {error}", self.screen);
         }
         self.error = result.err().map(SharedString::from);
-        self.refresh(cx);
+        cx.notify();
     }
 
     /// Opens the logs folder in Finder.
@@ -227,10 +261,17 @@ impl Launcher {
                 return;
             };
             let path = file.path().to_path_buf();
+            let disc = {
+                let path = path.clone();
+                cx.background_executor()
+                    .spawn(async move { crate::state::inspect(&path) })
+                    .await
+            };
             let _ = this.update(cx, |this, cx| {
-                let result = this.backend.choose_iso(path);
+                let result = this.backend.choose_iso(path, disc);
                 if result.is_ok() {
                     this.last_exit = None;
+                    this.refresh(cx);
                 }
                 this.attempt(result, cx);
             });
@@ -244,9 +285,13 @@ impl Launcher {
     pub fn start_prepare(&mut self, quick: bool, cx: &mut Context<Self>) {
         let receiver = match self.backend.prepare(quick) {
             Ok(receiver) => receiver,
-            Err(error) => return self.attempt(Err(error), cx),
+            Err(error) => {
+                self.refresh(cx);
+                return self.attempt(Err(error), cx);
+            }
         };
         self.error = None;
+        self.notice = None;
         self.prep = Prep::start();
         self.screen = Screen::Prepare;
         screens::prepare::on_start(self, cx);
@@ -269,14 +314,18 @@ impl Launcher {
             }
         })
         .detach();
-        self.refresh(cx);
+        cx.notify();
     }
 
     /// Opens `gt4-run` and hides the launcher until the game closes.
     pub fn play(&mut self, cx: &mut Context<Self>) {
         let (child, log) = match self.backend.play() {
             Ok(game) => game,
-            Err(error) => return self.attempt(Err(error), cx),
+            Err(error) => {
+                // The error may be a stale stamp: Home shows why from the new status.
+                self.refresh(cx);
+                return self.attempt(Err(error), cx);
+            }
         };
         self.error = None;
         self.show_tail = false;
@@ -407,15 +456,29 @@ impl Launcher {
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
-        let error = self
-            .error
-            .clone()
-            .map(|error| ui::note(&p, Tone::Error, error));
-        let notice = self
-            .notice
-            .clone()
-            .map(|notice| ui::note(&p, Tone::Ok, notice));
+        let error = self.error.clone().map(|error| {
+            banner(&p, Tone::Error, "dismiss-error", error, cx, |this| {
+                this.error = None
+            })
+        });
+        let notice = self.notice.clone().map(|notice| {
+            banner(&p, Tone::Ok, "dismiss-notice", notice, cx, |this| {
+                this.notice = None
+            })
+        });
+        let banners = error.is_some() || notice.is_some();
         let body = self.body(&p, window, cx);
+        // The banners stay above the scrolling content, so an error shows even when the screen
+        // is scrolled down (the end of the Controls table, the Prepare log).
+        let column = || {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .max_w(px(CONTENT_MAX_W))
+                .mx_auto()
+                .px(px(26.))
+        };
         div()
             .flex()
             .flex_row()
@@ -426,21 +489,71 @@ impl Render for Launcher {
             .child(self.nav(&p, cx))
             .child(
                 div()
-                    .id("screen")
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .px(px(26.))
-                    .pt(px(22.))
-                    .pb(px(30.))
-                    .gap(px(14.))
-                    .children(error)
-                    .children(notice)
-                    .children(body),
+                    .when(banners, |screen| {
+                        screen.child(
+                            div().flex().flex_col().flex_none().child(
+                                column()
+                                    .pt(px(14.))
+                                    .gap(px(8.))
+                                    .children(error)
+                                    .children(notice),
+                            ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("screen")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(
+                                column()
+                                    .pt(px(if banners { 14. } else { 22. }))
+                                    .pb(px(30.))
+                                    .gap(px(14.))
+                                    .children(body),
+                            ),
+                    ),
             )
     }
+}
+
+/// A banner with a × that closes it.
+fn banner(
+    p: &Palette,
+    tone: Tone,
+    id: &'static str,
+    text: SharedString,
+    cx: &mut Context<Launcher>,
+    close: fn(&mut Launcher),
+) -> gpui::Div {
+    ui::note_box(p, tone)
+        .my(px(0.))
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.))
+        .child(div().flex_1().min_w_0().pt(px(2.)).child(text))
+        .child(
+            Button::new(id)
+                .ghost()
+                .compact()
+                .accessibility_label(t("Fechar", "Dismiss"))
+                .tooltip(t("Fechar", "Dismiss"))
+                .rounded(px(6.))
+                .child(div().text_size(px(15.)).child("×"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    cx.notify();
+                })),
+        )
 }
 
 /// The launcher, for the app menu actions, which have no window.

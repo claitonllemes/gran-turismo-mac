@@ -1,6 +1,7 @@
 //! The launcher's state without the interface: the ISO, the `prep` stamp, the
-//! tools and `gt4-run`. Everything runs on the interface thread, except the
-//! wait for the game to end.
+//! tools and `gt4-run`. What reads or copies files ([`status`], [`CardFiles`]) and the
+//! wait for the game to end run on the background executor; the rest is quick and
+//! runs on the interface thread.
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -128,41 +129,19 @@ impl Backend {
         tools::check(matches!(self.engine, Engine::Source(_)))
     }
 
-    pub fn status(&self) -> Status {
-        let tools = self.tools();
-        let (disc, disc_error) = match &self.settings.iso {
-            None => (None, None),
-            Some(path) => match inspect(path) {
-                Ok(disc) => (Some(disc), None),
-                Err(error) => (None, Some(error)),
-            },
-        };
-        let freshness = disc
-            .as_ref()
-            .map(|disc| stamp::check(&self.root, &self.engine, &disc.path));
-        let never_prepared = matches!(freshness, Some(Ok(stamp::Freshness::NotPrepared)));
-        let (ready, reason) = match freshness {
-            None => (false, None),
-            Some(Ok(freshness)) => (freshness.reason().is_none(), freshness.reason()),
-            Some(Err(error)) => (false, Some(error.to_string())),
-        };
-        let stamp = stamp::Stamp::read(&self.root);
-        Status {
-            tools,
-            disc,
-            disc_error,
-            ready,
-            reason,
-            never_prepared,
-            pending: pipeline::pending(&self.root),
-            prepared: stamp.is_some(),
-            game_build: stamp.and_then(|stamp| stamp.build),
+    /// What [`status`] needs, cloned so it can run off the interface thread.
+    pub fn status_inputs(&self) -> StatusInputs {
+        StatusInputs {
+            root: self.root.clone(),
+            engine: self.engine.clone(),
+            iso: self.settings.iso.clone(),
         }
     }
 
-    /// Checks the disc before keeping the path.
-    pub fn choose_iso(&mut self, path: PathBuf) -> Result<(), String> {
-        let disc = inspect(&path).inspect_err(|error| {
+    /// Keeps the ISO if [`inspect`] accepted it; `disc` is its result, read off the interface
+    /// thread.
+    pub fn choose_iso(&mut self, path: PathBuf, disc: Result<Disc, String>) -> Result<(), String> {
+        let disc = disc.inspect_err(|error| {
             log::warn!("ISO rejected {}: {error}", path.display());
         })?;
         log::info!(
@@ -320,7 +299,10 @@ impl Backend {
             } else {
                 "--window"
             })
-            .env("PS2_SCALE", settings.resolution.ps2_scale(settings.widescreen))
+            .env(
+                "PS2_SCALE",
+                settings.resolution.ps2_scale(settings.widescreen),
+            )
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
@@ -355,6 +337,49 @@ impl Backend {
     }
 }
 
+/// The inputs of [`status`]: the data folder, the engine and the chosen ISO.
+pub struct StatusInputs {
+    pub root: PathBuf,
+    pub engine: Engine,
+    pub iso: Option<PathBuf>,
+}
+
+/// Checks the tools, the disc (the SHA-256 of `CORE.GT4`), the stamp and what the game recorded.
+/// It reads files and runs `xcode-select`, so it runs on the background executor, never in a
+/// click handler.
+pub fn status(inputs: &StatusInputs) -> Status {
+    let StatusInputs { root, engine, iso } = inputs;
+    let tools = tools::check(matches!(engine, Engine::Source(_)));
+    let (disc, disc_error) = match iso {
+        None => (None, None),
+        Some(path) => match inspect(path) {
+            Ok(disc) => (Some(disc), None),
+            Err(error) => (None, Some(error)),
+        },
+    };
+    let freshness = disc
+        .as_ref()
+        .map(|disc| stamp::check(root, engine, &disc.path));
+    let never_prepared = matches!(freshness, Some(Ok(stamp::Freshness::NotPrepared)));
+    let (ready, reason) = match freshness {
+        None => (false, None),
+        Some(Ok(freshness)) => (freshness.reason().is_none(), freshness.reason()),
+        Some(Err(error)) => (false, Some(error.to_string())),
+    };
+    let stamp = stamp::Stamp::read(root);
+    Status {
+        tools,
+        disc,
+        disc_error,
+        ready,
+        reason,
+        never_prepared,
+        pending: pipeline::pending(root),
+        prepared: stamp.is_some(),
+        game_build: stamp.and_then(|stamp| stamp.build),
+    }
+}
+
 /// What the Settings, Controls and Memory card screens use.
 impl Backend {
     /// Writes the settings; the ISO changes only through [`Backend::choose_iso`], which
@@ -372,11 +397,28 @@ impl Backend {
         Controls::default()
     }
 
-    pub fn card_status(&self) -> CardState {
-        let path = self.layout().memcard();
-        let exists = path.is_file();
+    /// The card files, for the Memory card screen's background tasks.
+    pub fn card_files(&self) -> CardFiles {
+        CardFiles {
+            root: self.root.clone(),
+            card: self.layout().memcard(),
+        }
+    }
+}
+
+/// The slot 1 card and the backups folder. The Memory card screen reads and copies them on the
+/// background executor: the card is 8 MiB and a backup copies it.
+#[derive(Clone)]
+pub struct CardFiles {
+    pub root: PathBuf,
+    pub card: PathBuf,
+}
+
+impl CardFiles {
+    pub fn status(&self) -> CardState {
+        let exists = self.card.is_file();
         let (card, error) = if exists {
-            match memcard::read_file(&path) {
+            match memcard::read_file(&self.card) {
                 Ok(card) => (Some(card), None),
                 Err(error) => (None, Some(error)),
             }
@@ -384,42 +426,35 @@ impl Backend {
             (None, None)
         };
         CardState {
-            path,
+            path: self.card.clone(),
             exists,
             card,
             error,
         }
     }
 
-    pub fn card_backups(&self) -> Vec<memcard::Backup> {
+    pub fn backups(&self) -> Vec<memcard::Backup> {
         memcard::backups(&self.root)
     }
 
-    pub fn card_backup(&self) -> Result<PathBuf, String> {
-        memcard::backup(&self.layout().memcard(), &self.root)
+    pub fn backup(&self) -> Result<PathBuf, String> {
+        memcard::backup(&self.card, &self.root)
     }
 
     /// Swaps the game's card for another (a PCSX2 `.ps2` or a backup); the
-    /// current one becomes a backup first.
-    pub fn card_import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
-        if self.busy == Busy::Playing {
-            return Err(t(
-                "feche o jogo antes de trocar o memory card",
-                "close the game before changing the memory card",
-            )
-            .into());
-        }
-        memcard::import(path, &self.layout().memcard(), &self.root)
+    /// current one becomes a backup first. The caller checks that the game is closed.
+    pub fn import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
+        memcard::import(path, &self.card, &self.root)
     }
 
-    pub fn card_export(&self, path: &Path) -> Result<(), String> {
-        memcard::export(&self.layout().memcard(), path)
+    pub fn export(&self, path: &Path) -> Result<(), String> {
+        memcard::export(&self.card, path)
     }
 }
 
 /// The disc, only if it is the tested one, whole and unmodified (#148): anything else is refused with its own
 /// message before a preparation can start.
-fn inspect(path: &Path) -> Result<Disc, String> {
+pub fn inspect(path: &Path) -> Result<Disc, String> {
     let disc = prep::disc::check(path)?;
     Ok(Disc {
         path: path.to_path_buf(),

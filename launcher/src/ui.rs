@@ -32,6 +32,11 @@ pub fn card(p: &Palette, title: &str, children: Vec<AnyElement>) -> Div {
 
 /// Colored notice banner.
 pub fn note(p: &Palette, tone: Tone, text: impl Into<SharedString>) -> Div {
+    note_box(p, tone).child(text.into())
+}
+
+/// The banner's box, without the text.
+pub fn note_box(p: &Palette, tone: Tone) -> Div {
     let (bg, border) = p.note(tone);
     div()
         .my(px(8.))
@@ -42,7 +47,6 @@ pub fn note(p: &Palette, tone: Tone, text: impl Into<SharedString>) -> Div {
         .border_color(border)
         .bg(bg)
         .text_color(p.text)
-        .child(text.into())
 }
 
 pub fn muted(p: &Palette, text: impl Into<SharedString>) -> Div {

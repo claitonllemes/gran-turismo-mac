@@ -17,7 +17,7 @@ use prep::tr;
 
 use crate::app::Launcher;
 use crate::memcard::{Backup, Save};
-use crate::state::{Busy, CardState};
+use crate::state::{Busy, CardFiles, CardState};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
@@ -30,58 +30,101 @@ fn filter() -> &'static str {
 /// The screen's own state.
 #[derive(Default)]
 pub struct State {
-    /// `None` until the first read: the screen shows a reading message.
+    /// `None` until the first read: the screen shows a reading message. Later reads keep
+    /// the last one on screen until they finish.
     card: Option<CardState>,
     backups: Vec<Backup>,
     /// The result of the last action that succeeded.
     message: Option<SharedString>,
+    /// Reads, backups, imports and exports running: the buttons wait for them.
+    working: u32,
 }
 
 /// Called when the tab opens.
 pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    load(this);
-    cx.notify();
+    run(this, cx, |_| None);
 }
 
 /// Called when the game closes: the game may have written to the card.
 pub fn on_game_exit(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    load(this);
+    run(this, cx, |_| None);
+}
+
+/// Runs `job` on the background executor and re-reads the card and the backups there too: the
+/// card is 8 MiB and a backup copies it, so nothing here blocks the window. Then shows the
+/// result: the message on the card or the error on the red banner. A `job` that returns `None`
+/// only reads.
+fn run(
+    this: &mut Launcher,
+    cx: &mut Context<Launcher>,
+    job: impl FnOnce(&CardFiles) -> Option<Result<String, String>> + Send + 'static,
+) {
+    this.card.working += 1;
+    let files = this.backend.card_files();
+    let task = cx.background_executor().spawn(async move {
+        let result = job(&files);
+        (result, files.status(), files.backups())
+    });
+    cx.spawn(async move |this, cx| {
+        let (result, card, backups) = task.await;
+        let _ = this.update(cx, |this, cx| {
+            this.card.working -= 1;
+            this.card.card = Some(card);
+            this.card.backups = backups;
+            match result {
+                None => cx.notify(),
+                Some(result) => {
+                    this.card.message = None;
+                    let result = result.map(|message| this.card.message = Some(message.into()));
+                    this.attempt(result, cx);
+                }
+            }
+        });
+    })
+    .detach();
     cx.notify();
 }
 
-/// Re-reads the card and the backups.
-fn load(this: &mut Launcher) {
-    this.card.card = Some(this.backend.card_status());
-    this.card.backups = this.backend.card_backups();
-}
-
-/// Shows the result of an action: the message on the card or the error on the red
-/// banner. Then re-reads the card.
-fn finish(this: &mut Launcher, result: Result<String, String>, cx: &mut Context<Launcher>) {
-    this.card.message = None;
-    let result = result.map(|message| this.card.message = Some(message.into()));
-    load(this);
-    this.attempt(result, cx);
-}
-
 fn backup(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    let result = this
-        .backend
-        .card_backup()
-        .map(|path| tr!("Backup salvo: {}", "Backup saved: {}", path.display()));
-    finish(this, result, cx);
+    run(this, cx, |files| {
+        Some(
+            files
+                .backup()
+                .map(|path| tr!("Backup salvo: {}", "Backup saved: {}", path.display())),
+        )
+    });
+}
+
+/// The game must be closed to swap the card: it writes the card while it runs.
+fn closed(this: &mut Launcher, cx: &mut Context<Launcher>) -> bool {
+    if this.backend.busy == Busy::Playing {
+        this.attempt(
+            Err(t(
+                "feche o jogo antes de trocar o memory card",
+                "close the game before changing the memory card",
+            )
+            .into()),
+            cx,
+        );
+        return false;
+    }
+    true
 }
 
 fn import(this: &mut Launcher, path: PathBuf, cx: &mut Context<Launcher>) {
-    let result = this.backend.card_import(&path).map(|saved| match saved {
-        Some(saved) => tr!(
-            "Card importado. O anterior ficou em {}.",
-            "Card imported. The previous one is in {}.",
-            saved.display()
-        ),
-        None => t("Card importado.", "Card imported.").into(),
+    if !closed(this, cx) {
+        return;
+    }
+    run(this, cx, move |files| {
+        Some(files.import(&path).map(|saved| match saved {
+            Some(saved) => tr!(
+                "Card importado. O anterior ficou em {}.",
+                "Card imported. The previous one is in {}.",
+                saved.display()
+            ),
+            None => t("Card importado.", "Card imported.").into(),
+        }))
     });
-    finish(this, result, cx);
 }
 
 fn choose_import(cx: &mut Context<Launcher>) {
@@ -148,14 +191,15 @@ fn choose_export(cx: &mut Context<Launcher>) {
         };
         let path = file.path().to_path_buf();
         let _ = this.update(cx, |this, cx| {
-            let result = this.backend.card_export(&path).map(|()| {
-                tr!(
-                    "Card exportado para {}.",
-                    "Card exported to {}.",
-                    path.display()
-                )
+            run(this, cx, move |files| {
+                Some(files.export(&path).map(|()| {
+                    tr!(
+                        "Card exportado para {}.",
+                        "Card exported to {}.",
+                        path.display()
+                    )
+                }))
             });
-            finish(this, result, cx);
         });
     })
     .detach();
@@ -179,11 +223,16 @@ fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
             return;
         }
         let _ = this.update(cx, |this, cx| {
-            let result = this
-                .backend
-                .card_import(&path)
-                .map(|_| tr!("{name} restaurado.", "{name} restored."));
-            finish(this, result, cx);
+            if !closed(this, cx) {
+                return;
+            }
+            run(this, cx, move |files| {
+                Some(
+                    files
+                        .import(&path)
+                        .map(|_| tr!("{name} restaurado.", "{name} restored.")),
+                )
+            });
         });
     })
     .detach();
@@ -197,6 +246,7 @@ pub fn render(
 ) -> Vec<AnyElement> {
     let playing = this.backend.busy == Busy::Playing;
     let state = &this.card;
+    let working = state.working > 0;
     let exists = state.card.as_ref().is_some_and(|c| c.exists);
 
     let mut items: Vec<AnyElement> = Vec::new();
@@ -218,17 +268,17 @@ pub fn render(
     items.push(any(row()
         .child(
             ui::button("card-backup", t("Fazer backup", "Back Up"))
-                .disabled(!exists)
+                .disabled(!exists || working)
                 .on_click(cx.listener(|this, _, _, cx| backup(this, cx))),
         )
         .child(
             ui::button("card-import", t("Importar do PCSX2…", "Import from PCSX2…"))
-                .disabled(playing)
+                .disabled(playing || working)
                 .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
         )
         .child(
             ui::button("card-export", t("Exportar…", "Export…"))
-                .disabled(!exists)
+                .disabled(!exists || working)
                 .on_click(cx.listener(|_, _, _, cx| choose_export(cx))),
         )));
     if playing {
@@ -275,7 +325,7 @@ pub fn render(
                             ElementId::Name(format!("restore-{}", backup.name).into()),
                             t("Restaurar", "Restore"),
                         )
-                        .disabled(playing)
+                        .disabled(playing || working)
                         .on_click(cx.listener(move |_, _, _, cx| confirm_restore(&restore, cx))),
                     ))
             })
