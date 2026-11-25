@@ -14,7 +14,9 @@
 #include <sys/resource.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -145,6 +147,13 @@ SDL_GameController *g_pads[2] = {};
 std::uint64_t g_last = 0;
 bool g_threaded = false;
 std::atomic<int> g_volume{100};
+// The player's options and where the menu keeps them (runner/options.hpp); empty keeps none.
+runner::Options g_player_options;
+std::string g_options_path;
+
+void keep_options() {
+    if (!g_options_path.empty()) runner::save_options(g_options_path, g_player_options);
+}
 
 void toggle_fullscreen() {
     const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
@@ -210,7 +219,9 @@ void poll_port(int port) {
         ps2::set_pad_connected(port, plugged[port]);
     }
     std::uint16_t pressed = 0;
-    std::uint8_t l2 = 0xFF, r2 = 0xFF;
+    // Pressure per PS2 button bit: a pressed button with no analog input is fully pressed.
+    std::array<std::uint8_t, 16> pressure;
+    pressure.fill(0xFF);
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
     if (port == 0) {
         // the keys on the D-pad also push the left stick all the way, since GT4 steers with it
@@ -227,16 +238,21 @@ void poll_port(int port) {
     if (pad) {
         for (const PadBinding &b : g_pad_buttons)
             if (b.button != kNoButton && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
-        // a trigger gives L2/R2 pressure unless a button already holds them fully pressed
+        // A trigger gives its pressure to whatever button it is bound to (#133): GT4 accelerates with Cross by default,
+        // so RT on Cross is an analog throttle. A key or a button that holds the same PS2 button presses it fully;
+        // two triggers on one button give the deeper one.
+        const std::uint16_t digital = pressed;
+        std::uint16_t analog = 0;
         for (const PadBinding &b : g_pad_buttons) {
-            if (b.button != kNoButton || (pressed & b.mask)) continue;
+            if (b.button != kNoButton || (digital & b.mask)) continue;
             const int v = SDL_GameControllerGetAxis(pad, b.axis);
             if (v <= 2000) continue;
-            pressed |= b.mask;
-            const auto pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
-            if (b.mask == kL2) l2 = pressure;
-            if (b.mask == kR2) r2 = pressure;
+            const auto value = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
+            std::uint8_t &p = pressure[static_cast<std::size_t>(std::countr_zero(b.mask))];
+            p = analog & b.mask ? std::max(p, value) : value;
+            analog |= b.mask;
         }
+        pressed |= analog;
         if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
@@ -248,17 +264,22 @@ void poll_port(int port) {
     if (muted[port]) {
         if (!menu::is_open() && !pressed) muted[port] = false;
         pressed = 0;
-        l2 = r2 = 0xFF;
+        pressure.fill(0xFF);
         lx = ly = rx = ry = 0x80;
     }
     rumble(port);
-    static std::uint64_t last[2] = {~0ull, ~0ull};
-    const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
-                                (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
+    struct State {
+        std::uint16_t pressed = 0;
+        std::array<std::uint8_t, 4> axes{};
+        std::array<std::uint8_t, 16> pressure{};
+        bool sent = false;
+        bool operator==(const State &) const = default;
+    };
+    static State last[2];
+    const State state{pressed, {rx, ry, lx, ly}, pressure, true};
     if (state == last[port]) return;
     last[port] = state;
-    ps2::set_pad_pressure(8, l2, port);
-    ps2::set_pad_pressure(9, r2, port);
+    for (int bit = 0; bit < 16; ++bit) ps2::set_pad_pressure(bit, pressure[static_cast<std::size_t>(bit)], port);
     ps2::set_pad_buttons(pressed, port);
     ps2::set_pad_axis(0, rx, port);
     ps2::set_pad_axis(1, ry, port);
@@ -568,7 +589,11 @@ void keep_awake() {
 
 }
 
-bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file) {
+bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file,
+                 const std::string &options_path, const runner::Options &options) {
+    g_options_path = options_path;
+    g_player_options = options;
+    g_volume.store(options.volume);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
@@ -598,10 +623,21 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     menu::Config config;
     config.states_dir = states_dir;
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
+    config.volume = options.volume;
+    config.full_triggers = options.full_triggers;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
-    actions.set_volume = [](int percent) { g_volume.store(percent); };
+    actions.set_volume = [](int percent) {
+        g_volume.store(percent);
+        g_player_options.volume = percent;
+        keep_options();
+    };
+    actions.set_full_triggers = [](bool on) {
+        g_player_options.full_triggers = on;
+        runner::apply_options(g_player_options);
+        keep_options();
+    };
     actions.quit = [] {
         std::fprintf(stderr, "[window] Quit chosen in the in-game menu\n");
         ps2::halt("window closed");

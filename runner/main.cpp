@@ -1,5 +1,6 @@
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
+#include "options.hpp"
 #include "window.hpp"
 
 #include <cstdio>
@@ -21,7 +22,7 @@ int usage() {
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive]\n"
                  "              [--patches file]\n"
-                 "              [--states dir] [--stamp prep.stamp] [--upscale off|metalfx] [--renderer hw|cpu]\n");
+                 "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n");
     return 2;
 }
 
@@ -31,7 +32,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     bool window = false, fullscreen = false;
-    std::string load_path, controls, states_dir, stamp_file;
+    std::string load_path, controls, states_dir, stamp_file, options_path;
     std::uint64_t run_frames = 0;
     // The Metal backend draws and presents in every run (#62); --renderer cpu (PS2_GS=cpu) leaves the drawing to the CPU rasteriser at 1x.
     setenv("PS2_GS_RENDERER", "hw", 1);
@@ -84,6 +85,7 @@ int main(int argc, char **argv) {
         else if (a == "--controls" && i + 1 < argc) controls = argv[++i];
         else if (a == "--states" && i + 1 < argc) states_dir = argv[++i];
         else if (a == "--stamp" && i + 1 < argc) stamp_file = argv[++i];
+        else if (a == "--options" && i + 1 < argc) options_path = argv[++i];
         else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -97,7 +99,10 @@ int main(int argc, char **argv) {
         else return usage();
     }
 
-    if (window && !open_window(fullscreen, controls, states_dir, stamp_file)) return 1;
+    // The player's options apply in headless runs too, so a run can be checked with an option on.
+    const runner::Options options = options_path.empty() ? runner::Options{} : runner::load_options(options_path);
+    runner::apply_options(options);
+    if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options)) return 1;
     register_generated_code();
     register_generated_vu();
     const auto emulate = [&]() -> int {

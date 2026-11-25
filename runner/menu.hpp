@@ -13,6 +13,8 @@ struct Actions {
     std::function<void()> toggle_fullscreen;
     std::function<bool()> fullscreen;
     std::function<void(int percent)> set_volume;
+    // Throttle and brake across the whole trigger travel (#133).
+    std::function<void(bool on)> set_full_triggers;
     std::function<void()> quit;
     // The controller's Home button (#120): 0 nothing to set, 1 macOS keeps it, 2 the game has it. Read when the menu opens.
     std::function<int()> home_button;
@@ -26,6 +28,7 @@ struct Config {
     // The text of prep.stamp: a state only loads under the preparation that wrote it.
     std::string stamp;
     int volume = 100;
+    bool full_triggers = false;
 };
 
 void init(const Config &config, Actions actions);

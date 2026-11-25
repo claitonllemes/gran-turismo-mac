@@ -105,7 +105,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kHomeButton, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kTriggers, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -114,6 +114,7 @@ Config g_config;
 Actions g_actions;
 std::atomic<bool> g_open{false};
 int g_row = 0, g_slot = 0, g_volume = 100;
+bool g_full_triggers = false;
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 Uint32 g_toast_until = 0;
@@ -214,6 +215,9 @@ void change(int row, int step) {
     else if (row == kVolume) {
         g_volume = std::clamp(g_volume + step * 10, 0, 100);
         if (g_actions.set_volume) g_actions.set_volume(g_volume);
+    } else if (row == kTriggers) {
+        g_full_triggers = !g_full_triggers;
+        if (g_actions.set_full_triggers) g_actions.set_full_triggers(g_full_triggers);
     } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
 }
 
@@ -224,6 +228,7 @@ void activate() {
     case kSave: save(); return;
     case kLoad: load(); return;
     case kFullscreen: change(kFullscreen, 1); break;
+    case kTriggers: change(kTriggers, 1); break;
     case kHomeButton:
         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
         if (g_home_button != 0 && g_actions.open_home_button_settings) {
@@ -248,6 +253,7 @@ std::string row_label(int row) {
     case kLoad: return "CARREGAR ESTADO";
     case kFullscreen: return "TELA CHEIA";
     case kVolume: return "VOLUME";
+    case kTriggers: return "GATILHO COMPLETO";
     case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
@@ -257,6 +263,7 @@ std::string row_value(int row) {
     if (row == kSlot) return "< " + std::to_string(g_slot + 1) + " >";
     if (row == kFullscreen) return g_actions.fullscreen && g_actions.fullscreen() ? "SIM" : "NAO";
     if (row == kVolume) return "< " + std::to_string(g_volume) + "% >";
+    if (row == kTriggers) return g_full_triggers ? "SIM" : "NAO";
     if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }
@@ -272,7 +279,7 @@ void render() {
     }
     Canvas canvas(width, height);
     if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 480, row_h = 40, scale = 3;
+        constexpr int panel_w = 520, panel_h = 520, row_h = 40, scale = 3;
         const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
         canvas.rect(0, 0, width, height, {0, 0, 0, 90});
         canvas.rect(px, py, panel_w, panel_h, kPanel);
@@ -316,6 +323,7 @@ void init(const Config &config, Actions actions) {
     g_config = config;
     g_actions = std::move(actions);
     g_volume = std::clamp(config.volume, 0, 100);
+    g_full_triggers = config.full_triggers;
 }
 
 bool is_open() { return g_open.load(); }
