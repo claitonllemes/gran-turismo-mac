@@ -99,9 +99,7 @@ int main(int argc, char **argv) {
         else return usage();
     }
 
-    // The player's options apply in headless runs too, so a run can be checked with an option on.
     const runner::Options options = options_path.empty() ? runner::Options{} : runner::load_options(options_path);
-    runner::apply_options(options);
     if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options)) return 1;
     register_generated_code();
     register_generated_vu();

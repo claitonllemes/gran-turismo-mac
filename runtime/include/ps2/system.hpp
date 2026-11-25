@@ -2,7 +2,6 @@
 
 #include "cpu.hpp"
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -63,15 +62,6 @@ struct Options {
 };
 
 extern Options g_options;
-
-// Player options that the game's hooks read while the game runs (epic #132). The runner's menu changes them on the
-// window thread, so they are atomics; every one is off by default, so the game plays as on a PS2.
-struct Gameplay {
-    // Throttle and brake follow the whole trigger travel instead of saturating at 18% and 33% (#133).
-    std::atomic<bool> full_triggers{false};
-};
-
-extern Gameplay g_gameplay;
 
 struct ThreadContext {
     Reg128 r[32];

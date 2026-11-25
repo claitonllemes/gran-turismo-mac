@@ -36,7 +36,6 @@ namespace ps2 {
 
 Cpu g_cpu;
 Options g_options;
-Gameplay g_gameplay;
 
 namespace {
 

@@ -19,7 +19,7 @@
 001101C8 8E820064 license_demo   # lw v0, 0x64(s4), in 0x001100D0 (demo inputs)
 00110328 8E820064 license_demo   # lw v0, 0x64(s4), in 0x00110230 (replay inputs)
 
-# Pedals (pedals.cpp): throttle and brake across the whole trigger travel with the player's "full trigger range" (#133).
+# Pedals (pedals.cpp): throttle and brake across the whole trigger travel (#133).
 # Both sites are the clamp of 2 x pressure in the pad mapper, right after the pedal's divisor is loaded.
 0043BF00 00A2180A pedal_range   # movz v1, a1, v0: throttle, after addiu a3, zero, 35
 0043BF60 00A2180A pedal_range   # movz v1, a1, v0: brake, after addiu a3, zero, 65

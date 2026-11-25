@@ -624,7 +624,6 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.states_dir = states_dir;
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
     config.volume = options.volume;
-    config.full_triggers = options.full_triggers;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
@@ -633,11 +632,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.volume = percent;
         keep_options();
     };
-    actions.set_full_triggers = [](bool on) {
-        g_player_options.full_triggers = on;
-        runner::apply_options(g_player_options);
-        keep_options();
-    };
+
     actions.quit = [] {
         std::fprintf(stderr, "[window] Quit chosen in the in-game menu\n");
         ps2::halt("window closed");
