@@ -338,6 +338,12 @@ void poll() {
     menu::tick();
     poll_port(0);
     poll_port(1);
+    // The FoV zoom (#163) also changes in a race through R3 + D-pad (gt4/fov.cpp): kept once R3 is let go.
+    const int fov = ps2::g_gameplay.fov_steps.load(std::memory_order_relaxed);
+    if (fov != g_player_options.fov_steps && !(ps2::pad_buttons(0) & kR3)) {
+        g_player_options.fov_steps = fov;
+        keep_options();
+    }
 }
 
 constexpr Uint32 kAudioBytesPerMs = 48 * 4;
@@ -639,6 +645,10 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     actions.set_volume = [](int percent) {
         g_volume.store(percent);
         g_player_options.volume = percent;
+        keep_options();
+    };
+    actions.fov_changed = [] {
+        g_player_options.fov_steps = ps2::g_gameplay.fov_steps.load();
         keep_options();
     };
 

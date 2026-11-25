@@ -105,7 +105,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kHomeButton, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -214,6 +214,14 @@ void change(int row, int step) {
     else if (row == kVolume) {
         g_volume = std::clamp(g_volume + step * 10, 0, 100);
         if (g_actions.set_volume) g_actions.set_volume(g_volume);
+    } else if (row == kZoom) {
+        // FoV zoom (#163): 1/16 steps from 0.50X to 2.00X; a value the pad combination left between two goes to the next one.
+        const int now = ps2::g_gameplay.fov_steps.load(), down = now >= 0 ? now / 8 * 8 : -((-now + 7) / 8 * 8);
+        const int next = std::clamp(step > 0 ? down + 8 : (down == now ? now - 8 : down), -64, 128);
+        if (next != now) {
+            ps2::g_gameplay.fov_steps.store(next);
+            if (g_actions.fov_changed) g_actions.fov_changed();
+        }
     } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
 }
 
@@ -248,6 +256,7 @@ std::string row_label(int row) {
     case kLoad: return "CARREGAR ESTADO";
     case kFullscreen: return "TELA CHEIA";
     case kVolume: return "VOLUME";
+    case kZoom: return "ZOOM";
     case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
@@ -257,6 +266,11 @@ std::string row_value(int row) {
     if (row == kSlot) return "< " + std::to_string(g_slot + 1) + " >";
     if (row == kFullscreen) return g_actions.fullscreen && g_actions.fullscreen() ? "SIM" : "NAO";
     if (row == kVolume) return "< " + std::to_string(g_volume) + "% >";
+    if (row == kZoom) {
+        char k[16];
+        std::snprintf(k, sizeof k, "%.2fX", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
+        return std::string("< ") + k + " >";
+    }
     if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }
@@ -272,7 +286,7 @@ void render() {
     }
     Canvas canvas(width, height);
     if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 480, row_h = 40, scale = 3;
+        constexpr int panel_w = 520, panel_h = 520, row_h = 40, scale = 3;
         const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
         canvas.rect(0, 0, width, height, {0, 0, 0, 90});
         canvas.rect(px, py, panel_w, panel_h, kPanel);

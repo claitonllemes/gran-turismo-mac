@@ -1,6 +1,7 @@
 #include "options.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -17,6 +18,7 @@ Options load_options(const std::string &path) {
         std::string name, value;
         if (!(fields >> name >> value)) continue;
         if (name == "volume") options.volume = std::clamp(std::atoi(value.c_str()), 0, 100);
+        else if (name == "fov") options.fov_steps = std::clamp(static_cast<int>(std::lround((std::atof(value.c_str()) - 1.0) * 128.0)), -64, 128);
         else std::fprintf(stderr, "[options] %s: unknown option \"%s\" left out\n", path.c_str(), name.c_str());
     }
     return options;
@@ -28,6 +30,11 @@ bool save_options(const std::string &path, const Options &options) {
         std::ofstream out(partial, std::ios::trunc);
         out << "# Written by gt4-run's in-game menu\n"
             << "volume " << options.volume << "\n";
+        if (options.fov_steps != 0) {
+            char k[32];
+            std::snprintf(k, sizeof k, "%.7g", 1.0 + options.fov_steps / 128.0);
+            out << "fov " << k << "\n";
+        }
         if (!out) {
             std::fprintf(stderr, "[options] cannot write %s\n", partial.c_str());
             return false;

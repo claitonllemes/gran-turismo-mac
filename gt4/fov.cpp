@@ -12,13 +12,14 @@
 //
 // The hook gives `at` the bits of a factor k instead of 1.0, so the projection becomes x = y = k and focal = k / t with the
 // game's own div.s: k above 1 zooms in (a narrower field of view), below 1 zooms out. With k = 1 it writes the same bits
-// the lui did, so the game is unchanged until the combination is used. Only the driving cameras run that function: not
+// the lui did, so the game is unchanged until the zoom is changed. Only the driving cameras run that function: not
 // the menus, the presentation cameras at the start of a race or the license fail screen's replay (#134).
 //
 // k = 1 + n / 128 with n from -64 to +128 (0.5 to 2.0, exact in f32), one step per game frame while the combination is
 // held, stopping at both ends: the whole range up takes about 2 s. It follows player 1's pad as the runtime has it from the
 // runner or from --press (not the game's RAM), and it is read only where the projection is set, so it steps only while a
-// race camera draws. The value is not saved: it lasts for the session (races and menus) until L3 + R3 or the next start.
+// race camera draws. k lives in ps2::g_gameplay.fov_steps, which the runner's in-game menu (ZOOM row) also changes and
+// keeps in options.txt with the combination's changes (#163), so it lasts across races, menus and starts until L3 + R3.
 // The D-pad still reaches the game, as nothing in a race uses up or down; in a menu the combination only moves the cursor.
 //
 // The site, the constant's meaning and the rule (step, range, combination) come from GT4Recomp
@@ -42,7 +43,6 @@ namespace {
 constexpr std::uint16_t kL3 = 1u << 1, kR3 = 1u << 2, kUp = 1u << 4, kDown = 1u << 6;
 constexpr int kStepsPerUnit = 128, kMinSteps = -64, kMaxSteps = 128;
 
-int g_steps = 0;
 std::uint64_t g_frame = ~0ull;
 
 int next_steps(int steps, std::uint16_t held) {
@@ -64,14 +64,16 @@ bool fov_zoom(ps2::Cpu &c) {
         static const bool log = std::getenv("PS2_FOV_LOG") != nullptr;
         if (log && frame > g_frame + 2) std::fprintf(stderr, "[fov] frame %llu: race camera\n", static_cast<unsigned long long>(frame));
         g_frame = frame;
-        const int steps = next_steps(g_steps, ps2::pad_buttons(0));
-        if (steps != g_steps) {
+        const int now = ps2::g_gameplay.fov_steps.load(std::memory_order_relaxed);
+        const int steps = next_steps(now, ps2::pad_buttons(0));
+        if (steps != now) {
             if (log) std::fprintf(stderr, "[fov] frame %llu: k %.4f\n", static_cast<unsigned long long>(frame), 1.0 + steps / 128.0);
-            g_steps = steps;
+            ps2::g_gameplay.fov_steps.store(steps, std::memory_order_relaxed);
         }
     }
-    if (g_steps == 0) return false;
-    const float k = 1.0f + static_cast<float>(g_steps) / static_cast<float>(kStepsPerUnit);
+    const int steps = ps2::g_gameplay.fov_steps.load(std::memory_order_relaxed);
+    if (steps == 0) return false;
+    const float k = 1.0f + static_cast<float>(steps) / static_cast<float>(kStepsPerUnit);
     ps2::set32(c.r[1], std::bit_cast<std::uint32_t>(k));
     return false;
 }

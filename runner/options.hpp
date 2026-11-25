@@ -8,6 +8,8 @@ namespace runner {
 
 struct Options {
     int volume = 100;
+    // FoV zoom (#163): k = 1 + fov_steps / 128, -64 to 128; kept as "fov <k>".
+    int fov_steps = 0;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.

@@ -2,6 +2,7 @@
 
 #include "cpu.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -62,6 +63,15 @@ struct Options {
 };
 
 extern Options g_options;
+
+// Player options that native hooks read while the game runs (epic #132). The runner's menu changes them on the window
+// thread and hooks on the EE thread, so they are atomics; each is neutral by default.
+struct Gameplay {
+    // FoV zoom (#134, #163): the race camera's projection scales by k = 1 + fov_steps / 128, from -64 (0.5) to 128 (2.0).
+    std::atomic<int> fov_steps{0};
+};
+
+extern Gameplay g_gameplay;
 
 struct ThreadContext {
     Reg128 r[32];

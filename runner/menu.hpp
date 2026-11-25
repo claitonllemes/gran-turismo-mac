@@ -13,6 +13,8 @@ struct Actions {
     std::function<void()> toggle_fullscreen;
     std::function<bool()> fullscreen;
     std::function<void(int percent)> set_volume;
+    // FoV zoom (#163): keeps the step count the menu set in ps2::g_gameplay.
+    std::function<void()> fov_changed;
     std::function<void()> quit;
     // The controller's Home button (#120): 0 nothing to set, 1 macOS keeps it, 2 the game has it. Read when the menu opens.
     std::function<int()> home_button;
