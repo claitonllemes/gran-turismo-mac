@@ -177,9 +177,18 @@ bool attach_gpu() {
     return target.layer && ps2::attach_window(target);
 }
 
+// A stick axis as the PS2 byte GT4 expects (#149). GT4's pad wrapper (0x00560250) runs every stick axis through a
+// knot table (0x0064C4E8): bytes 90 to 165 read as centre, 29% of each half, and the rest is stretched to the end.
+// That band was made for the DualShock 2's stick; on a Mac controller it leaves the steering dead and then too steep.
+// So past a small host dead zone the reading starts just outside the band (166 or 89) and spans what is left of it
+// in proportion: after GT4's curve, the game sees the stick almost linearly. Always on, on all four axes.
 std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
-    const int v = SDL_GameControllerGetAxis(pad, a);
-    return static_cast<std::uint8_t>(std::clamp((v + 32768) >> 8, 0, 255));
+    constexpr int kDeadZone = 3277;  // 10% of the half travel
+    const int v = std::clamp(static_cast<int>(SDL_GameControllerGetAxis(pad, a)), -32767, 32767);
+    const int from_rest = std::abs(v) - kDeadZone;
+    if (from_rest <= 0) return 0x80;
+    const int steps = std::max(1, (90 * from_rest + (32767 - kDeadZone) / 2) / (32767 - kDeadZone));  // 1..90
+    return static_cast<std::uint8_t>(v > 0 ? 165 + steps : 90 - steps);
 }
 
 void rumble(int port) {
