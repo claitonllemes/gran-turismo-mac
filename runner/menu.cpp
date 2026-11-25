@@ -105,7 +105,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kHomeButton, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -222,6 +222,9 @@ void change(int row, int step) {
             ps2::g_gameplay.fov_steps.store(next);
             if (g_actions.fov_changed) g_actions.fov_changed();
         }
+    } else if (row == kCamera) {
+        ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
+        if (g_actions.camera_changed) g_actions.camera_changed();
     } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
 }
 
@@ -232,6 +235,7 @@ void activate() {
     case kSave: save(); return;
     case kLoad: load(); return;
     case kFullscreen: change(kFullscreen, 1); break;
+    case kCamera: change(kCamera, 1); break;
     case kHomeButton:
         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
         if (g_home_button != 0 && g_actions.open_home_button_settings) {
@@ -257,6 +261,7 @@ std::string row_label(int row) {
     case kFullscreen: return "TELA CHEIA";
     case kVolume: return "VOLUME";
     case kZoom: return "ZOOM";
+    case kCamera: return "CAMERA 360";
     case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
@@ -271,6 +276,7 @@ std::string row_value(int row) {
         std::snprintf(k, sizeof k, "%.2fX", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
         return std::string("< ") + k + " >";
     }
+    if (row == kCamera) return ps2::g_gameplay.camera_360.load() ? "SIM" : "NAO";
     if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }
@@ -286,7 +292,7 @@ void render() {
     }
     Canvas canvas(width, height);
     if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 520, row_h = 40, scale = 3;
+        constexpr int panel_w = 520, panel_h = 520, row_h = 36, scale = 3;
         const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
         canvas.rect(0, 0, width, height, {0, 0, 0, 90});
         canvas.rect(px, py, panel_w, panel_h, kPanel);

@@ -191,6 +191,16 @@ std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
     return static_cast<std::uint8_t>(v > 0 ? 165 + steps : 90 - steps);
 }
 
+// A stick axis in proportion, -1 to 1 past the same host dead zone, for hooks that read the host stick (#135).
+float tilt(SDL_GameController *pad, SDL_GameControllerAxis a) {
+    constexpr int kDeadZone = 3277;
+    const int v = std::clamp(static_cast<int>(SDL_GameControllerGetAxis(pad, a)), -32767, 32767);
+    const int from_rest = std::abs(v) - kDeadZone;
+    if (from_rest <= 0) return 0.0f;
+    const float t = static_cast<float>(from_rest) / static_cast<float>(32767 - kDeadZone);
+    return v > 0 ? t : -t;
+}
+
 void rumble(int port) {
     static double last_strong[2] = {};
     static bool last_weak[2] = {};
@@ -232,6 +242,7 @@ void poll_port(int port) {
     std::array<std::uint8_t, 16> pressure;
     pressure.fill(0xFF);
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
+    float turn = 0.0f;
     if (port == 0) {
         // the keys on the D-pad also push the left stick all the way, since GT4 steers with it
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
@@ -266,6 +277,7 @@ void poll_port(int port) {
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
         ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
+        turn = tilt(pad, SDL_CONTROLLER_AXIS_RIGHTX);
     }
     // The menu owns the input while it is open; what was held when it closed stays muted until it is let go.
     static bool muted[2] = {};
@@ -275,7 +287,10 @@ void poll_port(int port) {
         pressed = 0;
         pressure.fill(0xFF);
         lx = ly = rx = ry = 0x80;
+        turn = 0.0f;
     }
+    // The 360-degree camera (gt4/camera.cpp) turns with the right stick X in proportion, not with GT4's byte.
+    ps2::set_pad_tilt(0, turn, port);
     rumble(port);
     struct State {
         std::uint16_t pressed = 0;
@@ -649,6 +664,10 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     };
     actions.fov_changed = [] {
         g_player_options.fov_steps = ps2::g_gameplay.fov_steps.load();
+        keep_options();
+    };
+    actions.camera_changed = [] {
+        g_player_options.camera_360 = ps2::g_gameplay.camera_360.load();
         keep_options();
     };
 

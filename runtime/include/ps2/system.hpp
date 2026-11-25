@@ -69,6 +69,8 @@ extern Options g_options;
 struct Gameplay {
     // FoV zoom (#134, #163): the race camera's projection scales by k = 1 + fov_steps / 128, from -64 (0.5) to 128 (2.0).
     std::atomic<int> fov_steps{0};
+    // 360-degree chase camera (#135): the right stick turns the chase camera and no longer works the pedals. Off by default.
+    std::atomic<bool> camera_360{false};
 };
 
 extern Gameplay g_gameplay;
@@ -178,6 +180,10 @@ void set_pad_buttons(std::uint16_t pressed, int pad = 0);
 // player's pad here instead of the game's RAM (#134).
 std::uint16_t pad_buttons(int pad = 0);
 void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
+// A stick's tilt from -1 to 1 as the host reads it, before it becomes the byte GT4 sees (#149), from any thread: native
+// hooks that want the stick in proportion read it here (#135). Axes as set_pad_axis: 0 rx, 1 ry, 2 lx, 3 ly.
+void set_pad_tilt(int axis, float tilt, int pad = 0);
+float pad_tilt(int axis, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);
 void set_pad_connected(int pad, bool connected);
 std::uint16_t pad_rumble(int pad = 0);

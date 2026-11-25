@@ -130,7 +130,10 @@ void apply_presses() {
         std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};
         for (const AxisPress &p : g_options.axis_presses)
             if (g_frames >= p.frame && g_frames < p.frame + p.frames) axes[p.axis] = p.value;
-        for (int a = 0; a < 4; ++a) iop::sio2::set_axis(0, a, axes[a]);
+        for (int a = 0; a < 4; ++a) {
+            iop::sio2::set_axis(0, a, axes[a]);
+            set_pad_tilt(a, std::clamp((axes[a] - 128) / 127.0f, -1.0f, 1.0f));
+        }
     }
 }
 
@@ -686,6 +689,13 @@ std::uint64_t primitives_drawn() { return gs::primitives_drawn(); }
 void set_pad_buttons(std::uint16_t pressed, int pad) { iop::sio2::set_buttons(pad, pressed); }
 std::uint16_t pad_buttons(int pad) { return iop::sio2::buttons(pad); }
 void set_pad_axis(int axis, std::uint8_t value, int pad) { iop::sio2::set_axis(pad, axis, value); }
+namespace {
+std::atomic<float> g_pad_tilt[2][4];
+}
+void set_pad_tilt(int axis, float tilt, int pad) {
+    if (pad >= 0 && pad < 2 && axis >= 0 && axis < 4) g_pad_tilt[pad][axis].store(tilt, std::memory_order_relaxed);
+}
+float pad_tilt(int axis, int pad) { return pad >= 0 && pad < 2 && axis >= 0 && axis < 4 ? g_pad_tilt[pad][axis].load(std::memory_order_relaxed) : 0.0f; }
 void set_pad_pressure(int button, std::uint8_t value, int pad) { iop::sio2::set_pressure(pad, button, value); }
 void set_pad_connected(int pad, bool connected) { iop::sio2::set_connected(pad, connected); }
 std::uint16_t pad_rumble(int pad) { return iop::sio2::rumble(pad); }

@@ -10,6 +10,8 @@ struct Options {
     int volume = 100;
     // FoV zoom (#163): k = 1 + fov_steps / 128, -64 to 128; kept as "fov <k>".
     int fov_steps = 0;
+    // 360-degree chase camera on the right stick (#135): kept as "camera360 1" when on.
+    bool camera_360 = false;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.

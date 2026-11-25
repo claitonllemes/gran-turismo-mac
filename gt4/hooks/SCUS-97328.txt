@@ -27,3 +27,8 @@
 # FoV zoom (fov.cpp): R3 + D-pad up / down zooms the race camera, L3 + R3 resets it (#134).
 # The race camera's projection function 0x0037A170 loads 1.0 for the projection's x, y and focal scales.
 0037A1A8 44816000 fov_zoom   # mtc1 at, f12: right after lui at, 0x3F80 (1.0f)
+
+# 360-degree chase camera (camera.cpp): with the CAMERA 360 setting the right stick X turns the chase camera around the
+# car and the right stick Y no longer works the pedals (#135). Both hooks act only for one caller (ra).
+0036CC40 27BDFFE0 camera_turn     # addiu sp, sp, -32: entry of the heading difference, for ra 0x003456D8 (chase camera)
+004386F0 27BDFFF0 camera_pedals   # addiu sp, sp, -16: entry of the analog function store, for ra 0x0043BE74 (pad mapper)
