@@ -259,9 +259,11 @@ bool aspect_camera(ps2::Cpu &c) {
 }
 
 // 0x0039F498, `addiu sp, sp, -64` (entry of RaceDisplay::render): the HUD canvas, and the race shows.
+// It also tells the runner a race shows (ps2::note_race, #168), whatever the aspect setting.
 bool aspect_hud(ps2::Cpu &c) {
     if (new_request()) g_photo = g_request[2] == kPhotoRow;
     g_split = !apply_hud(c.r[4].w[0]);
+    ps2::note_race();
     const std::uint64_t frame = ps2::frame_count();
     if (g_ratio != kGame && !g_split && !g_photo) {
         g_fill_ratio.store(g_ratio, std::memory_order_relaxed);

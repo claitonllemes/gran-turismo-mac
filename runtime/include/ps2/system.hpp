@@ -79,6 +79,12 @@ struct Gameplay {
 
 extern Gameplay g_gameplay;
 
+// A race shows (#168): the game's race HUD hook (gt4/aspect.cpp, RaceDisplay::render) calls note_race every frame it draws,
+// on the EE thread; race_shows answers on any thread whether that happened in the last 30 frames. The runner makes the
+// controller's triggers pedals only while it is true, and R2/L2 elsewhere.
+void note_race();
+bool race_shows();
+
 struct ThreadContext {
     Reg128 r[32];
     Reg128 hi, lo;

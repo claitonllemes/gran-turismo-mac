@@ -62,7 +62,8 @@ constexpr SDL_GameControllerButton kNoButton = SDL_CONTROLLER_BUTTON_INVALID;
 
 // GT4's own default setup drives with Cross (gas) and Square (brake) and shifts a manual gearbox with R2 and L2, so
 // the triggers are the pedals: RT on Cross and LT on Square, with their pressure (#133). R2 and L2 have only their keys
-// (#167). The launcher's defaults (launcher/src/settings.rs, BUTTONS) are the same.
+// (#167). Outside a race the triggers are R2 and L2 whatever they are bound to (#168, poll_port). The launcher's
+// defaults (launcher/src/settings.rs, BUTTONS) are the same.
 std::vector<PadBinding> g_pad_buttons = {
     {SDL_CONTROLLER_BUTTON_A, kNoAxis, kCross},          {SDL_CONTROLLER_BUTTON_B, kNoAxis, kCircle},
     {SDL_CONTROLLER_BUTTON_X, kNoAxis, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kNoAxis, kTriangle},
@@ -263,17 +264,22 @@ void poll_port(int port) {
             if (b.button != kNoButton && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
         // A trigger gives its pressure to whatever button it is bound to (#133): GT4 accelerates with Cross by default,
         // so RT on Cross is an analog throttle. A key or a button that holds the same PS2 button presses it fully;
-        // two triggers on one button give the deeper one.
+        // two triggers on one button give the deeper one. That binding holds only while a race shows (#168): in the
+        // menus RT on Cross would pick and LT on Square go back, and button codes need R2/L2, so there RT is R2 and
+        // LT is L2, as on a DualShock 2.
+        const bool race = ps2::race_shows();
         const std::uint16_t digital = pressed;
         std::uint16_t analog = 0;
         for (const PadBinding &b : g_pad_buttons) {
-            if (b.button != kNoButton || (digital & b.mask)) continue;
+            if (b.button != kNoButton) continue;
+            const std::uint16_t mask = race ? b.mask : b.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? kR2 : kL2;
+            if (digital & mask) continue;
             const int v = SDL_GameControllerGetAxis(pad, b.axis);
             if (v <= 2000) continue;
             const auto value = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
-            std::uint8_t &p = pressure[static_cast<std::size_t>(std::countr_zero(b.mask))];
-            p = analog & b.mask ? std::max(p, value) : value;
-            analog |= b.mask;
+            std::uint8_t &p = pressure[static_cast<std::size_t>(std::countr_zero(mask))];
+            p = analog & mask ? std::max(p, value) : value;
+            analog |= mask;
         }
         pressed |= analog;
         if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);

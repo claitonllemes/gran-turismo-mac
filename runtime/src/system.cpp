@@ -485,6 +485,17 @@ bool load_state(const std::string &path) {
 }
 
 std::uint64_t frame_count() { return g_frames; }
+
+namespace {
+constexpr std::uint64_t kRaceFrames = 30;  // the race HUD pauses about 23 frames at a race start (#136)
+std::atomic<std::uint64_t> g_race_until{0};
+}
+
+void note_race() { g_race_until.store(g_frames + kRaceFrames, std::memory_order_relaxed); }
+bool race_shows() {
+    const std::uint64_t until = g_race_until.load(std::memory_order_relaxed);
+    return until != 0 && frame_count() <= until;
+}
 void set_frame_count(std::uint64_t frame) { g_frames = frame; }
 
 bool load_elf(const std::string &path, std::uint32_t &entry) {
