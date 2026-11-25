@@ -13,6 +13,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -449,6 +450,15 @@ void set_axis(int pad, int axis, std::uint8_t value) {
 
 void set_pressure(int pad, int button, std::uint8_t value) {
     if (pad >= 0 && pad < 2 && button >= 0 && button < 16) g_feel[pad].pressure[button] = value;
+}
+
+Input input(int pad) {
+    Input in;
+    if (pad < 0 || pad >= 2) return in;
+    in.buttons = g_pads[pad].buttons;
+    std::copy(std::begin(g_pads[pad].axes), std::end(g_pads[pad].axes), in.axes);
+    std::copy(std::begin(g_feel[pad].pressure), std::end(g_feel[pad].pressure), in.pressure);
+    return in;
 }
 
 void set_connected(int pad, bool connected) {

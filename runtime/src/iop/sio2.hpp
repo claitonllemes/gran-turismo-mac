@@ -19,6 +19,14 @@ void set_buttons(int pad, std::uint16_t pressed_mask);
 std::uint16_t buttons(int pad);
 void set_axis(int pad, int axis, std::uint8_t value);
 void set_pressure(int pad, int button, std::uint8_t value);
+// What the game reads from a pad at its next poll: the held buttons (set bit = held), the axes (rx, ry, lx, ly) and the
+// pressure byte per button bit. EE thread (#146).
+struct Input {
+    std::uint16_t buttons = 0;
+    std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};
+    std::uint8_t pressure[16] = {};
+};
+Input input(int pad);
 void set_connected(int pad, bool connected);
 std::uint16_t rumble(int pad);
 void flush_cards(bool at_exit = false);

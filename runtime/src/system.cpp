@@ -115,6 +115,68 @@ void dump_frame() {
     std::fclose(f);
 }
 
+// Controller input recording (#146). The host's pad writes (the window's controller and keyboard) normally reach the
+// pad at once, whenever the window thread polls. While a recording or a replay runs they are held instead and reach the
+// pad at a vblank, so the game reads during a frame exactly the values a line of the file holds:
+//
+//   <frame> <buttons> <rx><ry><lx><ly> <pressure> <tilt rx> <tilt ry> <tilt lx> <tilt ly>
+//
+// frame: the vblank that starts the frame; buttons: 4 hex digits, bit 0 Select to bit 15 Square, set = held; the axes
+// and the 16 pressure bytes (by button bit): 2 hex digits each; tilts: the host stick in proportion (#135), %.9g.
+// Lines starting with '#' are comments. Only the first port is recorded; a replay ignores the host on both ports.
+struct PadFrame {
+    iop::sio2::Input in;
+    float tilt[4] = {};
+};
+
+std::atomic<float> g_pad_tilt[2][4];
+std::mutex g_host_mutex;
+bool g_host_held = false;    // g_host_mutex: host writes go to g_host_pad instead of the pad
+bool g_host_ignored = false; // g_host_mutex: a replay runs; the host reaches neither port
+PadFrame g_host_pad;         // g_host_mutex: the first port as the host last set it while held
+std::FILE *g_record = nullptr;
+std::uint64_t g_record_last = 0;
+std::vector<PadFrame> g_replay;
+std::uint64_t g_replay_first = 0;
+bool g_replay_on = false, g_replay_started = false;
+
+void put_pad(int pad, const PadFrame &f) {
+    iop::sio2::set_buttons(pad, f.in.buttons);
+    for (int a = 0; a < 4; ++a) iop::sio2::set_axis(pad, a, f.in.axes[a]);
+    for (int b = 0; b < 16; ++b) iop::sio2::set_pressure(pad, b, f.in.pressure[b]);
+    for (int a = 0; a < 4; ++a) g_pad_tilt[pad][a].store(f.tilt[a], std::memory_order_relaxed);
+}
+
+// Lets the host reach the pad directly again, with what it last set while held, once neither a recording nor a replay runs.
+void release_host() {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (g_record || g_replay_on) {
+        g_host_ignored = g_replay_on;
+        return;
+    }
+    if (g_host_held) put_pad(0, g_host_pad);
+    g_host_held = g_host_ignored = false;
+}
+
+void write_record_line() {
+    PadFrame f;
+    f.in = iop::sio2::input(0);
+    for (int a = 0; a < 4; ++a) f.tilt[a] = g_pad_tilt[0][a].load(std::memory_order_relaxed);
+    std::fprintf(g_record, "%llu %04x %02x%02x%02x%02x ", static_cast<unsigned long long>(g_frames), f.in.buttons, f.in.axes[0], f.in.axes[1],
+                 f.in.axes[2], f.in.axes[3]);
+    for (std::uint8_t p : f.in.pressure) std::fprintf(g_record, "%02x", p);
+    std::fprintf(g_record, " %.9g %.9g %.9g %.9g\n", static_cast<double>(f.tilt[0]), static_cast<double>(f.tilt[1]), static_cast<double>(f.tilt[2]),
+                 static_cast<double>(f.tilt[3]));
+}
+
+void stop_recording(const char *why) {
+    if (!g_record) return;
+    std::fprintf(stderr, "[input] recording stopped at frame %llu: %s\n", static_cast<unsigned long long>(g_record_last), why);
+    std::fclose(g_record);
+    g_record = nullptr;
+    release_host();
+}
+
 void apply_presses() {
     // Once the last press is over the pad is left alone, so the web page's live input works after a scripted start.
     std::uint64_t last = 0;
@@ -138,8 +200,41 @@ void apply_presses() {
             if (g_frames >= p.frame && g_frames < p.frame + p.frames) axes[p.axis] = p.value;
         for (int a = 0; a < 4; ++a) {
             iop::sio2::set_axis(0, a, axes[a]);
-            set_pad_tilt(a, std::clamp((axes[a] - 128) / 127.0f, -1.0f, 1.0f));
+            g_pad_tilt[0][a].store(std::clamp((axes[a] - 128) / 127.0f, -1.0f, 1.0f), std::memory_order_relaxed);
         }
+    }
+}
+
+// The pad for the frame this vblank starts: the host's held writes, then --press and --axis, then a replay's line over
+// all of them; a recording writes down the result.
+void apply_input() {
+    if (g_record) {
+        if (g_record_last && g_frames != g_record_last + 1) stop_recording("the frame count jumped (a state was loaded)");
+        else {
+            std::lock_guard<std::mutex> lock(g_host_mutex);
+            put_pad(0, g_host_pad);
+        }
+    }
+    apply_presses();
+    if (g_replay_on) {
+        if (!g_replay_started) {
+            g_replay_started = true;
+            if (g_frames != g_replay_first)
+                std::fprintf(stderr, "[input] replay starts at frame %llu, the run at %llu: lines follow frame numbers\n",
+                             static_cast<unsigned long long>(g_replay_first), static_cast<unsigned long long>(g_frames));
+        }
+        if (g_frames >= g_replay_first && g_frames - g_replay_first < g_replay.size()) {
+            put_pad(0, g_replay[g_frames - g_replay_first]);
+        } else if (g_frames >= g_replay_first) {
+            std::fprintf(stderr, "[input] replay ended at frame %llu\n", static_cast<unsigned long long>(g_frames - 1));
+            g_replay_on = false;
+            g_replay.clear();
+            release_host();
+        }
+    }
+    if (g_record) {
+        write_record_line();
+        g_record_last = g_frames;
     }
 }
 
@@ -172,7 +267,7 @@ void apply_patches(bool boot) {
 void vblank() {
     ++g_frames;
     time_frames();
-    apply_presses();
+    apply_input();
     apply_patches(false);
     if (g_options.on_vblank) g_options.on_vblank();
     iop::sio2::flush_cards();
@@ -709,17 +804,108 @@ PresentPacing present_pacing() {
 
 std::uint64_t frames_run() { return g_frames; }
 std::uint64_t primitives_drawn() { return gs::primitives_drawn(); }
-void set_pad_buttons(std::uint16_t pressed, int pad) { iop::sio2::set_buttons(pad, pressed); }
+// The host's pad writes, from any thread (#146). While held, the first port's go to g_host_pad: a recording puts them on
+// the pad at the next vblank, a replay keeps them for when it ends. During a replay the second port's are dropped.
+void set_pad_buttons(std::uint16_t pressed, int pad) {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (g_host_held && pad == 0) g_host_pad.in.buttons = pressed;
+    else if (!g_host_ignored) iop::sio2::set_buttons(pad, pressed);
+}
 std::uint16_t pad_buttons(int pad) { return iop::sio2::buttons(pad); }
-void set_pad_axis(int axis, std::uint8_t value, int pad) { iop::sio2::set_axis(pad, axis, value); }
-namespace {
-std::atomic<float> g_pad_tilt[2][4];
+void set_pad_axis(int axis, std::uint8_t value, int pad) {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (g_host_held && pad == 0) {
+        if (axis >= 0 && axis < 4) g_host_pad.in.axes[axis] = value;
+    } else if (!g_host_ignored) {
+        iop::sio2::set_axis(pad, axis, value);
+    }
 }
 void set_pad_tilt(int axis, float tilt, int pad) {
-    if (pad >= 0 && pad < 2 && axis >= 0 && axis < 4) g_pad_tilt[pad][axis].store(tilt, std::memory_order_relaxed);
+    if (pad < 0 || pad >= 2 || axis < 0 || axis >= 4) return;
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (g_host_held && pad == 0) g_host_pad.tilt[axis] = tilt;
+    else if (!g_host_ignored) g_pad_tilt[pad][axis].store(tilt, std::memory_order_relaxed);
 }
 float pad_tilt(int axis, int pad) { return pad >= 0 && pad < 2 && axis >= 0 && axis < 4 ? g_pad_tilt[pad][axis].load(std::memory_order_relaxed) : 0.0f; }
-void set_pad_pressure(int button, std::uint8_t value, int pad) { iop::sio2::set_pressure(pad, button, value); }
+void set_pad_pressure(int button, std::uint8_t value, int pad) {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (g_host_held && pad == 0) {
+        if (button >= 0 && button < 16) g_host_pad.in.pressure[button] = value;
+    } else if (!g_host_ignored) {
+        iop::sio2::set_pressure(pad, button, value);
+    }
+}
+
+bool record_input(const std::string &path) {
+    if (g_record) return false;
+    g_record = std::fopen(path.c_str(), "w");
+    if (!g_record) {
+        std::fprintf(stderr, "[input] cannot write %s\n", path.c_str());
+        return false;
+    }
+    std::fprintf(g_record, "# gt4-input 1: frame buttons rx.ry.lx.ly pressure[16] tilt-rx tilt-ry tilt-lx tilt-ly (#146)\n");
+    g_record_last = 0;
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (!g_host_held) {
+        g_host_pad = PadFrame{};
+        std::fill(std::begin(g_host_pad.in.pressure), std::end(g_host_pad.in.pressure), std::uint8_t{0xFF});
+    }
+    g_host_held = true;
+    return true;
+}
+
+bool play_input(const std::string &path) {
+    std::FILE *f = std::fopen(path.c_str(), "r");
+    if (!f) {
+        std::fprintf(stderr, "[input] cannot read %s\n", path.c_str());
+        return false;
+    }
+    g_replay.clear();
+    char line[256];
+    std::uint64_t expect = 0;
+    bool ok = true;
+    while (ok && std::fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        unsigned long long frame = 0;
+        unsigned buttons = 0, axes = 0;
+        char pressure[33] = {};
+        float tilt[4] = {};
+        if (std::sscanf(line, "%llu %x %x %32s %g %g %g %g", &frame, &buttons, &axes, pressure, &tilt[0], &tilt[1], &tilt[2], &tilt[3]) != 8 ||
+            std::strlen(pressure) != 32 || (expect && frame != expect)) {
+            std::fprintf(stderr, "[input] %s: bad or out-of-sequence line at frame %llu\n", path.c_str(), frame);
+            ok = false;
+            break;
+        }
+        if (!expect) g_replay_first = frame;
+        expect = frame + 1;
+        PadFrame p;
+        p.in.buttons = static_cast<std::uint16_t>(buttons);
+        for (int a = 0; a < 4; ++a) p.in.axes[a] = static_cast<std::uint8_t>(axes >> (24 - 8 * a));
+        for (int b = 0; b < 16; ++b) {
+            const char byte[3] = {pressure[2 * b], pressure[2 * b + 1], 0};
+            p.in.pressure[b] = static_cast<std::uint8_t>(std::strtoul(byte, nullptr, 16));
+        }
+        std::copy(std::begin(tilt), std::end(tilt), p.tilt);
+        g_replay.push_back(p);
+    }
+    std::fclose(f);
+    if (!ok || g_replay.empty()) {
+        if (ok) std::fprintf(stderr, "[input] %s holds no frames\n", path.c_str());
+        g_replay.clear();
+        return false;
+    }
+    std::fprintf(stderr, "[input] replaying %zu frames from frame %llu\n", g_replay.size(), static_cast<unsigned long long>(g_replay_first));
+    g_replay_on = true;
+    g_replay_started = false;
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    if (!g_host_held) {
+        g_host_pad = PadFrame{};
+        std::fill(std::begin(g_host_pad.in.pressure), std::end(g_host_pad.in.pressure), std::uint8_t{0xFF});
+    }
+    g_host_held = g_host_ignored = true;
+    return true;
+}
+
 void set_pad_connected(int pad, bool connected) { iop::sio2::set_connected(pad, connected); }
 std::uint16_t pad_rumble(int pad) { return iop::sio2::rumble(pad); }
 void set_audio_sink(std::function<void(const std::int16_t *, std::size_t)> sink) { iop::spu2::set_sink(std::move(sink)); }

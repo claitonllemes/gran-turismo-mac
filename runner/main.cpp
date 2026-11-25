@@ -42,7 +42,7 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
-                 "              [--patches file]\n"
+                 "              [--patches file] [--record-input file] [--play-input file]\n"
                  "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n");
     return 2;
 }
@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     bool window = false, fullscreen = false;
-    std::string load_path, controls, states_dir, stamp_file, options_path;
+    std::string load_path, record_path, play_path, controls, states_dir, stamp_file, options_path;
     std::uint64_t run_frames = 0;
     // The Metal backend draws and presents in every run (#62); --renderer cpu (PS2_GS=cpu) leaves the drawing to the CPU rasteriser at 1x.
     setenv("PS2_GS_RENDERER", "hw", 1);
@@ -122,6 +122,8 @@ int main(int argc, char **argv) {
             ps2::g_options.save_state_path = spec.substr(colon + 1);
         }
         else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
+        else if (a == "--record-input" && i + 1 < argc) record_path = argv[++i];
+        else if (a == "--play-input" && i + 1 < argc) play_path = argv[++i];
         else return usage();
     }
 
@@ -139,6 +141,9 @@ int main(int argc, char **argv) {
         }
         ps2::boot(entry, args);
         if (!load_path.empty() && !ps2::load_state(load_path)) return 1;
+        // From the frame the state was loaded or the game started (#146).
+        if (!play_path.empty() && !ps2::play_input(play_path)) return 1;
+        if (!record_path.empty() && !ps2::record_input(record_path)) return 1;
         if (run_frames) ps2::g_options.max_frames = ps2::frame_count() + run_frames;
         return ps2::run();
     };

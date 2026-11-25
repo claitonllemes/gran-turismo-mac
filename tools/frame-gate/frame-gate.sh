@@ -15,8 +15,10 @@ GATE="$GT4/frame-gate"
 MANIFEST="$GATE/manifest.tsv"
 LOCK="$GT4/run.lock"
 
-# State runs: id, state file, presses. All at PS2_SCALE=2.5 with --progressive --widescreen (the launcher's settings),
-# STATE_FRAMES frames after the state, a frame dumped every STATE_EVERY. Both kinds of run compile pipelines synchronously
+# State runs: id, state file, presses, and optionally a controller recording (#146), frames and dump interval. All at
+# PS2_SCALE=2.5 with --progressive --widescreen (the launcher's settings), STATE_FRAMES frames after the state (or the
+# run's own count), a frame dumped every STATE_EVERY (or the run's own). A run whose recording is not there yet is
+# skipped, not failed: recordings are made by hand (gt4-run --record-input) and stay next to the states. Both kinds of run compile pipelines synchronously
 # (PS2_HW_PIPELINES=sync, --hw-pipelines sync): with async ones, ubershader or specialised pipeline depends on timing.
 STATE_SCALE=2.5
 STATE_FRAMES=600
@@ -26,7 +28,8 @@ grid-5360|states/grid-5360.state|5300:cross:2200
 laguna-4400|states/laguna-4400.state|4400:cross:2200
 tsukuba-4100|states/tsukuba-4100.state|4100:cross:2200
 route5-5300|states/route5-5300.state|5300:cross:2200
-car-select|frame-gate/car-select.state|"
+car-select|frame-gate/car-select.state|
+tsukuba-lap|states/tsukuba-4100.state||states/tsukuba-lap.input|3600|10"
 # Capture runs: every frame of each capture, gs-replay --renderer hw --hw-game at each scale.
 CAPTURES="carselect grid lagunaseca_race menu race replay route5_race start title tsukuba_race video"
 CAPTURE_SCALES="1 2.5"
@@ -67,13 +70,16 @@ done
 
 die() { echo "frame-gate: $*" >&2; exit 2; }
 
-# The selected runs, one per line: kind|id|arg1|arg2 (state: file, presses; capture: name, scale).
+# The selected runs, one per line: kind|id|arg1|arg2[|recording|frames|every] (state: file, presses; capture: name, scale).
 all_runs() {
-    echo "$STATES" | while IFS='|' read -r name file press; do echo "state|state/$name|$file|$press"; done
+    echo "$STATES" | while IFS='|' read -r name file press input frames every; do
+        echo "state|state/$name|$file|$press|$input|${frames:-$STATE_FRAMES}|${every:-$STATE_EVERY}"
+    done
     for c in $CAPTURES; do for s in $CAPTURE_SCALES; do echo "capture|capture/$c@${s}x|$c|$s"; done; done
 }
-RUNS=$(all_runs | while IFS='|' read -r kind id a b; do
-    if [ -z "$only" ] || echo "$id" | grep -Eq -- "$only"; then echo "$kind|$id|$a|$b"; fi
+RUNS=$(all_runs | while IFS= read -r line; do
+    id=$(echo "$line" | cut -d'|' -f2)
+    if [ -z "$only" ] || echo "$id" | grep -Eq -- "$only"; then echo "$line"; fi
 done)
 if [ "$list" = 1 ]; then all_runs | cut -d'|' -f2; exit 0; fi
 [ -n "$RUNS" ] || die "no run matches --only '$only' (see --list)"
@@ -180,7 +186,8 @@ compare() { # id file-with-current-lines -> frames changed extra missing first r
               printf "%d %d %d %d %s %d\n", n, changed, extra, missing, (first == "" ? "-" : first), nref }' "$MANIFEST" "$2"
 }
 
-while IFS='|' read -r kind id a b; do
+skipped=0
+while IFS='|' read -r kind id a b input frames every; do
     safe=$(echo "$id" | tr '/@' '__')
     dir="$WORK/frames/$safe"
     log="$WORK/logs/$safe.log"
@@ -188,10 +195,16 @@ while IFS='|' read -r kind id a b; do
     t0=$(date +%s)
     if [ "$kind" = state ]; then
         [ -f "$GT4/$a" ] || { echo "frame-gate: $id: no $GT4/$a" >&2; failed=$((failed + 1)); printf '%s\tmissing input\n' "$id" >> "$SUMMARY"; continue; }
+        if [ -n "$input" ] && [ ! -f "$GT4/$input" ]; then
+            echo "  $(printf '%-28s' "$id") skipped: no recording at $GT4/$input"
+            printf '%s\tskipped (no recording)\n' "$id" >> "$SUMMARY"
+            skipped=$((skipped + 1)); rm -rf "$dir"; continue
+        fi
         input_hash "$a"
         cp "$GATE/memcard.ps2" "$WORK/card.ps2"
-        set -- --load-state "$GT4/$a" --run "$STATE_FRAMES" --frame-every "$STATE_EVERY" --frames-dir "$dir"
+        set -- --load-state "$GT4/$a" --run "$frames" --frame-every "$every" --frames-dir "$dir"
         [ -z "$b" ] || set -- "$@" --press "$b"
+        if [ -n "$input" ]; then input_hash "$input"; set -- "$@" --play-input "$GT4/$input"; fi
         PS2_SCALE=$STATE_SCALE PS2_HW_PIPELINES=sync "$runner" "$GT4/core.elf" --disc "$GT4/disc.iso" --memcard "$WORK/card.ps2" \
             --progressive --widescreen "$@" < /dev/null > "$log" 2>&1
         status=$?
@@ -251,7 +264,7 @@ EOF
 
 elapsed=$(( $(date +%s) - started ))
 echo
-echo "frame-gate: $total_frames frames compared, $total_changed changed in $changed_runs runs, $failed failed, ${elapsed}s"
+echo "frame-gate: $total_frames frames compared, $total_changed changed in $changed_runs runs, $failed failed, $skipped skipped, ${elapsed}s"
 [ -z "$stale" ] || echo "frame-gate: inputs changed since the manifest:$stale (their references are stale: --update them)"
 
 if [ "$update" = 1 ]; then

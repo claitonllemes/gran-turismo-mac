@@ -189,6 +189,11 @@ void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
 void set_pad_tilt(int axis, float tilt, int pad = 0);
 float pad_tilt(int axis, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);
+// Controller input recording (#146), before run(). record_input writes the first port's pad as the game reads it, one
+// line per vblank, holding the host's writes until each vblank; play_input feeds a recording back by frame number and
+// ignores the host's controller until the recording ends. False if the file cannot be opened or read.
+bool record_input(const std::string &path);
+bool play_input(const std::string &path);
 void set_pad_connected(int pad, bool connected);
 std::uint16_t pad_rumble(int pad = 0);
 void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t frames)> sink);

@@ -16,11 +16,15 @@ tools/frame-gate/frame-gate.sh --update   # after an intended change (or the fir
   `grid-5360` (Nordschleife, `5300:cross:2200`), `laguna-4400` (`4400:cross:2200`), `tsukuba-4100`
   (`4100:cross:2200`), `route5-5300` (Clubman Stage Route 5 at night, flare readback, #131; `5300:cross:2200`), and
   `car-select` (the GT Mode car selection, no presses).
+- `tsukuba-lap`: a lap of Tsukuba driven by hand, replayed from `states/tsukuba-lap.input` (#146) on
+  `tsukuba-4100` for 3600 frames, one frame dumped every 10. Skipped until that recording exists; make it with a
+  windowed `gt4-run --load-state .../tsukuba-4100.state --record-input .../tsukuba-lap.input`, then
+  `--update --only lap`. The recording's hash goes into the manifest like a state's.
 - The GS captures in `~/Library/Application Support/GT4/captures/` (`carselect`, `grid`, `lagunaseca_race`, `menu`,
   `race`, `replay`, `route5_race`, `start`, `title`, `tsukuba_race`, `video`) with
   `gs-replay <capture> --renderer hw --hw-game --frames-dir`, every frame, at `--hw-scale 1` and `2.5`.
 
-`--list` prints the 28 run ids; `--only <regex>` runs a subset (`--only 'capture/race'`, `--only '^state/'`).
+`--list` prints the 29 run ids; `--only <regex>` runs a subset (`--only 'capture/race'`, `--only '^state/'`).
 
 Both kinds of run compile pipelines synchronously (`PS2_HW_PIPELINES=sync`, `--hw-pipelines sync`). With the default
 async pipelines a draw uses the ubershader until its specialised pipeline is ready, so which of the two drew a frame
