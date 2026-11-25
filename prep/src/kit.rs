@@ -9,6 +9,8 @@
 //! include/   runtime headers, which the generated C++ includes
 //! licenses/  licenses for what goes in the app
 //! id         hash of the engine sources the kit came from (`stamp::sources_hash`)
+//! build      build of the repository it came from (`version::Build`); kits
+//!            from before it have none
 //! ```
 //!
 //! The game is the generated C++ plus the kit: `prep` writes a `build.ninja` that
@@ -19,6 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::stamp;
+use crate::version::Build;
 use crate::{Result, invalid};
 
 /// CMake targets that go into the kit.
@@ -67,6 +70,15 @@ impl Engine {
             Engine::Kit(kit) => Kit::new(kit).id(),
         }
     }
+
+    /// Which build the engine is: git for the repository, the `build` file
+    /// for a kit. `None` when unknown (no git, a kit from before the file).
+    pub fn build(&self) -> Option<Build> {
+        match self {
+            Engine::Source(source) => Build::of_repo(source),
+            Engine::Kit(kit) => Kit::new(kit).build(),
+        }
+    }
 }
 
 pub struct Kit {
@@ -93,6 +105,14 @@ impl Kit {
     }
     pub fn id_file(&self) -> PathBuf {
         self.root.join("id")
+    }
+
+    pub fn build_file(&self) -> PathBuf {
+        self.root.join("build")
+    }
+
+    pub fn build(&self) -> Option<Build> {
+        Build::parse(&fs::read_to_string(self.build_file()).ok()?)
     }
 
     pub fn id(&self) -> Result<String> {

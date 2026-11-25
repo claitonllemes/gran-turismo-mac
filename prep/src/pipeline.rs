@@ -37,6 +37,7 @@ use crate::explore;
 use crate::iso::Image;
 use crate::kit::{self, Engine, Kit};
 use crate::stamp::{self, Stamp};
+use crate::version::Build;
 use crate::{Error, Result, invalid};
 
 pub struct Config {
@@ -260,6 +261,13 @@ pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Res
         &kit.id_file(),
         format!("{}\n", stamp::sources_hash(source)?).as_bytes(),
     )?;
+    match Build::of_repo(source) {
+        Some(build) => write_if_changed(
+            &kit.build_file(),
+            format!("{}\n", build.to_text()).as_bytes(),
+        )?,
+        None => remove(&kit.build_file())?,
+    }
     kit.check()?;
     Ok(kit)
 }

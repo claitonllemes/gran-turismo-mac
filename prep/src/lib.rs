@@ -13,6 +13,7 @@ pub mod microcode;
 pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
+pub mod version;
 
 use std::fmt;
 

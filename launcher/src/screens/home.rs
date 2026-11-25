@@ -183,18 +183,44 @@ pub fn render(
         out.push(any(card(p, t("Jogo", "Game"), items)));
     }
 
-    out.push(any(small(
-        p,
-        match &this.backend.engine {
-            Engine::Kit(_) => t("Motor do app", "App engine").to_string(),
-            Engine::Source(path) => tr!(
-                "Motor do repositório: {}",
-                "Repository engine: {}",
-                path.display()
-            ),
-        },
-    )));
+    out.push(any(versions(this, p)));
     out
+}
+
+/// Which build is running and which build the game was prepared with.
+fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
+    let build = prep::version::label(this.backend.build.as_ref());
+    let version = env!("CARGO_PKG_VERSION");
+    let engine = match &this.backend.engine {
+        Engine::Kit(_) => tr!("App {version}, {build}", "App {version}, {build}"),
+        Engine::Source(path) => tr!(
+            "Dev {version}, {build} · repositório {}",
+            "Dev {version}, {build} · repository {}",
+            path.display()
+        ),
+    };
+    let s = &this.status;
+    let game = match (&s.game_build, s.prepared) {
+        (Some(game), _) => Some(tr!(
+            "Jogo preparado com o {}",
+            "Game prepared with {}",
+            game.label()
+        )),
+        (None, true) => Some(
+            t(
+                "Jogo preparado com um build anterior ao registro de build",
+                "Game prepared with a build from before builds were recorded",
+            )
+            .to_string(),
+        ),
+        (None, false) => None,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(small(p, engine))
+        .children(game.map(|game| small(p, game)))
 }
 
 /// "3 funções novas e 1 microprograma novo da VU1".

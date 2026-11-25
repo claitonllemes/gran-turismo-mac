@@ -11,6 +11,7 @@
 //! iso=/Users/me/Games/Gran Turismo 4.iso
 //! serial=SCUS-97328
 //! vu_programs=82
+//! build=161 a26871a
 //! ```
 
 use std::fs;
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 use crate::i18n::t;
 use crate::kit::Engine;
+use crate::version::Build;
 
 /// Goes up when what the pipeline generates changes without the engine sources changing.
 /// 2: the game started being built with the kit, not by CMake.
@@ -49,6 +51,9 @@ pub struct Stamp {
     /// ones the game records later are the ones the quick preparation translates.
     /// `None` in stamps from before this field.
     pub vu_programs: Option<usize>,
+    /// The engine's build (`version::Build`), to show which build the game was
+    /// prepared with. `None` when unknown or in stamps from before this field.
+    pub build: Option<Build>,
 }
 
 impl Stamp {
@@ -61,6 +66,7 @@ impl Stamp {
             iso: fs::canonicalize(iso)?,
             serial: serial.to_string(),
             vu_programs: None,
+            build: engine.build(),
         })
     }
 
@@ -71,6 +77,7 @@ impl Stamp {
         let mut iso = None;
         let mut serial = None;
         let mut vu_programs = None;
+        let mut build = None;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -82,6 +89,7 @@ impl Stamp {
                 "iso" => iso = Some(PathBuf::from(value)),
                 "serial" => serial = Some(value.to_string()),
                 "vu_programs" => vu_programs = value.parse().ok(),
+                "build" => build = Build::parse(value),
                 _ => {}
             }
         }
@@ -92,6 +100,7 @@ impl Stamp {
             iso: iso?,
             serial: serial?,
             vu_programs,
+            build,
         })
     }
 
@@ -106,6 +115,9 @@ impl Stamp {
         );
         if let Some(count) = self.vu_programs {
             text.push_str(&format!("vu_programs={count}\n"));
+        }
+        if let Some(build) = &self.build {
+            text.push_str(&format!("build={}\n", build.to_text()));
         }
         text
     }

@@ -11,6 +11,7 @@ use std::time::Instant;
 use prep::kit::Engine;
 use prep::pipeline::{self, Config, Layout, Pending};
 use prep::stamp;
+use prep::version::Build;
 
 use prep::i18n::t;
 use prep::tr;
@@ -48,6 +49,11 @@ pub struct Status {
     pub never_prepared: bool,
     /// Functions and microprograms the game recorded since the preparation.
     pub pending: Pending,
+    /// The stamp of the last preparation exists (`game_build` may still be
+    /// unknown in stamps from before the build was recorded).
+    pub prepared: bool,
+    /// The engine build the game was prepared with.
+    pub game_build: Option<Build>,
 }
 
 /// The memory card in slot 1.
@@ -82,6 +88,9 @@ pub struct Backend {
     pub root: PathBuf,
     /// The kit inside the app or, without it, the repository.
     pub engine: Engine,
+    /// The engine's build, read once at start: the app's kit or the
+    /// repository as it was when the launcher opened.
+    pub build: Option<Build>,
     pub settings: Settings,
     /// Why the settings were reset at start, shown on Home.
     pub settings_note: Option<String>,
@@ -95,12 +104,14 @@ impl Backend {
             tools::fix_path();
         }
         let root = pipeline::default_root().expect("sem $HOME");
-        crate::logs::startup(&root, &format!("{engine:?}"));
+        let build = engine.build();
+        crate::logs::startup(&root, &format!("{engine:?}"), build.as_ref());
         let (settings, settings_note) = Settings::load(&root);
         log::info!("settings: {}", settings.describe());
         Backend {
             root,
             engine,
+            build,
             settings,
             settings_note,
             busy: Busy::Idle,
@@ -135,6 +146,7 @@ impl Backend {
             Some(Ok(freshness)) => (freshness.reason().is_none(), freshness.reason()),
             Some(Err(error)) => (false, Some(error.to_string())),
         };
+        let stamp = stamp::Stamp::read(&self.root);
         Status {
             tools,
             disc,
@@ -143,6 +155,8 @@ impl Backend {
             reason,
             never_prepared,
             pending: pipeline::pending(&self.root),
+            prepared: stamp.is_some(),
+            game_build: stamp.and_then(|stamp| stamp.build),
         }
     }
 

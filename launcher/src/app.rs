@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::button::Button;
 
 use prep::i18n::t;
+use prep::kit::Engine;
 use prep::tr;
 
 use crate::prepare::Prep;
@@ -180,6 +181,8 @@ impl Launcher {
             });
         format!(
             "engine: {:?}\n\
+             engine build: {}\n\
+             game prepared with: {}\n\
              disc: {disc}\n\
              prepared: {}{}\n\
              pending: {} functions, {} VU1 microprograms\n\
@@ -189,6 +192,15 @@ impl Launcher {
              last game session: {exit}\n\
              error on screen: {}",
             self.backend.engine,
+            self.backend
+                .build
+                .as_ref()
+                .map_or("unknown".into(), |b| b.to_text()),
+            match (&s.game_build, s.prepared) {
+                (Some(build), _) => build.to_text(),
+                (None, true) => "unknown (stamp without build)".into(),
+                (None, false) => "not prepared".into(),
+            },
             if s.ready { "yes" } else { "no" },
             s.reason
                 .as_ref()
@@ -337,9 +349,43 @@ impl Launcher {
                             .font_weight(FontWeight::BOLD)
                             .child("Gran Turismo 4"),
                     )
-                    .child(ui::small(p, t("para macOS", "for macOS"))),
+                    .child(ui::small(p, t("para macOS", "for macOS")))
+                    .child(self.version(p)),
             )
             .children(tabs)
+    }
+
+    /// `0.1.0 · 161` under the title, with a DEV badge when the engine is the
+    /// repository (`cargo run`) and not the app's kit.
+    fn version(&self, p: &Palette) -> impl IntoElement {
+        let dev = matches!(self.backend.engine, Engine::Source(_));
+        let build = self
+            .backend
+            .build
+            .as_ref()
+            .map_or("?".to_string(), |b| b.short());
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .mt(px(6.))
+            .child(ui::small(
+                p,
+                format!("{} · {build}", env!("CARGO_PKG_VERSION")),
+            ))
+            .when(dev, |row| {
+                row.child(
+                    div()
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .bg(p.accent)
+                        .text_color(gpui::white())
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .child("DEV"),
+                )
+            })
     }
 
     fn body(

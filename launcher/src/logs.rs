@@ -73,10 +73,14 @@ pub fn rotate(path: &Path) {
 }
 
 /// The first log line: version, Mac and where the data is.
-pub fn startup(root: &Path, engine: &str) {
+pub fn startup(root: &Path, engine: &str, build: Option<&prep::version::Build>) {
     log::info!(
-        "gt4-launcher {} | {} | {} | language {:?} | data in {} | {engine}",
+        "gt4-launcher {} {} | {} | {} | language {:?} | data in {} | {engine}",
         env!("CARGO_PKG_VERSION"),
+        build.map_or("unknown build".to_string(), |b| format!(
+            "build {}",
+            b.to_text()
+        )),
         macos(),
         model(),
         prep::i18n::lang(),

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use prep::kit::{self, Engine};
 use prep::pipeline::{self, Pending};
 use prep::stamp::{self, Freshness, Stamp};
+use prep::version::Build;
 
 /// A fake repository and output folder, with only what the stamp reads.
 fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -44,10 +45,16 @@ fn stamp_round_trips() {
         iso: PathBuf::from("/Jogos/Gran Turismo 4.iso"),
         serial: "SCUS-97328".into(),
         vu_programs: Some(82),
+        build: Some(Build {
+            number: 161,
+            commit: "a26871a".into(),
+            dirty: true,
+        }),
     };
     assert_eq!(Stamp::parse(&stamp.to_text()), Some(stamp.clone()));
     let old = Stamp {
         vu_programs: None,
+        build: None,
         ..stamp
     };
     assert_eq!(Stamp::parse(&old.to_text()), Some(old));
