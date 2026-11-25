@@ -162,10 +162,11 @@ struct DispSlot {
     std::uint64_t overlay_gen = 0;
 };
 
-// What the render thread hands to the display link: the picture of a frame (read-out, weave and MetalFX done), with the aspect it is shown at.
+// What the render thread hands to the display link: the picture of a frame (read-out, weave and MetalFX done), with the aspect it is shown at
+// (width over height: 4:3, 16:9, or a race at the screen's shape, #136).
 struct Shown {
     id<MTLTexture> texture = nil;
-    bool widescreen = false;
+    float aspect = 4.0f / 3.0f;
     std::uint64_t seq = 0;
 };
 
@@ -709,7 +710,7 @@ std::size_t gs_memory_bytes() { return kGsMemoryBytes; }
 std::uint8_t *vertex_ring() { return g ? static_cast<std::uint8_t *>(g->vertex_ring.contents) : nullptr; }
 std::size_t vertex_ring_bytes() { return kVertexRingBytes; }
 
-bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
+bool present(const DisplaySource &src, float aspect, bool metalfx) {
     if (!has_surface() || !src.width || !src.height) return false;
     // A window nobody sees (no display ticks) costs nothing: no read-out, no wait for the GPU (#61).
     if (g->link_started && !display_alive()) return true;
@@ -725,7 +726,6 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
         }
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         cb.label = @"Frame";
-        const float aspect = widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
         const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(g->surface_w), static_cast<float>(g->surface_h) * aspect)));
         const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
         Slot &slot = g->slots[g->next_slot];
@@ -781,7 +781,7 @@ bool present(const DisplaySource &src, bool widescreen, bool metalfx) {
             --g->mail_n;
             g->dropped.fetch_add(1);
         }
-        g->mail[g->mail_n++] = Shown{shown, widescreen, ++g->mail_seq};
+        g->mail[g->mail_n++] = Shown{shown, aspect, ++g->mail_seq};
     }
     return true;
 }
@@ -826,7 +826,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             [enc endEncoding];
         } else {
             const std::uint32_t sw = static_cast<std::uint32_t>(drawable.texture.width), sh = static_cast<std::uint32_t>(drawable.texture.height);
-            const float aspect = f.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
+            const float aspect = f.aspect;
             const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(sw), static_cast<float>(sh) * aspect)));
             const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
             const MTLViewport view{static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};

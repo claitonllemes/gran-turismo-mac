@@ -32,3 +32,14 @@
 # car and the right stick Y no longer works the pedals (#135). Both hooks act only for one caller (ra).
 0036CC40 27BDFFE0 camera_turn     # addiu sp, sp, -32: entry of the heading difference, for ra 0x003456D8 (chase camera)
 004386F0 27BDFFF0 camera_pedals   # addiu sp, sp, -16: entry of the analog function store, for ra 0x0043BE74 (pad mapper)
+
+# Races at the screen's shape (aspect.cpp): with --aspect (the launcher's "Fill the screen in races"), a race fills a 16:10 screen with the
+# HUD, its font and the mirror kept at 16:9 proportions, and the 2D screens over the race widened with them (#136).
+00388B2C 0220202D aspect_camera     # move a0, s1: before jalr v0 / move a1, sp, the monitor matrix of RaceBase::initMonitor at sp
+0039F498 27BDFFC0 aspect_hud        # addiu sp, sp, -64: entry of RaceDisplay::render, a0 = this, HUD ortho matrix at this + 0x70
+0039F558 44816000 aspect_font       # mtc1 at, f12: after lui at, 0x3F40 (the race font's x scale in 16:9)
+0033EF9C 00031840 aspect_mirror     # sll v1, v1, 1: the frame's width (s0) and height (v0) the mirror is placed in
+0033F048 3C020001 aspect_mirror_rect   # lui v0, 1: after the mirror's rectangle (x, y, width, height) is stored at a3
+004A5A90 460D6141 aspect_ortho      # sub.s f5, f12, f13: entry of the ortho function, for ra 0x002151A8 and 0x003EC200
+004903A4 12000010 aspect_text       # beqz s0: after the text style parser's loop, scales at context (s2) + 0x24 / + 0x28
+003EC240 0C129500 aspect_text_end   # jal 0x004A5400: the strobe renderer's first call after its draw

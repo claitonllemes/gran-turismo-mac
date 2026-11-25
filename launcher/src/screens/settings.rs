@@ -1,4 +1,4 @@
-//! The Settings screen: resolution, MetalFX, 32-bit colour, widescreen, full screen and logs.
+//! The Settings screen: resolution, MetalFX, 32-bit colour, widescreen, filling the screen in races, full screen and logs.
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -100,6 +100,26 @@ pub fn render(
                     ),
                     settings.widescreen,
                     |s, on| s.widescreen = on,
+                    cx,
+                ),
+                toggle(
+                    p,
+                    "fill-screen",
+                    t("Preencher a tela nas corridas", "Fill the screen in races"),
+                    t(
+                        "Numa tela que não é 16:9, como a do MacBook em tela cheia (16:10), a \
+                     corrida ocupa a tela toda: o 3D mostra mais em cima e embaixo, e o HUD, o \
+                     texto e o retrovisor ficam como em 16:9. Menus, vídeos e o modo foto \
+                     continuam em 16:9 com faixas. Segue o formato da janela (uma mudança \
+                     vale na corrida seguinte) e precisa do widescreen.",
+                        "On a screen that is not 16:9, such as a MacBook's in fullscreen (16:10), \
+                     races fill the whole screen: the 3D shows more above and below, and the \
+                     HUD, text and mirror stay as in 16:9. Menus, movies and photo mode stay \
+                     16:9 with bars. It follows the window's shape (a change \
+                     applies from the next race) and needs widescreen.",
+                    ),
+                    settings.fill_screen,
+                    |s, on| s.fill_screen = on,
                     cx,
                 ),
                 toggle(

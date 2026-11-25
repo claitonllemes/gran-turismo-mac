@@ -27,5 +27,13 @@ bool pedal_range(ps2::Cpu &c);
 bool fov_zoom(ps2::Cpu &c);
 bool camera_turn(ps2::Cpu &c);
 bool camera_pedals(ps2::Cpu &c);
+bool aspect_camera(ps2::Cpu &c);
+bool aspect_hud(ps2::Cpu &c);
+bool aspect_font(ps2::Cpu &c);
+bool aspect_mirror(ps2::Cpu &c);
+bool aspect_mirror_rect(ps2::Cpu &c);
+bool aspect_ortho(ps2::Cpu &c);
+bool aspect_text(ps2::Cpu &c);
+bool aspect_text_end(ps2::Cpu &c);
 
 }

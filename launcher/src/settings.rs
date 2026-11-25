@@ -25,6 +25,10 @@ pub struct Settings {
     /// Beyond the PS2, but on by default (#159): at 1080p and above the PS2's dither grain and 5-bit banding show
     /// as defects, as widescreen and 480p are on by default too. Off gives the console's picture back.
     pub color32: bool,
+    /// Races fill a screen that is not 16:9, such as a MacBook's in full screen (16:10), with the HUD kept at 16:9
+    /// (`gt4-run --aspect auto`, #136): the race takes the window's shape, from 16:10 to 16:9. Needs widescreen.
+    /// Off by default, like the other gameplay options (epic #132).
+    pub fill_screen: bool,
     pub fullscreen: bool,
     pub controls: Controls,
 }
@@ -40,6 +44,7 @@ impl Default for Settings {
             widescreen: true,
             progressive: true,
             color32: true,
+            fill_screen: false,
             fullscreen: false,
             controls: Controls::default(),
         }
@@ -285,6 +290,11 @@ impl Settings {
         self.metalfx || self.resolution.metalfx()
     }
 
+    /// Whether `gt4-run` gets `--aspect auto`: the setting, which needs the game's 16:9 picture.
+    pub fn fills_screen(&self) -> bool {
+        self.fill_screen && self.widescreen
+    }
+
     /// The settings in one line, for the log: "1080p (2.5x), MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let scale = self.resolution.ps2_scale(self.widescreen);
@@ -305,6 +315,9 @@ impl Settings {
         }
         if self.color32 {
             parts.push("32-bit colour".into());
+        }
+        if self.fills_screen() {
+            parts.push("races fill the screen".into());
         }
         parts.push(
             if self.fullscreen {
@@ -374,6 +387,7 @@ mod tests {
         assert!(settings.widescreen);
         assert!(settings.progressive);
         assert!(settings.color32);
+        assert!(!settings.fill_screen);
         assert!(!settings.fullscreen);
         assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");

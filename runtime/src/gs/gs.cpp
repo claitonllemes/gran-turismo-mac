@@ -1405,7 +1405,7 @@ bool present(const DisplayRegs &r) {
         if (!hwmetal::has_surface()) return false;
         DisplaySource src;
         if (!display_source(r, src)) return true;
-        return hwmetal::present(src, ps2::picture_wide(), (ps2::video_options() & ps2::kVideoMetalFx) != 0);
+        return hwmetal::present(src, ps2::picture_aspect(), (ps2::video_options() & ps2::kVideoMetalFx) != 0);
     }
     return false;
 }

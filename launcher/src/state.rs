@@ -330,6 +330,9 @@ impl Backend {
         if settings.progressive {
             command.arg("--progressive");
         }
+        if settings.fills_screen() {
+            command.args(["--aspect", "auto"]);
+        }
         if settings.color32 {
             command.env("PS2_HW_COLOR32", "1");
         }

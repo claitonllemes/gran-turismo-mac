@@ -282,9 +282,9 @@ std::string row_value(int row) {
 }
 
 void render() {
-    // The panel is laid out for the aspect the picture is shown at, which follows the game's own 16:9 mode too (#64).
-    const bool wide = ps2::picture_wide();
-    const int width = wide ? 960 : 720, height = 540;
+    // The panel is laid out for the aspect the picture is shown at, which follows the game's own 16:9 mode too (#64) and a race at the
+    // screen's shape (#136).
+    const int height = 540, width = static_cast<int>(static_cast<float>(height) * ps2::picture_aspect() + 0.5f);
     const bool toast = !g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) < 0;
     if (!g_open.load() && !toast) {
         ps2::set_overlay(nullptr, 0, 0);

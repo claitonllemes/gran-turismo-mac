@@ -14,4 +14,13 @@ std::uint32_t video_options();
 using WideQuery = bool (*)();
 void set_wide_query(WideQuery query);
 bool picture_wide();
+// A picture that fills a screen of another shape (#136): a game hook registers the question once; it answers the width over height the
+// picture is drawn for while it is not the game's own 4:3 or 16:9 (a race at the screen's shape), and 0 otherwise. Asked on every present
+// from the render thread, so it must only read atomics.
+using FillQuery = float (*)();
+void set_fill_query(FillQuery query);
+// The width over height the window shows the picture at: the fill ratio while there is one, else 16:9 or 4:3 (picture_wide).
+float picture_aspect();
+// The window's drawable width over height, 0 before there is a window (headless runs). Any thread.
+float window_aspect();
 }

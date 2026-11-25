@@ -3,6 +3,7 @@
 #include "options.hpp"
 #include "window.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,13 +15,33 @@ void register_generated_vu();
 
 namespace {
 
+// --aspect (#136): "auto" follows the window, "W:H" or a decimal is a fixed width over height, from 16:10 to 16:9 (wider screens are a later
+// issue). 16:9 is the game's own picture, the default. Returns false for anything else.
+bool parse_aspect(const std::string &text, float &out) {
+    if (text == "auto") {
+        out = -1.0f;
+        return true;
+    }
+    char *end = nullptr;
+    double ratio = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() && *end == ':') {
+        const char *rest = end + 1;
+        const double height = std::strtod(rest, &end);
+        if (end == rest || !(height > 0.0)) return false;
+        ratio /= height;
+    }
+    if (*end != '\0' || !(ratio >= 1.6 - 1e-6 && ratio <= 16.0 / 9.0 + 1e-6)) return false;
+    out = std::abs(ratio - 16.0 / 9.0) < 1e-6 ? 0.0f : static_cast<float>(ratio);
+    return true;
+}
+
 int usage() {
     std::fprintf(stderr,
                  "usage: gt4-run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
-                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive]\n"
+                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
                  "              [--patches file]\n"
                  "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n");
     return 2;
@@ -49,6 +70,11 @@ int main(int argc, char **argv) {
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--progressive") ps2::g_options.progressive = true;
+        else if (a == "--aspect" && i + 1 < argc) {
+            float aspect = 0.0f;
+            if (!parse_aspect(argv[++i], aspect)) return usage();
+            ps2::g_gameplay.race_aspect.store(aspect);
+        }
         else if (a == "--renderer" && i + 1 < argc) {
             // hw: the hardware renderer (default, epic #63); cpu: the CPU rasteriser (raster.cpp, 1x), the reference
             const std::string which = argv[++i];

@@ -65,6 +65,12 @@ void (*g_state_complete)(bool, bool) = nullptr;
 std::atomic<std::uint32_t> g_video_options{0};
 // Constant-initialised: game hooks register it from static initialisers.
 std::atomic<WideQuery> g_wide_query{nullptr};
+std::atomic<FillQuery> g_fill_query{nullptr};
+std::atomic<float> g_window_aspect{0.0f};
+
+void note_window_size(std::uint32_t width, std::uint32_t height) {
+    if (width && height) g_window_aspect.store(static_cast<float>(width) / static_cast<float>(height), std::memory_order_relaxed);
+}
 
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
@@ -273,6 +279,17 @@ bool picture_wide() {
     const WideQuery query = g_wide_query.load(std::memory_order_relaxed);
     return query && query();
 }
+
+void set_fill_query(FillQuery query) { g_fill_query.store(query, std::memory_order_relaxed); }
+
+float picture_aspect() {
+    const FillQuery query = g_fill_query.load(std::memory_order_relaxed);
+    const float fill = query ? query() : 0.0f;
+    if (fill > 0.0f) return fill;
+    return picture_wide() ? 16.0f / 9.0f : 4.0f / 3.0f;
+}
+
+float window_aspect() { return g_window_aspect.load(std::memory_order_relaxed); }
 
 namespace {
 
@@ -509,8 +526,14 @@ int run() {
 }
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::display(rgba, width, height); }
-bool attach_window(const WindowTarget &t) { return gs::attach_window(t.layer, t.width, t.height); }
-void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
+bool attach_window(const WindowTarget &t) {
+    note_window_size(t.width, t.height);
+    return gs::attach_window(t.layer, t.width, t.height);
+}
+void resize_window(std::uint32_t width, std::uint32_t height) {
+    note_window_size(width, height);
+    gs::resize_window(width, height);
+}
 bool present_frame() { return gs::present(); }
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) { gs::set_overlay(rgba, width, height); }
 void init_graphics() { gs::init(); }
