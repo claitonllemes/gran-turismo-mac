@@ -29,7 +29,7 @@ laguna-4400|states/laguna-4400.state|4400:cross:2200
 tsukuba-4100|states/tsukuba-4100.state|4100:cross:2200
 route5-5300|states/route5-5300.state|5300:cross:2200
 car-select|frame-gate/car-select.state|
-tsukuba-lap|states/tsukuba-4100.state||states/tsukuba-lap.input|3600|10"
+tsukuba-lap|states/tsukuba-4100.state||states/tsukuba-lap.input|6300|30"
 # Capture runs: every frame of each capture, gs-replay --renderer hw --hw-game at each scale.
 CAPTURES="carselect grid lagunaseca_race menu race replay route5_race start title tsukuba_race video"
 CAPTURE_SCALES="1 2.5"
