@@ -60,11 +60,14 @@ std::vector<KeyBinding> g_keys = {
 constexpr SDL_GameControllerAxis kNoAxis = SDL_CONTROLLER_AXIS_INVALID;
 constexpr SDL_GameControllerButton kNoButton = SDL_CONTROLLER_BUTTON_INVALID;
 
+// GT4's own default setup drives with Cross (gas) and Square (brake) and shifts a manual gearbox with R2 and L2, so
+// the triggers are the pedals: RT on Cross and LT on Square, with their pressure (#133). R2 and L2 have only their keys
+// (#167). The launcher's defaults (launcher/src/settings.rs, BUTTONS) are the same.
 std::vector<PadBinding> g_pad_buttons = {
     {SDL_CONTROLLER_BUTTON_A, kNoAxis, kCross},          {SDL_CONTROLLER_BUTTON_B, kNoAxis, kCircle},
     {SDL_CONTROLLER_BUTTON_X, kNoAxis, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kNoAxis, kTriangle},
     {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kNoAxis, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kNoAxis, kR1},
-    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2},   {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2},
+    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kCross}, {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERLEFT, kSquare},
     {SDL_CONTROLLER_BUTTON_LEFTSTICK, kNoAxis, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kNoAxis, kR3},
     {SDL_CONTROLLER_BUTTON_BACK, kNoAxis, kSelect},      {SDL_CONTROLLER_BUTTON_START, kNoAxis, kStart},
     {SDL_CONTROLLER_BUTTON_DPAD_UP, kNoAxis, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kNoAxis, kDown},

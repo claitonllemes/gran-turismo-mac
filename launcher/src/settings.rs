@@ -91,7 +91,11 @@ impl Resolution {
     /// `PS2_SCALE` for `gt4-run`: "2.5", or "6x5" when the axes differ.
     pub fn ps2_scale(self, widescreen: bool) -> String {
         let (x, y) = self.scale(widescreen);
-        if x == y { format!("{x}") } else { format!("{x}x{y}") }
+        if x == y {
+            format!("{x}")
+        } else {
+            format!("{x}x{y}")
+        }
     }
 
     /// The internal picture size, the PS2's 640×448 times the scale, rounded up as `gt4-run` does, and
@@ -99,62 +103,132 @@ impl Resolution {
     pub fn internal_size(self, widescreen: bool) -> String {
         let (x, y) = self.scale(widescreen);
         let size = format!("{}×{}", (640. * x).ceil() as u32, (448. * y).ceil() as u32);
-        if self.metalfx() { format!("{size} + MetalFX") } else { size }
-    }
-}
-
-/// PS2 button → key (SDL name) and controller input (SDL name).
-/// A button without a key or without an input is left unmapped.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Controls {
-    pub keys: BTreeMap<String, String>,
-    pub pad: BTreeMap<String, String>,
-}
-
-/// The PS2 buttons, in the screen's order, with `gt4-run`'s default key and
-/// input.
-pub const BUTTONS: [(&str, &str, &str); 16] = [
-    ("up", "Up", "dpup"),
-    ("down", "Down", "dpdown"),
-    ("left", "Left", "dpleft"),
-    ("right", "Right", "dpright"),
-    ("cross", "Z", "a"),
-    ("circle", "X", "b"),
-    ("square", "A", "x"),
-    ("triangle", "S", "y"),
-    ("l1", "Q", "leftshoulder"),
-    ("r1", "W", "rightshoulder"),
-    ("l2", "1", "lefttrigger"),
-    ("r2", "2", "righttrigger"),
-    ("l3", "", "leftstick"),
-    ("r3", "", "rightstick"),
-    ("start", "Return", "start"),
-    ("select", "Backspace", "back"),
-];
-
-impl Default for Controls {
-    fn default() -> Self {
-        let pick = |column: usize| {
-            BUTTONS
-                .iter()
-                .map(|&(button, key, pad)| (button, [key, pad][column]))
-                .filter(|(_, name)| !name.is_empty())
-                .map(|(button, name)| (button.to_string(), name.to_string()))
-                .collect()
-        };
-        Controls {
-            keys: pick(0),
-            pad: pick(1),
+        if self.metalfx() {
+            format!("{size} + MetalFX")
+        } else {
+            size
         }
     }
 }
 
+/// PS2 button → key (SDL name) and up to two controller inputs (SDL names), one per column of the
+/// Controls screen. A button without a key or without an input is left unmapped; `gt4-run --controls`
+/// takes every line, so a button with two inputs is held by either (#167).
+#[derive(Clone, Debug, Serialize)]
+pub struct Controls {
+    pub keys: BTreeMap<String, String>,
+    pub pad: BTreeMap<String, String>,
+    /// The second controller column: by default the triggers, RT on Cross and LT on Square (#167).
+    pub pad_alt: BTreeMap<String, String>,
+}
+
+/// The PS2 buttons, in the screen's order, with `gt4-run`'s default key, input and second input.
+///
+/// GT4's own default setup (checked with its Default button, 2026-11-25) drives with Cross (gas) and
+/// Square (brake), shifts a manual gearbox with R2 (up) and L2 (down), and puts the rear view on L1 and
+/// "Special" on R1. A trigger gives its pressure to the button it is on (#133), so RT on Cross and LT on
+/// Square are analog pedals; R2 and L2 keep their keys and have no controller input by default, since
+/// every other button of an Xbox controller is taken (#167).
+pub const BUTTONS: [(&str, &str, &str, &str); 16] = [
+    ("up", "Up", "dpup", ""),
+    ("down", "Down", "dpdown", ""),
+    ("left", "Left", "dpleft", ""),
+    ("right", "Right", "dpright", ""),
+    ("cross", "Z", "a", "righttrigger"),
+    ("circle", "X", "b", ""),
+    ("square", "A", "x", "lefttrigger"),
+    ("triangle", "S", "y", ""),
+    ("l1", "Q", "leftshoulder", ""),
+    ("r1", "W", "rightshoulder", ""),
+    ("l2", "1", "", ""),
+    ("r2", "2", "", ""),
+    ("l3", "", "leftstick", ""),
+    ("r3", "", "rightstick", ""),
+    ("start", "Return", "start", ""),
+    ("select", "Backspace", "back", ""),
+];
+
+/// The triggers' place before #167: RT on R2 and LT on L2, GT4's manual shifts.
+const OLD_TRIGGERS: [(&str, &str, &str); 2] = [
+    ("r2", "righttrigger", "cross"),
+    ("l2", "lefttrigger", "square"),
+];
+
+fn column(index: usize) -> BTreeMap<String, String> {
+    BUTTONS
+        .iter()
+        .map(|&(button, key, pad, alt)| (button, [key, pad, alt][index]))
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(button, name)| (button.to_string(), name.to_string()))
+        .collect()
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Controls {
+            keys: column(0),
+            pad: column(1),
+            pad_alt: column(2),
+        }
+    }
+}
+
+/// `controls` as `launcher.json` keeps it; `pad_alt` is missing in a file from before #167.
+#[derive(Deserialize)]
+#[serde(default)]
+struct ControlsFile {
+    keys: BTreeMap<String, String>,
+    pad: BTreeMap<String, String>,
+    /// `None` when the field is missing, not the container's default.
+    #[serde(default)]
+    pad_alt: Option<BTreeMap<String, String>>,
+}
+
+impl Default for ControlsFile {
+    fn default() -> Self {
+        let Controls { keys, pad, pad_alt } = Controls::default();
+        ControlsFile {
+            keys,
+            pad,
+            pad_alt: Some(pad_alt),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Controls {
+    /// A file from before #167 has the triggers on R2 and L2, where they shift gears instead of driving:
+    /// a trigger still there moves to Cross or Square in the second column. A trigger the player put
+    /// anywhere else stays where it is.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let ControlsFile {
+            keys,
+            mut pad,
+            pad_alt,
+        } = ControlsFile::deserialize(deserializer)?;
+        let pad_alt = pad_alt.unwrap_or_else(|| {
+            let mut alt = BTreeMap::new();
+            for (old, trigger, button) in OLD_TRIGGERS {
+                if pad.get(old).is_some_and(|input| input == trigger) {
+                    pad.remove(old);
+                    alt.insert(button.to_string(), trigger.to_string());
+                }
+            }
+            alt
+        });
+        Ok(Controls { keys, pad, pad_alt })
+    }
+}
+
 impl Controls {
-    /// The `gt4-run --controls` file, in the order of [`BUTTONS`].
+    /// The `gt4-run --controls` file, in the order of [`BUTTONS`]: keys, then the first controller
+    /// column, then the second.
     pub fn to_text(&self) -> String {
         let mut text = String::from("# Written by the launcher: key|pad <PS2 button> <SDL name>\n");
-        for (kind, map) in [("key", &self.keys), ("pad", &self.pad)] {
+        for (kind, map) in [
+            ("key", &self.keys),
+            ("pad", &self.pad),
+            ("pad", &self.pad_alt),
+        ] {
             for (button, ..) in BUTTONS {
                 if let Some(name) = map.get(button).filter(|name| !name.is_empty()) {
                     text.push_str(&format!("{kind} {button} {name}\n"));
@@ -214,7 +288,11 @@ impl Settings {
     /// The settings in one line, for the log: "1080p (2.5x), MetalFX, widescreen, window".
     pub fn describe(&self) -> String {
         let scale = self.resolution.ps2_scale(self.widescreen);
-        let scale = if scale.contains('x') { scale } else { format!("{scale}x") };
+        let scale = if scale.contains('x') {
+            scale
+        } else {
+            format!("{scale}x")
+        };
         let mut parts = vec![format!("{} ({scale})", self.resolution.label())];
         if self.upscale() {
             parts.push("MetalFX".into());
@@ -248,10 +326,41 @@ mod tests {
     fn default_controls_match_the_runner() {
         let text = Controls::default().to_text();
         assert!(text.contains("key cross Z\n"));
-        assert!(text.contains("pad l2 lefttrigger\n"));
+        assert!(text.contains("pad cross a\n"));
+        assert!(text.contains("pad cross righttrigger\n"));
+        assert!(text.contains("pad square lefttrigger\n"));
+        assert!(!text.contains("pad l2") && !text.contains("pad r2"));
         assert!(!text.contains("key l3"));
         assert_eq!(text.lines().filter(|l| l.starts_with("key ")).count(), 14);
         assert_eq!(text.lines().filter(|l| l.starts_with("pad ")).count(), 16);
+    }
+
+    #[test]
+    fn old_trigger_bindings_move_to_the_pedals() {
+        // launcher.json from before #167 with the old defaults: the triggers on L2 and R2, no second column.
+        let mut old = Controls::default();
+        old.pad.insert("l2".into(), "lefttrigger".into());
+        old.pad.insert("r2".into(), "righttrigger".into());
+        let mut json = serde_json::to_value(&old).unwrap();
+        json.as_object_mut().unwrap().remove("pad_alt");
+        let controls: Controls = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(controls.to_text(), Controls::default().to_text());
+
+        // A trigger the player moved stays where it is.
+        json["pad"]["l2"] = "leftshoulder".into();
+        json["pad"]["l1"] = "lefttrigger".into();
+        let controls: Controls = serde_json::from_value(json).unwrap();
+        assert_eq!(controls.pad["l1"], "lefttrigger");
+        assert_eq!(controls.pad["l2"], "leftshoulder");
+        assert_eq!(controls.pad_alt.get("square"), None);
+        assert_eq!(controls.pad_alt["cross"], "righttrigger");
+        assert!(!controls.pad.contains_key("r2"));
+
+        // A saved second column is kept as it is, empty included.
+        let saved: Controls =
+            serde_json::from_str(r#"{"pad": {"r2": "righttrigger"}, "pad_alt": {}}"#).unwrap();
+        assert_eq!(saved.pad["r2"], "righttrigger");
+        assert!(saved.pad_alt.is_empty());
     }
 
     #[test]

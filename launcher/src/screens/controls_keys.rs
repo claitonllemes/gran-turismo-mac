@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(key("pagedown").as_deref(), Some("PageDown"));
         assert_eq!(key("space").as_deref(), Some("Space"));
         // `gt4-run`'s default keys come out the same.
-        for (_, default, _) in crate::settings::BUTTONS {
+        for (_, default, ..) in crate::settings::BUTTONS {
             if default.is_empty() {
                 continue;
             }

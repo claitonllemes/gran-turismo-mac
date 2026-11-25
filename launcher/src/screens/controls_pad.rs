@@ -151,8 +151,10 @@ mod tests {
             Button::DPadRight,
         ];
         let names: Vec<_> = all.into_iter().filter_map(sdl_button).collect();
-        for (_, _, pad) in crate::settings::BUTTONS {
-            assert!(names.contains(&pad), "{pad}");
+        for (_, _, pad, alt) in crate::settings::BUTTONS {
+            for pad in [pad, alt].into_iter().filter(|name| !name.is_empty()) {
+                assert!(names.contains(&pad), "{pad}");
+            }
         }
     }
 }

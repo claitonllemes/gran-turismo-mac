@@ -1,8 +1,9 @@
-//! The Controls screen (#40): each PS2 button on a key and on a controller
-//! input, with the SDL names that `gt4-run --controls` reads.
+//! The Controls screen (#40): each PS2 button on a key and on up to two controller
+//! inputs (#167), with the SDL names that `gt4-run --controls` reads.
 //!
 //! The screen's state is in [`State`], kept in `Launcher::controls`.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gpui::{
@@ -19,6 +20,7 @@ use prep::tr;
 use super::controls_keys::{self as keys, key_label};
 use super::controls_pad::{self as pad, Press};
 use crate::app::Launcher;
+use crate::settings::Controls;
 use crate::state::Backend;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any};
@@ -74,6 +76,8 @@ const PAD_WAIT: Duration = Duration::from_secs(10);
 enum Kind {
     Key,
     Pad,
+    /// The second controller column (#167).
+    PadAlt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,40 +145,58 @@ fn bind(
 ) {
     this.controls.stop(None);
     let mut settings = this.backend.settings.clone();
-    let map = match kind {
-        Kind::Key => &mut settings.controls.keys,
-        Kind::Pad => &mut settings.controls.pad,
-    };
+    let controls = &mut settings.controls;
     match name.filter(|name| !name.is_empty()) {
         Some(name) => {
-            let others: Vec<String> = map
-                .iter()
-                .filter(|(other, current)| *other != button && current.eq_ignore_ascii_case(&name))
-                .map(|(other, _)| other.clone())
-                .collect();
-            for other in others {
-                map.remove(&other);
-                let shown = match kind {
-                    Kind::Key => key_label(Some(&name)),
-                    Kind::Pad => pad_label(&name).to_string(),
-                };
-                this.controls.note = Some(
-                    tr!(
-                        "{shown} saiu de {}.",
-                        "{shown} was removed from {}.",
-                        ps2_label(&other)
-                    )
-                    .into(),
-                );
+            // A controller input is in one place only, across both columns.
+            let columns: &[Kind] = match kind {
+                Kind::Key => &[Kind::Key],
+                Kind::Pad | Kind::PadAlt => &[Kind::Pad, Kind::PadAlt],
+            };
+            for &column in columns {
+                let map = column_map(controls, column);
+                let others: Vec<String> = map
+                    .iter()
+                    .filter(|(other, current)| {
+                        (*other != button || column != kind) && current.eq_ignore_ascii_case(&name)
+                    })
+                    .map(|(other, _)| other.clone())
+                    .collect();
+                for other in others {
+                    map.remove(&other);
+                    if other == button {
+                        continue;
+                    }
+                    let shown = match kind {
+                        Kind::Key => key_label(Some(&name)),
+                        Kind::Pad | Kind::PadAlt => pad_label(&name).to_string(),
+                    };
+                    this.controls.note = Some(
+                        tr!(
+                            "{shown} saiu de {}.",
+                            "{shown} was removed from {}.",
+                            ps2_label(&other)
+                        )
+                        .into(),
+                    );
+                }
             }
-            map.insert(button.to_string(), name);
+            column_map(controls, kind).insert(button.to_string(), name);
         }
         None => {
-            map.remove(button);
+            column_map(controls, kind).remove(button);
         }
     }
     let result = this.backend.save_settings(settings);
     this.attempt(result, cx);
+}
+
+fn column_map(controls: &mut Controls, kind: Kind) -> &mut BTreeMap<String, String> {
+    match kind {
+        Kind::Key => &mut controls.keys,
+        Kind::Pad => &mut controls.pad,
+        Kind::PadAlt => &mut controls.pad_alt,
+    }
 }
 
 fn waiting(this: &Launcher, button: &'static str, kind: Kind) -> bool {
@@ -209,9 +231,9 @@ fn capture_key(
     cx.notify();
 }
 
-/// Waits for a controller button for up to [`PAD_WAIT`].
-fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launcher>) {
-    if waiting(this, button, Kind::Pad) {
+/// Waits for a controller button for up to [`PAD_WAIT`], for either controller column.
+fn capture_pad(this: &mut Launcher, button: &'static str, kind: Kind, cx: &mut Context<Launcher>) {
+    if waiting(this, button, kind) {
         this.controls.stop(None);
         return cx.notify();
     }
@@ -229,10 +251,7 @@ fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launc
         )
         .into(),
     ));
-    this.controls.capturing = Some(Capture {
-        button,
-        kind: Kind::Pad,
-    });
+    this.controls.capturing = Some(Capture { button, kind });
     let generation = this.controls.generation;
     let timer = cx.background_executor().timer(PAD_WAIT);
     cx.spawn(async move |this, cx| {
@@ -246,7 +265,7 @@ fn capture_pad(this: &mut Launcher, button: &'static str, cx: &mut Context<Launc
                 return;
             }
             match press {
-                Some(Press::Input(name)) => bind(this, Kind::Pad, button, Some(name.into()), cx),
+                Some(Press::Input(name)) => bind(this, kind, button, Some(name.into()), cx),
                 Some(Press::Unknown) => {
                     this.controls.stop(Some(
                         t(
@@ -375,6 +394,75 @@ fn header(p: &Palette, text: &'static str) -> Div {
     ui::small(p, text).px(px(6.)).py(px(4.))
 }
 
+/// One controller column's cell: the input's menu and the button that waits for a press.
+fn pad_cell(
+    this: &Launcher,
+    p: &Palette,
+    column: &BTreeMap<String, String>,
+    kind: Kind,
+    id: &'static str,
+    label: &'static str,
+    cx: &mut Context<Launcher>,
+) -> Div {
+    let input = column.get(id).cloned().unwrap_or_default();
+    let waiting_pad = waiting(this, id, kind);
+    let suffix = match kind {
+        Kind::PadAlt => "-alt",
+        _ => "",
+    };
+    let pad_text = if input.is_empty() {
+        "—"
+    } else {
+        pad_label(&input)
+    };
+    let menu_entity = cx.entity();
+    let current = input.clone();
+    let pad_menu = cell_button(
+        SharedString::from(format!("pad{suffix}-{id}")),
+        div().text_size(px(13.)).child(pad_text.to_string()),
+        tr!(
+            "Controle de {label}: {pad_text}",
+            "Controller for {label}: {pad_text}"
+        ),
+    )
+    .min_w(px(150.))
+    .dropdown_caret(true)
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(220.)).max_h(px(380.)).scrollable(true);
+        let choices = std::iter::once(("", "—"))
+            .chain(PAD_INPUTS.iter().map(|&(sdl, pt, en)| (sdl, t(pt, en))));
+        for (sdl, name) in choices {
+            let entity = menu_entity.clone();
+            menu = menu.item(
+                PopupMenuItem::new(name)
+                    .checked(current.eq_ignore_ascii_case(sdl))
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            bind(this, kind, id, Some(sdl.to_string()), cx)
+                        });
+                    }),
+            );
+        }
+        menu
+    });
+    let pad_wait = cell_button(
+        SharedString::from(format!("pad{suffix}-wait-{id}")),
+        div()
+            .text_size(px(14.))
+            .child(if waiting_pad { "…" } else { "🎮" }),
+        tr!(
+            "Apertar no controle para {label}",
+            "Press on the controller for {label}"
+        ),
+    )
+    .tooltip(t("Apertar no controle", "Press on Controller"))
+    .when(waiting_pad, |button| {
+        button.border_1().border_color(p.accent)
+    })
+    .on_click(cx.listener(move |this, _, _, cx| capture_pad(this, id, kind, cx)));
+    cell(p).flex_1().child(pad_menu).child(pad_wait)
+}
+
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
@@ -387,20 +475,18 @@ pub fn render(
         .get_or_insert_with(|| cx.focus_handle())
         .clone();
     let controls = this.backend.settings.controls.clone();
-    let entity = cx.entity();
 
     let mut rows: Vec<AnyElement> = vec![any(div()
         .flex()
         .flex_row()
-        .child(header(p, "PS2").w(relative(0.3)))
+        .child(header(p, "PS2").w(relative(0.2)))
         .child(header(p, t("Teclado", "Keyboard")).flex_1())
-        .child(header(p, t("Controle", "Controller")).flex_1()))];
+        .child(header(p, t("Controle", "Controller")).flex_1())
+        .child(header(p, t("Controle (outro)", "Controller (other)")).flex_1()))];
     for (id, pt, en) in PS2_BUTTONS {
         let label = t(pt, en);
         let key = controls.keys.get(id).filter(|key| !key.is_empty());
-        let input = controls.pad.get(id).cloned().unwrap_or_default();
         let waiting_key = waiting(this, id, Kind::Key);
-        let waiting_pad = waiting(this, id, Kind::Pad);
 
         let key_text = if waiting_key {
             t("Aperte uma tecla…", "Press a key…").to_string()
@@ -419,7 +505,7 @@ pub fn render(
                 "Key for {label}: {key_text}"
             ),
         )
-        .min_w(px(130.))
+        .min_w(px(110.))
         .when(waiting_key, |button| {
             button.border_1().border_color(p.accent)
         })
@@ -434,63 +520,21 @@ pub fn render(
             .on_click(cx.listener(move |this, _, _, cx| bind(this, Kind::Key, id, None, cx)))
         });
 
-        let pad_text = if input.is_empty() {
-            "—"
-        } else {
-            pad_label(&input)
-        };
-        let menu_entity = entity.clone();
-        let current = input.clone();
-        let pad_menu = cell_button(
-            SharedString::from(format!("pad-{id}")),
-            div().text_size(px(13.)).child(pad_text.to_string()),
-            tr!(
-                "Controle de {label}: {pad_text}",
-                "Controller for {label}: {pad_text}"
-            ),
-        )
-        .min_w(px(200.))
-        .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu.min_w(px(220.)).max_h(px(380.)).scrollable(true);
-            let choices = std::iter::once(("", "—"))
-                .chain(PAD_INPUTS.iter().map(|&(sdl, pt, en)| (sdl, t(pt, en))));
-            for (sdl, name) in choices {
-                let entity = menu_entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(name)
-                        .checked(current.eq_ignore_ascii_case(sdl))
-                        .on_click(move |_, _, cx| {
-                            entity.update(cx, |this, cx| {
-                                bind(this, Kind::Pad, id, Some(sdl.to_string()), cx)
-                            });
-                        }),
-                );
-            }
-            menu
-        });
-        let pad_wait = cell_button(
-            SharedString::from(format!("pad-wait-{id}")),
-            div()
-                .text_size(px(14.))
-                .child(if waiting_pad { "…" } else { "🎮" }),
-            tr!(
-                "Apertar no controle para {label}",
-                "Press on the controller for {label}"
-            ),
-        )
-        .tooltip(t("Apertar no controle", "Press on Controller"))
-        .when(waiting_pad, |button| {
-            button.border_1().border_color(p.accent)
-        })
-        .on_click(cx.listener(move |this, _, _, cx| capture_pad(this, id, cx)));
-
         rows.push(any(div()
             .flex()
             .flex_row()
-            .child(cell(p).w(relative(0.3)).child(label))
+            .child(cell(p).w(relative(0.2)).child(label))
             .child(cell(p).flex_1().child(key_button).children(clear))
-            .child(cell(p).flex_1().child(pad_menu).child(pad_wait))));
+            .child(pad_cell(this, p, &controls.pad, Kind::Pad, id, label, cx))
+            .child(pad_cell(
+                this,
+                p,
+                &controls.pad_alt,
+                Kind::PadAlt,
+                id,
+                label,
+                cx,
+            ))));
     }
 
     let mut items: Vec<AnyElement> = vec![any(ui::muted(
@@ -498,10 +542,14 @@ pub fn render(
         t(
             "O teclado e o primeiro controle comandam o jogador 1; um segundo controle vira o \
          jogador 2. O direcional no teclado também move o analógico esquerdo, que é o que o \
-         GT4 usa para virar.",
+         GT4 usa para virar. Um botão do PS2 pode ter duas entradas do controle: RT em ✕ \
+         acelera e LT em □ freia, na medida do gatilho. No câmbio manual o GT4 sobe marcha \
+         com R2 e desce com L2, que não têm entrada do controle por padrão.",
             "The keyboard and the first controller drive player 1; a second controller becomes \
          player 2. The arrow keys also move the left stick, which is what GT4 uses to \
-         steer.",
+         steer. A PS2 button can have two controller inputs: RT on ✕ accelerates and LT on □ \
+         brakes, as far as the trigger is pulled. With a manual gearbox GT4 shifts up with R2 \
+         and down with L2, which have no controller input by default.",
         ),
     )
     .text_size(px(12.)))];
@@ -536,8 +584,10 @@ mod tests {
 
     #[test]
     fn default_pad_inputs_are_in_the_list() {
-        for (_, _, input) in BUTTONS {
-            assert!(PAD_INPUTS.iter().any(|(sdl, ..)| *sdl == input), "{input}");
+        for (_, _, input, alt) in BUTTONS {
+            for input in [input, alt].into_iter().filter(|name| !name.is_empty()) {
+                assert!(PAD_INPUTS.iter().any(|(sdl, ..)| *sdl == input), "{input}");
+            }
         }
         assert_eq!(pad_label("leftshoulder"), "LB / L1");
         assert_eq!(pad_label("paddle1"), "paddle1");
