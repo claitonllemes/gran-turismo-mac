@@ -173,13 +173,22 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
         const GsVertex a = verts[2 * p], b = verts[2 * p + 1];
         const uint k = (c == 0) ? 0 : (c == 1 || c == 4) ? 1 : (c == 2 || c == 3) ? 2 : 3;
         const float2 pa = gs_xy(a, d), pb = gs_xy(b, d);
-        g = float2((k & 1) ? max(pa.x, pb.x) : min(pa.x, pb.x), (k & 2) ? max(pa.y, pb.y) : min(pa.y, pb.y));
+        // The GS draws whole pixels, so the quad's edges are those of the GS pixels it draws (ceil(edge) - 0.5, the pixel's own edge), not the vertices: above 1x an edge
+        // on a whole GS coordinate runs through the middle of that pixel's block of target pixels, and where the block's representative pixel (floor((x + 0.5) * s), where
+        // write-backs, reads through GS addresses and CLUT loads take the GS pixel) lies left of or above the edge, the sprite that draws the GS pixel did not draw it (#161:
+        // at 3.25x, edges on multiples of 8 left it to the sprite before, and GT4's colour-tile strips read stale indices there, a grid every 32 GS pixels). Half-integer
+        // edges (most copies) are unchanged. The UVs are moved to the new edges along the sprite's own gradient, so every target pixel reads what it read before, up to
+        // float rounding; at 1x the coverage is the same either way, so an axis at 1x keeps its vertices and its exact UVs.
+        const bool2 whole = bool2(d.sx > 1.0, d.sy > 1.0);
+        const float2 ea = select(pa, ceil(pa) - 0.5, whole), eb = select(pb, ceil(pb) - 0.5, whole);
+        g = float2((k & 1) ? max(ea.x, eb.x) : min(ea.x, eb.x), (k & 2) ? max(ea.y, eb.y) : min(ea.y, eb.y));
         src = b;
         last = b;
         // S and T run from the first vertex to the second across the rectangle; Q is the second's.
         const float3 sa = vstq(a, s), sb = vstq(b, s);
         const bool xa = (k & 1) ? pa.x >= pb.x : pa.x <= pb.x, ya = (k & 2) ? pa.y >= pb.y : pa.y <= pb.y;
-        stq = float3(xa ? sa.x : sb.x, ya ? sa.y : sb.y, sb.z);
+        const float2 slope = float2(pb.x != pa.x ? (sb.x - sa.x) / (pb.x - pa.x) : 0.0, pb.y != pa.y ? (sb.y - sa.y) / (pb.y - pa.y) : 0.0);
+        stq = float3((xa ? sa.x : sb.x) + (g.x - (xa ? pa.x : pb.x)) * slope.x, (ya ? sa.y : sb.y) + (g.y - (ya ? pa.y : pb.y)) * slope.y, sb.z);
         // The GS draws the pixels whose centres lie in [min, max) on each axis.
         cells = float4(ceil(min(pa, pb)), ceil(max(pa, pb)) - 1.0);
     } else if (s.prim == 1) {
@@ -571,7 +580,8 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             // The centre of a GS pixel the sprite does not draw is not one of its samples: above 1x a sprite with an edge on a whole GS coordinate also covers the
             // first target pixels of the GS pixel past its far edge (the edge runs through that pixel's centre), and their UVs taken at that centre were the texel
             // past the sprite's last one (#125: GT4's colour-tile strips, 8 texels wide, read texel 8, which wraps, and left thin seams every 8 GS pixels). Those
-            // target pixels take the centre of the last GS pixel the sprite draws.
+            // target pixels take the centre of the last GS pixel the sprite draws. Since #161 the quad's edges are whole GS pixels, so a covered target pixel is always
+            // in one the sprite draws and this clamp only guards the derivative lanes past the edges.
             const float2 at = floor((in.position.xy - float2(d.sox, d.soy)) / float2(d.sx, d.sy));   // the GS pixel, in the draw's own coordinates (an atlas slot starts at sox, soy)
             const float2 inside = centre + (clamp(at, in.cells.xy, in.cells.zw) - at) * float2(d.sx, d.sy);
             if (abs(sx3.x * ku) * d.sx >= 0.999) shift.x = inside.x;
@@ -3611,8 +3621,10 @@ bool sprite_point(const Cfg &c) {
 bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, std::uint32_t limit) {
     if (static_cast<std::int64_t>(t0) - a0 != static_cast<std::int64_t>(t1) - a1 || a0 == a1 || wrap == 3) return false;
     const double d = (static_cast<double>(static_cast<std::int64_t>(t0) - a0) - 8.0) / 16.0;
-    // Target pixels whose centre lies in the sprite (gpix = GS coordinate + 0.5), ties on both edges included: a superset of what the rasteriser covers.
-    const double lo = std::min(a0, a1) / 16.0 + 0.5, hi = std::max(a0, a1) / 16.0 + 0.5;
+    // Target pixels whose centre lies in the sprite, ties on both edges included: a superset of what the rasteriser covers. The vertex shader puts the edges where it does:
+    // at ceil(GS coordinate) in gpix above 1x (whole GS pixels, #161), at the GS coordinate + 0.5 at 1x.
+    const double lo = s > 1.0 ? std::ceil(std::min(a0, a1) / 16.0) : std::min(a0, a1) / 16.0 + 0.5;
+    const double hi = s > 1.0 ? std::ceil(std::max(a0, a1) / 16.0) : std::max(a0, a1) / 16.0 + 0.5;
     const long X0 = static_cast<long>(std::ceil(lo * s - 0.5)), X1 = static_cast<long>(std::floor(hi * s - 0.5));
     if (X1 < X0) return false;
     const long p0 = static_cast<long>(std::floor((X0 + 0.5) / s)), p1 = static_cast<long>(std::floor((X1 + 0.5) / s));
