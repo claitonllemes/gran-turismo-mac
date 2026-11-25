@@ -29,7 +29,7 @@ namespace {
 // state (gs::render_state, then gif::render_state), then messages, each a Header and its payload.
 constexpr char kMagic[8] = {'G', 'S', 'C', 'A', 'P', '0', '0', '1'};
 // The save-state version the GS section is written with (system.cpp's kStateVersion).
-constexpr std::uint32_t kStateVersion = 6;
+constexpr std::uint32_t kStateVersion = 7;
 
 struct Header {
     std::uint32_t type, bytes, arg0, arg1;
