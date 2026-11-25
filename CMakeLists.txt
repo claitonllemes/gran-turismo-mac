@@ -102,7 +102,7 @@ target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static)
 
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)
-add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp)
+add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp)
 target_include_directories(gt4hooks PUBLIC .)
 target_compile_options(gt4hooks PRIVATE -Wall -Wextra)
 target_link_libraries(gt4hooks PRIVATE ps2runtime)

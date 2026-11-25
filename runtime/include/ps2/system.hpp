@@ -164,6 +164,9 @@ std::uint64_t frames_run();
 std::uint64_t primitives_drawn();
 // pad 0 is the first controller port, pad 1 the second, which starts unplugged
 void set_pad_buttons(std::uint16_t pressed, int pad = 0);
+// The buttons last set with set_pad_buttons or by --press (set bit = held), from any thread: native hooks read the
+// player's pad here instead of the game's RAM (#134).
+std::uint16_t pad_buttons(int pad = 0);
 void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);
 void set_pad_connected(int pad, bool connected);

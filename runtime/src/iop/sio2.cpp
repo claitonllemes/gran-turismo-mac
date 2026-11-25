@@ -67,6 +67,8 @@ std::uint32_t g_index = 0;
 std::uint32_t g_stat = 0;
 std::deque<std::uint8_t> g_in, g_out;
 Pad g_pads[2];
+// The buttons as last set from the host (runner or --press), for native hooks on the EE thread (#134).
+std::atomic<std::uint16_t> g_host_buttons[2];
 // which ports the host has a controller in; kept out of save states so loading one does not unplug a pad
 bool g_plugged[2] = {true, false};
 Feel g_feel[2];
@@ -434,8 +436,12 @@ void arm_dma(int channel, std::uint32_t madr, std::uint32_t block_words, std::ui
 }
 
 void set_buttons(int pad, std::uint16_t pressed_mask) {
-    if (pad >= 0 && pad < 2) g_pads[pad].buttons = pressed_mask;
+    if (pad < 0 || pad >= 2) return;
+    g_pads[pad].buttons = pressed_mask;
+    g_host_buttons[pad].store(pressed_mask, std::memory_order_relaxed);
 }
+
+std::uint16_t buttons(int pad) { return pad >= 0 && pad < 2 ? g_host_buttons[pad].load(std::memory_order_relaxed) : 0; }
 
 void set_axis(int pad, int axis, std::uint8_t value) {
     if (pad >= 0 && pad < 2 && axis >= 0 && axis < 4) g_pads[pad].axes[axis] = value;

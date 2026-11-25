@@ -24,5 +24,6 @@ bool screen_save(ps2::Cpu &c);
 bool race_video(ps2::Cpu &c);
 bool license_demo(ps2::Cpu &c);
 bool pedal_range(ps2::Cpu &c);
+bool fov_zoom(ps2::Cpu &c);
 
 }
