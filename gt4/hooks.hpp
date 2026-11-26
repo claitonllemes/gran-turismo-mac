@@ -35,5 +35,6 @@ bool aspect_mirror_rect(ps2::Cpu &c);
 bool aspect_ortho(ps2::Cpu &c);
 bool aspect_text(ps2::Cpu &c);
 bool aspect_text_end(ps2::Cpu &c);
+bool wind_volume(ps2::Cpu &c);
 
 }

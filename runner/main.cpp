@@ -130,6 +130,7 @@ int main(int argc, char **argv) {
     const runner::Options options = options_path.empty() ? runner::Options{} : runner::load_options(options_path);
     ps2::g_gameplay.fov_steps.store(options.fov_steps);
     ps2::g_gameplay.camera_360.store(options.camera_360);
+    ps2::g_gameplay.wind_volume.store(options.wind);
     if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options)) return 1;
     register_generated_code();
     register_generated_vu();

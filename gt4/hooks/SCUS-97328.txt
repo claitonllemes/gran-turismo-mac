@@ -43,3 +43,7 @@
 004A5A90 460D6141 aspect_ortho      # sub.s f5, f12, f13: entry of the ortho function, for ra 0x002151A8 and 0x003EC200
 004903A4 12000010 aspect_text       # beqz s0: after the text style parser's loop, scales at context (s2) + 0x24 / + 0x28
 003EC240 0C129500 aspect_text_end   # jal 0x004A5400: the strobe renderer's first call after its draw
+
+# Wind volume (wind.cpp): with the WIND setting at 50% or 0%, the wind loop of the roof and bumper views is scaled (#164).
+# The per-car sound update 0x003B5E80 stores the wind's volume in the mixer's parameter block (a1 = sp for 0x00392640).
+003B649C E7B40080 wind_volume   # swc1 f20, 128(sp): f20 = 0x003F3A68(car, 7) x 0x0034FBC0(...)

@@ -75,6 +75,8 @@ struct Gameplay {
     // races, with the HUD kept at 16:9; -1 takes R from the window (Auto). Read when a race camera is set up, so a change applies from
     // the next race.
     std::atomic<float> race_aspect{0.0f};
+    // Wind in the in-car views (#164): the percent of the game's wind volume, 100 (the game's own), 50 or 0.
+    std::atomic<int> wind_volume{100};
 };
 
 extern Gameplay g_gameplay;

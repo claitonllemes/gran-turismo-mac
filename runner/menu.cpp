@@ -105,7 +105,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kHomeButton, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kWind, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -225,6 +225,11 @@ void change(int row, int step) {
     } else if (row == kCamera) {
         ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
         if (g_actions.camera_changed) g_actions.camera_changed();
+    } else if (row == kWind) {
+        // 100% -> 50% -> 0% and back, either way round.
+        const int now = ps2::g_gameplay.wind_volume.load(), index = now >= 100 ? 0 : now >= 50 ? 1 : 2;
+        ps2::g_gameplay.wind_volume.store(100 - 50 * ((index + step + 3) % 3));
+        if (g_actions.wind_changed) g_actions.wind_changed();
     } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
 }
 
@@ -236,6 +241,7 @@ void activate() {
     case kLoad: load(); return;
     case kFullscreen: change(kFullscreen, 1); break;
     case kCamera: change(kCamera, 1); break;
+    case kWind: change(kWind, 1); break;
     case kHomeButton:
         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
         if (g_home_button != 0 && g_actions.open_home_button_settings) {
@@ -262,6 +268,7 @@ std::string row_label(int row) {
     case kVolume: return "VOLUME";
     case kZoom: return "ZOOM";
     case kCamera: return "CAMERA 360";
+    case kWind: return "VENTO";
     case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
@@ -277,6 +284,7 @@ std::string row_value(int row) {
         return std::string("< ") + k + " >";
     }
     if (row == kCamera) return ps2::g_gameplay.camera_360.load() ? "SIM" : "NAO";
+    if (row == kWind) return "< " + std::to_string(ps2::g_gameplay.wind_volume.load()) + "% >";
     if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }

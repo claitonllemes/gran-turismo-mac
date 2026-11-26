@@ -20,6 +20,7 @@ Options load_options(const std::string &path) {
         if (name == "volume") options.volume = std::clamp(std::atoi(value.c_str()), 0, 100);
         else if (name == "fov") options.fov_steps = std::clamp(static_cast<int>(std::lround((std::atof(value.c_str()) - 1.0) * 128.0)), -64, 128);
         else if (name == "camera360") options.camera_360 = std::atoi(value.c_str()) != 0;
+        else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
         else std::fprintf(stderr, "[options] %s: unknown option \"%s\" left out\n", path.c_str(), name.c_str());
     }
     return options;
@@ -37,6 +38,7 @@ bool save_options(const std::string &path, const Options &options) {
             out << "fov " << k << "\n";
         }
         if (options.camera_360) out << "camera360 1\n";
+        if (options.wind != 100) out << "wind " << options.wind << "\n";
         if (!out) {
             std::fprintf(stderr, "[options] cannot write %s\n", partial.c_str());
             return false;
