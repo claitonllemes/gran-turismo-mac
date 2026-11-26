@@ -12,7 +12,7 @@ struct Options {
     int fov_steps = 0;
     // 360-degree chase camera on the right stick (#135): kept as "camera360 1" when on.
     bool camera_360 = false;
-    // Wind in the in-car views (#164): 100, 50 or 0 percent; kept as "wind <percent>" when not 100.
+    // Wind volume (#164): 100, 50 or 0 percent; kept as "wind <percent>" when not 100.
     int wind = 100;
 };
 
