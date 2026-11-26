@@ -105,7 +105,7 @@ struct Canvas {
     }
 };
 
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kWind, kHomeButton, kQuit, kRows };
+enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kWind, kSteering, kHomeButton, kQuit, kRows };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -113,7 +113,7 @@ constexpr Uint32 kToastMs = 2500;
 Config g_config;
 Actions g_actions;
 std::atomic<bool> g_open{false};
-int g_row = 0, g_slot = 0, g_volume = 100;
+int g_row = 0, g_slot = 0, g_volume = 100, g_steering = 0;
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 Uint32 g_toast_until = 0;
@@ -230,6 +230,10 @@ void change(int row, int step) {
         const int now = ps2::g_gameplay.wind_volume.load(), index = now >= 100 ? 0 : now >= 50 ? 1 : 2;
         ps2::g_gameplay.wind_volume.store(100 - 50 * ((index + step + 3) % 3));
         if (g_actions.wind_changed) g_actions.wind_changed();
+    } else if (row == kSteering) {
+        // linear -> 1.5 -> 2 and back, either way round.
+        g_steering = (g_steering + step + 3) % 3;
+        if (g_actions.set_steering) g_actions.set_steering(g_steering);
     } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
 }
 
@@ -242,6 +246,7 @@ void activate() {
     case kFullscreen: change(kFullscreen, 1); break;
     case kCamera: change(kCamera, 1); break;
     case kWind: change(kWind, 1); break;
+    case kSteering: change(kSteering, 1); break;
     case kHomeButton:
         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
         if (g_home_button != 0 && g_actions.open_home_button_settings) {
@@ -269,6 +274,7 @@ std::string row_label(int row) {
     case kZoom: return "ZOOM";
     case kCamera: return "CAMERA 360";
     case kWind: return "VENTO";
+    case kSteering: return "DIRECAO";
     case kHomeButton: return "BOTAO CENTRAL";
     default: return "VOLTAR AO LAUNCHER";
     }
@@ -285,6 +291,7 @@ std::string row_value(int row) {
     }
     if (row == kCamera) return ps2::g_gameplay.camera_360.load() ? "SIM" : "NAO";
     if (row == kWind) return "< " + std::to_string(ps2::g_gameplay.wind_volume.load()) + "% >";
+    if (row == kSteering) return g_steering == 2 ? "< CURVA 2 >" : g_steering == 1 ? "< CURVA 1.5 >" : "< LINEAR >";
     if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
     return {};
 }
@@ -300,7 +307,7 @@ void render() {
     }
     Canvas canvas(width, height);
     if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 520, row_h = 36, scale = 3;
+        constexpr int panel_w = 520, panel_h = 520, row_h = 32, scale = 3;
         const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
         canvas.rect(0, 0, width, height, {0, 0, 0, 90});
         canvas.rect(px, py, panel_w, panel_h, kPanel);
@@ -311,10 +318,10 @@ void render() {
             const bool disabled = (!states_enabled() && (row == kSave || row == kLoad)) || (row == kHomeButton && g_home_button == 0);
             if (row == g_row) canvas.rect(px + 16, y, panel_w - 32, row_h - 4, kSelected);
             const Color color = disabled ? kDim : kText;
-            canvas.text(px + 32, y + 8, row_label(row), scale, color);
+            canvas.text(px + 32, y + 4, row_label(row), scale, color);
             const std::string value = row_value(row);
             const Color value_color = row == kHomeButton && g_home_button == 1 ? kAccent : color;
-            if (!value.empty()) canvas.text(px + panel_w - 32 - Canvas::text_width(value, scale), y + 8, value, scale, value_color);
+            if (!value.empty()) canvas.text(px + panel_w - 32 - Canvas::text_width(value, scale), y + 4, value, scale, value_color);
         }
         std::string info = "SLOT " + std::to_string(g_slot + 1) + ": ";
         std::string when;
@@ -325,9 +332,9 @@ void render() {
         }
         const bool showing_toast = toast;
         if (showing_toast) info = g_toast;
-        canvas.text(px + (panel_w - Canvas::text_width(info, 2)) / 2, py + 80 + kRows * row_h + 12, info, 2, showing_toast ? kAccent : kDim);
+        canvas.text(px + (panel_w - Canvas::text_width(info, 2)) / 2, py + 80 + kRows * row_h + 10, info, 2, showing_toast ? kAccent : kDim);
         const std::string hint = "SETAS MOVEM  ENTER OK  ESC VOLTA";
-        canvas.text(px + (panel_w - Canvas::text_width(hint, 2)) / 2, py + panel_h - 30, hint, 2, kDim);
+        canvas.text(px + (panel_w - Canvas::text_width(hint, 2)) / 2, py + panel_h - 24, hint, 2, kDim);
     } else {
         const int w = Canvas::text_width(g_toast, 3) + 48;
         const int x = (width - w) / 2, y = height - 90;
@@ -344,6 +351,7 @@ void init(const Config &config, Actions actions) {
     g_config = config;
     g_actions = std::move(actions);
     g_volume = std::clamp(config.volume, 0, 100);
+    g_steering = std::clamp(config.steering, 0, 2);
 }
 
 bool is_open() { return g_open.load(); }

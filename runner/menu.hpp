@@ -19,6 +19,8 @@ struct Actions {
     std::function<void()> camera_changed;
     // Wind volume (#164): keeps the percent the menu set in ps2::g_gameplay.
     std::function<void()> wind_changed;
+    // Steering response curve (#165): 0 linear, 1 power 1.5, 2 quadratic.
+    std::function<void(int curve)> set_steering;
     std::function<void()> quit;
     // The controller's Home button (#120): 0 nothing to set, 1 macOS keeps it, 2 the game has it. Read when the menu opens.
     std::function<int()> home_button;
@@ -32,6 +34,7 @@ struct Config {
     // The text of prep.stamp: a state only loads under the preparation that wrote it.
     std::string stamp;
     int volume = 100;
+    int steering = 0;
 };
 
 void init(const Config &config, Actions actions);

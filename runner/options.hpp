@@ -14,6 +14,9 @@ struct Options {
     bool camera_360 = false;
     // Wind volume (#164): 100, 50 or 0 percent; kept as "wind <percent>" when not 100.
     int wind = 100;
+    // Steering response curve on the left stick's X (#165): 0 linear, 1 power 1.5, 2 quadratic; kept as
+    // "steering <exponent>" (1.5 or 2) when not linear.
+    int steering = 0;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.

@@ -151,6 +151,8 @@ SDL_GameController *g_pads[2] = {};
 std::uint64_t g_last = 0;
 bool g_threaded = false;
 std::atomic<int> g_volume{100};
+// Steering response curve on the left stick's X (#165), set by the menu: 0 linear, 1 power 1.5, 2 quadratic.
+std::atomic<int> g_steering{0};
 // The player's options and where the menu keeps them (runner/options.hpp); empty keeps none.
 runner::Options g_player_options;
 std::string g_options_path;
@@ -186,12 +188,21 @@ bool attach_gpu() {
 // That band was made for the DualShock 2's stick; on a Mac controller it leaves the steering dead and then too steep.
 // So past a small host dead zone the reading starts just outside the band (166 or 89) and spans what is left of it
 // in proportion: after GT4's curve, the game sees the stick almost linearly. Always on, on all four axes.
-std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
+// `curve` shapes the travel past the dead zone before it becomes steps (#165): 0 linear, 1 v^1.5, 2 v^2; the first
+// step and full tilt stay where they are, so only the steps in between move toward the end of the travel.
+std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a, int curve = 0) {
     constexpr int kDeadZone = 3277;  // 10% of the half travel
+    constexpr int kTravel = 32767 - kDeadZone;
     const int v = std::clamp(static_cast<int>(SDL_GameControllerGetAxis(pad, a)), -32767, 32767);
     const int from_rest = std::abs(v) - kDeadZone;
     if (from_rest <= 0) return 0x80;
-    const int steps = std::max(1, (90 * from_rest + (32767 - kDeadZone) / 2) / (32767 - kDeadZone));  // 1..90
+    int steps;  // 1..90
+    if (curve == 0) {
+        steps = std::max(1, (90 * from_rest + kTravel / 2) / kTravel);
+    } else {
+        const double t = std::min(1.0, static_cast<double>(from_rest) / kTravel);
+        steps = std::max(1, static_cast<int>(std::lround(90.0 * (curve == 1 ? t * std::sqrt(t) : t * t))));
+    }
     return static_cast<std::uint8_t>(v > 0 ? 165 + steps : 90 - steps);
 }
 
@@ -282,7 +293,7 @@ void poll_port(int port) {
             analog |= mask;
         }
         pressed |= analog;
-        if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
+        if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX, g_steering.load(std::memory_order_relaxed));
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
         ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
@@ -633,6 +644,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     g_options_path = options_path;
     g_player_options = options;
     g_volume.store(options.volume);
+    g_steering.store(options.steering);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
@@ -663,6 +675,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.states_dir = states_dir;
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
     config.volume = options.volume;
+    config.steering = options.steering;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
@@ -677,6 +690,11 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     };
     actions.camera_changed = [] {
         g_player_options.camera_360 = ps2::g_gameplay.camera_360.load();
+        keep_options();
+    };
+    actions.set_steering = [](int curve) {
+        g_steering.store(curve);
+        g_player_options.steering = curve;
         keep_options();
     };
     actions.wind_changed = [] {
