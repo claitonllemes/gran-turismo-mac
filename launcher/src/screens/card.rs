@@ -1,6 +1,7 @@
 //! The Memory card screen (#41): the saves on the slot 1 card, backup, import and
 //! export in PCSX2's format, import of a single GT4 save from a save tool's file
-//! (#179), and the list of backups with restore. Laid out by importance like Video (#180):
+//! (#179), and the list of backups with restore, delete and the limit on the automatic ones
+//! (#181). Laid out by importance like Video (#180):
 //! the card with a drawing of it, Back Up and Import Save on top; Saves, Backups and Advanced
 //! (replace, export, the file) in foldable panels.
 //!
@@ -13,7 +14,8 @@ use gpui::{
     img, prelude::FluentBuilder, px, relative, white,
 };
 use gpui_component::Disableable;
-use gpui_component::button::ButtonVariants;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 
 use prep::i18n::t;
@@ -21,8 +23,9 @@ use prep::tr;
 
 use super::settings::{Fold, fold, option_row};
 use crate::app::Launcher;
-use crate::art::Icon;
-use crate::memcard::{Backup, Card, Save, SaveDir, savefile};
+use crate::art::{Icon, Shade};
+use crate::memcard::{self, Backup, Card, Kind, Save, SaveDir, savefile};
+use crate::settings::CARD_BACKUPS;
 use crate::state::{Busy, CardFiles, CardState};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note, small};
@@ -111,11 +114,18 @@ fn run(
 
 fn backup(this: &mut Launcher, cx: &mut Context<Launcher>) {
     run(this, cx, |files| {
-        Some(
-            files
-                .backup()
-                .map(|path| tr!("Backup salvo: {}", "Backup saved: {}", path.display())),
-        )
+        Some(files.backup().map(|made| {
+            let name = made.path.file_name().unwrap_or_default().to_string_lossy();
+            let date = backup_date(&name).unwrap_or_else(|| name.to_string());
+            if made.new {
+                tr!("Backup feito: {date}.", "Backup made: {date}.")
+            } else {
+                tr!(
+                    "O card não mudou desde o último backup ({date}): nada foi copiado.",
+                    "The card has not changed since the last backup ({date}): nothing was copied."
+                )
+            }
+        }))
     });
 }
 
@@ -140,7 +150,7 @@ fn import(this: &mut Launcher, path: PathBuf, cx: &mut Context<Launcher>) {
         return;
     }
     run(this, cx, move |files| {
-        Some(files.import(&path).map(|saved| match saved {
+        Some(files.import(&path, Kind::Card).map(|saved| match saved {
             Some(saved) => tr!(
                 "Card importado. O anterior ficou em {}.",
                 "Card imported. The previous one is in {}.",
@@ -300,11 +310,12 @@ fn choose_export(cx: &mut Context<Launcher>) {
 
 /// Asks before swapping the card for the backup.
 fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
-    let (name, path) = (backup.name.clone(), backup.path.clone());
+    let (date, path) = (date_of(backup), backup.path.clone());
     cx.spawn(async move |this, cx| {
         let question = tr!(
-            "Trocar o memory card atual por {name}? O atual vira um backup antes.",
-            "Replace the current memory card with {name}? The current one is backed up first."
+            "Trocar o memory card atual pelo backup de {date}? O atual vira um backup antes.",
+            "Replace the current memory card with the backup from {date}? The current one is \
+             backed up first."
         );
         if !confirm(
             t("Restaurar backup", "Restore Backup"),
@@ -322,13 +333,123 @@ fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
             run(this, cx, move |files| {
                 Some(
                     files
-                        .import(&path)
-                        .map(|_| tr!("{name} restaurado.", "{name} restored.")),
+                        .import(&path, Kind::Restore)
+                        .map(|_| tr!("{date} restaurado.", "{date} restored.")),
                 )
             });
         });
     })
     .detach();
+}
+
+/// Asks, then moves the backup to the Trash: the player can still take it back from there.
+fn confirm_delete(backup: &Backup, cx: &mut Context<Launcher>) {
+    let (date, path) = (date_of(backup), backup.path.clone());
+    cx.spawn(async move |this, cx| {
+        let question = tr!(
+            "Mover o backup de {date} para a Lixeira?",
+            "Move the backup from {date} to the Trash?"
+        );
+        if !confirm(
+            t("Excluir backup", "Delete Backup"),
+            question,
+            t("Mover para a Lixeira", "Move to Trash"),
+        )
+        .await
+        {
+            return;
+        }
+        let _ = this.update(cx, |this, cx| {
+            run(this, cx, move |_| {
+                Some(memcard::trash(&path).map(|()| {
+                    tr!(
+                        "Backup de {date} movido para a Lixeira.",
+                        "Backup from {date} moved to the Trash."
+                    )
+                }))
+            });
+        });
+    })
+    .detach();
+}
+
+/// Saves the limit on the automatic backups and, when it went down, drops the ones past it.
+fn set_limit(this: &mut Launcher, keep: Option<u32>, cx: &mut Context<Launcher>) {
+    let mut next = this.backend.settings.clone();
+    next.card_backups = keep;
+    if let Err(error) = this.backend.save_settings(next) {
+        this.attempt(Err(error), cx);
+        return;
+    }
+    run(this, cx, |files| match files.prune() {
+        Ok(0) => None,
+        Ok(n) => Some(Ok(tr!(
+            "{n} backups automáticos antigos foram apagados.",
+            "{n} old automatic backups were deleted."
+        ))),
+        Err(error) => Some(Err(error)),
+    });
+}
+
+fn limit_label(keep: Option<u32>) -> String {
+    match keep {
+        Some(n) => n.to_string(),
+        None => t("Todos", "All").into(),
+    }
+}
+
+/// The menu with the limit's choices, like Video's resolution menu.
+fn limit_menu(keep: Option<u32>, cx: &mut Context<Launcher>) -> AnyElement {
+    let launcher = cx.entity();
+    let current = limit_label(keep);
+    any(Button::new("card-limit")
+        .accessibility_label(tr!(
+            "Backups automáticos guardados: {current}",
+            "Automatic backups kept: {current}"
+        ))
+        .rounded(px(9.))
+        .h(px(34.))
+        .pl(px(14.))
+        .pr(px(10.))
+        .min_w(px(90.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .w_full()
+                .child(div().text_size(px(14.)).child(current))
+                .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.min_w(px(140.));
+            for choice in CARD_BACKUPS {
+                let launcher = launcher.clone();
+                let chosen = choice == keep;
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .w_full()
+                            .child(div().flex_none().size(px(15.)).when(chosen, |slot| {
+                                slot.child(
+                                    img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)),
+                                )
+                            }))
+                            .child(div().flex_1().child(limit_label(choice)))
+                    })
+                    .on_click(move |_, _, cx| {
+                        launcher.update(cx, |this, cx| set_limit(this, choice, cx));
+                    }),
+                );
+            }
+            menu
+        }))
 }
 
 /// Opens Finder on the card file.
@@ -383,7 +504,13 @@ pub fn render(
     {
         out.push(saves(state, card, p, cx));
     }
-    out.push(backups(state, playing, p, cx));
+    out.push(backups(
+        state,
+        this.backend.settings.card_backups,
+        playing,
+        p,
+        cx,
+    ));
     out.push(advanced(state, playing, p, cx));
     out
 }
@@ -453,11 +580,7 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
     };
 
     let last_backup = match state.backups.first() {
-        Some(backup) => tr!(
-            "Último backup: {}",
-            "Last backup: {}",
-            backup_date(&backup.name).unwrap_or_else(|| backup.name.clone())
-        ),
+        Some(backup) => tr!("Último backup: {}", "Last backup: {}", date_of(backup)),
         None => t("Nenhum backup ainda", "No backups yet").into(),
     };
 
@@ -673,28 +796,47 @@ fn save_row(save: &Save, p: &Palette) -> AnyElement {
         ))
 }
 
-/// The backups, newest first, each with Restore; folded, its line says how many and the latest.
-fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+/// The backups, newest first, each with Restore and Delete, under the limit on the automatic
+/// ones; folded, its line says how many, the space they take and the latest.
+fn backups(
+    state: &State,
+    keep: Option<u32>,
+    playing: bool,
+    p: &Palette,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
     let working = state.working > 0;
+    let bytes: u64 = state.backups.iter().map(|b| b.bytes).sum();
     let summary = match state.backups.first() {
         None => t("Nenhum", "None").to_string(),
         Some(latest) => tr!(
-            "{} · último em {}",
-            "{} · latest {}",
+            "{} · {} · último em {}",
+            "{} · {} · latest {}",
             count(state.backups.len(), "backup", "backups"),
-            backup_date(&latest.name).unwrap_or_else(|| latest.name.clone())
+            kib(u32::try_from(bytes / 1024).unwrap_or(u32::MAX)),
+            date_of(latest)
         ),
     };
-    let mut rows: Vec<AnyElement> = vec![any(small(
+    let mut rows: Vec<AnyElement> = vec![option_row(
         p,
+        "card-limit",
+        t("Backups automáticos", "Automatic backups"),
+        t(
+            "Quantos guardar. Os mais antigos são apagados.",
+            "How many to keep. The oldest are deleted.",
+        ),
         t(
             "Importar um save, trocar o card ou restaurar um backup sempre guarda o card atual \
-             aqui antes.",
-            "Importing a save, replacing the card or restoring a backup always keeps the \
-             current card here first.",
+             aqui antes. Esses backups automáticos ficam até o limite; os que você faz com \
+             Fazer backup não contam e só saem quando você os exclui. Um card igual ao último \
+             backup não é copiado de novo.",
+            "Importing a save, replacing the card or restoring a backup always keeps the current \
+             card here first. These automatic backups are kept up to the limit; the ones you \
+             make with Back Up do not count and go only when you delete them. A card that is \
+             the same as the last backup is not copied again.",
         ),
-    )
-    .py(px(8.)))];
+        limit_menu(keep, cx),
+    )];
     if state.backups.is_empty() {
         rows.push(any(
             muted(p, t("Nenhum backup ainda.", "No backups yet.")).py(px(8.))
@@ -702,13 +844,17 @@ fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>
     }
     for backup in &state.backups {
         let restore = backup.clone();
+        let delete = backup.clone();
         rows.push(any(list_row()
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(backup_date(&backup.name).unwrap_or_else(|| backup.name.clone())),
+                    .gap(px(2.))
+                    .child(div().text_size(px(14.)).truncate().child(date_of(backup)))
+                    .child(small(p, kind_label(backup.kind)).truncate()),
             )
             .child(
                 muted(p, count(backup.saves, "save", "saves"))
@@ -722,6 +868,15 @@ fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>
                 )
                 .disabled(playing || working)
                 .on_click(cx.listener(move |_, _, _, cx| confirm_restore(&restore, cx))),
+            )
+            .child(
+                ui::destructive_button(
+                    p,
+                    ElementId::Name(format!("delete-{}", backup.name).into()),
+                    t("Excluir…", "Delete…"),
+                )
+                .disabled(working)
+                .on_click(cx.listener(move |_, _, _, cx| confirm_delete(&delete, cx))),
             )));
     }
     fold(
@@ -735,6 +890,30 @@ fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>
         rows,
         cx,
     )
+}
+
+/// What made the backup, under its date.
+fn kind_label(kind: Option<Kind>) -> &'static str {
+    match kind {
+        None => t("Manual", "Manual"),
+        Some(Kind::Save) => t(
+            "Automático, antes de importar um save",
+            "Automatic, before importing a save",
+        ),
+        Some(Kind::Card) => t(
+            "Automático, antes de trocar o card",
+            "Automatic, before replacing the card",
+        ),
+        Some(Kind::Restore) => t(
+            "Automático, antes de restaurar um backup",
+            "Automatic, before restoring a backup",
+        ),
+    }
+}
+
+/// The backup's date from its name, or the name when it has another shape.
+fn date_of(backup: &Backup) -> String {
+    backup_date(&backup.name).unwrap_or_else(|| backup.name.clone())
 }
 
 /// The whole card as a file: replace it with a PCSX2 card, export it, find it in Finder.

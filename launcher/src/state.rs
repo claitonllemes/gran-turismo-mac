@@ -445,6 +445,7 @@ impl Backend {
         CardFiles {
             root: self.root.clone(),
             card: self.layout().memcard(),
+            keep: self.settings.card_backups,
         }
     }
 }
@@ -455,6 +456,8 @@ impl Backend {
 pub struct CardFiles {
     pub root: PathBuf,
     pub card: PathBuf,
+    /// How many automatic backups to keep (`Settings::card_backups`).
+    pub keep: Option<u32>,
 }
 
 impl CardFiles {
@@ -480,20 +483,28 @@ impl CardFiles {
         memcard::backups(&self.root)
     }
 
-    pub fn backup(&self) -> Result<PathBuf, String> {
-        memcard::backup(&self.card, &self.root)
+    /// The player's own backup: never removed by the limit, and not made when the card is the
+    /// same as the newest backup.
+    pub fn backup(&self) -> Result<memcard::Made, String> {
+        memcard::backup(&self.card, &self.root, None, self.keep)
     }
 
-    /// Swaps the game's card for another (a PCSX2 `.ps2` or a backup); the
-    /// current one becomes a backup first. The caller checks that the game is closed.
-    pub fn import(&self, path: &Path) -> Result<Option<PathBuf>, String> {
-        memcard::import(path, &self.card, &self.root)
+    /// Swaps the game's card for another (a PCSX2 `.ps2`, or a backup with
+    /// [`memcard::Kind::Restore`]); the current one becomes a backup first. The caller checks
+    /// that the game is closed.
+    pub fn import(&self, path: &Path, kind: memcard::Kind) -> Result<Option<PathBuf>, String> {
+        memcard::import(path, &self.card, &self.root, kind, self.keep)
+    }
+
+    /// Drops the automatic backups past the limit, after it was lowered.
+    pub fn prune(&self) -> Result<usize, String> {
+        memcard::prune(&self.root, self.keep)
     }
 
     /// Writes saves into the card, replacing directories of the same name; the
     /// current card becomes a backup first. The caller checks that the game is closed.
     pub fn import_saves(&self, saves: &[memcard::SaveDir]) -> Result<Option<PathBuf>, String> {
-        memcard::import_saves(saves, &self.card, &self.root)
+        memcard::import_saves(saves, &self.card, &self.root, self.keep)
     }
 
     pub fn export(&self, path: &Path) -> Result<(), String> {

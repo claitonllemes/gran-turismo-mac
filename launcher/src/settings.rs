@@ -33,7 +33,13 @@ pub struct Settings {
     pub controls: Controls,
     /// The launcher's Settings sidebar shows only its icons. The game does not read it.
     pub sidebar_collapsed: bool,
+    /// How many of the memory card backups the launcher makes by itself (before an import or a
+    /// restore) it keeps; `None` keeps them all. The player's own backups never count (#181).
+    pub card_backups: Option<u32>,
 }
+
+/// The choices for [`Settings::card_backups`]; 10 by default, about 85 MB of 8 MiB cards.
+pub const CARD_BACKUPS: [Option<u32>; 4] = [Some(5), Some(10), Some(20), None];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -50,6 +56,7 @@ impl Default for Settings {
             fullscreen: false,
             controls: Controls::default(),
             sidebar_collapsed: false,
+            card_backups: Some(10),
         }
     }
 }

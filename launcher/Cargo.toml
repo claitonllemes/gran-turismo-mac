@@ -32,8 +32,9 @@ gilrs = "0.11"
 # which macOS 14+ may refuse. Same versions GPUI already pulls in.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
-# The preferred languages of macOS, for the launcher's language.
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSArray", "NSString"] }
+# The preferred languages of macOS, for the launcher's language; NSFileManager moves a memory card
+# backup to the Trash.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSArray", "NSString", "NSFileManager", "NSURL", "NSError"] }
 
 # GPUI and the disc check (the SHA-256 of CORE.GT4) are many times slower without optimisation:
 # `cargo run` builds the dependencies optimised, so the debug launcher responds like the app.
