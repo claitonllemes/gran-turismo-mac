@@ -1,6 +1,6 @@
-//! The installation's details (#38, #171): the state of each `prep` step, its progress and the
-//! log, in a modal over Home or Settings. Home itself shows the install's line and bar; this is
-//! only where to look when something needs a closer look.
+//! The installation's details (#38, #171, #175): the state of each `prep` step and its progress,
+//! in a modal over Home or Settings, with the log one click away. Home itself shows the install's
+//! line and bar; this is only where to look when something needs a closer look.
 //!
 //! The modal's state is in [`State`], kept in `Launcher::prepare_screen`.
 //! The model of the steps and the log comes from `crate::prepare`.
@@ -8,10 +8,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FocusHandle, FontWeight, InteractiveElement,
-    KeyDownEvent, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
-    Window, div, hsla, prelude::FluentBuilder, pulsating_between, px, relative,
+    Animation, AnimationExt, AnyElement, ClipboardItem, Context, FocusHandle, FontWeight,
+    InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Rgba, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, div, hsla, prelude::FluentBuilder,
+    pulsating_between, px, relative, rgb,
 };
+use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 
 use crate::app::Launcher;
@@ -21,12 +23,22 @@ use prep::tr;
 use crate::prepare::{LogKind, StepState, steps};
 use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
-use crate::ui::{self, any, muted, small};
+use crate::ui::{self, any, small};
 
 /// The widest and tallest the modal gets; on a smaller window it keeps a margin around it.
 const MODAL_W: f32 = 760.;
 const MODAL_H: f32 = 720.;
 const MODAL_MARGIN: f32 = 40.;
+
+/// The log's own colours: a dark panel, like a terminal, so the monospaced lines stand apart
+/// from the white modal and read at a glance. Warnings and errors are lighter than the
+/// palette's, which are made for white.
+const LOG_BG: u32 = 0x1c1c1e;
+const LOG_TEXT: u32 = 0xe6e6e6;
+const LOG_STEP: u32 = 0xffffff;
+const LOG_MUTED: u32 = 0x8e8e93;
+const LOG_WARN: u32 = 0xffb547;
+const LOG_ERROR: u32 = 0xff7a7a;
 
 /// The modal's own state.
 #[derive(Default)]
@@ -35,6 +47,9 @@ pub struct State {
     pub open: bool,
     /// The log's scroll, which follows the end while nobody scrolls up.
     log: ScrollHandle,
+    /// Whether the log replaces the steps, as the player chose; `None` until they choose, and
+    /// then the log shows only after a failure, where its end holds the reason.
+    log_shown: Option<bool>,
     /// Takes the keyboard while the modal is open, for Escape.
     focus: Option<FocusHandle>,
 }
@@ -58,6 +73,7 @@ pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
 /// until the installation ends.
 pub fn on_start(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.prepare_screen.log = ScrollHandle::new();
+    this.prepare_screen.log_shown = None;
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -73,6 +89,16 @@ pub fn on_start(this: &mut Launcher, cx: &mut Context<Launcher>) {
     .detach();
 }
 
+/// Shows or hides the log in place of the steps; shown, it opens at its end.
+fn show_log(this: &mut Launcher, shown: bool, cx: &mut Context<Launcher>) {
+    let state = &mut this.prepare_screen;
+    state.log_shown = Some(shown);
+    if shown {
+        state.log.scroll_to_bottom();
+    }
+    cx.notify();
+}
+
 /// Called before each `prep` message enters the log: if the log was
 /// at the end, it stays at the end.
 pub fn before_message(this: &mut Launcher) {
@@ -86,8 +112,9 @@ pub fn before_message(this: &mut Launcher) {
 /// backdrop, the × or Escape closes it.
 ///
 /// Laid out like the rest of the launcher: a light title with the state under it, Home's
-/// progress bar, the steps as a quiet list with room between them, and the log as a sunken
-/// studio-grey panel that takes the height left.
+/// progress bar and the steps as a quiet list with room between them; the modal fits them. The
+/// log stays behind a button: shown, it takes the steps' place at their height, so the modal
+/// does not move, as a dark panel with room for its lines.
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
@@ -267,33 +294,6 @@ pub fn render(
                     })
             }));
 
-    let log = div()
-        .id("prep-log")
-        .flex_1()
-        .min_h(px(96.))
-        .overflow_y_scroll()
-        .track_scroll(&this.prepare_screen.log)
-        .bg(p.bg)
-        .rounded(px(12.))
-        .px(px(18.))
-        .py(px(14.))
-        .font_family(ui::MONO)
-        .text_size(px(11.5))
-        .line_height(relative(1.6))
-        .text_color(p.text)
-        .when(prep.log.is_empty(), |log| {
-            log.child(muted(p, t("Nada ainda.", "Nothing yet.")))
-        })
-        .children(prep.log.iter().map(|line| {
-            let line_div = div().child(line.text.clone());
-            match line.kind {
-                LogKind::Info => line_div,
-                LogKind::Step => line_div.mt(px(8.)).text_color(p.muted),
-                LogKind::Warning => line_div.text_color(p.warn),
-                LogKind::Error => line_div.text_color(p.error),
-            }
-        }));
-
     let section = |title: &'static str| {
         div()
             .flex_none()
@@ -303,6 +303,109 @@ pub fn render(
             .child(title.to_uppercase())
     };
 
+    let show = this.prepare_screen.log_shown.unwrap_or(failed);
+    let lines = prep.log.len();
+
+    // Steps: the list, then the button that swaps it for the log.
+    let steps_view = div()
+        .id("install-steps")
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(step_rows)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(12.))
+                .mt(px(22.))
+                .child(
+                    ui::button("show-log", t("Mostrar log", "Show Log"))
+                        .on_click(cx.listener(|this, _, _, cx| show_log(this, true, cx))),
+                )
+                .when(lines > 0, |row| {
+                    row.child(small(
+                        p,
+                        if lines == 1 {
+                            t("1 linha", "1 line").to_string()
+                        } else {
+                            tr!("{lines} linhas", "{lines} lines")
+                        },
+                    ))
+                }),
+        );
+
+    // Log: a toolbar over the dark panel, which takes the height left.
+    let text = prep
+        .log
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let log_toolbar = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(10.))
+        .mb(px(12.))
+        .child(div().flex_1().child(section("Log")))
+        .child(
+            ui::button("copy-log", t("Copiar", "Copy"))
+                .disabled(lines == 0)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                }),
+        )
+        .child(
+            ui::button("hide-log", t("Ver etapas", "Show Steps"))
+                .on_click(cx.listener(|this, _, _, cx| show_log(this, false, cx))),
+        );
+    let log_color = |hex: u32| -> Rgba { rgb(hex) };
+    let log_panel = div()
+        .id("prep-log")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(&this.prepare_screen.log)
+        .bg(log_color(LOG_BG))
+        .rounded(px(12.))
+        .px(px(20.))
+        .py(px(16.))
+        .font_family(ui::MONO)
+        .text_size(px(12.5))
+        .line_height(relative(1.6))
+        .text_color(log_color(LOG_TEXT))
+        .when(prep.log.is_empty(), |log| {
+            log.child(
+                div()
+                    .text_color(log_color(LOG_MUTED))
+                    .child(t("Nada ainda.", "Nothing yet.")),
+            )
+        })
+        .children(prep.log.iter().enumerate().map(|(i, line)| {
+            let line_div = div().child(line.text.clone());
+            match line.kind {
+                LogKind::Info => line_div,
+                LogKind::Step => line_div
+                    .when(i > 0, |line| line.mt(px(14.)))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(log_color(LOG_STEP)),
+                LogKind::Warning => line_div.text_color(log_color(LOG_WARN)),
+                LogKind::Error => line_div.text_color(log_color(LOG_ERROR)),
+            }
+        }));
+    let log_view = div()
+        .id("log-view")
+        .flex()
+        .flex_col()
+        .occlude()
+        .child(log_toolbar)
+        .child(log_panel);
+
     let viewport = window.viewport_size();
     let width = (viewport.width - px(2. * MODAL_MARGIN)).min(px(MODAL_W));
     let height = (viewport.height - px(2. * MODAL_MARGIN)).min(px(MODAL_H));
@@ -311,7 +414,7 @@ pub fn render(
         .flex()
         .flex_col()
         .w(width)
-        .h(height)
+        .max_h(height)
         .bg(p.panel)
         .rounded(px(20.))
         .shadow_2xl()
@@ -333,10 +436,28 @@ pub fn render(
                 .child(super::home::install_bar(p, shown_progress)),
         )
         .children(failure.map(|failure| failure.mt(px(20.))))
-        .child(section(t("Etapas", "Steps")).mt(px(26.)).mb(px(6.)))
-        .child(step_rows)
-        .child(section("Log").mt(px(22.)).mb(px(10.)))
-        .child(log);
+        .child(
+            // The steps stay in the layout under the log, only hidden, so the modal keeps
+            // their height whichever of the two shows.
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .mt(px(26.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .when(show, |steps| steps.invisible())
+                        .child(section(t("Etapas", "Steps")).mb(px(6.)))
+                        .child(steps_view),
+                )
+                .when(show, |body| {
+                    body.child(log_view.absolute().top_0().left_0().size_full())
+                }),
+        );
     if let Some(focus) = &this.prepare_screen.focus {
         modal = modal.track_focus(focus);
     }
