@@ -1,8 +1,10 @@
-//! The Home screen: tools, disc and game.
+//! The Home screen: the car, the game's state and the one action that matters now (Play,
+//! or what stands before it: the disc, the tools, the preparation).
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, img,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
@@ -10,165 +12,57 @@ use prep::i18n::t;
 use prep::kit::Engine;
 use prep::tr;
 
-use crate::app::Launcher;
+use crate::app::{Launcher, Screen};
+use crate::art::Photo;
+use crate::prepare::StepState;
 use crate::state::{Busy, GameExit, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
-pub fn render(
-    this: &mut Launcher,
-    p: &Palette,
-    _window: &mut gpui::Window,
-    cx: &mut Context<Launcher>,
-) -> Vec<AnyElement> {
-    let s = this.status.clone();
-    let busy = this.backend.busy;
-    let settings = this.backend.settings.clone();
-    let mut out = Vec::new();
-    if let Some(reset) = &this.backend.settings_note {
-        out.push(any(note(p, Tone::Warn, reset.clone())));
-    }
-    if !s.tools.ready() {
-        out.push(any(tools(this, p, cx)));
-    }
+/// What Home says about the game, from the most to the least urgent.
+struct Stage {
+    title: &'static str,
+    detail: String,
+    tone: Tone,
+}
 
-    let disc = s.disc.clone();
-    let mut items: Vec<AnyElement> = Vec::new();
-    match &disc {
-        Some(disc) => items.push(any(div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(14.))
-            .child(
-                div()
-                    .flex_none()
-                    .font_family(ui::MONO)
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .bg(p.panel_2)
-                    .border_1()
-                    .border_color(p.line)
-                    .rounded(px(8.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .child(disc.serial.clone()),
+fn stage(this: &Launcher) -> Stage {
+    let s = &this.status;
+    let settings = &this.backend.settings;
+    match this.backend.busy {
+        Busy::Playing => Stage {
+            title: t("Em jogo", "Playing"),
+            detail: t(
+                "O launcher volta quando você fechar a janela do jogo.",
+                "The launcher comes back when you close the game window.",
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(disc.region.clone())
-                    .child(muted(p, disc.path.display().to_string())),
-            ))),
-        None => items.push(any(muted(
-            p,
-            t(
-                "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
-                "Choose the ISO image of your Gran Turismo 4 disc.",
-            ),
-        ))),
-    }
-    if let Some(error) = &s.disc_error {
-        items.push(any(note(p, Tone::Error, error.clone())));
-    }
-    items.push(any(row().child(
-        ui::button(
-            "choose-iso",
-            if disc.is_some() {
-                t("Trocar ISO…", "Change ISO…")
-            } else {
-                t("Escolher ISO…", "Choose ISO…")
-            },
-        )
-        .disabled(busy != Busy::Idle)
-        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
-    )));
-    out.push(any(card(p, t("Disco", "Disc"), items)));
-
-    if disc.is_some() {
-        let mut items: Vec<AnyElement> = Vec::new();
-        items.push(any(match busy {
-            Busy::Preparing => note(
-                p,
-                Tone::Info,
-                t(
-                    "Preparando… acompanhe na tela Preparar.",
-                    "Preparing… follow it on the Prepare screen.",
-                ),
-            ),
-            Busy::Playing => note(
-                p,
-                Tone::Info,
-                t(
-                    "O jogo está aberto. O launcher volta quando você fechar a janela do jogo.",
-                    "The game is open. The launcher comes back when you close the game window.",
-                ),
-            ),
-            Busy::Idle if s.ready => note(p, Tone::Ok, t("Pronto para jogar.", "Ready to play.")),
-            Busy::Idle => note(
-                p,
-                Tone::Warn,
-                tr!(
-                    "Precisa preparar: {}.",
-                    "Needs preparing: {}.",
-                    s.reason
-                        .as_deref()
-                        .unwrap_or(t("motivo desconhecido", "unknown reason"))
-                ),
-            ),
-        }));
-        if let Some(exit) = this.last_exit.clone().filter(|_| busy == Busy::Idle) {
-            items.push(any(exit_note(this, &exit, p, cx)));
-        }
-        let quick = s.ready && busy == Busy::Idle && s.pending.any();
-        if quick {
-            items.push(any(note(
-                p,
-                Tone::Info,
-                tr!("{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.", "{} since the preparation. A quick preparation translates them without exploring the game again.",
-                    recorded(s.pending.functions, s.pending.programs)
-                ),
-            )));
-        }
-        let again = s.reason.is_some() && !s.never_prepared;
-        items.push(any(row()
-            .child(
-                ui::big_button("play", t("Jogar", "Play"))
-                    .disabled(!s.ready || busy != Busy::Idle)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
+            .into(),
+            tone: Tone::Info,
+        },
+        Busy::Preparing => Stage {
+            title: t("Preparando…", "Preparing…"),
+            detail: running_step(this).unwrap_or_else(|| {
+                t("Traduzindo e compilando o jogo.", "Translating and building the game.").into()
+            }),
+            tone: Tone::Info,
+        },
+        Busy::Idle if s.disc.is_none() => Stage {
+            title: t("Escolha o disco", "Choose your disc"),
+            detail: t(
+                "A imagem ISO do seu disco de Gran Turismo 4.",
+                "The ISO image of your Gran Turismo 4 disc.",
             )
-            .when(quick, |row| {
-                row.child(
-                    ui::button("prepare-quick", t("Preparar rápido", "Quick Prepare"))
-                        .disabled(!s.tools.ready())
-                        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
-                )
-            })
-            .when(!s.ready || busy == Busy::Preparing, |row| {
-                row.child(
-                    ui::button(
-                        "prepare",
-                        if again {
-                            t("Preparar de novo", "Prepare Again")
-                        } else {
-                            t("Preparar", "Prepare")
-                        },
-                    )
-                    .disabled(busy != Busy::Idle || !s.tools.ready())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
-                )
-            })));
-        items.push(any(small(
-            p,
-            tr!(
-                "{}{} · {} · {} · Esc abre o menu no jogo, F11 alterna a tela cheia",
-                "{}{} · {} · {} · Esc opens the in-game menu, F11 toggles fullscreen",
+            .into(),
+            tone: Tone::Warn,
+        },
+        Busy::Idle if s.ready => Stage {
+            title: t("Pronto para correr", "Ready to race"),
+            detail: format!(
+                "{}{} · {} · {}",
                 settings.resolution.label(),
                 if settings.upscale() { " + MetalFX" } else { "" },
                 if settings.widescreen {
-                    "widescreen"
+                    "16:9"
                 } else {
                     "4:3"
                 },
@@ -178,17 +72,275 @@ pub fn render(
                     t("janela", "window")
                 },
             ),
-        )
-        .mt(px(8.))));
-        out.push(any(card(p, t("Jogo", "Game"), items)));
+            tone: Tone::Ok,
+        },
+        Busy::Idle if !s.tools.ready() => Stage {
+            title: t("Faltam ferramentas", "Tools missing"),
+            detail: t(
+                "A preparação compila o jogo no seu Mac.",
+                "Preparing builds the game on your Mac.",
+            )
+            .into(),
+            tone: Tone::Warn,
+        },
+        Busy::Idle => Stage {
+            title: if s.never_prepared {
+                t("Falta preparar", "Needs preparing")
+            } else {
+                t("Preparar de novo", "Prepare again")
+            },
+            detail: s
+                .reason
+                .clone()
+                .unwrap_or_else(|| t("motivo desconhecido", "unknown reason").into()),
+            tone: Tone::Warn,
+        },
+    }
+}
+
+/// The step the preparation is on, with its progress when it has one.
+fn running_step(this: &Launcher) -> Option<String> {
+    crate::prepare::steps().into_iter().find_map(|(step, label)| {
+        let view = this.prep.step(step);
+        (view.state == StepState::Running).then(|| match view.progress {
+            Some(progress) => format!("{label} · {:.0}%", progress * 100.),
+            None => label.to_string(),
+        })
+    })
+}
+
+/// A quiet text link of the top bar.
+fn link(
+    p: &Palette,
+    id: &'static str,
+    label: &'static str,
+    screen: Screen,
+    cx: &mut Context<Launcher>,
+) -> impl IntoElement {
+    let (rest, hover) = (p.muted, p.text);
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(rest)
+        .hover(move |style| style.text_color(hover))
+        .on_click(cx.listener(move |this, _, _, cx| this.go(screen, cx)))
+        .child(label)
+}
+
+/// Home: the car fills the window; the name and the links to the secondary screens sit in
+/// the empty studio above it, the game's state and Play on the floor below it.
+pub fn render(
+    this: &mut Launcher,
+    p: &Palette,
+    banners: Vec<gpui::Div>,
+    cx: &mut Context<Launcher>,
+) -> gpui::Div {
+    let s = this.status.clone();
+    let busy = this.backend.busy;
+    let stage = stage(this);
+
+    // Notes that need the player, above the state line.
+    let mut notes: Vec<AnyElement> = banners.into_iter().map(any).collect();
+    if let Some(reset) = &this.backend.settings_note {
+        notes.push(any(note(p, Tone::Warn, reset.clone())));
+    }
+    if s.disc.is_some() && !s.tools.ready() && busy == Busy::Idle {
+        notes.push(any(tools(this, p, cx)));
+    }
+    if let Some(error) = &s.disc_error {
+        notes.push(any(note(p, Tone::Error, error.clone())));
+    }
+    if let Some(exit) = this.last_exit.clone().filter(|_| busy == Busy::Idle)
+        && !exit.normal()
+    {
+        notes.push(exit_note(this, &exit, p, cx));
+    }
+    let quick = s.ready && busy == Busy::Idle && s.pending.any();
+    if quick {
+        notes.push(any(note(
+            p,
+            Tone::Info,
+            tr!("{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.", "{} since the preparation. A quick preparation translates them without exploring the game again.",
+                recorded(s.pending.functions, s.pending.programs)
+            ),
+        )));
     }
 
-    out.push(any(versions(this, p)));
-    out
+    let dot = match stage.tone {
+        Tone::Ok => p.ok,
+        Tone::Warn => p.warn,
+        Tone::Error => p.error,
+        Tone::Info => p.info,
+    };
+    let session = this
+        .last_exit
+        .as_ref()
+        .filter(|exit| exit.normal() && busy == Busy::Idle)
+        .map(|exit| {
+            tr!(
+                "Sessão anterior: {}",
+                "Last session: {}",
+                duration(exit.seconds)
+            )
+        });
+    let state = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::LIGHT)
+                        .child(stage.title),
+                ),
+        )
+        .child(
+            muted(p, stage.detail)
+                .pl(px(18.))
+                .text_size(px(13.))
+                .truncate(),
+        )
+        .children(session.map(|session| small(p, session).pl(px(18.))));
+
+    let primary = match busy {
+        Busy::Preparing => ui::big_button("show-prepare", t("Ver preparação", "View Progress"))
+            .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
+        _ if s.disc.is_none() => ui::big_button("choose-iso", t("Escolher ISO…", "Choose ISO…"))
+            .disabled(busy != Busy::Idle)
+            .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+        _ if !s.ready => ui::big_button("prepare", t("Preparar", "Prepare"))
+            .disabled(busy != Busy::Idle || !s.tools.ready())
+            .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
+        _ => ui::big_button("play", t("Jogar", "Play"))
+            .disabled(busy != Busy::Idle)
+            .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
+    };
+    let actions = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .when(quick, |row| {
+            row.child(
+                ui::button("prepare-quick", t("Preparar rápido", "Quick Prepare"))
+                    .disabled(!s.tools.ready())
+                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
+            )
+        })
+        .child(primary);
+
+    let top = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .flex_row()
+        .items_start()
+        .justify_between()
+        .px(px(40.))
+        .pt(px(crate::app::DRAG_H + 14.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(ui::wordmark(p, 30.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(small(p, t("para macOS", "for macOS")))
+                        .child(small(p, "·"))
+                        .child(this.version(p)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(26.))
+                .pt(px(10.))
+                .child(link(p, "go-controls", t("Controles", "Controls"), Screen::Controls, cx))
+                .child(link(p, "go-card", "Memory card", Screen::Card, cx))
+                .child(link(p, "go-settings", t("Ajustes", "Settings"), Screen::Settings, cx)),
+        );
+
+    let bottom = div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .px(px(40.))
+        .pb(px(30.))
+        .when(!notes.is_empty(), |bottom| {
+            bottom.child(
+                div()
+                    .id("home-notes")
+                    .flex()
+                    .flex_col()
+                    .max_w(px(600.))
+                    .max_h(px(300.))
+                    .overflow_y_scroll()
+                    .gap(px(8.))
+                    .children(notes),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .justify_between()
+                .gap(px(24.))
+                .child(state)
+                .child(actions),
+        )
+        .child(
+            small(
+                p,
+                t(
+                    "No jogo: Esc abre o menu, F11 alterna a tela cheia.",
+                    "In game: Esc opens the menu, F11 toggles fullscreen.",
+                ),
+            )
+            .text_size(px(11.)),
+        );
+
+    div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .bg(p.bg)
+        .child(
+            img(crate::art::image(Photo::Front))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        )
+        .child(top)
+        .child(bottom)
 }
 
 /// Which build is running and which build the game was prepared with.
-fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
+pub fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
     let build = prep::version::label(this.backend.build.as_ref());
     let version = env!("CARGO_PKG_VERSION");
     let engine = match &this.backend.engine {
@@ -224,7 +376,7 @@ fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
 }
 
 /// "3 funções novas e 1 microprograma novo da VU1".
-fn recorded(functions: usize, programs: usize) -> String {
+pub fn recorded(functions: usize, programs: usize) -> String {
     let functions = match functions {
         0 => None,
         1 => Some(t("1 função nova", "1 new function").to_string()),
@@ -320,7 +472,7 @@ fn exit_note(
     }))
 }
 
-fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+pub fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
     let tools = &this.status.tools;
     let item = |ok: bool, name: &str| {
         div()

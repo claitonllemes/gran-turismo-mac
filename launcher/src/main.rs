@@ -2,6 +2,7 @@
 //! `prep` crate, adjusts the settings and opens `gt4-run`.
 
 mod app;
+mod art;
 mod logs;
 mod memcard;
 mod prepare;
@@ -14,7 +15,7 @@ mod ui;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,
-    prelude::*, px, size,
+    point, prelude::*, px, size,
 };
 use gpui_component::Root;
 use prep::i18n::t;
@@ -64,14 +65,18 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(960.), px(660.)), cx);
+        let bounds = Bounds::centered(None, size(px(1040.), px(680.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(520.))),
+                // The photos run up to the top edge: the title bar is transparent, with the
+                // traffic lights over the studio backdrop. `app::DRAG_H` is where the window
+                // drags from.
                 titlebar: Some(TitlebarOptions {
                     title: Some("Gran Turismo 4".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(16.), px(18.))),
                 }),
                 app_id: Some("com.github.claitonllemes.gt4".into()),
                 ..Default::default()

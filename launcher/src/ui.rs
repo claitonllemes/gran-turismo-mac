@@ -1,4 +1,4 @@
-//! Repeated screen pieces: card, notice banner and texts.
+//! Repeated screen pieces: panel, notice banner, texts and buttons.
 
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
@@ -8,21 +8,19 @@ use gpui_component::button::{Button, ButtonVariants};
 
 use crate::theme::{Palette, Tone};
 
-/// A card with an upper-case title.
+/// A white panel with a small upper-case title.
 pub fn card(p: &Palette, title: &str, children: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
         .bg(p.panel)
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(12.))
-        .px(px(18.))
-        .py(px(16.))
+        .rounded(px(14.))
+        .px(px(22.))
+        .py(px(18.))
         .child(
             div()
                 .mb(px(10.))
-                .text_size(px(13.))
+                .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .child(title.to_uppercase()),
@@ -40,9 +38,9 @@ pub fn note_box(p: &Palette, tone: Tone) -> Div {
     let (bg, border) = p.note(tone);
     div()
         .my(px(8.))
-        .px(px(12.))
-        .py(px(9.))
-        .rounded(px(8.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(10.))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -80,15 +78,15 @@ pub fn any(element: impl IntoElement) -> AnyElement {
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     sized_button(id, label.into(), px(14.), FontWeight::NORMAL)
         .h(px(34.))
-        .px(px(14.))
+        .px(px(16.))
 }
 
-/// The big red Play button.
+/// The big black Play button.
 pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     sized_button(id, label.into(), px(16.), FontWeight::SEMIBOLD)
         .primary()
-        .h(px(44.))
-        .px(px(34.))
+        .h(px(48.))
+        .px(px(44.))
 }
 
 fn sized_button(
@@ -99,6 +97,19 @@ fn sized_button(
 ) -> Button {
     Button::new(id)
         .accessibility_label(label.clone())
-        .rounded(px(8.))
+        .rounded(px(999.))
         .child(div().text_size(size).font_weight(weight).child(label))
+}
+
+/// The game's name as the screens show it: "Gran Turismo" light, the 4 heavier.
+pub fn wordmark(p: &Palette, size: f32) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_baseline()
+        .gap(px(size * 0.22))
+        .text_color(p.text)
+        .text_size(px(size))
+        .child(div().font_weight(FontWeight::LIGHT).child("Gran Turismo"))
+        .child(div().font_weight(FontWeight::BOLD).child("4"))
 }

@@ -1,8 +1,10 @@
-//! The launcher colours, in a dark and a light theme that follow the macOS
-//! appearance.
+//! The launcher colours: one light "studio" theme built around the photographs, whose flat
+//! #f1f1f1 backdrop is the window's background. The photos are light, so the launcher stays
+//! light in the macOS dark appearance too: a dark frame around a white studio would split
+//! every screen in two.
 
 use gpui::{App, Hsla, Window, px, rgb};
-use gpui_component::{ActiveTheme, Theme};
+use gpui_component::{Theme, ThemeMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -14,13 +16,20 @@ pub enum Tone {
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    /// The studio backdrop, the same grey as the photos' background.
     pub bg: Hsla,
+    /// Sunken areas, such as the preparation log.
     pub nav: Hsla,
+    /// The white panels the options sit on.
     pub panel: Hsla,
+    /// Fills inside a panel: chips, progress tracks, a hovered row.
     pub panel_2: Hsla,
     pub line: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
+    /// Near-black: the primary buttons and the chosen tab.
+    pub ink: Hsla,
+    /// The racing red, kept for small highlights (a capture waiting, a step running).
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub ok: Hsla,
@@ -36,60 +45,33 @@ fn c(hex: u32) -> Hsla {
 }
 
 impl Palette {
-    pub fn dark() -> Palette {
+    pub fn studio() -> Palette {
         Palette {
-            bg: c(0x13161e),
-            nav: c(0x0f1218),
-            panel: c(0x1b1f2a),
-            panel_2: c(0x232836),
-            line: c(0x2e3445),
-            text: c(0xe9edf3),
-            muted: c(0x8f98ab),
-            accent: c(0xff4838),
-            accent_hover: c(0xff6a5c),
-            ok: c(0x3ccf8e),
-            warn: c(0xf5b942),
-            error: c(0xff5d5d),
-            info: c(0x6aa8ff),
-            notes: [
-                (c(0x15291f), c(0x2a6b52)),
-                (c(0x2a2213), c(0x6d5526)),
-                (c(0x2c1616), c(0x7a3030)),
-                (c(0x151f30), c(0x2d4670)),
-            ],
-        }
-    }
-
-    pub fn light() -> Palette {
-        Palette {
-            bg: c(0xf4f5f8),
-            nav: c(0xe8eaef),
+            bg: c(0xf1f1f1),
+            nav: c(0xf6f6f6),
             panel: c(0xffffff),
-            panel_2: c(0xeef0f4),
-            line: c(0xd9dde5),
-            text: c(0x1a1d24),
-            muted: c(0x5d6576),
-            accent: c(0xe8382a),
-            accent_hover: c(0xf0574a),
-            ok: c(0x1f9d63),
-            warn: c(0xb7791f),
-            error: c(0xd93a3a),
-            info: c(0x2f6fd6),
+            panel_2: c(0xf2f2f2),
+            line: c(0xe4e4e4),
+            text: c(0x161616),
+            muted: c(0x7c7c7c),
+            ink: c(0x161616),
+            accent: c(0xd52b1e),
+            accent_hover: c(0xe2473b),
+            ok: c(0x1f8f5a),
+            warn: c(0xa86a12),
+            error: c(0xc93030),
+            info: c(0x2f63c0),
             notes: [
-                (c(0xe8f6ee), c(0xa8dcc1)),
-                (c(0xfdf3e1), c(0xecd29b)),
-                (c(0xfdeaea), c(0xefb2b2)),
-                (c(0xe8f0fd), c(0xb3cbf2)),
+                (c(0xeef7f1), c(0xc4e3d1)),
+                (c(0xfbf4e6), c(0xead5a6)),
+                (c(0xfcecec), c(0xefc0c0)),
+                (c(0xedf2fb), c(0xc3d3ef)),
             ],
         }
     }
 
-    pub fn current(cx: &App) -> Palette {
-        if cx.theme().is_dark() {
-            Palette::dark()
-        } else {
-            Palette::light()
-        }
+    pub fn current(_cx: &App) -> Palette {
+        Palette::studio()
     }
 
     /// Background and border of a notice banner.
@@ -98,32 +80,33 @@ impl Palette {
     }
 }
 
-/// Follows the window's appearance and applies the launcher's colors to the components.
-pub fn sync(window: &mut Window, cx: &mut App) {
-    Theme::change(window.appearance(), None, cx);
-    let p = Palette::current(cx);
+/// Applies the launcher's colours to the components, in the light mode the photos need.
+pub fn sync(_window: &mut Window, cx: &mut App) {
+    Theme::change(ThemeMode::Light, None, cx);
+    let p = Palette::studio();
     let white: Hsla = c(0xffffff);
+    let ink_hover: Hsla = c(0x3a3a3a);
     Theme::update(cx, |t| {
         t.font_size = px(14.);
         t.background = p.bg;
         t.foreground = p.text;
         t.border = p.line;
         t.muted_foreground = p.muted;
-        t.ring = p.accent;
-        t.primary = p.accent;
-        t.primary_hover = p.accent_hover;
-        t.primary_active = p.accent;
+        t.ring = p.ink;
+        t.primary = p.ink;
+        t.primary_hover = ink_hover;
+        t.primary_active = p.ink;
         t.primary_foreground = white;
-        t.button_primary = p.accent;
-        t.button_primary_hover = p.accent_hover;
-        t.button_primary_active = p.accent;
+        t.button_primary = p.ink;
+        t.button_primary_hover = ink_hover;
+        t.button_primary_active = p.ink;
         t.button_primary_foreground = white;
-        t.secondary = p.panel_2;
-        t.secondary_hover = p.line;
+        t.secondary = p.panel;
+        t.secondary_hover = p.panel_2;
         t.secondary_active = p.line;
         t.secondary_foreground = p.text;
-        t.button = p.panel_2;
-        t.button_hover = p.line;
+        t.button = p.panel;
+        t.button_hover = p.panel_2;
         t.button_active = p.line;
         t.button_foreground = p.text;
     });

@@ -23,9 +23,9 @@ use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
 
-/// About how much of the window sits above and below the log: the Preparation card with its
+/// About how much of the window sits above and below the log: the header, the Preparation card with its
 /// seven steps, the Log card's title and the screen's padding.
-const LOG_TOP: f32 = 560.;
+const LOG_TOP: f32 = 760.;
 
 /// The screen's own state.
 #[derive(Default)]

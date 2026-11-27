@@ -1,24 +1,86 @@
-//! The Settings screen: resolution, MetalFX, 32-bit colour, widescreen, filling the screen in races, full screen and logs.
+//! The Settings screen, in four sections: Picture (resolution, MetalFX, 32-bit colour), Display
+//! (fullscreen, widescreen, filling the screen in races, 480p), Game (the disc, the
+//! preparation, the builds) and Support (logs, tools).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
 
 use gpui::{
-    AnyElement, Context, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, Context, FontWeight, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
+use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::checkbox::Checkbox;
+use gpui_component::switch::Switch;
 
 use prep::i18n::t;
+use prep::tr;
 
-use crate::app::Launcher;
+use crate::app::{Launcher, Screen};
 use crate::settings::{Resolution, Settings};
-use crate::theme::Palette;
-use crate::ui::{self, any, card, small};
+use crate::state::Busy;
+use crate::theme::{Palette, Tone};
+use crate::ui::{self, any, card, muted, note, small};
 
-/// Called when the tab opens.
+/// The sections of Settings, each its own page under the header.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Picture,
+    Display,
+    Game,
+    Support,
+}
+
+impl Tab {
+    const ALL: [Tab; 4] = [Tab::Picture, Tab::Display, Tab::Game, Tab::Support];
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Picture => t("Imagem", "Picture"),
+            Tab::Display => t("Tela", "Display"),
+            Tab::Game => t("Jogo", "Game"),
+            Tab::Support => t("Suporte", "Support"),
+        }
+    }
+}
+
+/// Called when the screen opens.
 pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}
+
+/// The row of sections under the header: the open one in ink with a line under it.
+pub fn tabs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+    let open = this.settings_tab;
+    let sections = crate::app::content_column()
+        .flex_row()
+        .gap(px(28.))
+        .children(Tab::ALL.into_iter().map(|tab| {
+            let active = tab == open;
+            let (rest, hover) = (p.muted, p.text);
+            div()
+                .id(SharedString::from(format!("settings-tab-{tab:?}")))
+                .pb(px(10.))
+                .border_b_2()
+                .border_color(if active { p.ink } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .text_size(px(14.))
+                .text_color(if active { p.text } else { rest })
+                .when(!active, |tab| tab.hover(move |style| style.text_color(hover)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_tab = tab;
+                    this.error = None;
+                    this.notice = None;
+                    cx.notify();
+                }))
+                .child(tab.label())
+        }));
+    div()
+        .flex_none()
+        .w_full()
+        .border_b_1()
+        .border_color(p.line)
+        .child(sections)
+}
 
 pub fn render(
     this: &mut Launcher,
@@ -26,16 +88,33 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
+    let mut out = match this.settings_tab {
+        Tab::Picture => picture(this, p, cx),
+        Tab::Display => display(this, p, cx),
+        Tab::Game => game(this, p, cx),
+        Tab::Support => support(this, p, cx),
+    };
+    if matches!(this.settings_tab, Tab::Picture | Tab::Display) {
+        out.push(any(small(
+            p,
+            t(
+                "Os ajustes valem na próxima vez que você abrir o jogo.",
+                "Settings apply the next time you open the game.",
+            ),
+        )
+        .px(px(4.))));
+    }
+    out
+}
+
+fn picture(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
     let settings = this.backend.settings.clone();
     vec![
         any(card(
             p,
             t("Resolução", "Resolution"),
             vec![
-                any(div()
-                    .flex()
-                    .flex_row()
-                    .child(segmented(p, &settings, cx))),
+                any(div().flex().flex_row().child(segmented(p, &settings, cx))),
                 any(small(
                     p,
                     t(
@@ -50,7 +129,13 @@ pub fn render(
                     ),
                 )
                 .mt(px(12.))),
-                any(div().mt(px(8.)).child(toggle(
+            ],
+        )),
+        any(card(
+            p,
+            t("Qualidade", "Quality"),
+            vec![
+                toggle(
                     p,
                     "metalfx",
                     "MetalFX",
@@ -63,9 +148,10 @@ pub fn render(
                      resolution.",
                     ),
                     settings.metalfx,
+                    false,
                     |s, on| s.metalfx = on,
                     cx,
-                ))),
+                ),
                 toggle(
                     p,
                     "color32",
@@ -79,15 +165,37 @@ pub fn render(
                      beyond the PS2; off, the image stays as on the console.",
                     ),
                     settings.color32,
+                    true,
                     |s, on| s.color32 = on,
                     cx,
                 ),
             ],
         )),
+    ]
+}
+
+fn display(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    let settings = this.backend.settings.clone();
+    vec![
         any(card(
             p,
-            t("Tela", "Display"),
+            t("Janela", "Window"),
             vec![
+                toggle(
+                    p,
+                    "fullscreen",
+                    t("Tela cheia", "Fullscreen"),
+                    t(
+                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
+                     (Esc) também.",
+                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
+                     does the menu (Esc).",
+                    ),
+                    settings.fullscreen,
+                    false,
+                    |s, on| s.fullscreen = on,
+                    cx,
+                ),
                 toggle(
                     p,
                     "widescreen",
@@ -99,6 +207,7 @@ pub fn render(
                      and the save does not change.",
                     ),
                     settings.widescreen,
+                    true,
                     |s, on| s.widescreen = on,
                     cx,
                 ),
@@ -119,46 +228,172 @@ pub fn render(
                      applies from the next race) and needs widescreen.",
                     ),
                     settings.fill_screen,
+                    true,
                     |s, on| s.fill_screen = on,
-                    cx,
-                ),
-                toggle(
-                    p,
-                    "progressive",
-                    t("Progressivo (480p)", "Progressive (480p)"),
-                    t(
-                        "As corridas usam o modo 480p do próprio jogo: quadros inteiros, sem \
-                     linhas dobradas. Os menus do jogo seguem em 480i. O save não muda.",
-                        "Races use the game's own 480p mode: full frames, no doubled lines. \
-                     The game's menus stay 480i. The save does not change.",
-                    ),
-                    settings.progressive,
-                    |s, on| s.progressive = on,
-                    cx,
-                ),
-                toggle(
-                    p,
-                    "fullscreen",
-                    t("Tela cheia", "Fullscreen"),
-                    t(
-                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
-                     (Esc) também.",
-                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
-                     does the menu (Esc).",
-                    ),
-                    settings.fullscreen,
-                    |s, on| s.fullscreen = on,
                     cx,
                 ),
             ],
         )),
+        any(card(
+            p,
+            t("Sinal de vídeo", "Video signal"),
+            vec![toggle(
+                p,
+                "progressive",
+                t("Progressivo (480p)", "Progressive (480p)"),
+                t(
+                    "As corridas usam o modo 480p do próprio jogo: quadros inteiros, sem \
+                 linhas dobradas. Os menus do jogo seguem em 480i. O save não muda.",
+                    "Races use the game's own 480p mode: full frames, no doubled lines. \
+                 The game's menus stay 480i. The save does not change.",
+                ),
+                settings.progressive,
+                false,
+                |s, on| s.progressive = on,
+                cx,
+            )],
+        )),
+    ]
+}
+
+/// The disc, the preparation and the builds: what Home only needs once.
+fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    let s = this.status.clone();
+    let busy = this.backend.busy;
+
+    let mut disc_items: Vec<AnyElement> = Vec::new();
+    match &s.disc {
+        Some(disc) => disc_items.push(any(div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(ui::MONO)
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .bg(p.panel_2)
+                    .rounded(px(8.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .child(disc.serial.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(disc.region.clone())
+                    .child(small(p, disc.path.display().to_string()).truncate()),
+            ))),
+        None => disc_items.push(any(muted(
+            p,
+            t(
+                "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
+                "Choose the ISO image of your Gran Turismo 4 disc.",
+            ),
+        ))),
+    }
+    if let Some(error) = &s.disc_error {
+        disc_items.push(any(note(p, Tone::Error, error.clone())));
+    }
+    disc_items.push(any(ui::row().child(
+        ui::button(
+            "settings-choose-iso",
+            if s.disc.is_some() {
+                t("Trocar ISO…", "Change ISO…")
+            } else {
+                t("Escolher ISO…", "Choose ISO…")
+            },
+        )
+        .disabled(busy != Busy::Idle)
+        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+    )));
+
+    let state = match busy {
+        Busy::Preparing => note(p, Tone::Info, t("Preparando agora.", "Preparing now.")),
+        Busy::Playing => note(p, Tone::Info, t("O jogo está aberto.", "The game is open.")),
+        Busy::Idle if s.ready => note(
+            p,
+            Tone::Ok,
+            t("O jogo está preparado.", "The game is prepared."),
+        ),
+        Busy::Idle => note(
+            p,
+            Tone::Warn,
+            tr!(
+                "Precisa preparar: {}.",
+                "Needs preparing: {}.",
+                s.reason
+                    .as_deref()
+                    .unwrap_or(t("motivo desconhecido", "unknown reason"))
+            ),
+        ),
+    };
+    let quick = s.ready && busy == Busy::Idle && s.pending.any();
+    let idle_ready = busy == Busy::Idle && s.disc.is_some() && s.tools.ready();
+    let mut prep_items: Vec<AnyElement> = vec![
         any(small(
             p,
             t(
-                "Os ajustes valem na próxima vez que você abrir o jogo.",
-                "Settings apply the next time you open the game.",
+                "A preparação traduz o código do disco para C++ e o compila no seu Mac. Do zero \
+             leva uns 3 minutos num M3 Pro. Prepare de novo depois de atualizar o app.",
+                "Preparing translates the disc's code to C++ and builds it on your Mac. From \
+             scratch it takes about 3 minutes on an M3 Pro. Prepare again after updating the app.",
             ),
         )),
+        any(state),
+    ];
+    if quick {
+        prep_items.push(any(small(
+            p,
+            tr!(
+                "{} desde a preparação.",
+                "{} since the preparation.",
+                super::home::recorded(s.pending.functions, s.pending.programs)
+            ),
+        )));
+    }
+    prep_items.push(any(ui::row()
+        .child(
+            ui::button(
+                "settings-prepare",
+                if s.never_prepared {
+                    t("Preparar", "Prepare")
+                } else {
+                    t("Preparar de novo", "Prepare Again")
+                },
+            )
+            .disabled(!idle_ready)
+            .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
+        )
+        .when(quick, |row| {
+            row.child(
+                ui::button("settings-prepare-quick", t("Preparar rápido", "Quick Prepare"))
+                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
+            )
+        })
+        .child(
+            ui::button("settings-show-prepare", t("Ver progresso e log", "Progress and Log"))
+                .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
+        )));
+
+    vec![
+        any(card(p, t("Disco", "Disc"), disc_items)),
+        any(card(p, t("Preparação", "Preparation"), prep_items)),
+        any(card(
+            p,
+            t("Versão", "Version"),
+            vec![any(super::home::versions(this, p))],
+        )),
+    ]
+}
+
+/// Logs and the tools the preparation needs.
+fn support(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    vec![
         any(card(
             p,
             "Logs",
@@ -187,6 +422,7 @@ pub fn render(
                     )),
             ],
         )),
+        any(super::home::tools(this, p, cx)),
     ]
 }
 
@@ -239,33 +475,47 @@ fn segmented(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> gp
         }))
 }
 
-/// A checkbox with its name and the hint below it.
+/// One option: the name and the hint on the left, the switch on the right, and a hairline
+/// above it when it follows another option in the same panel.
+#[allow(clippy::too_many_arguments)]
 fn toggle(
     p: &Palette,
     id: &'static str,
     label: &'static str,
     hint: &'static str,
     value: bool,
+    rule: bool,
     set: fn(&mut Settings, bool),
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
     let launcher = cx.weak_entity();
-    any(Checkbox::new(id)
-        .checked(value)
-        .accessibility_label(label)
-        .cursor_pointer()
-        .py(px(8.))
-        .gap(px(12.))
+    any(div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(24.))
+        .py(px(12.))
+        .when(rule, |row| row.border_t_1().border_color(p.line))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .flex_1()
+                .min_w_0()
+                .gap(px(3.))
                 .child(div().text_size(px(14.)).child(label))
                 .child(small(p, hint)),
         )
-        .on_click(move |on, _, cx| {
-            let on = *on;
-            let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
-        }))
+        .child(
+            div().flex_none().pt(px(2.)).child(
+                Switch::new(id)
+                    .checked(value)
+                    .color(p.ink)
+                    .accessibility_label(label)
+                    .on_click(move |on, _, cx| {
+                        let on = *on;
+                        let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
+                    }),
+            ),
+        ))
 }
