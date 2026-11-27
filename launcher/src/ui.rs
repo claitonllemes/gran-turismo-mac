@@ -101,15 +101,10 @@ fn sized_button(
         .child(div().text_size(size).font_weight(weight).child(label))
 }
 
-/// The game's name as the screens show it: "Gran Turismo" light, the 4 heavier.
-pub fn wordmark(p: &Palette, size: f32) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_baseline()
-        .gap(px(size * 0.22))
-        .text_color(p.text)
-        .text_size(px(size))
-        .child(div().font_weight(FontWeight::LIGHT).child("Gran Turismo"))
-        .child(div().font_weight(FontWeight::BOLD).child("4"))
+/// The Gran Turismo logo at `height` points.
+pub fn logo(height: f32) -> gpui::Img {
+    gpui::img(crate::art::logo())
+        .flex_none()
+        .h(px(height))
+        .w(px(height * crate::art::LOGO_ASPECT))
 }

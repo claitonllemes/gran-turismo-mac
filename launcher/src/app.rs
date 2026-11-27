@@ -1,5 +1,5 @@
-//! The window: Home with the car and Play, and the secondary screens (Settings, Controls,
-//! Memory card, Preparation), each under a header with its photo and a way back to Home.
+//! The window: Home with the car and Play, and the secondary screens (Settings, with its
+//! sections, and Preparation), each under a header with its photo and a way back to Home.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -29,15 +29,15 @@ pub enum Screen {
     Home,
     /// The preparation's steps and log, opened from Home or from Settings > Game.
     Prepare,
+    /// Everything else, in sections: picture, display, controls, memory card, game, support.
     Settings,
-    Controls,
-    Card,
 }
 
-impl Screen {
-    /// The secondary screens' header: title, one line under it and the photo.
-    fn header(self) -> (&'static str, &'static str, Photo) {
-        match self {
+impl Launcher {
+    /// The secondary screens' header: title, one line under it and the photo, which follows
+    /// the open section of Settings.
+    fn header_content(&self) -> (&'static str, &'static str, Photo) {
+        match self.screen {
             Screen::Home => ("", "", Photo::Front),
             Screen::Prepare => (
                 t("Preparação", "Preparation"),
@@ -50,26 +50,10 @@ impl Screen {
             Screen::Settings => (
                 t("Ajustes", "Settings"),
                 t(
-                    "Imagem, tela, jogo e suporte.",
-                    "Picture, display, game and support.",
+                    "Imagem, controles, memory card e o jogo.",
+                    "Picture, controls, memory card and the game.",
                 ),
-                Photo::Side,
-            ),
-            Screen::Controls => (
-                t("Controles", "Controls"),
-                t(
-                    "Teclado e controles, botão a botão.",
-                    "Keyboard and controllers, button by button.",
-                ),
-                Photo::Rear,
-            ),
-            Screen::Card => (
-                "Memory card",
-                t(
-                    "Saves, backups e o formato do PCSX2.",
-                    "Saves, backups and PCSX2's format.",
-                ),
-                Photo::Side,
+                self.settings_tab.photo(),
             ),
         }
     }
@@ -164,10 +148,8 @@ impl Launcher {
     }
 
     pub fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        // Leaving Controls cancels a pending capture, as the old launcher did:
-        // otherwise a pad press within 10 s rebinds a button from another tab.
-        if self.screen == Screen::Controls && screen != Screen::Controls {
-            screens::controls::on_leave(self);
+        if self.screen == Screen::Settings && screen != Screen::Settings {
+            screens::settings::on_leave(self);
         }
         self.screen = screen;
         self.error = None;
@@ -176,8 +158,6 @@ impl Launcher {
             Screen::Home => {}
             Screen::Prepare => screens::prepare::on_enter(self, cx),
             Screen::Settings => screens::settings::on_enter(self, cx),
-            Screen::Controls => screens::controls::on_enter(self, cx),
-            Screen::Card => screens::card::on_enter(self, cx),
         }
         cx.notify();
     }
@@ -438,15 +418,13 @@ impl Launcher {
             Screen::Home => Vec::new(),
             Screen::Prepare => screens::prepare::render(self, p, window, cx),
             Screen::Settings => screens::settings::render(self, p, window, cx),
-            Screen::Controls => screens::controls::render(self, p, window, cx),
-            Screen::Card => screens::card::render(self, p, window, cx),
         }
     }
 
     /// The secondary screens' header: back to Home, the title and the photo on the right,
     /// which fades into the same grey as the window.
     fn header(&self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let (title, subtitle, photo) = self.screen.header();
+        let (title, subtitle, photo) = self.header_content();
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
         let photo_h = HEADER_H * 1.5;
@@ -485,14 +463,14 @@ impl Launcher {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.))
                             .cursor_pointer()
                             .text_size(px(13.))
                             .text_color(back_text.0)
                             .hover(move |style| style.text_color(back_text.1))
                             .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Home, cx)))
-                            .child("‹")
-                            .child(ui::wordmark(p, 13.).text_color(back_text.0)),
+                            .gap(px(8.))
+                            .child(div().text_size(px(18.)).child("‹"))
+                            .child(ui::logo(26.)),
                     )
                     .child(
                         div()

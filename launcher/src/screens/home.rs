@@ -1,5 +1,5 @@
 //! The Home screen: the car, the game's state and the one action that matters now (Play,
-//! or what stands before it: the disc, the tools, the preparation).
+//! or what stands before it: the disc, the tools, the preparation). A gear leads to Settings.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit,
@@ -8,6 +8,11 @@ use gpui::{
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
+use gpui_component::hover_card::HoverCard;
+use gpui_component::tooltip::Tooltip;
+use std::time::Duration;
+
+use gpui::Anchor;
 use prep::i18n::t;
 use prep::kit::Engine;
 use prep::tr;
@@ -28,7 +33,6 @@ struct Stage {
 
 fn stage(this: &Launcher) -> Stage {
     let s = &this.status;
-    let settings = &this.backend.settings;
     match this.backend.busy {
         Busy::Playing => Stage {
             title: t("Em jogo", "Playing"),
@@ -55,23 +59,10 @@ fn stage(this: &Launcher) -> Stage {
             .into(),
             tone: Tone::Warn,
         },
+        // Ready needs no explanation: the picture settings it will use show on hover.
         Busy::Idle if s.ready => Stage {
             title: t("Pronto para correr", "Ready to race"),
-            detail: format!(
-                "{}{} · {} · {}",
-                settings.resolution.label(),
-                if settings.upscale() { " + MetalFX" } else { "" },
-                if settings.widescreen {
-                    "16:9"
-                } else {
-                    "4:3"
-                },
-                if settings.fullscreen {
-                    t("tela cheia", "fullscreen")
-                } else {
-                    t("janela", "window")
-                },
-            ),
+            detail: String::new(),
             tone: Tone::Ok,
         },
         Busy::Idle if !s.tools.ready() => Stage {
@@ -98,6 +89,73 @@ fn stage(this: &Launcher) -> Stage {
     }
 }
 
+/// The settings the game will open with, as label and value, for the hover card of Ready.
+fn summary(this: &Launcher) -> Vec<(&'static str, String)> {
+    let settings = &this.backend.settings;
+    vec![
+        (
+            t("Resolução", "Resolution"),
+            format!(
+                "{}{}",
+                settings.resolution.label(),
+                if settings.upscale() { " + MetalFX" } else { "" }
+            ),
+        ),
+        (
+            t("Formato", "Aspect"),
+            if settings.widescreen { "16:9" } else { "4:3" }.to_string(),
+        ),
+        (
+            t("Janela", "Window"),
+            if settings.fullscreen {
+                t("Tela cheia", "Fullscreen")
+            } else {
+                t("Janela", "Window")
+            }
+            .to_string(),
+        ),
+        (
+            t("Cor", "Colour"),
+            if settings.color32 {
+                t("32 bits", "32-bit")
+            } else {
+                t("Como no PS2", "As on the PS2")
+            }
+            .to_string(),
+        ),
+    ]
+}
+
+/// The hover card of Ready: the settings, and where to change them.
+fn summary_card(p: Palette, rows: Vec<(&'static str, String)>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .p(px(4.))
+        .min_w(px(220.))
+        .text_size(px(13.))
+        .children(rows.into_iter().map(move |(label, value)| {
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .gap(px(24.))
+                .child(div().text_color(p.muted).child(label))
+                .child(div().text_color(p.text).child(value))
+        }))
+        .child(
+            div()
+                .mt(px(4.))
+                .pt(px(8.))
+                .border_t_1()
+                .border_color(p.line)
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(t("Muda em Ajustes.", "Change them in Settings.")),
+        )
+}
+
 /// The step the preparation is on, with its progress when it has one.
 fn running_step(this: &Launcher) -> Option<String> {
     crate::prepare::steps().into_iter().find_map(|(step, label)| {
@@ -109,23 +167,22 @@ fn running_step(this: &Launcher) -> Option<String> {
     })
 }
 
-/// A quiet text link of the top bar.
-fn link(
-    p: &Palette,
-    id: &'static str,
-    label: &'static str,
-    screen: Screen,
-    cx: &mut Context<Launcher>,
-) -> impl IntoElement {
-    let (rest, hover) = (p.muted, p.text);
+/// The gear at the top right, the one way to Settings (and from there to the controls, the
+/// memory card, the disc and the logs).
+fn gear(p: &Palette, cx: &mut Context<Launcher>) -> impl IntoElement {
+    let hover = p.panel;
     div()
-        .id(id)
+        .id("go-settings")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(40.))
+        .rounded_full()
         .cursor_pointer()
-        .text_size(px(13.))
-        .text_color(rest)
-        .hover(move |style| style.text_color(hover))
-        .on_click(cx.listener(move |this, _, _, cx| this.go(screen, cx)))
-        .child(label)
+        .hover(move |style| style.bg(hover))
+        .tooltip(|window, cx| Tooltip::new(t("Ajustes", "Settings")).build(window, cx))
+        .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
+        .child(img(crate::art::gear()).size(px(22.)))
 }
 
 /// Home: the car fills the window; the name and the links to the secondary screens sit in
@@ -184,31 +241,47 @@ pub fn render(
                 duration(exit.seconds)
             )
         });
+    let headline = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.))
+        .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(20.))
+                .font_weight(FontWeight::LIGHT)
+                .child(stage.title),
+        )
+        .when(!stage.detail.is_empty(), |row| {
+            row.child(
+                muted(p, stage.detail)
+                    .min_w_0()
+                    .pl(px(4.))
+                    .pt(px(3.))
+                    .text_size(px(13.))
+                    .truncate(),
+            )
+        });
+    let headline = if s.ready && busy == Busy::Idle {
+        let (palette, rows) = (*p, summary(this));
+        ui::any(
+            HoverCard::new("ready-summary")
+                .anchor(Anchor::BottomLeft)
+                .open_delay(Duration::from_millis(250))
+                .trigger(headline)
+                .content(move |_, _, _| summary_card(palette, rows.clone())),
+        )
+    } else {
+        ui::any(headline)
+    };
     let state = div()
         .flex()
         .flex_col()
         .gap(px(4.))
         .min_w_0()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.))
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::LIGHT)
-                        .child(stage.title),
-                ),
-        )
-        .child(
-            muted(p, stage.detail)
-                .pl(px(18.))
-                .text_size(px(13.))
-                .truncate(),
-        )
+        .child(headline)
         .children(session.map(|session| small(p, session).pl(px(18.))));
 
     let primary = match busy {
@@ -250,33 +323,8 @@ pub fn render(
         .justify_between()
         .px(px(40.))
         .pt(px(crate::app::DRAG_H + 14.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(ui::wordmark(p, 30.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(small(p, t("para macOS", "for macOS")))
-                        .child(small(p, "·"))
-                        .child(this.version(p)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(26.))
-                .pt(px(10.))
-                .child(link(p, "go-controls", t("Controles", "Controls"), Screen::Controls, cx))
-                .child(link(p, "go-card", "Memory card", Screen::Card, cx))
-                .child(link(p, "go-settings", t("Ajustes", "Settings"), Screen::Settings, cx)),
-        );
+        .child(ui::logo(60.))
+        .child(gear(p, cx));
 
     let bottom = div()
         .absolute()
@@ -287,7 +335,7 @@ pub fn render(
         .flex_col()
         .gap(px(14.))
         .px(px(40.))
-        .pb(px(30.))
+        .pb(px(36.))
         .when(!notes.is_empty(), |bottom| {
             bottom.child(
                 div()
@@ -310,16 +358,6 @@ pub fn render(
                 .gap(px(24.))
                 .child(state)
                 .child(actions),
-        )
-        .child(
-            small(
-                p,
-                t(
-                    "No jogo: Esc abre o menu, F11 alterna a tela cheia.",
-                    "In game: Esc opens the menu, F11 toggles fullscreen.",
-                ),
-            )
-            .text_size(px(11.)),
         );
 
     div()

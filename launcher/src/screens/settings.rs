@@ -1,6 +1,7 @@
-//! The Settings screen, in four sections: Picture (resolution, MetalFX, 32-bit colour), Display
-//! (fullscreen, widescreen, filling the screen in races, 480p), Game (the disc, the
-//! preparation, the builds) and Support (logs, tools).
+//! The Settings screen, in six sections: Picture (resolution, MetalFX, 32-bit colour), Display
+//! (fullscreen, widescreen, filling the screen in races, 480p), Controls and Memory card (their
+//! own files in `screens/`), Game (the disc, the preparation, the builds) and Support (logs,
+//! tools).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -17,45 +18,100 @@ use prep::i18n::t;
 use prep::tr;
 
 use crate::app::{Launcher, Screen};
+use crate::art::Photo;
 use crate::settings::{Resolution, Settings};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, small};
 
-/// The sections of Settings, each its own page under the header.
+/// The sections of Settings, each its own page under the header, in order of use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Picture,
     Display,
+    Controls,
+    Card,
     Game,
     Support,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Picture, Tab::Display, Tab::Game, Tab::Support];
+    const ALL: [Tab; 6] = [
+        Tab::Picture,
+        Tab::Display,
+        Tab::Controls,
+        Tab::Card,
+        Tab::Game,
+        Tab::Support,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Picture => t("Imagem", "Picture"),
             Tab::Display => t("Tela", "Display"),
+            Tab::Controls => t("Controles", "Controls"),
+            Tab::Card => "Memory card",
             Tab::Game => t("Jogo", "Game"),
             Tab::Support => t("Suporte", "Support"),
         }
     }
+
+    /// The header's photo: the rear for the controls, the profile for the rest.
+    pub fn photo(self) -> Photo {
+        match self {
+            Tab::Controls => Photo::Rear,
+            _ => Photo::Side,
+        }
+    }
 }
 
-/// Called when the screen opens.
-pub fn on_enter(_this: &mut Launcher, _cx: &mut Context<Launcher>) {}
+/// Called when the screen opens: the open section gets its own `on_enter`.
+pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    enter(this, this.settings_tab, cx);
+}
+
+/// Called when the screen closes.
+pub fn on_leave(this: &mut Launcher) {
+    leave(this, this.settings_tab);
+}
+
+/// Leaving Controls cancels a pending capture: otherwise a pad press within 10 s rebinds a
+/// button from another section.
+fn leave(this: &mut Launcher, tab: Tab) {
+    if tab == Tab::Controls {
+        super::controls::on_leave(this);
+    }
+}
+
+fn enter(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
+    match tab {
+        Tab::Controls => super::controls::on_enter(this, cx),
+        Tab::Card => super::card::on_enter(this, cx),
+        _ => {}
+    }
+}
+
+fn open(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
+    if tab == this.settings_tab {
+        return;
+    }
+    leave(this, this.settings_tab);
+    this.settings_tab = tab;
+    this.error = None;
+    this.notice = None;
+    enter(this, tab, cx);
+    cx.notify();
+}
 
 /// The row of sections under the header: the open one in ink with a line under it.
 pub fn tabs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
-    let open = this.settings_tab;
+    let current = this.settings_tab;
     let sections = crate::app::content_column()
         .flex_row()
-        .gap(px(28.))
+        .gap(px(26.))
         .children(Tab::ALL.into_iter().map(|tab| {
-            let active = tab == open;
+            let active = tab == current;
             let (rest, hover) = (p.muted, p.text);
             div()
                 .id(SharedString::from(format!("settings-tab-{tab:?}")))
@@ -66,12 +122,7 @@ pub fn tabs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::D
                 .text_size(px(14.))
                 .text_color(if active { p.text } else { rest })
                 .when(!active, |tab| tab.hover(move |style| style.text_color(hover)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_tab = tab;
-                    this.error = None;
-                    this.notice = None;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| open(this, tab, cx)))
                 .child(tab.label())
         }));
     div()
@@ -91,6 +142,8 @@ pub fn render(
     let mut out = match this.settings_tab {
         Tab::Picture => picture(this, p, cx),
         Tab::Display => display(this, p, cx),
+        Tab::Controls => super::controls::render(this, p, _window, cx),
+        Tab::Card => super::card::render(this, p, _window, cx),
         Tab::Game => game(this, p, cx),
         Tab::Support => support(this, p, cx),
     };
@@ -386,7 +439,10 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         any(card(
             p,
             t("Versão", "Version"),
-            vec![any(super::home::versions(this, p))],
+            vec![
+                any(this.version(p).mb(px(6.))),
+                any(super::home::versions(this, p)),
+            ],
         )),
     ]
 }
