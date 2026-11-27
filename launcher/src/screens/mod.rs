@@ -1,5 +1,5 @@
 //! Home, Settings and the Settings sections that have their own file (Controls, Memory card,
-//! Game),
+//! Game, Support),
 //! plus the installation's details modal (`prepare`). Each has `render`, `on_enter` when it
 //! opens and, if needed, the state in `State`.
 
@@ -11,3 +11,4 @@ pub mod game;
 pub mod home;
 pub mod prepare;
 pub mod settings;
+pub mod support;

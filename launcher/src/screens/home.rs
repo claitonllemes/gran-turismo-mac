@@ -2,12 +2,12 @@
 //! or what stands before it: the disc, the tools, the preparation). A gear leads to Settings.
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div,
-    ease_in_out, img, prelude::FluentBuilder, px, relative,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, ease_in_out,
+    img, prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::hover_card::HoverCard;
 use std::time::Duration;
 
@@ -703,62 +703,7 @@ pub fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::
             .children(tools.cmake.map(|ok| item(ok, "CMake")))
             .children(tools.ninja.map(|ok| item(ok, "Ninja")))),
     ];
-    if !tools.clt {
-        items.push(any(row()
-            .child(
-                ui::button(
-                    "install-clt",
-                    t(
-                        "Instalar as Command Line Tools",
-                        "Install the Command Line Tools",
-                    ),
-                )
-                .primary()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let result = crate::tools::install_clt().map_err(|e| e.to_string());
-                    this.attempt(result, cx);
-                })),
-            )
-            .child(small(
-                p,
-                t(
-                    "Abre o instalador do macOS. Depois clique em Verificar de novo.",
-                    "Opens the macOS installer. Then click Check Again.",
-                ),
-            ))));
-    }
-    if !tools.brew_command.is_empty() {
-        let command = tools.brew_command.clone();
-        items.push(any(div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .my(px(8.))
-            .child(t(
-                "Com o Homebrew (brew.sh), rode no Terminal:",
-                "With Homebrew (brew.sh), run in Terminal:",
-            ))
-            .child(
-                div()
-                    .id("brew")
-                    .font_family(ui::MONO)
-                    .text_size(px(12.))
-                    .bg(p.panel_2)
-                    .border_1()
-                    .border_color(p.line)
-                    .rounded(px(5.))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .cursor_pointer()
-                    .child(command.clone())
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
-                    }),
-            )
-            .child(small(p, t("(clique para copiar)", "(click to copy)")))));
-    }
+    items.extend(super::support::install_help(this, p, cx));
     items.push(any(row().child(
         ui::button("check-tools", t("Verificar de novo", "Check Again"))
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),

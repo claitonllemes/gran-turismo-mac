@@ -1,6 +1,5 @@
 //! The Settings screen, in five sections picked in a sidebar that collapses to its icons: Video (the window, resolution, MetalFX, 32-bit colour,
-//! 480p), Controls, Memory card and Game (their own files in `screens/`) and Support (logs,
-//! tools).
+//! 480p), Controls, Memory card, Game and Support (their own files in `screens/`).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -26,12 +25,12 @@ use prep::i18n::t;
 use prep::kit::Engine;
 use prep::tr;
 
-use crate::app::{Launcher, Removal, Screen};
+use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
 use crate::settings::{Resolution, Settings};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
-use crate::ui::{self, any, card, muted, note, small};
+use crate::ui::{self, any, muted, note, small};
 
 /// The sections of Settings, each its own page under the header, in order of use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -560,7 +559,7 @@ pub fn render(
         Tab::Controls => super::controls::render(this, p, _window, cx),
         Tab::Card => super::card::render(this, p, _window, cx),
         Tab::Game => super::game::render(this, p, cx),
-        Tab::Support => support(this, p, cx),
+        Tab::Support => super::support::render(this, p, cx),
     }
 }
 
@@ -1007,82 +1006,6 @@ pub(crate) fn fold(
         .children(body))
 }
 
-/// Logs, the tools the installation needs and the data the launcher keeps.
-fn support(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let running = this.backend.busy != Busy::Idle;
-    vec![
-        any(card(
-            p,
-            "Logs",
-            vec![
-                any(small(
-                    p,
-                    t(
-                        "Se algo der errado, exporte os logs e mande o .zip junto com o relato do \
-                     problema. Vão os logs do launcher, da preparação e do jogo (o da sessão \
-                     atual e o da anterior), os ajustes, um resumo do Mac e os relatórios de \
-                     crash do macOS da última semana.",
-                        "If something goes wrong, export the logs and attach the .zip to your problem \
-                     report. It holds the launcher, preparation and game logs (this session \
-                     and the previous one), the settings, a summary of the Mac and the macOS \
-                     crash reports from the last week.",
-                    ),
-                )),
-                any(ui::row()
-                    .child(crate::app::export_logs_button("settings-export-logs", cx).primary())
-                    .child(
-                        ui::button(
-                            "settings-open-logs",
-                            t("Abrir a pasta de logs", "Open Logs Folder"),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
-                    )
-                    .child(
-                        ui::destructive_button(
-                            p,
-                            "settings-clear-logs",
-                            t("Limpar logs…", "Clear Logs…"),
-                        )
-                        .disabled(running)
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.remove_data(Removal::Logs, cx)),
-                        ),
-                    )),
-            ],
-        )),
-        any(super::home::tools(this, p, cx)),
-        any(card(
-            p,
-            t("Dados", "Data"),
-            vec![
-                any(small(
-                    p,
-                    tr!(
-                        "Tudo o que o launcher guarda fica em {}, mais o cache de shaders do jogo. \
-                         Apagar tudo leva o jogo instalado, o memory card com os seus saves, os save \
-                         states, as capturas, os ajustes e os logs; o seu ISO fica.",
-                        "Everything the launcher keeps is in {}, plus the game's shader cache. \
-                         Deleting it all takes the installed game, the memory card with your saves, \
-                         save states, captures, settings and logs; your ISO stays.",
-                        this.backend.root.display()
-                    ),
-                )),
-                any(ui::row().child(
-                    ui::destructive_button(
-                        p,
-                        "settings-delete-all",
-                        t("Apagar todos os dados…", "Delete All Data…"),
-                    )
-                    .disabled(running)
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.remove_data(Removal::Everything, cx)),
-                    ),
-                )),
-            ],
-        )),
-    ]
-}
-
 /// Changes a copy of the settings and writes it; an error becomes the red banner.
 fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Settings)) {
     let mut next = this.backend.settings.clone();
@@ -1101,7 +1024,6 @@ pub(crate) fn option_row(
     info: &'static str,
     control: AnyElement,
 ) -> AnyElement {
-    let text = p.text;
     any(div()
         .flex()
         .flex_row()
@@ -1122,32 +1044,38 @@ pub(crate) fn option_row(
                         .items_center()
                         .gap(px(7.))
                         .child(div().text_size(px(14.)).child(label))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("info-{id}")))
-                                .flex_none()
-                                .opacity(0.8)
-                                .hover(|style| style.opacity(1.))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::element(move |_, _| {
-                                        div()
-                                            .max_w(px(300.))
-                                            .py(px(2.))
-                                            .text_size(px(12.))
-                                            .line_height(px(17.))
-                                            .text_color(text)
-                                            .child(info)
-                                    })
-                                    .build(window, cx)
-                                })
-                                .child(
-                                    img(crate::art::icon(Icon::Info, Shade::Muted)).size(px(14.)),
-                                ),
-                        ),
+                        .child(info_icon(p, id, info)),
                 )
                 .child(small(p, hint)),
         )
         .child(div().flex_none().child(control)))
+}
+
+/// An (i) whose tooltip holds what a short line leaves out.
+pub(crate) fn info_icon(
+    p: &Palette,
+    id: &'static str,
+    info: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    let text = p.text;
+    div()
+        .id(SharedString::from(format!("info-{id}")))
+        .flex_none()
+        .opacity(0.8)
+        .hover(|style| style.opacity(1.))
+        .tooltip(move |window, cx| {
+            Tooltip::element(move |_, _| {
+                div()
+                    .max_w(px(300.))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(text)
+                    .child(info)
+            })
+            .build(window, cx)
+        })
+        .child(img(crate::art::icon(Icon::Info, Shade::Muted)).size(px(14.)))
 }
 
 /// An [`option_row`] with a switch; a disabled one shows its value and cannot change.

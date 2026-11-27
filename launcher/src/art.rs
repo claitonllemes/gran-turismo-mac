@@ -88,6 +88,8 @@ pub enum Icon {
     History,
     /// Memory card's Saves panel.
     Save,
+    /// Support's Tools panel.
+    Wrench,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -102,7 +104,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 15] = [
+const ICONS: [&str; 16] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -118,6 +120,7 @@ const ICONS: [&str; 15] = [
     include_str!("../assets/icons/sliders-horizontal.svg"),
     include_str!("../assets/icons/history.svg"),
     include_str!("../assets/icons/save.svg"),
+    include_str!("../assets/icons/wrench.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
@@ -171,6 +174,19 @@ pub fn memory_card() -> Arc<Image> {
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,
             include_bytes!("../assets/memory-card.svg").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+/// The life buoy drawn for the Support section (`assets/lifebuoy.svg`, an original drawing). Its
+/// SVG is 240 x 240, so GPUI's 2x raster stays sharp at 120 x 120 points.
+pub fn lifebuoy() -> Arc<Image> {
+    static BUOY: OnceLock<Arc<Image>> = OnceLock::new();
+    BUOY.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            include_bytes!("../assets/lifebuoy.svg").to_vec(),
         ))
     })
     .clone()

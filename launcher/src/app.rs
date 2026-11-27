@@ -72,6 +72,10 @@ pub struct Launcher {
     /// until the first measure.
     pub game_advanced: screens::settings::Fold,
     pub game_usage: Option<crate::data::Usage>,
+    /// Support's Tools panel (shown open on its own when a tool is missing) and Advanced panel,
+    /// both folded at start.
+    pub support_tools: screens::settings::Fold,
+    pub support_advanced: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
     status_generation: u64,
 }
@@ -130,6 +134,8 @@ impl Launcher {
             video_advanced: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
             game_usage: None,
+            support_tools: screens::settings::Fold::new(false),
+            support_advanced: screens::settings::Fold::new(false),
             status_generation: 0,
         }
     }
@@ -803,7 +809,7 @@ pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<La
 
 /// The "Export logs…" button of the error banners and of Settings.
 pub fn export_logs_button(id: &'static str, cx: &mut Context<Launcher>) -> Button {
-    ui::button(id, t("Exportar logs…", "Export Logs…"))
+    ui::button(id, t("Exportar logs", "Export Logs"))
         .on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))
 }
 
