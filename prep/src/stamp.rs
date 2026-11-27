@@ -169,18 +169,18 @@ impl Freshness {
         Some(match self {
             Freshness::Ready => return None,
             Freshness::NotPrepared => t(
-                "o jogo ainda não foi preparado",
-                "the game is not prepared yet",
+                "o jogo ainda não foi instalado",
+                "the game is not installed yet",
             )
             .into(),
             Freshness::Incomplete => t(
-                "a última preparação não terminou",
-                "the last preparation did not finish",
+                "a última instalação não terminou",
+                "the last installation did not finish",
             )
             .into(),
             Freshness::NoStamp => t(
-                "a preparação é de uma versão anterior do prep",
-                "the preparation is from an older prep",
+                "a instalação é de uma versão anterior do prep",
+                "the installation is from an older prep",
             )
             .into(),
             Freshness::SourcesChanged => t(
@@ -191,8 +191,8 @@ impl Freshness {
             Freshness::PrepChanged => t("o prep mudou", "prep changed").into(),
             Freshness::OtherDisc { prepared } => {
                 crate::tr!(
-                    "a preparação é de outro ISO: {}",
-                    "the preparation is from another ISO: {}",
+                    "a instalação é de outro ISO: {}",
+                    "the installation is from another ISO: {}",
                     prepared.display()
                 )
             }

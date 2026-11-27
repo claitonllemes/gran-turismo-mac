@@ -40,7 +40,7 @@ impl Launcher {
         match self.screen {
             Screen::Home => ("", "", Photo::Front),
             Screen::Prepare => (
-                t("Preparação", "Preparation"),
+                t("Instalação", "Installation"),
                 t(
                     "Traduz e compila o jogo no seu Mac.",
                     "Translates and builds the game on your Mac.",
@@ -259,7 +259,7 @@ impl Launcher {
             match (&s.game_build, s.prepared) {
                 (Some(build), _) => build.to_text(),
                 (None, true) => "unknown (stamp without build)".into(),
-                (None, false) => "not prepared".into(),
+                (None, false) => "not installed".into(),
             },
             if s.ready { "yes" } else { "no" },
             s.reason

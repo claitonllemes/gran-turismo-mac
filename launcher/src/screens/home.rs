@@ -44,7 +44,7 @@ fn stage(this: &Launcher) -> Stage {
             tone: Tone::Info,
         },
         Busy::Preparing => Stage {
-            title: t("Preparando…", "Preparing…"),
+            title: t("Instalando…", "Installing…"),
             detail: running_step(this).unwrap_or_else(|| {
                 t("Traduzindo e compilando o jogo.", "Translating and building the game.").into()
             }),
@@ -68,18 +68,20 @@ fn stage(this: &Launcher) -> Stage {
         Busy::Idle if !s.tools.ready() => Stage {
             title: t("Faltam ferramentas", "Tools missing"),
             detail: t(
-                "A preparação compila o jogo no seu Mac.",
-                "Preparing builds the game on your Mac.",
+                "A instalação compila o jogo no seu Mac.",
+                "Installing builds the game on your Mac.",
             )
             .into(),
             tone: Tone::Warn,
         },
+        // Never installed: the title says it all, the stamp's reason would only repeat it.
+        Busy::Idle if s.never_prepared => Stage {
+            title: t("Não instalado", "Not installed"),
+            detail: String::new(),
+            tone: Tone::Warn,
+        },
         Busy::Idle => Stage {
-            title: if s.never_prepared {
-                t("Falta preparar", "Needs preparing")
-            } else {
-                t("Preparar de novo", "Prepare again")
-            },
+            title: t("Precisa reinstalar", "Reinstall needed"),
             detail: s
                 .reason
                 .clone()
@@ -222,7 +224,7 @@ pub fn render(
         notes.push(any(note(
             p,
             Tone::Info,
-            tr!("{} desde a preparação. A preparação rápida os traduz sem explorar o jogo de novo.", "{} since the preparation. A quick preparation translates them without exploring the game again.",
+            tr!("{} desde a instalação. A instalação rápida os traduz sem explorar o jogo de novo.", "{} since the installation. A quick install translates them without exploring the game again.",
                 recorded(s.pending.functions, s.pending.programs)
             ),
         )));
@@ -289,27 +291,42 @@ pub fn render(
         .children(session.map(|session| small(p, session).pl(px(18.))));
 
     let primary = match busy {
-        Busy::Preparing => ui::big_button("show-prepare", t("Ver preparação", "View Progress"))
+        Busy::Preparing => ui::big_button("show-prepare", t("Ver instalação", "View Progress"))
             .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
         _ if s.disc.is_none() => ui::big_button("choose-iso", t("Escolher ISO…", "Choose ISO…"))
             .disabled(busy != Busy::Idle)
             .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
-        _ if !s.ready => ui::big_button("prepare", t("Preparar", "Prepare"))
+        _ if !s.ready => ui::big_button(
+            "prepare",
+            if s.never_prepared {
+                t("Instalar", "Install")
+            } else {
+                t("Reinstalar", "Reinstall")
+            },
+        )
             .disabled(busy != Busy::Idle || !s.tools.ready())
             .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
         _ => ui::big_button("play", t("Jogar", "Play"))
             .disabled(busy != Busy::Idle)
             .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
     };
+    // Before the install, the chosen ISO can still be swapped for another one.
+    let change_iso = busy == Busy::Idle && s.disc.is_some() && !s.ready;
     let actions = div()
         .flex()
         .flex_row()
         .flex_none()
         .items_center()
         .gap(px(12.))
+        .when(change_iso, |row| {
+            row.child(
+                ui::big_secondary_button("change-iso", t("Trocar", "Change"))
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+            )
+        })
         .when(quick, |row| {
             row.child(
-                ui::button("prepare-quick", t("Preparar rápido", "Quick Prepare"))
+                ui::big_secondary_button("prepare-quick", t("Instalação rápida", "Quick Install"))
                     .disabled(!s.tools.ready())
                     .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
             )
@@ -396,14 +413,14 @@ pub fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
     let s = &this.status;
     let game = match (&s.game_build, s.prepared) {
         (Some(game), _) => Some(tr!(
-            "Jogo preparado com o {}",
-            "Game prepared with {}",
+            "Jogo instalado com o {}",
+            "Game installed with {}",
             game.label()
         )),
         (None, true) => Some(
             t(
-                "Jogo preparado com um build anterior ao registro de build",
-                "Game prepared with a build from before builds were recorded",
+                "Jogo instalado com um build anterior ao registro de build",
+                "Game installed with a build from before builds were recorded",
             )
             .to_string(),
         ),
@@ -523,8 +540,8 @@ pub fn tools(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::
     };
     let mut items: Vec<AnyElement> = vec![
         any(div().child(t(
-            "A preparação compila o jogo no seu Mac e precisa destas ferramentas:",
-            "Preparing builds the game on your Mac and needs these tools:",
+            "A instalação compila o jogo no seu Mac e precisa destas ferramentas:",
+            "Installing builds the game on your Mac and needs these tools:",
         ))),
         any(div()
             .flex()

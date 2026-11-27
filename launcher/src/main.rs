@@ -43,6 +43,7 @@ fn main() {
     }
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
+        theme::load_fonts(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &OpenLogs, cx| app::with_launcher(cx, |this, cx| this.open_logs(cx)));
         cx.on_action(|_: &ExportLogs, cx| app::with_launcher(cx, |this, cx| this.export_logs(cx)));

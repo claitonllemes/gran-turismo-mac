@@ -89,6 +89,13 @@ pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> B
         .px(px(44.))
 }
 
+/// A secondary action beside [`big_button`]: same height, padding and text, white.
+pub fn big_secondary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    sized_button(id, label.into(), px(16.), FontWeight::SEMIBOLD)
+        .h(px(48.))
+        .px(px(44.))
+}
+
 fn sized_button(
     id: impl Into<ElementId>,
     label: SharedString,

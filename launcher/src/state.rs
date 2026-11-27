@@ -160,8 +160,8 @@ impl Backend {
         match self.busy {
             Busy::Idle => Ok(()),
             Busy::Preparing => Err(t(
-                "a preparação ainda está rodando",
-                "the preparation is still running",
+                "a instalação ainda está rodando",
+                "the installation is still running",
             )
             .into()),
             Busy::Playing => Err(t("o jogo está aberto", "the game is open").into()),
@@ -190,8 +190,8 @@ impl Backend {
             .ok_or(t("escolha o ISO primeiro", "choose the ISO first"))?;
         if !self.tools().ready() {
             return Err(t(
-                "faltam ferramentas para preparar; veja a tela Início",
-                "tools are missing to prepare; see the Home screen",
+                "faltam ferramentas para instalar; veja a tela Início",
+                "tools are missing to install; see the Home screen",
             )
             .into());
         }
@@ -260,8 +260,8 @@ impl Backend {
         let freshness = stamp::check(&self.root, &self.engine, &iso).map_err(|e| e.to_string())?;
         if let Some(reason) = freshness.reason() {
             return Err(tr!(
-                "prepare o jogo antes: {reason}",
-                "prepare the game first: {reason}"
+                "instale o jogo antes: {reason}",
+                "install the game first: {reason}"
             ));
         }
         let layout = self.layout();

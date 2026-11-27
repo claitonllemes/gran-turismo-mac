@@ -58,7 +58,7 @@ impl Palette {
             accent: c(0xd52b1e),
             accent_hover: c(0xe2473b),
             ok: c(0x00c853),
-            warn: c(0xa86a12),
+            warn: c(0xff9100),
             error: c(0xc93030),
             info: c(0x2f63c0),
             notes: [
@@ -80,6 +80,30 @@ impl Palette {
     }
 }
 
+/// The interface font, embedded so the player's Mac does not need it installed. Outfit
+/// (SIL Open Font License 1.1, `assets/fonts/OFL.txt`), from github.com/Outfitio/Outfit-Fonts.
+/// One static file per weight the launcher draws: GPUI picks the weight among a family's
+/// faces and does not set a variable font's weight axis, so the variable Outfit would draw
+/// every weight the same.
+pub const FONT: &str = "Outfit";
+
+/// Registers the embedded Outfit faces; called once, before the window opens.
+pub fn load_fonts(cx: &App) {
+    let fonts = [
+        include_bytes!("../assets/fonts/Outfit-Light.ttf").as_slice(),
+        include_bytes!("../assets/fonts/Outfit-Regular.ttf").as_slice(),
+        include_bytes!("../assets/fonts/Outfit-Medium.ttf").as_slice(),
+        include_bytes!("../assets/fonts/Outfit-SemiBold.ttf").as_slice(),
+        include_bytes!("../assets/fonts/Outfit-Bold.ttf").as_slice(),
+    ];
+    if let Err(error) = cx
+        .text_system()
+        .add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).collect())
+    {
+        log::warn!("Outfit not loaded, the system font stays: {error:#}");
+    }
+}
+
 /// Applies the launcher's colours to the components, in the light mode the photos need.
 pub fn sync(_window: &mut Window, cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
@@ -88,6 +112,7 @@ pub fn sync(_window: &mut Window, cx: &mut App) {
     let ink_hover: Hsla = c(0x3a3a3a);
     Theme::update(cx, |t| {
         t.font_size = px(14.);
+        t.font_family = FONT.into();
         t.background = p.bg;
         t.foreground = p.text;
         t.border = p.line;

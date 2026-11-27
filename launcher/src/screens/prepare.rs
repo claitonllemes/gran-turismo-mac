@@ -89,9 +89,9 @@ pub fn render(
             p,
             Tone::Info,
             tr!(
-                "Preparando há {elapsed}. Do zero leva uns 3 minutos num M3 Pro; a exploração \
+                "Instalando há {elapsed}. Do zero leva uns 3 minutos num M3 Pro; a exploração \
                  roda o jogo sem janela.",
-                "Preparing for {elapsed}. From scratch it takes about 3 minutes on an M3 Pro; exploration \
+                "Installing for {elapsed}. From scratch it takes about 3 minutes on an M3 Pro; exploration \
                  runs the game without a window."
             ),
         )
@@ -116,9 +116,9 @@ pub fn render(
                 p,
                 Tone::Error,
                 tr!(
-                    "A preparação falhou{failed}. O motivo está no log abaixo; a saída de cada \
+                    "A instalação falhou{failed}. O motivo está no log abaixo; a saída de cada \
                      ferramenta fica em {}.",
-                    "The preparation failed{failed}. The reason is in the log below; each \
+                    "The installation failed{failed}. The reason is in the log below; each \
                      tool's output is in {}.",
                     this.backend.layout().prep_logs().display()
                 ),
@@ -140,13 +140,13 @@ pub fn render(
         note(
             p,
             Tone::Ok,
-            t("O jogo já está preparado.", "The game is already prepared."),
+            t("O jogo já está instalado.", "The game is already installed."),
         )
     } else if let Some(reason) = &s.reason {
         note(
             p,
             Tone::Warn,
-            tr!("Precisa preparar: {reason}.", "Needs preparing: {reason}."),
+            tr!("Precisa instalar: {reason}.", "Install needed: {reason}."),
         )
     } else {
         note(
@@ -224,7 +224,7 @@ pub fn render(
     vec![
         any(card(
             p,
-            t("Preparação", "Preparation"),
+            t("Instalação", "Installation"),
             vec![
                 any(header),
                 any(row()
@@ -232,9 +232,9 @@ pub fn render(
                         ui::button(
                             "prepare-again",
                             if s.ready {
-                                t("Preparar de novo", "Prepare Again")
+                                t("Reinstalar", "Reinstall")
                             } else {
-                                t("Preparar", "Prepare")
+                                t("Instalar", "Install")
                             },
                         )
                         .primary()

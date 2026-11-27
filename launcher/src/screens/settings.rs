@@ -366,19 +366,19 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
     )));
 
     let state = match busy {
-        Busy::Preparing => note(p, Tone::Info, t("Preparando agora.", "Preparing now.")),
+        Busy::Preparing => note(p, Tone::Info, t("Instalando agora.", "Installing now.")),
         Busy::Playing => note(p, Tone::Info, t("O jogo está aberto.", "The game is open.")),
         Busy::Idle if s.ready => note(
             p,
             Tone::Ok,
-            t("O jogo está preparado.", "The game is prepared."),
+            t("O jogo está instalado.", "The game is installed."),
         ),
         Busy::Idle => note(
             p,
             Tone::Warn,
             tr!(
-                "Precisa preparar: {}.",
-                "Needs preparing: {}.",
+                "Precisa instalar: {}.",
+                "Install needed: {}.",
                 s.reason
                     .as_deref()
                     .unwrap_or(t("motivo desconhecido", "unknown reason"))
@@ -391,10 +391,10 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         any(small(
             p,
             t(
-                "A preparação traduz o código do disco para C++ e o compila no seu Mac. Do zero \
-             leva uns 3 minutos num M3 Pro. Prepare de novo depois de atualizar o app.",
-                "Preparing translates the disc's code to C++ and builds it on your Mac. From \
-             scratch it takes about 3 minutes on an M3 Pro. Prepare again after updating the app.",
+                "A instalação traduz o código do disco para C++ e o compila no seu Mac. Do zero \
+             leva uns 3 minutos num M3 Pro. Reinstale depois de atualizar o app.",
+                "Installing translates the disc's code to C++ and builds it on your Mac. From \
+             scratch it takes about 3 minutes on an M3 Pro. Reinstall after updating the app.",
             ),
         )),
         any(state),
@@ -403,8 +403,8 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         prep_items.push(any(small(
             p,
             tr!(
-                "{} desde a preparação.",
-                "{} since the preparation.",
+                "{} desde a instalação.",
+                "{} since the installation.",
                 super::home::recorded(s.pending.functions, s.pending.programs)
             ),
         )));
@@ -414,9 +414,9 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
             ui::button(
                 "settings-prepare",
                 if s.never_prepared {
-                    t("Preparar", "Prepare")
+                    t("Instalar", "Install")
                 } else {
-                    t("Preparar de novo", "Prepare Again")
+                    t("Reinstalar", "Reinstall")
                 },
             )
             .disabled(!idle_ready)
@@ -424,7 +424,7 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         )
         .when(quick, |row| {
             row.child(
-                ui::button("settings-prepare-quick", t("Preparar rápido", "Quick Prepare"))
+                ui::button("settings-prepare-quick", t("Instalação rápida", "Quick Install"))
                     .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
             )
         })
@@ -435,7 +435,7 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
 
     vec![
         any(card(p, t("Disco", "Disc"), disc_items)),
-        any(card(p, t("Preparação", "Preparation"), prep_items)),
+        any(card(p, t("Instalação", "Installation"), prep_items)),
         any(card(
             p,
             t("Versão", "Version"),

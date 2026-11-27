@@ -369,8 +369,8 @@ impl Pipeline<'_> {
             self.explore(&serial)?;
         } else {
             self.info(crate::i18n::t(
-                "pulada: preparação rápida",
-                "skipped: quick preparation",
+                "pulada: instalação rápida",
+                "skipped: quick install",
             ));
         }
 
