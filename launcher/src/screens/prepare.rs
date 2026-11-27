@@ -261,37 +261,30 @@ pub fn render(
                 };
                 // The detail ("gt4-run: 57 of 330") only says something while the step runs.
                 let detail = (active && !view.detail.is_empty()).then(|| view.detail.clone());
-                div()
-                    .flex()
-                    .flex_col()
-                    .py(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(14.))
-                            .child(mark(p, step.id(), view.state))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(14.))
-                                    .text_color(color)
-                                    .when(active, |label| label.font_weight(FontWeight::MEDIUM))
-                                    .child(label),
-                            )
-                            .children(detail.map(|detail| {
-                                div()
-                                    .flex_none()
-                                    .text_size(px(12.))
-                                    .text_color(p.muted)
-                                    .child(detail)
-                            })),
-                    )
-                    .when_some(view.progress.filter(|_| active), |row, progress| {
-                        row.child(bar(p, progress).ml(px(32.)).mt(px(8.)))
-                    })
+                div().flex().flex_col().py(px(6.)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(mark(p, step.id(), view.state))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(14.))
+                                .text_color(color)
+                                .when(active, |label| label.font_weight(FontWeight::MEDIUM))
+                                .child(label),
+                        )
+                        .children(detail.map(|detail| {
+                            div()
+                                .flex_none()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(detail)
+                        })),
+                )
             }));
 
     let section = |title: &'static str| {
@@ -505,14 +498,4 @@ fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
             |ring, delta| ring.opacity(delta),
         )),
     }
-}
-
-/// The running step's own progress, thinner than the install's bar above.
-fn bar(p: &Palette, progress: f32) -> gpui::Div {
-    div()
-        .h(px(2.))
-        .rounded(px(1.))
-        .overflow_hidden()
-        .bg(p.line)
-        .child(div().h_full().w(relative(progress.clamp(0., 1.))).bg(p.ink))
 }
