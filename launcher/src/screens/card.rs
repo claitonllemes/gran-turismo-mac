@@ -472,7 +472,7 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
                 .on_click(cx.listener(|this, _, _, cx| backup(this, cx))),
         )
         .child(
-            ui::button("card-save", t("Importar save do GT4…", "Import GT4 Save…"))
+            ui::button("card-save", t("Importar save", "Import Save"))
                 .tooltip(t(
                     "Um save do GT4 americano: .psu, .max, .cbs, .xps, .sps ou de outro card \
                      .ps2. O card atual vira um backup antes.",
