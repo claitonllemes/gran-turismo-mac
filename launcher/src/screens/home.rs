@@ -7,9 +7,8 @@ use gpui::{
     ease_in_out, img, prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
-use gpui_component::button::ButtonVariants;
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::hover_card::HoverCard;
-use gpui_component::tooltip::Tooltip;
 use std::time::Duration;
 
 use gpui::Anchor;
@@ -284,33 +283,19 @@ pub(crate) fn install_bar(p: &Palette, progress: f32) -> impl IntoElement {
         )
 }
 
-/// The gear in the window's top-right corner, the one way to Settings (and from there to the
-/// controls, the memory card, the disc and the logs). It mirrors the traffic lights: centred on
-/// their line, the glyph as far from the right edge as they are from the left. It sits over the
-/// window's drag strip, so the window draws it after the strip.
-pub fn gear(p: &Palette, cx: &mut Context<Launcher>) -> gpui::Stateful<gpui::Div> {
-    let (lights_x, lights_y) = crate::screens::settings::LIGHTS;
-    let hover = p.panel;
-    div()
-        .id("go-settings")
-        .absolute()
-        .top(px(lights_y + 7. - GEAR / 2.))
-        .right(px(lights_x - (GEAR - GEAR_GLYPH) / 2.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(GEAR))
-        .rounded_full()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .tooltip(|window, cx| Tooltip::new(t("Ajustes", "Settings")).build(window, cx))
+/// The gear right of the primary button, the one way to Settings (and from there to the
+/// controls, the memory card, the disc and the logs): a round white button as tall as the
+/// primary one, with the gear alone, so it groups with the actions without competing with them.
+fn gear(cx: &mut Context<Launcher>) -> Button {
+    let label = t("Ajustes", "Settings");
+    Button::new("go-settings")
+        .accessibility_label(label)
+        .tooltip(label)
+        .rounded(px(999.))
+        .size(px(48.))
+        .child(img(crate::art::gear()).size(px(20.)))
         .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
-        .child(img(crate::art::gear()).size(px(GEAR_GLYPH)))
 }
-
-/// The gear's round hover and its glyph.
-const GEAR: f32 = 32.;
-const GEAR_GLYPH: f32 = 20.;
 
 /// Home: the car fills the window; the name and the links to the secondary screens sit in
 /// the empty studio above it, the game's state and Play on the floor below it.
@@ -506,7 +491,8 @@ pub fn render(
                     .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
             )
         })
-        .child(primary);
+        .child(primary)
+        .child(gear(cx));
 
     let top = div()
         .absolute()

@@ -571,14 +571,11 @@ impl Render for Launcher {
         // still moves.
         let details = screens::prepare::render(self, &p, window, cx);
         if self.screen == Screen::Home {
-            // The gear sits over the drag strip, so it takes clicks; the details cover it.
-            let gear = details.is_none().then(|| screens::home::gear(&p, cx));
             return root
                 .relative()
                 .child(screens::home::render(self, &p, banners, cx))
                 .children(details)
-                .child(drag)
-                .children(gear);
+                .child(drag);
         }
         if screens::settings::sidebar_moving(self) {
             window.request_animation_frame();
