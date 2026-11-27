@@ -3,6 +3,8 @@
 //! element, but a window whose background is [`WindowBackgroundAppearance::Blurred`] gets an
 //! `NSVisualEffectView` that blurs whatever is behind the window: here, the launcher itself.
 //!
+//! The blur is pure: no dim, tint or saturation over it ([`soften_blur`]).
+//!
 //! The overlay is borderless, as large as the launcher and its child window, so it stays over
 //! it and moves with it. Its root is the same [`Launcher`] entity, so the state is one: the
 //! launcher's render draws only the dialog when it renders for the overlay. The overlay covers
@@ -25,7 +27,7 @@ use crate::app::{DRAG_H, Launcher};
 use objc2_foundation::NSString;
 use std::time::Duration;
 
-/// How much the overlay blurs the launcher behind it, in points. The window-background material
+/// How much the overlay blurs the launcher behind it, in points, with no colour added. The window-background material
 /// of `NSVisualEffectView` blurs by about 30, which wipes the screen out; at this radius its
 /// shapes still read. The material has no public setting for it: [`soften_blur`] sets the
 /// radius on the `gaussianBlur` filter of its backdrop layer, the same layer whose saturation
@@ -137,7 +139,7 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                 log::info!(
                     "installation overlay blur: {}",
                     match softened {
-                        Some(before) => format!("radius {before} -> {BLUR_RADIUS}"),
+                        Some(changed) => changed,
                         None => "no gaussianBlur filter found, left as macOS draws it".into(),
                     }
                 );
@@ -180,7 +182,7 @@ pub fn hide(this: &mut Launcher, cx: &mut Context<Launcher>) {
     cx.notify();
 }
 
-/// The overlay's content: the dialog over a light dim, and the strip along the top that moves
+/// The overlay's content: the dialog straight over the blur, and the strip along the top that moves
 /// the launcher (and the overlay with it).
 pub fn render(this: &Launcher, dialog: Option<gpui::AnyElement>) -> gpui::Div {
     let main_ns = this.overlay.open.as_ref().map(|overlay| overlay.main_ns);
@@ -262,10 +264,12 @@ fn drag(main: usize) {
     }
 }
 
-/// Sets [`BLUR_RADIUS`] on the overlay's blur, the `gaussianBlur` filter of the backdrop layer
-/// under its `NSVisualEffectView`; returns the radius it had, or `None` when there is no such
+/// Makes the overlay's backdrop a pure blur at [`BLUR_RADIUS`]: the `gaussianBlur` filter of
+/// the backdrop layer under its `NSVisualEffectView` gets the radius and stays its only filter
+/// (the material's colour filters go), and the layers beside the backdrop, the material's tint
+/// and fill, are hidden. Returns what it changed, for the log, or `None` when there is no such
 /// filter (yet, or in another macOS), which leaves the blur as macOS draws it.
-fn soften_blur(child: usize) -> Option<f64> {
+fn soften_blur(child: usize) -> Option<String> {
     // SAFETY: a live NSWindow of this app, on the main thread; every object is checked for nil,
     // and `name` is asked only of filters that answer it.
     unsafe {
@@ -283,34 +287,84 @@ fn soften_blur(child: usize) -> Option<f64> {
         let radius_key = NSString::from_str("inputRadius");
         let name_sel = Sel::register(c"name");
         let count: usize = msg_send![filters, count];
+        let mut blur = None;
+        let mut dropped = Vec::new();
         for i in 0..count {
             let filter: *mut AnyObject = msg_send![filters, objectAtIndex: i];
             let answers: Bool = msg_send![filter, respondsToSelector: name_sel];
-            if !answers.as_bool() {
-                continue;
-            }
-            let name: *mut AnyObject = msg_send![filter, name];
-            if name.is_null() {
-                continue;
-            }
-            let is_blur: Bool = msg_send![name, isEqualToString: &*blur_name];
-            if !is_blur.as_bool() {
-                continue;
-            }
-            let old: *mut AnyObject = msg_send![filter, valueForKey: &*radius_key];
-            let before: f64 = if old.is_null() {
-                0.
+            let name: *mut AnyObject = if answers.as_bool() {
+                msg_send![filter, name]
             } else {
-                msg_send![old, doubleValue]
+                std::ptr::null_mut()
             };
-            let radius: *mut AnyObject =
-                msg_send![objc2::class!(NSNumber), numberWithDouble: BLUR_RADIUS];
-            let _: () = msg_send![filter, setValue: radius, forKey: &*radius_key];
-            // A layer copies its filters: set them again so the new radius takes.
-            let _: () = msg_send![backdrop, setFilters: filters];
-            return Some(before);
+            let is_blur: bool = !name.is_null() && {
+                let hit: Bool = msg_send![name, isEqualToString: &*blur_name];
+                hit.as_bool()
+            };
+            if is_blur && blur.is_none() {
+                blur = Some(filter);
+            } else {
+                dropped.push(describe(name));
+            }
         }
-        None
+        let filter = blur?;
+        let old: *mut AnyObject = msg_send![filter, valueForKey: &*radius_key];
+        let before: f64 = if old.is_null() {
+            0.
+        } else {
+            msg_send![old, doubleValue]
+        };
+        let radius: *mut AnyObject =
+            msg_send![objc2::class!(NSNumber), numberWithDouble: BLUR_RADIUS];
+        let _: () = msg_send![filter, setValue: radius, forKey: &*radius_key];
+        // A layer copies its filters: set them again, the blur alone, so the change takes.
+        let only: *mut AnyObject = msg_send![objc2::class!(NSArray), arrayWithObject: filter];
+        let _: () = msg_send![backdrop, setFilters: only];
+        let _: () = msg_send![backdrop, setBackgroundColor: std::ptr::null_mut::<AnyObject>()];
+
+        // The material's tint and fill sit beside the backdrop.
+        let mut hidden = Vec::new();
+        let parent: *mut AnyObject = msg_send![backdrop, superlayer];
+        if !parent.is_null() {
+            let siblings: *mut AnyObject = msg_send![parent, sublayers];
+            let count: usize = if siblings.is_null() {
+                0
+            } else {
+                msg_send![siblings, count]
+            };
+            for i in 0..count {
+                let layer: *mut AnyObject = msg_send![siblings, objectAtIndex: i];
+                if layer == backdrop {
+                    continue;
+                }
+                let _: () = msg_send![layer, setHidden: Bool::YES];
+                let class: *mut AnyObject = msg_send![layer, className];
+                hidden.push(describe(class));
+            }
+            let _: () = msg_send![parent, setBackgroundColor: std::ptr::null_mut::<AnyObject>()];
+        }
+        Some(format!(
+            "radius {before} -> {BLUR_RADIUS}; filters dropped: [{}]; layers hidden: [{}]",
+            dropped.join(", "),
+            hidden.join(", ")
+        ))
+    }
+}
+
+/// An NSString's text, for the log.
+unsafe fn describe(string: *mut AnyObject) -> String {
+    if string.is_null() {
+        return "?".into();
+    }
+    // SAFETY: an NSString, on the main thread; UTF8String lives as long as the string.
+    unsafe {
+        let utf8: *const std::ffi::c_char = msg_send![string, UTF8String];
+        if utf8.is_null() {
+            return "?".into();
+        }
+        std::ffi::CStr::from_ptr(utf8)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 

@@ -515,10 +515,10 @@ pub fn render(
         modal = modal.track_focus(focus);
     }
 
-    // Over the overlay's blur a light dim is enough; drawn in the launcher's own window, where
-    // nothing blurs, a darker one sets the modal apart.
+    // Over the overlay's blur nothing is added, the blur alone; drawn in the launcher's own
+    // window, where nothing blurs, a dim sets the modal apart.
     let backdrop = if this.overlay.shows_dialog() {
-        hsla(0., 0., 0.08, 0.12)
+        hsla(0., 0., 0., 0.)
     } else {
         hsla(0., 0., 0.08, 0.28)
     };
