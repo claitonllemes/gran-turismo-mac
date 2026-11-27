@@ -182,6 +182,9 @@ pub fn render(
         .to_string()
     };
     let failed = !running && prep.finished.is_some_and(|f| !f.ok && !f.cancelled);
+    // Finished well: the title, the bar and a Play button say so, not only the state line.
+    let succeeded = !running && prep.finished.is_some_and(|f| f.ok);
+    let can_play = succeeded && s.ready && busy == Busy::Idle;
     let shown_progress = match prep.finished {
         Some(finished) if !running && finished.ok => 1.,
         _ => progress,
@@ -210,10 +213,37 @@ pub fn render(
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(28.))
-                        .font_weight(FontWeight::LIGHT)
-                        .line_height(relative(1.1))
-                        .child(t("Instalação", "Installation")),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(succeeded, |title| {
+                            title.child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(26.))
+                                    .rounded_full()
+                                    .bg(p.ok)
+                                    .text_color(gpui::white())
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("✓"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(px(28.))
+                                .font_weight(FontWeight::LIGHT)
+                                .line_height(relative(1.1))
+                                .child(if succeeded {
+                                    t("Pronto para jogar", "Ready to Play")
+                                } else {
+                                    t("Instalação", "Installation")
+                                }),
+                        ),
                 )
                 .child(
                     div()
@@ -343,6 +373,17 @@ pub fn render(
                             tr!("{lines} linhas", "{lines} lines")
                         },
                     ))
+                })
+                // Done: the next step is right here, without closing the details first.
+                .when(can_play, |row| {
+                    row.child(div().flex_1()).child(
+                        ui::button("install-play", t("Jogar", "Play"))
+                            .primary()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                close(this, cx);
+                                this.play(cx);
+                            })),
+                    )
                 }),
         );
 
@@ -441,7 +482,11 @@ pub fn render(
             div()
                 .flex_none()
                 .mt(px(22.))
-                .child(super::home::install_bar(p, shown_progress)),
+                .child(super::home::install_bar(
+                    p,
+                    shown_progress,
+                    if succeeded { p.ok } else { p.ink },
+                )),
         )
         .children(failure.map(|failure| failure.mt(px(20.))))
         .child(

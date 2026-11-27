@@ -266,8 +266,9 @@ pub(crate) fn install_progress(this: &Launcher) -> (usize, f32) {
     (current, done / steps.len() as f32)
 }
 
-/// The install's progress across the bottom of Home, and at the top of its details.
-pub(crate) fn install_bar(p: &Palette, progress: f32) -> impl IntoElement {
+/// The install's progress across the bottom of Home, and at the top of its details, in `fill`:
+/// ink while it runs, green once it is done.
+pub(crate) fn install_bar(p: &Palette, progress: f32, fill: gpui::Hsla) -> impl IntoElement {
     div()
         .h(px(4.))
         .w_full()
@@ -279,7 +280,7 @@ pub(crate) fn install_bar(p: &Palette, progress: f32) -> impl IntoElement {
                 .h_full()
                 .w(relative(progress.clamp(0., 1.)))
                 .rounded(px(2.))
-                .bg(p.ink),
+                .bg(fill),
         )
 }
 
@@ -541,7 +542,7 @@ pub fn render(
                 .child(actions),
         )
         .when(busy == Busy::Preparing, |bottom| {
-            bottom.child(install_bar(p, install_progress(this).1))
+            bottom.child(install_bar(p, install_progress(this).1, p.ink))
         });
 
     div()
