@@ -31,12 +31,12 @@ pub enum Screen {
 }
 
 impl Launcher {
-    /// The secondary screens' header: a small line naming the screen over the open section's
-    /// title. The photo is always the rear view.
-    fn header_content(&self) -> (&'static str, &'static str) {
+    /// The secondary screens' header title: the open section. The screen's name is in the
+    /// breadcrumb above it. The photo is always the rear view.
+    fn header_title(&self) -> &'static str {
         match self.screen {
-            Screen::Home => ("", ""),
-            Screen::Settings => (t("Ajustes", "Settings"), self.settings_tab.label()),
+            Screen::Home => "",
+            Screen::Settings => self.settings_tab.label(),
         }
     }
 }
@@ -61,6 +61,8 @@ pub struct Launcher {
     pub slideshow: screens::home::Slideshow,
     /// The open section of Settings.
     pub settings_tab: screens::settings::Tab,
+    /// When the Settings sidebar last collapsed or expanded: it eases for a moment after.
+    pub sidebar_moved: Option<std::time::Instant>,
     /// Video's Display and Advanced panels are unfolded; they go back to Display open and
     /// Advanced folded when the launcher restarts.
     pub video_display: screens::settings::Fold,
@@ -117,6 +119,7 @@ impl Launcher {
             card: Default::default(),
             slideshow: Default::default(),
             settings_tab: Default::default(),
+            sidebar_moved: None,
             video_display: screens::settings::Fold::new(true),
             video_advanced: screens::settings::Fold::new(false),
             status_generation: 0,
@@ -520,10 +523,10 @@ impl Launcher {
         }
     }
 
-    /// The secondary screens' header, right of the sidebar: the screen's name over the section's
-    /// title, and the photo on the right, which fades into the same grey as the window.
+    /// The secondary screens' header, right of the sidebar: the section's title under the
+    /// toolbar, and the photo on the right, which fades into the same grey as the window.
     fn header(&self, p: &Palette) -> gpui::Div {
-        let (eyebrow, title) = self.header_content();
+        let title = self.header_title();
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
         let photo_h = HEADER_H * 1.6;
@@ -553,9 +556,7 @@ impl Launcher {
                     .right_0()
                     .h_full()
                     .justify_end()
-                    .gap(px(2.))
                     .pb(px(22.))
-                    .child(ui::muted(p, eyebrow).text_size(px(13.)))
                     .child(
                         div()
                             .text_size(px(34.))
@@ -609,6 +610,9 @@ impl Render for Launcher {
                 .children(details)
                 .child(drag);
         }
+        if screens::settings::sidebar_moving(self) {
+            window.request_animation_frame();
+        }
         let any_banner = !banners.is_empty();
         let body = self.body(&p, window, cx);
         // The banners stay above the scrolling content, so an error shows even when the screen
@@ -640,6 +644,12 @@ impl Render for Launcher {
                     .overflow_y_scroll()
                     .child(column().pt(px(14.)).pb(px(32.)).gap(px(14.)).children(body)),
             );
+        // Over the drag strip, so its button takes clicks; the installation's details cover it.
+        let toolbar = if details.is_none() {
+            screens::settings::toolbar(self, &p, cx)
+        } else {
+            Vec::new()
+        };
         root.relative()
             .flex()
             .flex_row()
@@ -647,6 +657,7 @@ impl Render for Launcher {
             .child(main)
             .children(details)
             .child(drag)
+            .children(toolbar)
     }
 }
 

@@ -78,7 +78,10 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Gran Turismo 4".into()),
                     appears_transparent: true,
-                    traffic_light_position: Some(point(px(16.), px(18.))),
+                    traffic_light_position: Some(point(
+                        px(screens::settings::LIGHTS.0),
+                        px(screens::settings::LIGHTS.1),
+                    )),
                 }),
                 app_id: Some("com.github.claitonllemes.gt4".into()),
                 ..Default::default()

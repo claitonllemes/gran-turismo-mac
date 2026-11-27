@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, ease_in_out, img,
-    prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    ease_in_out, img, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -110,15 +110,82 @@ fn open(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
     cx.notify();
 }
 
-/// The sidebar's width open, and collapsed to its icons. Collapsed it still holds the traffic
-/// lights (16 to about 70 points from the left edge).
+/// The sidebar is a panel floating inside the window, as in macOS 26: inset from the top, left
+/// and bottom edges, with the traffic lights and its toggle in its top row. Its width open, and
+/// collapsed to its icons; collapsed it still holds the traffic lights with a gap before its edge.
+const INSET: f32 = 8.;
 const SIDEBAR_W: f32 = 212.;
-const SIDEBAR_COLLAPSED_W: f32 = 80.;
+const SIDEBAR_COLLAPSED_W: f32 = 88.;
+const SIDEBAR_RADIUS: f32 = 14.;
 
-/// The sections down the left: back to Home on top, the sections, and the button that collapses
-/// the sidebar to its icons at the bottom. Collapsed, each icon names itself in a tooltip.
-pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+/// Where the traffic lights are, on every screen: inside the Settings panel's top-left corner,
+/// and in the same place over Home's photo so they do not move between screens. They are about
+/// 60 points wide and 14 high.
+pub const LIGHTS: (f32, f32) = (INSET + 14., INSET + 14.);
+/// The traffic lights' centre line, which the toggle and the breadcrumb share.
+const TOP_ROW_Y: f32 = LIGHTS.1 + 7.;
+
+/// The toggle's side (its hover is square) and its top on the traffic lights' line.
+const TOGGLE: f32 = 32.;
+const TOGGLE_Y: f32 = TOP_ROW_Y - TOGGLE / 2.;
+
+fn panel_width(collapsed: bool) -> f32 {
+    if collapsed {
+        SIDEBAR_COLLAPSED_W
+    } else {
+        SIDEBAR_W
+    }
+}
+
+/// The room the sidebar takes from the left edge, its inset included.
+pub fn sidebar_width(collapsed: bool) -> f32 {
+    INSET + panel_width(collapsed)
+}
+
+/// How open the sidebar is, 0 collapsed to 1 open: during the [`FOLD`] after the toggle it
+/// eases between the two, like the foldable panels.
+fn openness(this: &Launcher) -> f32 {
     let collapsed = this.backend.settings.sidebar_collapsed;
+    let eased = match this.sidebar_moved {
+        Some(at) if at.elapsed() < FOLD => {
+            ease_in_out(at.elapsed().as_secs_f32() / FOLD.as_secs_f32())
+        }
+        _ => 1.,
+    };
+    if collapsed { 1. - eased } else { eased }
+}
+
+/// Still collapsing or expanding: the window draws the next frame.
+pub fn sidebar_moving(this: &Launcher) -> bool {
+    this.sidebar_moved.is_some_and(|at| at.elapsed() < FOLD)
+}
+
+/// The time fraction at which [`ease_in_out`] reaches `eased`, so a reversed toggle carries on
+/// from the same width.
+fn eased_back(eased: f32) -> f32 {
+    let (mut lo, mut hi) = (0f32, 1f32);
+    for _ in 0..20 {
+        let mid = (lo + hi) / 2.;
+        if ease_in_out(mid) < eased {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) / 2.
+}
+
+fn lerp(from: f32, to: f32, k: f32) -> f32 {
+    from + (to - from) * k
+}
+
+/// The sections down the left: back to Home on top, the sections, and the app's version at the
+/// bottom. Collapsed, each icon names itself in a tooltip. The toggle that collapses it is the
+/// [`toolbar`]'s, on the traffic lights' line.
+pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+    let k = openness(this);
+    let width = lerp(SIDEBAR_COLLAPSED_W, SIDEBAR_W, k);
+    let inner = width - 2. - 24.;
     let current = this.settings_tab;
     let back = item(
         p,
@@ -126,7 +193,8 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
         Icon::Back,
         t("Início", "Home"),
         false,
-        collapsed,
+        k,
+        inner,
     )
     .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Home, cx)));
     let sections = Tab::ALL.into_iter().map(|tab| {
@@ -136,62 +204,232 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
             tab.icon(),
             tab.label(),
             tab == current,
-            collapsed,
+            k,
+            inner,
         )
         .on_click(cx.listener(move |this, _, _, cx| open(this, tab, cx)))
     });
-    let (toggle_icon, toggle_label) = if collapsed {
-        (Icon::Expand, t("Expandir a barra", "Expand Sidebar"))
-    } else {
-        (Icon::Collapse, t("Recolher a barra", "Collapse Sidebar"))
-    };
-    let toggle = item(
-        p,
-        "settings-sidebar-toggle",
-        toggle_icon,
-        toggle_label,
-        false,
-        collapsed,
-    )
-    .on_click(cx.listener(|this, _, _, cx| {
-        change(this, cx, |s| s.sidebar_collapsed = !s.sidebar_collapsed)
-    }));
-    div()
-        .flex_none()
+    // Collapsed the icons sit straight on the window: the white panel fades in as it opens.
+    let mut bg = p.panel;
+    bg.a *= k;
+    let mut edge = p.line;
+    edge.a *= k;
+    let panel = div()
         .flex()
         .flex_col()
         .h_full()
-        .w(px(if collapsed {
-            SIDEBAR_COLLAPSED_W
-        } else {
-            SIDEBAR_W
-        }))
-        .border_r_1()
-        .border_color(p.line)
-        .pt(px(crate::app::DRAG_H + 14.))
-        .pb(px(16.))
+        .w(px(width))
+        .overflow_hidden()
+        .rounded(px(SIDEBAR_RADIUS))
+        .border_1()
+        .border_color(edge)
+        .bg(bg)
+        // The first row starts under the traffic lights and the open panel's toggle, at the same
+        // height open or collapsed, so the icons never move up or down.
+        .pt(px(TOGGLE_Y + TOGGLE + 10. - INSET))
+        .pb(px(10.))
         .px(px(12.))
         .gap(px(4.))
         .child(back)
         .child(div().h(px(14.)))
         .children(sections)
         .child(div().flex_1())
-        .child(toggle)
+        .child(about(this, p, k, cx));
+    div()
+        .flex_none()
+        .h_full()
+        .pt(px(INSET))
+        .pb(px(INSET))
+        .pl(px(INSET))
+        .child(panel)
 }
 
-/// One sidebar row: the icon and, open, the name; the open section is the ink pill.
+/// The button that collapses or expands the sidebar.
+fn sidebar_toggle(
+    p: &Palette,
+    collapsed: bool,
+    cx: &mut Context<Launcher>,
+) -> gpui::Stateful<gpui::Div> {
+    let label = if collapsed {
+        t("Expandir a barra", "Expand Sidebar")
+    } else {
+        t("Recolher a barra", "Collapse Sidebar")
+    };
+    // On the white panel open, on the grey window collapsed.
+    let hover_bg = if collapsed { p.line } else { p.panel_2 };
+    div()
+        .id("settings-sidebar-toggle")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(TOGGLE))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .child(
+            img(crate::art::icon(
+                if collapsed {
+                    Icon::Expand
+                } else {
+                    Icon::Collapse
+                },
+                Shade::Muted,
+            ))
+            .size(px(18.)),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            // Reversing mid-way starts from where it is.
+            let k = openness(this);
+            let collapsing = !this.backend.settings.sidebar_collapsed;
+            let done = if collapsing { 1. - k } else { k };
+            this.sidebar_moved = Some(Instant::now() - FOLD.mul_f32(eased_back(done)));
+            change(this, cx, |s| s.sidebar_collapsed = !s.sidebar_collapsed)
+        }))
+}
+
+/// The title bar's controls, over the drag strip so they take clicks: the sidebar's toggle and
+/// the breadcrumb (Settings > the section). Each is only as wide as its content, so the rest of
+/// the strip still moves the window.
+pub fn toolbar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    let collapsed = this.backend.settings.sidebar_collapsed;
+    let k = openness(this);
+    // Open, the toggle is in the panel's top right; collapsed, the panel only has room for the
+    // traffic lights, so it sits just past the panel's edge, before the breadcrumb.
+    let toggle_x = lerp(
+        sidebar_width(true) + 8.,
+        INSET + SIDEBAR_W - 10. - TOGGLE,
+        k,
+    );
+    let crumb_x = lerp(
+        sidebar_width(true) + 8. + TOGGLE + 8.,
+        sidebar_width(false) + 20.,
+        k,
+    );
+    let breadcrumb = div()
+        .absolute()
+        .top(px(TOGGLE_Y))
+        .left(px(crumb_x))
+        .h(px(TOGGLE))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(13.))
+        .child(muted(p, t("Ajustes", "Settings")))
+        .child(img(crate::art::icon(Icon::Closed, Shade::Muted)).size(px(14.)))
+        .child(div().text_color(p.text).child(this.settings_tab.label()));
+    let toggle = sidebar_toggle(p, collapsed, cx)
+        .absolute()
+        .top(px(TOGGLE_Y))
+        .left(px(toggle_x));
+    vec![any(toggle), any(breadcrumb)]
+}
+
+/// The foot of the sidebar: the app, its version and build, and the DEV badge for a repository
+/// engine. Hovered it shows the full versions (the commit, the build the game was installed
+/// with); clicked it copies them for a problem report. Collapsed it keeps the build number.
+fn about(
+    this: &Launcher,
+    p: &Palette,
+    k: f32,
+    cx: &mut Context<Launcher>,
+) -> gpui::Stateful<gpui::Div> {
+    // The short form and the long one swap half-way, each fading in.
+    let collapsed = k < 0.5;
+    let lines: Vec<SharedString> = super::home::version_lines(this)
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+    let copied = lines.join("\n");
+    let build = this
+        .backend
+        .build
+        .as_ref()
+        .map_or("?".to_string(), |b| b.short());
+    let text = p.text;
+    let faint = p.muted;
+    let hover_bg = if collapsed { p.line } else { p.panel_2 };
+    div()
+        .id("settings-about")
+        .w_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .mt(px(8.))
+        .pt(px(10.))
+        .pb(px(8.))
+        .border_t_1()
+        .border_color(p.line)
+        .rounded_b(px(9.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .map(|col| {
+            let col = col.opacity((2. * k - 1.).abs());
+            // Lined up with the icons above.
+            let col = col.px(px((ITEM - 18.) / 2.));
+            if collapsed {
+                col.child(small(p, build))
+            } else {
+                col.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.text)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t("Gran Turismo 4 para macOS", "Gran Turismo 4 for macOS")),
+                )
+                .child(this.version(p))
+            }
+        })
+        .tooltip(move |window, cx| {
+            let lines = lines.clone();
+            Tooltip::element(move |_, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .max_w(px(340.))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(text)
+                    .children(lines.clone())
+                    .child(
+                        div()
+                            .mt(px(4.))
+                            .text_color(faint)
+                            .child(t("Clique para copiar", "Click to copy")),
+                    )
+            })
+            .build(window, cx)
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            this.notice = Some(t("Versão copiada.", "Version copied.").into());
+            cx.notify();
+        }))
+}
+
+/// One sidebar row: the icon and, open, the name; the open section is the ink pill. Collapsed
+/// (`k` 0) it is a square around the icon; open (`k` 1) it spans the `inner` width with the name
+/// after the icon, and in between it eases from one to the other. It always starts at the
+/// column's left edge, under the traffic lights, so the icons never move sideways.
 fn item(
     p: &Palette,
     id: impl Into<gpui::ElementId>,
     icon: Icon,
     label: &'static str,
     active: bool,
-    collapsed: bool,
+    k: f32,
+    inner: f32,
 ) -> gpui::Stateful<gpui::Div> {
-    let mut hover_bg = p.panel;
-    hover_bg.a = 0.7;
+    // On the white panel open, on the grey window collapsed.
+    let hover_bg = if k < 0.5 { p.line } else { p.panel_2 };
     let hover_text = p.text;
     let shade = if active { Shade::White } else { Shade::Muted };
+    let width = lerp(ITEM, inner, k);
     div()
         .id(id)
         .flex()
@@ -199,17 +437,16 @@ fn item(
         .flex_none()
         .items_center()
         .gap(px(12.))
-        .h(px(36.))
+        .h(px(ITEM))
+        .w(px(width))
+        // The icon keeps its place, open or collapsed: only the row's width changes.
+        .pl(px((ITEM - 18.) / 2.))
+        .overflow_hidden()
         .rounded(px(9.))
         .cursor_pointer()
         .text_size(px(14.))
-        .map(|row| {
-            if collapsed {
-                row.justify_center()
-                    .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-            } else {
-                row.px(px(11.))
-            }
+        .when(k == 0., |row| {
+            row.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         })
         .map(|row| {
             if active {
@@ -222,10 +459,20 @@ fn item(
             }
         })
         .child(img(crate::art::icon(icon, shade)).flex_none().size(px(18.)))
-        .when(!collapsed, |row| {
-            row.child(div().min_w_0().truncate().child(label))
+        .when(k > 0., |row| {
+            row.child(
+                div()
+                    .min_w_0()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .opacity(k)
+                    .child(label),
+            )
         })
 }
+
+/// A sidebar row's height, and its side collapsed.
+const ITEM: f32 = 36.;
 
 pub fn render(
     this: &mut Launcher,
@@ -842,10 +1089,7 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         any(card(
             p,
             t("Versão", "Version"),
-            vec![
-                any(this.version(p).mb(px(6.))),
-                any(super::home::versions(this, p)),
-            ],
+            vec![any(super::home::versions(this, p))],
         )),
     ]
 }

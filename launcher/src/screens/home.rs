@@ -558,6 +558,15 @@ pub fn render(
 
 /// Which build is running and which build the game was prepared with.
 pub fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .children(version_lines(this).into_iter().map(|line| small(p, line)))
+}
+
+/// The lines of [`versions`]: the running build and, once installed, the game's.
+pub fn version_lines(this: &Launcher) -> Vec<String> {
     let build = prep::version::label(this.backend.build.as_ref());
     let version = env!("CARGO_PKG_VERSION");
     let engine = match &this.backend.engine {
@@ -584,12 +593,7 @@ pub fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
         ),
         (None, false) => None,
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(small(p, engine))
-        .children(game.map(|game| small(p, game)))
+    std::iter::once(engine).chain(game).collect()
 }
 
 /// "3 funções novas e 1 microprograma novo da VU1".
