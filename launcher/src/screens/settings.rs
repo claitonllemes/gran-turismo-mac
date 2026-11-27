@@ -1,7 +1,6 @@
-//! The Settings screen, in six sections: Picture (resolution, MetalFX, 32-bit colour), Display
-//! (fullscreen, widescreen, filling the screen in races, 480p), Controls and Memory card (their
-//! own files in `screens/`), Game (the disc, the preparation, the builds) and Support (logs,
-//! tools).
+//! The Settings screen, in five sections: Video (the window, resolution, MetalFX, 32-bit colour,
+//! 480p), Controls and Memory card (their own files in `screens/`), Game (the disc, the
+//! preparation, the builds) and Support (logs, tools).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -28,8 +27,7 @@ use crate::ui::{self, any, card, muted, note, small};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
-    Picture,
-    Display,
+    Video,
     Controls,
     Card,
     Game,
@@ -37,9 +35,8 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [
-        Tab::Picture,
-        Tab::Display,
+    const ALL: [Tab; 5] = [
+        Tab::Video,
         Tab::Controls,
         Tab::Card,
         Tab::Game,
@@ -48,8 +45,7 @@ impl Tab {
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Picture => t("Imagem", "Picture"),
-            Tab::Display => t("Tela", "Display"),
+            Tab::Video => t("Vídeo", "Video"),
             Tab::Controls => t("Controles", "Controls"),
             Tab::Card => "Memory card",
             Tab::Game => t("Jogo", "Game"),
@@ -146,14 +142,13 @@ pub fn render(
     cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
     let mut out = match this.settings_tab {
-        Tab::Picture => picture(this, p, cx),
-        Tab::Display => display(this, p, cx),
+        Tab::Video => video(this, p, cx),
         Tab::Controls => super::controls::render(this, p, _window, cx),
         Tab::Card => super::card::render(this, p, _window, cx),
         Tab::Game => game(this, p, cx),
         Tab::Support => support(this, p, cx),
     };
-    if matches!(this.settings_tab, Tab::Picture | Tab::Display) {
+    if this.settings_tab == Tab::Video {
         out.push(any(small(
             p,
             t(
@@ -166,9 +161,67 @@ pub fn render(
     out
 }
 
-fn picture(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+/// The window first (it sets the shape), then how the image is drawn, then the video signal.
+fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
     let settings = this.backend.settings.clone();
     vec![
+        any(card(
+            p,
+            t("Janela", "Window"),
+            vec![
+                toggle(
+                    p,
+                    "fullscreen",
+                    t("Tela cheia", "Fullscreen"),
+                    t(
+                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
+                     (Esc) também.",
+                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
+                     does the menu (Esc).",
+                    ),
+                    settings.fullscreen,
+                    false,
+                    |s, on| s.fullscreen = on,
+                    cx,
+                ),
+                toggle(
+                    p,
+                    "widescreen",
+                    "Widescreen",
+                    t(
+                        "Janela e imagem em 16:9. O jogo desenha em 16:9 mesmo com o save \
+                     em 4:3, e o save não muda.",
+                        "16:9 window and image. The game draws in 16:9 even with a 4:3 save, \
+                     and the save does not change.",
+                    ),
+                    settings.widescreen,
+                    true,
+                    |s, on| s.widescreen = on,
+                    cx,
+                ),
+                toggle(
+                    p,
+                    "fill-screen",
+                    t("Preencher a tela nas corridas", "Fill the screen in races"),
+                    t(
+                        "Numa tela que não é 16:9, como a do MacBook em tela cheia (16:10), a \
+                     corrida ocupa a tela toda: o 3D mostra mais em cima e embaixo, e o HUD, o \
+                     texto e o retrovisor ficam como em 16:9. Menus, vídeos e o modo foto \
+                     continuam em 16:9 com faixas. Segue o formato da janela (uma mudança \
+                     vale na corrida seguinte) e precisa do widescreen.",
+                        "On a screen that is not 16:9, such as a MacBook's in fullscreen (16:10), \
+                     races fill the whole screen: the 3D shows more above and below, and the \
+                     HUD, text and mirror stay as in 16:9. Menus, movies and photo mode stay \
+                     16:9 with bars. It follows the window's shape (a change \
+                     applies from the next race) and needs widescreen.",
+                    ),
+                    settings.fill_screen,
+                    true,
+                    |s, on| s.fill_screen = on,
+                    cx,
+                ),
+            ],
+        )),
         any(card(
             p,
             t("Resolução", "Resolution"),
@@ -226,69 +279,6 @@ fn picture(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyE
                     settings.color32,
                     true,
                     |s, on| s.color32 = on,
-                    cx,
-                ),
-            ],
-        )),
-    ]
-}
-
-fn display(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let settings = this.backend.settings.clone();
-    vec![
-        any(card(
-            p,
-            t("Janela", "Window"),
-            vec![
-                toggle(
-                    p,
-                    "fullscreen",
-                    t("Tela cheia", "Fullscreen"),
-                    t(
-                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
-                     (Esc) também.",
-                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
-                     does the menu (Esc).",
-                    ),
-                    settings.fullscreen,
-                    false,
-                    |s, on| s.fullscreen = on,
-                    cx,
-                ),
-                toggle(
-                    p,
-                    "widescreen",
-                    "Widescreen",
-                    t(
-                        "Janela e imagem em 16:9. O jogo desenha em 16:9 mesmo com o save \
-                     em 4:3, e o save não muda.",
-                        "16:9 window and image. The game draws in 16:9 even with a 4:3 save, \
-                     and the save does not change.",
-                    ),
-                    settings.widescreen,
-                    true,
-                    |s, on| s.widescreen = on,
-                    cx,
-                ),
-                toggle(
-                    p,
-                    "fill-screen",
-                    t("Preencher a tela nas corridas", "Fill the screen in races"),
-                    t(
-                        "Numa tela que não é 16:9, como a do MacBook em tela cheia (16:10), a \
-                     corrida ocupa a tela toda: o 3D mostra mais em cima e embaixo, e o HUD, o \
-                     texto e o retrovisor ficam como em 16:9. Menus, vídeos e o modo foto \
-                     continuam em 16:9 com faixas. Segue o formato da janela (uma mudança \
-                     vale na corrida seguinte) e precisa do widescreen.",
-                        "On a screen that is not 16:9, such as a MacBook's in fullscreen (16:10), \
-                     races fill the whole screen: the 3D shows more above and below, and the \
-                     HUD, text and mirror stay as in 16:9. Menus, movies and photo mode stay \
-                     16:9 with bars. It follows the window's shape (a change \
-                     applies from the next race) and needs widescreen.",
-                    ),
-                    settings.fill_screen,
-                    true,
-                    |s, on| s.fill_screen = on,
                     cx,
                 ),
             ],

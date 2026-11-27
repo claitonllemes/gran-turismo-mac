@@ -39,8 +39,8 @@ impl Launcher {
             Screen::Settings => (
                 t("Ajustes", "Settings"),
                 t(
-                    "Imagem, controles, memory card e o jogo.",
-                    "Picture, controls, memory card and the game.",
+                    "Vídeo, controles, memory card e o jogo.",
+                    "Video, controls, memory card and the game.",
                 ),
                 self.settings_tab.photo(),
             ),
