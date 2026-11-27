@@ -710,6 +710,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     actions.home_button = [] { return static_cast<int>(runner::home_button()); };
     actions.open_home_button_settings = [] { runner::open_home_button_settings(); };
     actions.drawable_size = [](int &width, int &height) { SDL_Metal_GetDrawableSize(g_window, &width, &height); };
+    actions.pad_connected = [] { return std::any_of(std::begin(g_pads), std::end(g_pads), [](SDL_GameController *pad) { return pad != nullptr; }); };
     menu::init(config, std::move(actions));
     return true;
 }

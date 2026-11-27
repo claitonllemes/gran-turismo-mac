@@ -28,9 +28,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// In the order they are drawn: the options in their groups, then the two pills, Resume and Back to the launcher.
-enum Row { kSlot, kSave, kLoad, kFullscreen, kVolume, kWind, kZoom, kCamera, kSteering, kHomeButton, kContinue, kQuit, kRows };
-constexpr int kOptionRows = kContinue;
+// The sidebar's sections, in order (#207). A new option goes into the table below, under one of them.
+enum Section { kHome, kDisplay, kSound, kDriving, kController, kSections };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -38,7 +37,8 @@ constexpr Uint32 kToastMs = 2500;
 Config g_config;
 Actions g_actions;
 std::atomic<bool> g_open{false};
-int g_row = 0, g_slot = 0, g_volume = 100, g_steering = 0;
+int g_section = kHome, g_row = 0;  // g_row counts within the section
+int g_slot = 0, g_volume = 100, g_steering = 0;
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 draw::Tone g_tone = draw::Tone::info;
@@ -131,7 +131,8 @@ void close() {
 }
 
 void open() {
-    g_row = kContinue;
+    g_section = kHome;
+    g_row = 0;  // Resume
     g_toast.clear();
     g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
     g_open.store(true);
@@ -173,139 +174,191 @@ void load() {
     render();
 }
 
-void change(int row, int step) {
-    if (row == kContinue || row == kQuit) g_row = row == kContinue ? kQuit : kContinue;
-    else if (row == kSlot) g_slot = (g_slot + step + kSlots) % kSlots;
-    else if (row == kVolume) {
-        g_volume = std::clamp(g_volume + step * 10, 0, 100);
-        if (g_actions.set_volume) g_actions.set_volume(g_volume);
-    } else if (row == kZoom) {
-        // FoV zoom (#163): 1/16 steps from 0.50X to 2.00X; a value the pad combination left between two goes to the next one.
-        const int now = ps2::g_gameplay.fov_steps.load(), down = now >= 0 ? now / 8 * 8 : -((-now + 7) / 8 * 8);
-        const int next = std::clamp(step > 0 ? down + 8 : (down == now ? now - 8 : down), -64, 128);
-        if (next != now) {
-            ps2::g_gameplay.fov_steps.store(next);
-            if (g_actions.fov_changed) g_actions.fov_changed();
-        }
-    } else if (row == kCamera) {
-        ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
-        if (g_actions.camera_changed) g_actions.camera_changed();
-    } else if (row == kWind) {
-        // 100% -> 50% -> 0% and back, either way round.
-        const int now = ps2::g_gameplay.wind_volume.load(), index = now >= 100 ? 0 : now >= 50 ? 1 : 2;
-        ps2::g_gameplay.wind_volume.store(100 - 50 * ((index + step + 3) % 3));
-        if (g_actions.wind_changed) g_actions.wind_changed();
-    } else if (row == kSteering) {
-        // linear -> 1.5 -> 2 and back, either way round.
-        g_steering = (g_steering + step + 3) % 3;
-        if (g_actions.set_steering) g_actions.set_steering(g_steering);
-    } else if (row == kFullscreen && g_actions.toggle_fullscreen) g_actions.toggle_fullscreen();
+// One option of the menu. A new option is one entry in kOptions: its section, its texts, how it shows and what left/right and
+// Enter do. Functions left empty fall back: Enter on a stepper or a toggle changes it forwards, nothing is disabled.
+struct Option {
+    Section section;
+    const char *label_pt, *label_en;
+    const char *hint_pt, *hint_en;
+    draw::Control control = draw::Control::none;
+    std::string (*value)() = nullptr;       // a stepper's or a text's value
+    bool (*on)() = nullptr;                 // a toggle's state
+    void (*change)(int step) = nullptr;     // left (-1) and right (+1); a toggle flips
+    bool (*activate)() = nullptr;           // Enter; returns true when it closed the menu or quit, so nothing redraws after it
+    bool (*disabled)() = nullptr;
+    std::string (*note)() = nullptr;        // the muted text before the value
+    std::string (*hint)() = nullptr;        // a hint that depends on the state, in place of hint_pt / hint_en
+    draw::Control (*control_now)() = nullptr;  // a control that depends on the state, in place of `control`
+};
+
+bool no_states() { return !states_enabled(); }
+
+std::string percent(int value) { return std::to_string(value) + "%"; }
+
+const Option kOptions[] = {
+    // Home: what a pause is usually for.
+    {.section = kHome, .label_pt = "Continuar", .label_en = "Resume", .hint_pt = "Volta ao jogo de onde parou.",
+     .hint_en = "Back to the game where it stopped.",
+     .activate = [] { close(); return true; }},
+    {.section = kHome, .label_pt = "Slot", .label_en = "Slot", .hint_pt = "O slot onde salvar e de onde carregar o estado. São 4.",
+     .hint_en = "The slot to save the state to and load it from. There are 4.",
+     .control = draw::Control::stepper,
+     .value = [] { return std::to_string(g_slot + 1); },
+     .change = [](int step) { g_slot = (g_slot + step + kSlots) % kSlots; },
+     .disabled = no_states,
+     .note = [] {
+         std::string when;
+         switch (slot_state(g_slot, &when)) {
+         case Slot::ready: return when;
+         case Slot::other: return std::string(t("De outra preparação", "From another preparation"));
+         default: return std::string(states_enabled() ? t("Vazio", "Empty") : t("Indisponível", "Unavailable"));
+         }
+     }},
+    {.section = kHome, .label_pt = "Salvar estado", .label_en = "Save state",
+     .hint_pt = "Guarda este momento exato do jogo no slot escolhido.", .hint_en = "Keeps this exact moment of the game in the chosen slot.",
+     .activate = [] { save(); return true; }, .disabled = no_states},
+    {.section = kHome, .label_pt = "Carregar estado", .label_en = "Load state",
+     .hint_pt = "Volta ao momento guardado no slot escolhido.", .hint_en = "Goes back to the moment kept in the chosen slot.",
+     .activate = [] { load(); return true; }, .disabled = no_states},
+    {.section = kHome, .label_pt = "Voltar ao launcher", .label_en = "Back to launcher",
+     .hint_pt = "Fecha o jogo. O que não foi salvo no cartão de memória se perde.",
+     .hint_en = "Closes the game. Anything not saved to the memory card is lost.",
+     .activate = [] {
+         g_open.store(false);
+         if (g_actions.quit) g_actions.quit();
+         return true;
+     }},
+
+    // Display.
+    {.section = kDisplay, .label_pt = "Tela cheia", .label_en = "Fullscreen", .hint_pt = "O jogo ocupa a tela inteira. F11 também alterna.",
+     .hint_en = "The game fills the whole screen. F11 switches it too.",
+     .control = draw::Control::toggle,
+     .on = [] { return g_actions.fullscreen && g_actions.fullscreen(); },
+     .change = [](int) { if (g_actions.toggle_fullscreen) g_actions.toggle_fullscreen(); }},
+
+    // Sound.
+    {.section = kSound, .label_pt = "Volume", .label_en = "Volume", .hint_pt = "O volume do jogo, de 0 a 100%.",
+     .hint_en = "The game's volume, from 0 to 100%.",
+     .control = draw::Control::stepper,
+     .value = [] { return percent(g_volume); },
+     .change = [](int step) {
+         g_volume = std::clamp(g_volume + step * 10, 0, 100);
+         if (g_actions.set_volume) g_actions.set_volume(g_volume);
+     }},
+    {.section = kSound, .label_pt = "Vento", .label_en = "Wind", .hint_pt = "O som do vento no seu carro: 100%, 50% ou desligado.",
+     .hint_en = "The wind noise on your car: 100%, 50% or off.",
+     .control = draw::Control::stepper,
+     .value = [] { return percent(ps2::g_gameplay.wind_volume.load()); },
+     .change = [](int step) {
+         // Wind volume (#164): 100% -> 50% -> 0% and back, either way round.
+         const int now = ps2::g_gameplay.wind_volume.load(), index = now >= 100 ? 0 : now >= 50 ? 1 : 2;
+         ps2::g_gameplay.wind_volume.store(100 - 50 * ((index + step + 3) % 3));
+         if (g_actions.wind_changed) g_actions.wind_changed();
+     }},
+
+    // Driving.
+    {.section = kDriving, .label_pt = "Zoom", .label_en = "Zoom",
+     .hint_pt = "O campo de visão nas corridas. No controle: R3 com o direcional para cima ou para baixo; L3 + R3 volta ao normal.",
+     .hint_en = "The field of view in races. On the controller: R3 with the D-pad up or down; L3 + R3 resets it.",
+     .control = draw::Control::stepper,
+     .value = [] {
+         char k[16];
+         std::snprintf(k, sizeof k, "%.2f×", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
+         if (g_pt) std::replace(k, k + sizeof k, '.', ',');
+         return std::string(k);
+     },
+     .change = [](int step) {
+         // FoV zoom (#163): 1/16 steps from 0.50X to 2.00X; a value the pad combination left between two goes to the next one.
+         const int now = ps2::g_gameplay.fov_steps.load(), down = now >= 0 ? now / 8 * 8 : -((-now + 7) / 8 * 8);
+         const int next = std::clamp(step > 0 ? down + 8 : (down == now ? now - 8 : down), -64, 128);
+         if (next != now) {
+             ps2::g_gameplay.fov_steps.store(next);
+             if (g_actions.fov_changed) g_actions.fov_changed();
+         }
+     }},
+    {.section = kDriving, .label_pt = "Câmera 360°", .label_en = "360° camera",
+     .hint_pt = "Gira a câmera de perseguição com o analógico direito, que então deixa de acionar os pedais.",
+     .hint_en = "Turns the chase camera with the right stick, which then no longer works the pedals.",
+     .control = draw::Control::toggle,
+     .on = [] { return ps2::g_gameplay.camera_360.load(); },
+     .change = [](int) {
+         ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
+         if (g_actions.camera_changed) g_actions.camera_changed();
+     }},
+
+    // Controller.
+    {.section = kController, .label_pt = "Direção", .label_en = "Steering",
+     .hint_pt = "A resposta do analógico esquerdo. As curvas dão mais precisão perto do centro.",
+     .hint_en = "How the left stick responds. The curves give more precision near the centre.",
+     .control = draw::Control::stepper,
+     .value = [] { return std::string(g_steering == 2 ? t("Curva 2", "Curve 2") : g_steering == 1 ? t("Curva 1,5", "Curve 1.5") : "Linear"); },
+     .change = [](int step) {
+         // Steering curve (#165): linear -> 1.5 -> 2 and back, either way round.
+         g_steering = (g_steering + step + 3) % 3;
+         if (g_actions.set_steering) g_actions.set_steering(g_steering);
+     }},
+    {.section = kController, .label_pt = "Botão central", .label_en = "Home button", .hint_pt = "", .hint_en = "",
+     .value = [] { return std::string(g_home_button == 2 ? t("Do jogo", "Game has it") : g_home_button == 1 ? t("Permitir", "Allow") : ""); },
+     .activate = [] {
+         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
+         if (g_home_button != 0 && g_actions.open_home_button_settings) {
+             g_actions.open_home_button_settings();
+             say(t("Permita o Gran Turismo 4", "Allow Gran Turismo 4"));
+         }
+         return false;
+     },
+     .disabled = [] { return g_home_button == 0; },
+     .hint = [] {
+         return std::string(g_home_button == 2   ? t("O botão central do controle abre e fecha este menu.", "The controller's Home button opens and closes this menu.")
+                            : g_home_button == 1 ? t("O macOS fica com o botão central. Enter abre os Ajustes para permitir o Gran Turismo 4.",
+                                                     "macOS keeps the Home button. Enter opens System Settings to allow Gran Turismo 4.")
+                                                 : t("Nenhum controle com botão central conectado.", "No controller with a Home button connected."));
+     },
+     .control_now = [] { return g_home_button == 1 ? draw::Control::accent : draw::Control::text; }},
+};
+
+const char *section_name(int section) {
+    switch (section) {
+    case kHome: return t("Início", "Home");
+    case kDisplay: return t("Tela", "Display");
+    case kSound: return t("Som", "Sound");
+    case kDriving: return t("Corrida", "Driving");
+    default: return t("Controle", "Controller");
+    }
 }
 
-void activate() {
-    switch (g_row) {
-    case kContinue: close(); return;
-    case kSlot: change(kSlot, 1); break;
-    case kSave: save(); return;
-    case kLoad: load(); return;
-    case kFullscreen: change(kFullscreen, 1); break;
-    case kCamera: change(kCamera, 1); break;
-    case kWind: change(kWind, 1); break;
-    case kSteering: change(kSteering, 1); break;
-    case kHomeButton:
-        // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
-        if (g_home_button != 0 && g_actions.open_home_button_settings) {
-            g_actions.open_home_button_settings();
-            say(t("Permita o Gran Turismo 4", "Allow Gran Turismo 4"));
-        }
-        break;
-    case kQuit:
-        g_open.store(false);
-        if (g_actions.quit) g_actions.quit();
-        return;
-    default: break;
-    }
-    render();
+// The options of the chosen section, in table order.
+std::vector<const Option *> section_options() {
+    std::vector<const Option *> list;
+    for (const Option &option : kOptions)
+        if (option.section == g_section) list.push_back(&option);
+    return list;
 }
 
-std::string row_label(int row) {
-    switch (row) {
-    case kSlot: return "Slot";
-    case kSave: return t("Salvar estado", "Save state");
-    case kLoad: return t("Carregar estado", "Load state");
-    case kFullscreen: return t("Tela cheia", "Fullscreen");
-    case kVolume: return "Volume";
-    case kWind: return t("Vento", "Wind");
-    case kZoom: return "Zoom";
-    case kCamera: return t("Câmera 360°", "360° camera");
-    case kSteering: return t("Direção", "Steering");
-    case kHomeButton: return t("Botão central", "Home button");
-    case kContinue: return t("Continuar", "Resume");
-    default: return t("Voltar ao launcher", "Back to launcher");
-    }
+const Option *chosen() {
+    const std::vector<const Option *> list = section_options();
+    return g_row >= 0 && g_row < static_cast<int>(list.size()) ? list[g_row] : nullptr;
 }
 
-const char *row_section(int row) {
-    switch (row) {
-    case kSlot: return t("ESTADO SALVO", "SAVE STATES");
-    case kFullscreen: return t("TELA E SOM", "DISPLAY AND SOUND");
-    case kZoom: return t("CORRIDA", "DRIVING");
-    default: return "";
-    }
+draw::Control control_of(const Option &option) { return option.control_now ? option.control_now() : option.control; }
+
+void change(int step) {
+    if (const Option *option = chosen(); option && option->change) option->change(step);
 }
 
-draw::Row option_row(int row) {
-    draw::Row r;
-    r.section = row_section(row);
-    r.label = row_label(row);
-    r.disabled = (!states_enabled() && (row == kSlot || row == kSave || row == kLoad)) || (row == kHomeButton && g_home_button == 0);
-    switch (row) {
-    case kSlot: {
-        r.control = draw::Control::stepper;
-        r.value = std::to_string(g_slot + 1);
-        std::string when;
-        switch (slot_state(g_slot, &when)) {
-        case Slot::ready: r.note = when; break;
-        case Slot::other: r.note = t("De outra preparação", "From another preparation"); break;
-        default: r.note = states_enabled() ? t("Vazio", "Empty") : t("Indisponível", "Unavailable"); break;
-        }
-        break;
-    }
-    case kFullscreen:
-        r.control = draw::Control::toggle;
-        r.on = g_actions.fullscreen && g_actions.fullscreen();
-        break;
-    case kVolume:
-        r.control = draw::Control::stepper;
-        r.value = std::to_string(g_volume) + "%";
-        break;
-    case kWind:
-        r.control = draw::Control::stepper;
-        r.value = std::to_string(ps2::g_gameplay.wind_volume.load()) + "%";
-        break;
-    case kZoom: {
-        char k[16];
-        std::snprintf(k, sizeof k, "%.2f×", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
-        if (g_pt) std::replace(k, k + sizeof k, '.', ',');
-        r.control = draw::Control::stepper;
-        r.value = k;
-        break;
-    }
-    case kCamera:
-        r.control = draw::Control::toggle;
-        r.on = ps2::g_gameplay.camera_360.load();
-        break;
-    case kSteering:
-        r.control = draw::Control::stepper;
-        r.value = g_steering == 2 ? t("Curva 2", "Curve 2") : g_steering == 1 ? t("Curva 1,5", "Curve 1.5") : "Linear";
-        break;
-    case kHomeButton:
-        r.control = g_home_button == 1 ? draw::Control::accent : draw::Control::text;
-        r.value = g_home_button == 2 ? t("Do jogo", "Game has it") : g_home_button == 1 ? t("Permitir", "Allow") : "";
-        break;
-    default: break;
-    }
-    return r;
+// Enter; false when it closed the menu, which then must not draw again.
+bool activate() {
+    const Option *option = chosen();
+    if (!option) return true;
+    if (option->activate) return !option->activate();
+    const draw::Control control = control_of(*option);
+    if (option->change && (control == draw::Control::stepper || control == draw::Control::toggle)) option->change(1);
+    return true;
+}
+
+void switch_section(int step) {
+    g_section = (g_section + step + kSections) % kSections;
+    g_row = 0;
 }
 
 void render() {
@@ -329,11 +382,25 @@ void render() {
     if (view.panel) {
         view.title = t("Pausa", "Paused");
         view.brand = "GRAN TURISMO 4";
-        for (int row = 0; row < kOptionRows; ++row) view.rows.push_back(option_row(row));
-        view.buttons[0] = row_label(kContinue);
-        view.buttons[1] = row_label(kQuit);
+        for (int section = 0; section < kSections; ++section) view.sections.push_back(section_name(section));
+        view.section = g_section;
+        for (const Option *option : section_options()) {
+            draw::Row row;
+            row.label = t(option->label_pt, option->label_en);
+            row.control = control_of(*option);
+            if (option->value) row.value = option->value();
+            if (option->on) row.on = option->on();
+            if (option->note) row.note = option->note();
+            row.disabled = option->disabled && option->disabled();
+            view.rows.push_back(row);
+        }
         view.selected = g_row;
-        view.hints = {{"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
+        if (const Option *option = chosen()) view.hint = option->hint ? option->hint() : t(option->hint_pt, option->hint_en);
+        // The keys of what the player holds: the controller's when one is connected.
+        if (g_actions.pad_connected && g_actions.pad_connected())
+            view.keys = {{"LB RB", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"A", "OK"}, {"B", t("Fechar", "Close")}};
+        else
+            view.keys = {{"Q E", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
     }
     g_pixels.resize(static_cast<std::size_t>(width) * height);
     draw::render(view, width, height, g_pixels.data());
@@ -369,14 +436,19 @@ void toggle() {
 
 void key(SDL_Scancode scancode) {
     if (!g_open.load()) return;
+    const int rows = static_cast<int>(section_options().size());
     switch (scancode) {
-    // The two pills sit side by side: up from either goes to the last option, down from either wraps to the first.
-    case SDL_SCANCODE_UP: g_row = g_row >= kContinue ? kOptionRows - 1 : g_row == 0 ? kContinue : g_row - 1; break;
-    case SDL_SCANCODE_DOWN: g_row = g_row >= kContinue ? 0 : g_row + 1; break;
-    case SDL_SCANCODE_LEFT: change(g_row, -1); break;
-    case SDL_SCANCODE_RIGHT: change(g_row, 1); break;
+    case SDL_SCANCODE_UP: g_row = (g_row + rows - 1) % std::max(1, rows); break;
+    case SDL_SCANCODE_DOWN: g_row = (g_row + 1) % std::max(1, rows); break;
+    case SDL_SCANCODE_LEFT: change(-1); break;
+    case SDL_SCANCODE_RIGHT: change(1); break;
+    case SDL_SCANCODE_Q: switch_section(-1); break;
+    case SDL_SCANCODE_E: switch_section(1); break;
+    case SDL_SCANCODE_TAB: switch_section((SDL_GetModState() & KMOD_SHIFT) ? -1 : 1); break;
     case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER: activate(); return;
+    case SDL_SCANCODE_KP_ENTER:
+        if (!activate()) return;
+        break;
     default: return;
     }
     render();
@@ -386,7 +458,9 @@ void pad(SDL_GameControllerButton button) {
     switch (button) {
     case SDL_CONTROLLER_BUTTON_GUIDE: toggle(); return;
     case SDL_CONTROLLER_BUTTON_B: if (g_open.load()) close(); return;
-    case SDL_CONTROLLER_BUTTON_A: if (g_open.load()) activate(); return;
+    case SDL_CONTROLLER_BUTTON_A: key(SDL_SCANCODE_RETURN); return;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: key(SDL_SCANCODE_Q); return;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: key(SDL_SCANCODE_E); return;
     case SDL_CONTROLLER_BUTTON_DPAD_UP: key(SDL_SCANCODE_UP); return;
     case SDL_CONTROLLER_BUTTON_DPAD_DOWN: key(SDL_SCANCODE_DOWN); return;
     case SDL_CONTROLLER_BUTTON_DPAD_LEFT: key(SDL_SCANCODE_LEFT); return;

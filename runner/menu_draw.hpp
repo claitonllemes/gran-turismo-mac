@@ -2,10 +2,12 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
-// Draws the in-game menu in the launcher's style (#206): a white rounded panel, the launcher's Outfit font, the chosen row in
-// near-black. It only draws what it is given: menu.cpp owns the state, the texts and the language.
+// Draws the in-game menu in the launcher's style (#206, #207): the launcher's grey studio frame with the sections on the left like
+// its sidebar, the chosen section's options in a white card, the launcher's Outfit font, the chosen item in near-black. It only draws
+// what it is given: menu.cpp owns the state, the texts and the language.
 namespace menu::draw {
 
 enum class Control {
@@ -17,7 +19,6 @@ enum class Control {
 };
 
 struct Row {
-    std::string section;  // starts a new group under this small title when not empty
     std::string label;
     Control control = Control::none;
     std::string value;
@@ -31,12 +32,13 @@ enum class Tone { ok, warn, error, info };
 struct View {
     bool panel = false;  // false draws only the toast, over the running game
     std::string title, brand;
-    std::vector<Row> rows;
-    std::string buttons[2];  // the two pills under the rows
-    // The highlighted item: a row index, or rows.size() + 0 / 1 for a button.
+    std::vector<std::string> sections;
+    int section = 0;
+    std::vector<Row> rows;  // the chosen section's options
     int selected = 0;
+    std::string hint;  // what the chosen option does, under the rows
     // Key caps and what they do, along the panel's bottom.
-    std::vector<std::pair<std::string, std::string>> hints;
+    std::vector<std::pair<std::string, std::string>> keys;
     std::string toast;
     Tone tone = Tone::info;
 };

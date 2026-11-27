@@ -28,6 +28,8 @@ struct Actions {
     std::function<void()> open_home_button_settings;
     // The window's drawable size in pixels: the menu is drawn at the size the picture takes in it.
     std::function<void(int &width, int &height)> drawable_size;
+    // True while a game controller is connected: the menu then shows the controller's buttons in its key hints.
+    std::function<bool()> pad_connected;
 };
 
 struct Config {
