@@ -82,8 +82,12 @@ pub enum Icon {
     Info,
     /// The chosen entry of a menu.
     Check,
-    /// Video's Advanced panel.
+    /// Video's and Memory card's Advanced panels.
     Sliders,
+    /// Memory card's Backups panel.
+    History,
+    /// Memory card's Saves panel.
+    Save,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -98,7 +102,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 13] = [
+const ICONS: [&str; 15] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -112,6 +116,8 @@ const ICONS: [&str; 13] = [
     include_str!("../assets/icons/info.svg"),
     include_str!("../assets/icons/check.svg"),
     include_str!("../assets/icons/sliders-horizontal.svg"),
+    include_str!("../assets/icons/history.svg"),
+    include_str!("../assets/icons/save.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
@@ -139,6 +145,19 @@ pub fn gear() -> Arc<Image> {
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,
             include_bytes!("../assets/gear.svg").to_vec(),
+        ))
+    })
+    .clone()
+}
+
+/// The memory card drawn for the Memory card section (`assets/memory-card.svg`, an original
+/// drawing). Its SVG is 240 x 320, so GPUI's 2x raster stays sharp at 120 x 160 points.
+pub fn memory_card() -> Arc<Image> {
+    static CARD: OnceLock<Arc<Image>> = OnceLock::new();
+    CARD.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            include_bytes!("../assets/memory-card.svg").to_vec(),
         ))
     })
     .clone()

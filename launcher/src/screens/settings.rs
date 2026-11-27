@@ -552,6 +552,13 @@ pub struct Fold {
     height: Rc<Cell<f32>>,
 }
 
+impl Default for Fold {
+    /// Folded.
+    fn default() -> Fold {
+        Fold::new(false)
+    }
+}
+
 impl Fold {
     pub fn new(open: bool) -> Fold {
         Fold {
@@ -584,7 +591,7 @@ const FOLD: Duration = Duration::from_millis(240);
 /// them) and the panel animates an explicit height between 0 and that, with the options fading
 /// with it; at rest the height is automatic again.
 #[allow(clippy::too_many_arguments)]
-fn fold(
+pub(crate) fn fold(
     p: &Palette,
     id: &'static str,
     icon: Icon,
@@ -929,11 +936,11 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
 
 /// One option: its name with an (i) whose tooltip adds what the hint leaves out, the hint under
 /// them, and the control on the right. No line between rows: the spacing groups them.
-fn option_row(
+pub(crate) fn option_row(
     p: &Palette,
     id: &'static str,
     label: &'static str,
-    hint: &'static str,
+    hint: impl Into<SharedString>,
     info: &'static str,
     control: AnyElement,
 ) -> AnyElement {

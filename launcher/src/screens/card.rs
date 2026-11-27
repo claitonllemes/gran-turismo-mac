@@ -1,6 +1,8 @@
 //! The Memory card screen (#41): the saves on the slot 1 card, backup, import and
 //! export in PCSX2's format, import of a single GT4 save from a save tool's file
-//! (#179), and the list of backups with restore.
+//! (#179), and the list of backups with restore. Laid out by importance like Video (#180):
+//! the card with a drawing of it, Back Up and Import Save on top; Saves, Backups and Advanced
+//! (replace, export, the file) in foldable panels.
 //!
 //! The screen's state is in [`State`], kept in `Launcher::card`.
 
@@ -8,28 +10,30 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, ParentElement, SharedString, Styled, Window, div,
-    px, white,
+    img, prelude::FluentBuilder, px, relative, white,
 };
 use gpui_component::Disableable;
+use gpui_component::button::ButtonVariants;
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 
 use prep::i18n::t;
 use prep::tr;
 
+use super::settings::{Fold, fold, option_row};
 use crate::app::Launcher;
-use crate::memcard::{Backup, Save, SaveDir, savefile};
+use crate::art::Icon;
+use crate::memcard::{Backup, Card, Save, SaveDir, savefile};
 use crate::state::{Busy, CardFiles, CardState};
 use crate::theme::{Palette, Tone};
-use crate::ui::{self, any, card, muted, note, row, small};
+use crate::ui::{self, any, muted, note, small};
 
-/// The GT4 serials that get the badge in the saves list.
+/// The GT4 serials whose saves read as "Gran Turismo 4".
 const GT4: [&str; 2] = ["SCUS-97328", "SCES-51719"];
 fn filter() -> &'static str {
     t("Memory card do PCSX2", "PCSX2 memory card")
 }
 
 /// The screen's own state.
-#[derive(Default)]
 pub struct State {
     /// `None` until the first read: the screen shows a reading message. Later reads keep
     /// the last one on screen until they finish.
@@ -39,6 +43,25 @@ pub struct State {
     message: Option<SharedString>,
     /// Reads, backups, imports and exports running: the buttons wait for them.
     working: u32,
+    /// The Saves panel starts open, Backups and Advanced folded; they go back to that when the
+    /// launcher restarts.
+    saves_panel: Fold,
+    backups_panel: Fold,
+    advanced_panel: Fold,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            card: None,
+            backups: Vec::new(),
+            message: None,
+            working: 0,
+            saves_panel: Fold::new(true),
+            backups_panel: Fold::default(),
+            advanced_panel: Fold::default(),
+        }
+    }
 }
 
 /// Called when the tab opens.
@@ -308,6 +331,26 @@ fn confirm_restore(backup: &Backup, cx: &mut Context<Launcher>) {
     .detach();
 }
 
+/// Opens Finder on the card file.
+fn reveal(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    let path = this.backend.layout().memcard();
+    let result = std::process::Command::new("open")
+        .arg("-R")
+        .arg(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            tr!(
+                "o Finder não abriu: {error}",
+                "Finder did not open: {error}"
+            )
+        });
+    this.attempt(result, cx);
+}
+
+/// The section in the order of use, like Video: the card itself on top (the drawing, what is on
+/// it, how full it is, and the two actions most players need: back up and import a save), then
+/// the saves, then the backups and the whole-card tools folded with a line saying what is there.
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
@@ -316,199 +359,476 @@ pub fn render(
 ) -> Vec<AnyElement> {
     let playing = this.backend.busy == Busy::Playing;
     let state = &this.card;
-    let working = state.working > 0;
-    let exists = state.card.as_ref().is_some_and(|c| c.exists);
-
-    let mut items: Vec<AnyElement> = Vec::new();
+    let mut out: Vec<AnyElement> = Vec::new();
     if let Some(message) = &state.message {
-        items.push(any(note(p, Tone::Ok, message.clone())));
+        out.push(any(note(p, Tone::Ok, message.clone()).my(px(0.))));
     }
-    items.push(content(state.card.as_ref(), p));
-    if let Some(c) = state.card.as_ref().and_then(|c| c.card.as_ref())
-        && c.formatted
-    {
-        items.push(any(small(
+    if playing {
+        out.push(any(note(
             p,
-            tr!("{} livres de 8 MiB.", "{} free of 8 MiB.", kib(c.free_kib)),
-        )));
+            Tone::Info,
+            t(
+                "O jogo está aberto: feche-o para importar ou restaurar um card.",
+                "The game is open: close it to import or restore a card.",
+            ),
+        )
+        .my(px(0.))));
     }
-    if let Some(c) = &state.card {
-        items.push(any(small(p, c.path.display().to_string())));
+    out.push(hero(state, playing, p, cx));
+    if let Some(card) = state
+        .card
+        .as_ref()
+        .and_then(|c| c.card.as_ref())
+        .filter(|c| c.formatted && !c.saves.is_empty())
+    {
+        out.push(saves(state, card, p, cx));
     }
-    items.push(any(row()
+    out.push(backups(state, playing, p, cx));
+    out.push(advanced(state, playing, p, cx));
+    out
+}
+
+/// The card's own panel: the drawing on the left (with the Gran Turismo label when a GT4 save is
+/// on it, faded when there is no card), and on the right what is on the card in one line, the
+/// space it takes, Back Up and Import Save, and when the last backup was made.
+fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let working = state.working > 0;
+    let read = state.card.as_ref();
+    let exists = read.is_some_and(|c| c.exists);
+    let card = read
+        .filter(|c| c.error.is_none())
+        .and_then(|c| c.card.as_ref());
+    let formatted = card.filter(|c| c.formatted);
+    let gt4 = formatted.is_some_and(|c| c.saves.iter().any(is_gt4));
+
+    let mut problem: Option<AnyElement> = None;
+    let (headline, detail): (String, Option<String>) = match read {
+        None => (t("Lendo o card…", "Reading the card…").into(), None),
+        Some(s) if !s.exists => (
+            t("Nenhum memory card ainda", "No memory card yet").into(),
+            Some(
+                t(
+                    "O jogo cria um quando você salvar. Importar um save também cria.",
+                    "The game creates one when you save. Importing a save also creates one.",
+                )
+                .into(),
+            ),
+        ),
+        Some(s) if s.error.is_some() => {
+            problem = s
+                .error
+                .clone()
+                .map(|error| any(note(p, Tone::Error, error).mb(px(0.))));
+            (
+                t("O card não pôde ser lido", "The card could not be read").into(),
+                None,
+            )
+        }
+        Some(_) => match formatted {
+            None => (
+                t("Card não formatado", "Card not formatted").into(),
+                Some(
+                    t(
+                        "O GT4 oferece formatar quando você salvar.",
+                        "GT4 offers to format it when you save.",
+                    )
+                    .into(),
+                ),
+            ),
+            Some(c) if c.saves.is_empty() => (
+                t("Card vazio", "Empty card").into(),
+                Some(t("Formatado e sem saves.", "Formatted, with no saves.").into()),
+            ),
+            Some(c) => (
+                count(c.saves.len(), "save", "saves"),
+                c.saves.iter().max_by_key(|s| epoch(&s.modified)).map(|s| {
+                    tr!(
+                        "Último save em {}",
+                        "Last saved on {}",
+                        short_date(&s.modified)
+                    )
+                }),
+            ),
+        },
+    };
+
+    let last_backup = match state.backups.first() {
+        Some(backup) => tr!(
+            "Último backup: {}",
+            "Last backup: {}",
+            backup_date(&backup.name).unwrap_or_else(|| backup.name.clone())
+        ),
+        None => t("Nenhum backup ainda", "No backups yet").into(),
+    };
+
+    let actions = ui::row()
+        .mt(px(16.))
         .child(
             ui::button("card-backup", t("Fazer backup", "Back Up"))
+                .primary()
                 .disabled(!exists || working)
                 .on_click(cx.listener(|this, _, _, cx| backup(this, cx))),
         )
         .child(
             ui::button("card-save", t("Importar save do GT4…", "Import GT4 Save…"))
+                .tooltip(t(
+                    "Um save do GT4 americano: .psu, .max, .cbs, .xps, .sps ou de outro card \
+                     .ps2. O card atual vira um backup antes.",
+                    "A US GT4 save: .psu, .max, .cbs, .xps, .sps or from another .ps2 card. \
+                     The current card is backed up first.",
+                ))
                 .disabled(playing || working)
                 .on_click(cx.listener(|_, _, _, cx| choose_save(cx))),
-        )
-        .child(
-            ui::button(
-                "card-import",
-                t("Trocar o card (.ps2)…", "Replace Card (.ps2)…"),
-            )
-            .disabled(playing || working)
-            .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
-        )
-        .child(
-            ui::button("card-export", t("Exportar…", "Export…"))
-                .disabled(!exists || working)
-                .on_click(cx.listener(|_, _, _, cx| choose_export(cx))),
-        )));
-    if playing {
-        items.push(any(note(
-            p,
-            Tone::Info,
-            t(
-                "Feche o jogo para importar ou restaurar um card.",
-                "Close the game to import or restore a card.",
-            ),
-        )));
-    }
-    items.push(any(small(
-        p,
-        t(
-            "Importar save grava um save do GT4 americano (.psu, .max, .cbs, .xps, .sps ou \
-         de outro card .ps2) neste card. Trocar o card usa um card inteiro do PCSX2 (.ps2 de \
-         8 MiB com ECC). Os dois fazem um backup do card atual antes.",
-            "Import Save writes a US GT4 save (.psu, .max, .cbs, .xps, .sps or from another \
-         .ps2 card) into this card. Replace Card uses a whole PCSX2 card (8 MiB .ps2 with \
-         ECC). Both back up the current card first.",
-        ),
-    )
-    .mt(px(10.))));
+        );
 
-    let backups = if state.backups.is_empty() {
-        vec![any(muted(p, t("Nenhum backup ainda.", "No backups yet.")))]
-    } else {
-        state
-            .backups
-            .iter()
-            .enumerate()
-            .map(|(ix, backup)| {
-                let restore = backup.clone();
-                let saves = if backup.saves == 1 { "save" } else { "saves" };
-                any(table_row(p, ix > 0)
-                    .child(div().flex_1().min_w_0().child(backup.name.clone()))
-                    .child(
-                        div()
-                            .w(px(90.))
-                            .text_color(p.muted)
-                            .child(format!("{} {saves}", backup.saves)),
-                    )
-                    .child(
-                        ui::button(
-                            ElementId::Name(format!("restore-{}", backup.name).into()),
-                            t("Restaurar", "Restore"),
-                        )
-                        .disabled(playing || working)
-                        .on_click(cx.listener(move |_, _, _, cx| confirm_restore(&restore, cx))),
-                    ))
-            })
-            .collect()
-    };
-
-    vec![
-        any(card(p, "Memory card (slot 1)", items)),
-        any(card(p, t("Backups", "Backups"), backups)),
-    ]
-}
-
-/// What is on the card: a notice or the table of saves.
-fn content(state: Option<&CardState>, p: &Palette) -> AnyElement {
-    let Some(state) = state else {
-        return any(muted(p, t("Lendo…", "Reading…")));
-    };
-    if !state.exists {
-        return any(note(
-            p,
-            Tone::Info,
-            t(
-                "Ainda não há memory card. O jogo cria um quando você salvar; importar um save ou trocar o card também cria.",
-                "There is no memory card yet. The game creates one when you save; importing a save or replacing the card also creates one.",
-            ),
-        ));
-    }
-    if let Some(error) = &state.error {
-        return any(note(p, Tone::Error, error.clone()));
-    }
-    let Some(card) = state.card.as_ref().filter(|card| card.formatted) else {
-        return any(note(
-            p,
-            Tone::Warn,
-            t(
-                "O card não está formatado. O GT4 oferece formatar quando você salvar.",
-                "The card is not formatted. GT4 offers to format it when you save.",
-            ),
-        ));
-    };
-    if card.saves.is_empty() {
-        return any(note(
-            p,
-            Tone::Info,
-            t(
-                "O card está formatado e vazio.",
-                "The card is formatted and empty.",
-            ),
-        ));
-    }
-    let header = table_row(p, false)
-        .text_size(px(12.))
-        .text_color(p.muted)
-        .child(div().flex_1().child("Save"))
-        .child(div().w(px(140.)).child(t("Gravado em", "Saved on")))
-        .child(div().w(px(80.)).child(t("Tamanho", "Size")));
-    let rows = card.saves.iter().map(|save| any(save_row(save, p)));
-    any(div().flex().flex_col().child(header).children(rows))
-}
-
-fn save_row(save: &Save, p: &Palette) -> gpui::Div {
-    let gt4 = GT4.iter().any(|serial| save.name.contains(serial));
-    let mut name = div()
+    let info = div()
         .flex()
-        .flex_row()
-        .items_center()
+        .flex_col()
         .flex_1()
         .min_w_0()
-        .child(save.name.clone());
-    if gt4 {
-        name = name.child(
+        .child(
             div()
-                .ml(px(8.))
-                .px(px(5.))
-                .py(px(1.))
-                .rounded(px(4.))
-                .bg(p.accent)
-                .text_color(white())
-                .text_size(px(10.))
-                .font_weight(FontWeight::BOLD)
-                .child("GT4"),
-        );
-    }
-    table_row(p, true)
-        .child(name)
-        .child(div().w(px(140.)).child(short_date(&save.modified)))
-        .child(div().w(px(80.)).child(kib(save.kib)))
-}
+                .mb(px(4.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(t("SLOT 1", "SLOT 1")),
+        )
+        .child(
+            div()
+                .text_size(px(24.))
+                .line_height(px(30.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(headline),
+        )
+        .children(detail.map(|d| muted(p, d).text_size(px(13.)).mt(px(2.))))
+        .children(formatted.map(|c| meter(c, p)))
+        .children(problem)
+        .child(actions)
+        .child(small(p, last_backup).mt(px(10.)));
 
-/// A table row, with a rule above it.
-fn table_row(p: &Palette, line: bool) -> gpui::Div {
-    let row = div()
+    any(div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(12.))
-        .px(px(6.))
-        .py(px(4.));
-    if line {
-        row.border_t_1().border_color(p.line)
+        .gap(px(30.))
+        .bg(p.panel)
+        .rounded(px(14.))
+        .px(px(30.))
+        .py(px(26.))
+        .child(illustration(exists && read.is_some(), gt4))
+        .child(info))
+}
+
+/// The card's drawing at 120 x 160 points. A GT4 save puts the series logo on its label; with no
+/// card it fades, an empty slot.
+fn illustration(present: bool, gt4: bool) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .w(px(120.))
+        .h(px(160.))
+        .when(!present, |d| d.opacity(0.3))
+        .child(
+            img(crate::art::memory_card())
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(120.))
+                .h(px(160.)),
+        )
+        .when(gt4, |d| {
+            // The label recess spans 18-102 x 75-134 points of the drawing.
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(24.))
+                    .top(px(85.))
+                    .w(px(72.))
+                    .h(px(40.))
+                    .rounded(px(3.))
+                    .bg(white())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::logo(18.)),
+            )
+        })
+}
+
+/// How full the card is: a bar and the space in words.
+fn meter(card: &Card, p: &Palette) -> gpui::Div {
+    let used: u32 = card.saves.iter().map(|s| s.kib).sum();
+    let total = (used + card.free_kib).max(1);
+    let share = used as f32 / total as f32;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .mt(px(14.))
+        .max_w(px(360.))
+        .child(
+            div()
+                .h(px(6.))
+                .w_full()
+                .rounded(px(3.))
+                .bg(p.panel_2)
+                .child(
+                    div()
+                        .h_full()
+                        .rounded(px(3.))
+                        .bg(p.ink)
+                        // A sliver even for a small save, so the bar shows something is there.
+                        .w(relative(if used > 0 { share.max(0.02) } else { 0. })),
+                ),
+        )
+        .child(small(
+            p,
+            tr!(
+                "{} usados · {} livres de 8 MiB",
+                "{} used · {} free of 8 MiB",
+                kib(used),
+                kib(card.free_kib)
+            ),
+        ))
+}
+
+/// The saves on the card, newest first. A GT4 save reads as the game's name with its directory
+/// under it; other games' saves show the directory.
+fn saves(state: &State, card: &Card, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let mut list: Vec<&Save> = card.saves.iter().collect();
+    list.sort_by_key(|s| std::cmp::Reverse(epoch(&s.modified)));
+    let used: u32 = card.saves.iter().map(|s| s.kib).sum();
+    let rows = list
+        .into_iter()
+        .enumerate()
+        .map(|(ix, save)| save_row(save, ix > 0, p))
+        .collect();
+    fold(
+        p,
+        "card-saves",
+        Icon::Save,
+        "Saves",
+        format!(
+            "{} · {}",
+            count(card.saves.len(), "save", "saves"),
+            kib(used)
+        ),
+        &state.saves_panel,
+        |this| &mut this.card.saves_panel,
+        rows,
+        cx,
+    )
+}
+
+fn save_row(save: &Save, line: bool, p: &Palette) -> AnyElement {
+    let (title, sub) = if is_gt4(save) {
+        ("Gran Turismo 4".to_string(), Some(save.name.clone()))
     } else {
-        row
+        (save.name.clone(), None)
+    };
+    any(list_row(p, line)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(div().text_size(px(14.)).truncate().child(title))
+                .children(sub.map(|s| small(p, s).truncate())),
+        )
+        .child(muted(p, short_date(&save.modified)).text_size(px(13.)))
+        .child(
+            muted(p, kib(save.kib))
+                .text_size(px(13.))
+                .w(px(70.))
+                .flex()
+                .justify_end(),
+        ))
+}
+
+/// The backups, newest first, each with Restore; folded, its line says how many and the latest.
+fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let working = state.working > 0;
+    let summary = match state.backups.first() {
+        None => t("Nenhum", "None").to_string(),
+        Some(latest) => tr!(
+            "{} · último em {}",
+            "{} · latest {}",
+            count(state.backups.len(), "backup", "backups"),
+            backup_date(&latest.name).unwrap_or_else(|| latest.name.clone())
+        ),
+    };
+    let mut rows: Vec<AnyElement> = vec![any(small(
+        p,
+        t(
+            "Importar um save, trocar o card ou restaurar um backup sempre guarda o card atual \
+             aqui antes.",
+            "Importing a save, replacing the card or restoring a backup always keeps the \
+             current card here first.",
+        ),
+    )
+    .py(px(8.)))];
+    if state.backups.is_empty() {
+        rows.push(any(
+            muted(p, t("Nenhum backup ainda.", "No backups yet.")).py(px(8.))
+        ));
     }
+    for backup in &state.backups {
+        let restore = backup.clone();
+        rows.push(any(list_row(p, true)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(backup_date(&backup.name).unwrap_or_else(|| backup.name.clone())),
+            )
+            .child(
+                muted(p, count(backup.saves, "save", "saves"))
+                    .text_size(px(13.))
+                    .w(px(70.)),
+            )
+            .child(
+                ui::button(
+                    ElementId::Name(format!("restore-{}", backup.name).into()),
+                    t("Restaurar", "Restore"),
+                )
+                .disabled(playing || working)
+                .on_click(cx.listener(move |_, _, _, cx| confirm_restore(&restore, cx))),
+            )));
+    }
+    fold(
+        p,
+        "card-backups",
+        Icon::History,
+        "Backups",
+        summary,
+        &state.backups_panel,
+        |this| &mut this.card.backups_panel,
+        rows,
+        cx,
+    )
+}
+
+/// The whole card as a file: replace it with a PCSX2 card, export it, find it in Finder.
+fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let working = state.working > 0;
+    let exists = state.card.as_ref().is_some_and(|c| c.exists);
+    let path = state
+        .card
+        .as_ref()
+        .map(|c| c.path.display().to_string())
+        .unwrap_or_default();
+    let rows = vec![
+        option_row(
+            p,
+            "card-import",
+            t("Trocar o card inteiro", "Replace the whole card"),
+            t(
+                "Usa um card do PCSX2 no lugar deste.",
+                "Uses a PCSX2 card in place of this one.",
+            ),
+            t(
+                "Um arquivo .ps2 de 8 MiB com ECC, como o PCSX2 grava. O card atual vira um \
+                 backup antes.",
+                "An 8 MiB .ps2 file with ECC, as PCSX2 writes it. The current card is backed \
+                 up first.",
+            ),
+            any(
+                ui::button("card-import", t("Escolher .ps2…", "Choose .ps2…"))
+                    .disabled(playing || working)
+                    .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
+            ),
+        ),
+        option_row(
+            p,
+            "card-export",
+            t("Exportar o card", "Export the card"),
+            t(
+                "Salva uma cópia .ps2 com todos os saves.",
+                "Saves a .ps2 copy with every save.",
+            ),
+            t(
+                "A cópia sai no formato do PCSX2 (8 MiB com ECC) e abre no PCSX2 ou em outro Mac.",
+                "The copy is in PCSX2's format (8 MiB with ECC) and opens in PCSX2 or on \
+                 another Mac.",
+            ),
+            any(ui::button("card-export", t("Exportar…", "Export…"))
+                .disabled(!exists || working)
+                .on_click(cx.listener(|_, _, _, cx| choose_export(cx)))),
+        ),
+        option_row(
+            p,
+            "card-file",
+            t("Arquivo do card", "Card file"),
+            path,
+            t(
+                "O arquivo que o jogo lê e grava, no formato do PCSX2.",
+                "The file the game reads and writes, in PCSX2's format.",
+            ),
+            any(
+                ui::button("card-reveal", t("Mostrar no Finder", "Show in Finder"))
+                    .disabled(!exists)
+                    .on_click(cx.listener(|this, _, _, cx| reveal(this, cx))),
+            ),
+        ),
+    ];
+    fold(
+        p,
+        "card-advanced",
+        Icon::Sliders,
+        t("Avançado", "Advanced"),
+        t("Trocar, exportar, arquivo", "Replace, export, file").to_string(),
+        &state.advanced_panel,
+        |this| &mut this.card.advanced_panel,
+        rows,
+        cx,
+    )
+}
+
+fn is_gt4(save: &Save) -> bool {
+    GT4.iter().any(|serial| save.name.contains(serial))
+}
+
+/// `1 save`, `3 saves`.
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// A row of a list, with a rule above it.
+fn list_row(p: &Palette, line: bool) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(16.))
+        .py(px(10.))
+        .when(line, |row| row.border_t_1().border_color(p.line))
+}
+
+/// A backup's date from its name, `memcard-20261127-132426.ps2` (the Mac's time when it was
+/// made), in the short format of [`short_date`]; `None` for a name in another shape.
+fn backup_date(name: &str) -> Option<String> {
+    let stamp = name.strip_prefix("memcard-")?;
+    let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<u32>().ok();
+    if stamp.as_bytes().get(8) != Some(&b'-') {
+        return None;
+    }
+    let (year, month, day) = (number(0..4)?, number(4..6)?, number(6..8)?);
+    let (hour, minute) = (number(9..11)?, number(11..13)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(tr!(
+        "{day:02}/{month:02}/{year}, {hour:02}:{minute:02}",
+        "{year}-{month:02}-{day:02} {hour:02}:{minute:02}"
+    ))
 }
 
 /// `512 KiB` or `1,5 MiB`.
@@ -631,6 +951,21 @@ mod tests {
         let (year, month, day, _, _) = local(1_793_708_130).unwrap();
         assert_eq!((year, month, day), (2026, 11, 3));
         assert_eq!(short_date("sem data"), "sem data");
+    }
+
+    #[test]
+    fn backup_date_reads_the_name() {
+        prep::i18n::set(prep::i18n::Lang::Pt);
+        assert_eq!(
+            backup_date("memcard-20261127-132426.ps2").as_deref(),
+            Some("27/11/2026, 13:24")
+        );
+        assert_eq!(
+            backup_date("memcard-20261104-002710-2.ps2").as_deref(),
+            Some("04/11/2026, 00:27")
+        );
+        assert_eq!(backup_date("memcard-sem-data.ps2"), None);
+        assert_eq!(backup_date("other.ps2"), None);
     }
 
     #[test]
