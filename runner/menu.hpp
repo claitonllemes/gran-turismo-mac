@@ -5,7 +5,7 @@
 #include <functional>
 #include <string>
 
-// The in-game menu: pauses the emulation and draws over the game through ps2::set_overlay.
+// The in-game menu: pauses the emulation and draws over the game through ps2::set_overlay, in the launcher's style (#206).
 // Everything except is_open() and the state completion runs on the thread that polls the window.
 namespace menu {
 
@@ -26,6 +26,8 @@ struct Actions {
     std::function<int()> home_button;
     // Opens System Settings where the player lets the game take the Home button.
     std::function<void()> open_home_button_settings;
+    // The window's drawable size in pixels: the menu is drawn at the size the picture takes in it.
+    std::function<void(int &width, int &height)> drawable_size;
 };
 
 struct Config {
@@ -46,6 +48,8 @@ void key(SDL_Scancode key);
 void pad(SDL_GameControllerButton button);
 // Shows what a finished save or load reports and takes it off the screen after a moment.
 void tick();
+// The window changed size: the menu is drawn again at the new size.
+void resized();
 // The window got the focus back, for instance from System Settings: reads the Home button setting again.
 void refocus();
 

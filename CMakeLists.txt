@@ -95,10 +95,10 @@ FetchContent_MakeAvailable(sdl2 ninja)
 
 # Runner: SDL2 window with a CAMetalLayer, sound and controller. prep links
 # gt4-run with it, the runtime and the game's generated C++.
-add_library(gt4runner STATIC runner/main.cpp runner/window.cpp runner/menu.cpp runner/options.cpp runner/home_button.mm)
+add_library(gt4runner STATIC runner/main.cpp runner/window.cpp runner/menu.cpp runner/menu_draw.cpp runner/options.cpp runner/home_button.mm)
 set_source_files_properties(runner/home_button.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_compile_options(gt4runner PRIVATE -Wall -Wextra)
-target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static)
+target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static "-framework CoreText" "-framework CoreGraphics")
 
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)

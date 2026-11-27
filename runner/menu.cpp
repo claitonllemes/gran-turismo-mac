@@ -1,15 +1,19 @@
 #include "menu.hpp"
 
+#include "menu_draw.hpp"
+
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <sys/stat.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -24,88 +28,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// A 5x7 font: seven rows of five bits, the leftmost pixel in bit 4. Only what the menu says, in capitals.
-struct Glyph {
-    char c;
-    std::uint8_t rows[7];
-};
-
-constexpr Glyph kGlyphs[] = {
-    {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}}, {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
-    {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}}, {'D', {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E}},
-    {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}}, {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
-    {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}}, {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
-    {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}}, {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
-    {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}}, {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
-    {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}}, {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
-    {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}}, {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
-    {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}}, {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
-    {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}}, {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}}, {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
-    {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}}, {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
-    {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}}, {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
-    {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}}, {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
-    {'2', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}}, {'3', {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
-    {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}}, {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
-    {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}}, {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
-    {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}}, {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
-    {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}}, {':', {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00}},
-    {'%', {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}}, {'<', {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}},
-    {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}}, {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
-    {'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}}, {'!', {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04}},
-};
-
-struct Color {
-    std::uint8_t r, g, b, a;
-};
-
-constexpr Color kPanel{10, 14, 26, 232}, kBorder{120, 150, 210, 255}, kSelected{36, 98, 214, 255}, kText{240, 244, 252, 255},
-    kDim{120, 128, 146, 255}, kAccent{255, 205, 70, 255};
-
-// Straight RGBA, so the blit shader can mix it over the game.
-struct Canvas {
-    int w, h;
-    std::vector<std::uint32_t> px;
-    Canvas(int width, int height) : w(width), h(height), px(static_cast<std::size_t>(width) * height, 0) {}
-
-    void put(int x, int y, Color c) {
-        if (x < 0 || y < 0 || x >= w || y >= h || !c.a) return;
-        std::uint32_t &d = px[static_cast<std::size_t>(y) * w + x];
-        const int da = static_cast<int>(d >> 24), dr = static_cast<int>(d & 255), dg = static_cast<int>((d >> 8) & 255), db = static_cast<int>((d >> 16) & 255);
-        const int inverse = 255 - c.a, alpha = c.a + da * inverse / 255;
-        if (!alpha) return;
-        const auto over = [&](int source, int below) { return static_cast<std::uint32_t>((source * c.a * 255 + below * da * inverse) / (alpha * 255)); };
-        d = over(c.r, dr) | over(c.g, dg) << 8 | over(c.b, db) << 16 | static_cast<std::uint32_t>(alpha) << 24;
-    }
-
-    void rect(int x, int y, int width, int height, Color c) {
-        for (int j = 0; j < height; ++j)
-            for (int i = 0; i < width; ++i) put(x + i, y + j, c);
-    }
-
-    void frame(int x, int y, int width, int height, Color c) {
-        rect(x, y, width, 2, c);
-        rect(x, y + height - 2, width, 2, c);
-        rect(x, y, 2, height, c);
-        rect(x + width - 2, y, 2, height, c);
-    }
-
-    static int text_width(const std::string &text, int scale) { return text.empty() ? 0 : static_cast<int>(text.size()) * 6 * scale - scale; }
-
-    void text(int x, int y, const std::string &text, int scale, Color c) {
-        for (char ch : text) {
-            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 32);
-            for (const Glyph &g : kGlyphs)
-                if (g.c == ch)
-                    for (int row = 0; row < 7; ++row)
-                        for (int col = 0; col < 5; ++col)
-                            if (g.rows[row] & (0x10 >> col)) rect(x + col * scale, y + row * scale, scale, scale, c);
-            x += 6 * scale;
-        }
-    }
-};
-
-enum Row { kContinue, kSlot, kSave, kLoad, kFullscreen, kVolume, kZoom, kCamera, kWind, kSteering, kHomeButton, kQuit, kRows };
+// In the order they are drawn: the options in their groups, then the two pills, Resume and Back to the launcher.
+enum Row { kSlot, kSave, kLoad, kFullscreen, kVolume, kWind, kZoom, kCamera, kSteering, kHomeButton, kContinue, kQuit, kRows };
+constexpr int kOptionRows = kContinue;
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -116,7 +41,39 @@ std::atomic<bool> g_open{false};
 int g_row = 0, g_slot = 0, g_volume = 100, g_steering = 0;
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
+draw::Tone g_tone = draw::Tone::info;
 Uint32 g_toast_until = 0;
+std::vector<std::uint32_t> g_pixels;  // the last drawing, kept so a redraw of the same size does not allocate
+
+// Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
+// preferred languages, English when neither is there.
+bool portuguese_tag(const char *tag, bool &found) {
+    if (!tag) return false;
+    if ((tag[0] == 'p' || tag[0] == 'P') && (tag[1] == 't' || tag[1] == 'T')) return found = true;
+    if ((tag[0] == 'e' || tag[0] == 'E') && (tag[1] == 'n' || tag[1] == 'N')) found = true;
+    return false;
+}
+
+bool detect_portuguese() {
+    bool found = false;
+    if (const char *forced = std::getenv("GT4_LANG")) {
+        const bool pt = portuguese_tag(forced, found);
+        if (found) return pt;
+    }
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    bool pt = false;
+    for (CFIndex i = 0, n = languages ? CFArrayGetCount(languages) : 0; i < n && !found; ++i) {
+        char tag[64] = {};
+        if (CFStringGetCString(static_cast<CFStringRef>(CFArrayGetValueAtIndex(languages, i)), tag, sizeof tag, kCFStringEncodingUTF8))
+            pt = portuguese_tag(tag, found);
+    }
+    if (languages) CFRelease(languages);
+    return pt;
+}
+
+bool g_pt = false;
+
+const char *t(const char *pt, const char *en) { return g_pt ? pt : en; }
 
 // The save or load finishes on the emulation thread: it leaves a result for tick() to show.
 std::atomic<int> g_result{0};
@@ -141,7 +98,7 @@ Slot slot_state(int slot, std::string *when = nullptr) {
         const std::time_t at = info.st_mtime;
         std::tm local{};
         localtime_r(&at, &local);
-        std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", &local);
+        std::strftime(text, sizeof text, g_pt ? "%d/%m/%Y %H:%M" : "%Y-%m-%d %H:%M", &local);
         *when = text;
     }
     return Slot::ready;
@@ -160,8 +117,9 @@ void on_complete(bool loading, bool success) {
     g_result.store(loading ? (success ? 3 : 4) : (success ? 1 : 2));
 }
 
-void say(const std::string &text) {
+void say(const std::string &text, draw::Tone tone = draw::Tone::info) {
     g_toast = text;
+    g_tone = tone;
     g_toast_until = SDL_GetTicks() + kToastMs;
 }
 
@@ -182,7 +140,7 @@ void open() {
 
 void save() {
     if (!states_enabled()) {
-        say("ESTADOS INDISPONIVEIS");
+        say(t("Estados indisponíveis", "Save states unavailable"), draw::Tone::warn);
         render();
         return;
     }
@@ -192,25 +150,32 @@ void save() {
     g_operation_final = slot_file(g_slot, ".state");
     g_operation_tmp = g_operation_final + ".tmp";
     g_open.store(false);
-    say(ps2::request_state_operation(false, g_operation_tmp.c_str(), on_complete) ? "SALVANDO..." : "OCUPADO, TENTE DE NOVO");
+    const std::string slot = std::to_string(g_slot + 1);
+    if (ps2::request_state_operation(false, g_operation_tmp.c_str(), on_complete)) say(t("Salvando no slot ", "Saving to slot ") + slot);
+    else say(t("Ocupado, tente de novo", "Busy, try again"), draw::Tone::warn);
     render();
 }
 
 void load() {
     if (const Slot state = slot_state(g_slot); state != Slot::ready) {
-        say(state == Slot::other ? "ESTADO DE OUTRA PREPARACAO" : "SLOT VAZIO");
+        say(state == Slot::other ? t("Este estado é de outra preparação", "This state is from another preparation")
+                                 : t("Slot ", "Slot ") + std::to_string(g_slot + 1) + t(" vazio", " is empty"),
+            draw::Tone::warn);
         render();
         return;
     }
     g_operation_slot.store(g_slot);
     g_operation_final = slot_file(g_slot, ".state");
     g_open.store(false);
-    say(ps2::request_state_operation(true, g_operation_final.c_str(), on_complete) ? "CARREGANDO..." : "OCUPADO, TENTE DE NOVO");
+    if (ps2::request_state_operation(true, g_operation_final.c_str(), on_complete))
+        say(t("Carregando o slot ", "Loading slot ") + std::to_string(g_slot + 1));
+    else say(t("Ocupado, tente de novo", "Busy, try again"), draw::Tone::warn);
     render();
 }
 
 void change(int row, int step) {
-    if (row == kSlot) g_slot = (g_slot + step + kSlots) % kSlots;
+    if (row == kContinue || row == kQuit) g_row = row == kContinue ? kQuit : kContinue;
+    else if (row == kSlot) g_slot = (g_slot + step + kSlots) % kSlots;
     else if (row == kVolume) {
         g_volume = std::clamp(g_volume + step * 10, 0, 100);
         if (g_actions.set_volume) g_actions.set_volume(g_volume);
@@ -251,7 +216,7 @@ void activate() {
         // Settings comes to the front; the menu stays open, so the setting is read again when the player comes back.
         if (g_home_button != 0 && g_actions.open_home_button_settings) {
             g_actions.open_home_button_settings();
-            say("PERMITA O GRAN TURISMO 4");
+            say(t("Permita o Gran Turismo 4", "Allow Gran Turismo 4"));
         }
         break;
     case kQuit:
@@ -265,84 +230,114 @@ void activate() {
 
 std::string row_label(int row) {
     switch (row) {
-    case kContinue: return "CONTINUAR";
-    case kSlot: return "SLOT";
-    case kSave: return "SALVAR ESTADO";
-    case kLoad: return "CARREGAR ESTADO";
-    case kFullscreen: return "TELA CHEIA";
-    case kVolume: return "VOLUME";
-    case kZoom: return "ZOOM";
-    case kCamera: return "CAMERA 360";
-    case kWind: return "VENTO";
-    case kSteering: return "DIRECAO";
-    case kHomeButton: return "BOTAO CENTRAL";
-    default: return "VOLTAR AO LAUNCHER";
+    case kSlot: return "Slot";
+    case kSave: return t("Salvar estado", "Save state");
+    case kLoad: return t("Carregar estado", "Load state");
+    case kFullscreen: return t("Tela cheia", "Fullscreen");
+    case kVolume: return "Volume";
+    case kWind: return t("Vento", "Wind");
+    case kZoom: return "Zoom";
+    case kCamera: return t("Câmera 360°", "360° camera");
+    case kSteering: return t("Direção", "Steering");
+    case kHomeButton: return t("Botão central", "Home button");
+    case kContinue: return t("Continuar", "Resume");
+    default: return t("Voltar ao launcher", "Back to launcher");
     }
 }
 
-std::string row_value(int row) {
-    if (row == kSlot) return "< " + std::to_string(g_slot + 1) + " >";
-    if (row == kFullscreen) return g_actions.fullscreen && g_actions.fullscreen() ? "SIM" : "NAO";
-    if (row == kVolume) return "< " + std::to_string(g_volume) + "% >";
-    if (row == kZoom) {
-        char k[16];
-        std::snprintf(k, sizeof k, "%.2fX", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
-        return std::string("< ") + k + " >";
+const char *row_section(int row) {
+    switch (row) {
+    case kSlot: return t("ESTADO SALVO", "SAVE STATES");
+    case kFullscreen: return t("TELA E SOM", "DISPLAY AND SOUND");
+    case kZoom: return t("CORRIDA", "DRIVING");
+    default: return "";
     }
-    if (row == kCamera) return ps2::g_gameplay.camera_360.load() ? "SIM" : "NAO";
-    if (row == kWind) return "< " + std::to_string(ps2::g_gameplay.wind_volume.load()) + "% >";
-    if (row == kSteering) return g_steering == 2 ? "< CURVA 2 >" : g_steering == 1 ? "< CURVA 1.5 >" : "< LINEAR >";
-    if (row == kHomeButton) return g_home_button == 2 ? "DO JOGO" : g_home_button == 1 ? "PERMITIR" : "";
-    return {};
+}
+
+draw::Row option_row(int row) {
+    draw::Row r;
+    r.section = row_section(row);
+    r.label = row_label(row);
+    r.disabled = (!states_enabled() && (row == kSlot || row == kSave || row == kLoad)) || (row == kHomeButton && g_home_button == 0);
+    switch (row) {
+    case kSlot: {
+        r.control = draw::Control::stepper;
+        r.value = std::to_string(g_slot + 1);
+        std::string when;
+        switch (slot_state(g_slot, &when)) {
+        case Slot::ready: r.note = when; break;
+        case Slot::other: r.note = t("De outra preparação", "From another preparation"); break;
+        default: r.note = states_enabled() ? t("Vazio", "Empty") : t("Indisponível", "Unavailable"); break;
+        }
+        break;
+    }
+    case kFullscreen:
+        r.control = draw::Control::toggle;
+        r.on = g_actions.fullscreen && g_actions.fullscreen();
+        break;
+    case kVolume:
+        r.control = draw::Control::stepper;
+        r.value = std::to_string(g_volume) + "%";
+        break;
+    case kWind:
+        r.control = draw::Control::stepper;
+        r.value = std::to_string(ps2::g_gameplay.wind_volume.load()) + "%";
+        break;
+    case kZoom: {
+        char k[16];
+        std::snprintf(k, sizeof k, "%.2f×", 1.0 + ps2::g_gameplay.fov_steps.load() / 128.0);
+        if (g_pt) std::replace(k, k + sizeof k, '.', ',');
+        r.control = draw::Control::stepper;
+        r.value = k;
+        break;
+    }
+    case kCamera:
+        r.control = draw::Control::toggle;
+        r.on = ps2::g_gameplay.camera_360.load();
+        break;
+    case kSteering:
+        r.control = draw::Control::stepper;
+        r.value = g_steering == 2 ? t("Curva 2", "Curve 2") : g_steering == 1 ? t("Curva 1,5", "Curve 1.5") : "Linear";
+        break;
+    case kHomeButton:
+        r.control = g_home_button == 1 ? draw::Control::accent : draw::Control::text;
+        r.value = g_home_button == 2 ? t("Do jogo", "Game has it") : g_home_button == 1 ? t("Permitir", "Allow") : "";
+        break;
+    default: break;
+    }
+    return r;
 }
 
 void render() {
-    // The panel is laid out for the aspect the picture is shown at, which follows the game's own 16:9 mode too (#64) and a race at the
-    // screen's shape (#136).
-    const int height = 540, width = static_cast<int>(static_cast<float>(height) * ps2::picture_aspect() + 0.5f);
     const bool toast = !g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) < 0;
     if (!g_open.load() && !toast) {
         ps2::set_overlay(nullptr, 0, 0);
         return;
     }
-    Canvas canvas(width, height);
-    if (g_open.load()) {
-        constexpr int panel_w = 520, panel_h = 520, row_h = 32, scale = 3;
-        const int px = (width - panel_w) / 2, py = (height - panel_h) / 2;
-        canvas.rect(0, 0, width, height, {0, 0, 0, 90});
-        canvas.rect(px, py, panel_w, panel_h, kPanel);
-        canvas.frame(px, py, panel_w, panel_h, kBorder);
-        canvas.text(px + (panel_w - Canvas::text_width("PAUSA", 4)) / 2, py + 22, "PAUSA", 4, kAccent);
-        for (int row = 0; row < kRows; ++row) {
-            const int y = py + 80 + row * row_h;
-            const bool disabled = (!states_enabled() && (row == kSave || row == kLoad)) || (row == kHomeButton && g_home_button == 0);
-            if (row == g_row) canvas.rect(px + 16, y, panel_w - 32, row_h - 4, kSelected);
-            const Color color = disabled ? kDim : kText;
-            canvas.text(px + 32, y + 4, row_label(row), scale, color);
-            const std::string value = row_value(row);
-            const Color value_color = row == kHomeButton && g_home_button == 1 ? kAccent : color;
-            if (!value.empty()) canvas.text(px + panel_w - 32 - Canvas::text_width(value, scale), y + 4, value, scale, value_color);
-        }
-        std::string info = "SLOT " + std::to_string(g_slot + 1) + ": ";
-        std::string when;
-        switch (slot_state(g_slot, &when)) {
-        case Slot::ready: info += when; break;
-        case Slot::other: info += "DE OUTRA PREPARACAO"; break;
-        default: info += states_enabled() ? "VAZIO" : "INDISPONIVEL"; break;
-        }
-        const bool showing_toast = toast;
-        if (showing_toast) info = g_toast;
-        canvas.text(px + (panel_w - Canvas::text_width(info, 2)) / 2, py + 80 + kRows * row_h + 10, info, 2, showing_toast ? kAccent : kDim);
-        const std::string hint = "SETAS MOVEM  ENTER OK  ESC VOLTA";
-        canvas.text(px + (panel_w - Canvas::text_width(hint, 2)) / 2, py + panel_h - 24, hint, 2, kDim);
-    } else {
-        const int w = Canvas::text_width(g_toast, 3) + 48;
-        const int x = (width - w) / 2, y = height - 90;
-        canvas.rect(x, y, w, 48, kPanel);
-        canvas.frame(x, y, w, 48, kBorder);
-        canvas.text(x + 24, y + 14, g_toast, 3, kText);
+    // Drawn at the size the picture takes in the window, which follows the game's own 16:9 mode (#64) and a race at the screen's shape
+    // (#136): the overlay is read pixel for pixel, so the text stays sharp at any window size.
+    int window_w = 0, window_h = 0;
+    if (g_actions.drawable_size) g_actions.drawable_size(window_w, window_h);
+    if (window_w <= 0 || window_h <= 0) window_w = 1920, window_h = 1080;
+    const float aspect = ps2::picture_aspect();
+    const int width = std::max(1, static_cast<int>(std::min(static_cast<float>(window_w), static_cast<float>(window_h) * aspect)));
+    const int height = std::max(1, static_cast<int>(static_cast<float>(width) / aspect));
+
+    draw::View view;
+    view.panel = g_open.load();
+    if (toast) view.toast = g_toast, view.tone = g_tone;
+    if (view.panel) {
+        view.title = t("Pausa", "Paused");
+        view.brand = "GRAN TURISMO 4";
+        for (int row = 0; row < kOptionRows; ++row) view.rows.push_back(option_row(row));
+        view.buttons[0] = row_label(kContinue);
+        view.buttons[1] = row_label(kQuit);
+        view.selected = g_row;
+        view.hints = {{"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
     }
-    ps2::set_overlay(canvas.px.data(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+    g_pixels.resize(static_cast<std::size_t>(width) * height);
+    draw::render(view, width, height, g_pixels.data());
+    ps2::set_overlay(g_pixels.data(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
 }
 
 }
@@ -352,6 +347,7 @@ void init(const Config &config, Actions actions) {
     g_actions = std::move(actions);
     g_volume = std::clamp(config.volume, 0, 100);
     g_steering = std::clamp(config.steering, 0, 2);
+    g_pt = detect_portuguese();
 }
 
 bool is_open() { return g_open.load(); }
@@ -362,6 +358,10 @@ void refocus() {
     render();
 }
 
+void resized() {
+    if (g_open.load() || !g_toast.empty()) render();
+}
+
 void toggle() {
     if (g_open.load()) close();
     else open();
@@ -370,8 +370,9 @@ void toggle() {
 void key(SDL_Scancode scancode) {
     if (!g_open.load()) return;
     switch (scancode) {
-    case SDL_SCANCODE_UP: g_row = (g_row + kRows - 1) % kRows; break;
-    case SDL_SCANCODE_DOWN: g_row = (g_row + 1) % kRows; break;
+    // The two pills sit side by side: up from either goes to the last option, down from either wraps to the first.
+    case SDL_SCANCODE_UP: g_row = g_row >= kContinue ? kOptionRows - 1 : g_row == 0 ? kContinue : g_row - 1; break;
+    case SDL_SCANCODE_DOWN: g_row = g_row >= kContinue ? 0 : g_row + 1; break;
     case SDL_SCANCODE_LEFT: change(g_row, -1); break;
     case SDL_SCANCODE_RIGHT: change(g_row, 1); break;
     case SDL_SCANCODE_RETURN:
@@ -397,8 +398,9 @@ void pad(SDL_GameControllerButton button) {
 void tick() {
     if (const int result = g_result.exchange(0)) {
         const std::string slot = std::to_string(g_operation_slot.load() + 1);
-        static const char *kMessages[] = {"", "ESTADO SALVO NO SLOT ", "FALHA AO SALVAR NO SLOT ", "ESTADO CARREGADO DO SLOT ", "FALHA AO CARREGAR O SLOT "};
-        say(kMessages[result] + slot);
+        static const char *kPt[] = {"", "Estado salvo no slot ", "Falha ao salvar no slot ", "Estado carregado do slot ", "Falha ao carregar o slot "};
+        static const char *kEn[] = {"", "Saved to slot ", "Could not save to slot ", "Loaded slot ", "Could not load slot "};
+        say((g_pt ? kPt : kEn)[result] + slot, result % 2 ? draw::Tone::ok : draw::Tone::error);
         render();
     } else if (!g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) >= 0) {
         g_toast.clear();

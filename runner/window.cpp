@@ -361,6 +361,7 @@ void poll() {
             int w = 0, h = 0;
             SDL_Metal_GetDrawableSize(g_window, &w, &h);
             ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+            menu::resized();
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED)
@@ -708,6 +709,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     };
     actions.home_button = [] { return static_cast<int>(runner::home_button()); };
     actions.open_home_button_settings = [] { runner::open_home_button_settings(); };
+    actions.drawable_size = [](int &width, int &height) { SDL_Metal_GetDrawableSize(g_window, &width, &height); };
     menu::init(config, std::move(actions));
     return true;
 }
