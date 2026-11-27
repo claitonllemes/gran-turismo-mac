@@ -68,6 +68,10 @@ pub struct Launcher {
     /// Advanced folded when the launcher restarts.
     pub video_display: screens::settings::Fold,
     pub video_advanced: screens::settings::Fold,
+    /// Game's Advanced panel (folded at start) and the space its storage bar shows, `None`
+    /// until the first measure.
+    pub game_advanced: screens::settings::Fold,
+    pub game_usage: Option<crate::data::Usage>,
     /// Grows with each status check; only the latest check's result is kept.
     status_generation: u64,
 }
@@ -124,6 +128,8 @@ impl Launcher {
             sidebar_moved: None,
             video_display: screens::settings::Fold::new(true),
             video_advanced: screens::settings::Fold::new(false),
+            game_advanced: screens::settings::Fold::new(false),
+            game_usage: None,
             status_generation: 0,
         }
     }
@@ -153,6 +159,13 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 if this.status_generation == generation {
                     this.status = status;
+                    // An install, an uninstall or the game closing changed the files: Game's
+                    // storage bar measures them again while it is on screen.
+                    if this.screen == Screen::Settings
+                        && this.settings_tab == screens::settings::Tab::Game
+                    {
+                        screens::game::measure(this, cx);
+                    }
                     after(this, cx);
                     cx.notify();
                 }

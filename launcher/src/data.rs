@@ -59,6 +59,82 @@ pub fn everything(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// What the launcher keeps on the Mac, in parts, for the storage bar in Game (#202).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The translated and built game, the engine and the disc link: what Uninstall removes,
+    /// but the shader cache.
+    Game,
+    ShaderCache,
+    /// `memcard.ps2` and its backups.
+    MemoryCard,
+    SaveStates,
+    Captures,
+    Logs,
+    /// The rest of the GT4 folder: settings and what the game recorded while playing.
+    Other,
+}
+
+/// The bytes each [`Part`] takes, in the enum's order, and the space free on the disk that
+/// holds the GT4 folder.
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    pub parts: Vec<(Part, u64)>,
+    pub free: Option<u64>,
+}
+
+impl Usage {
+    pub fn total(&self) -> u64 {
+        self.parts.iter().map(|(_, n)| n).sum()
+    }
+}
+
+/// Measures [`Usage`]: walks the GT4 folder and the shader cache, so it runs on the background
+/// executor.
+pub fn usage(root: &Path) -> Usage {
+    let cache = shader_cache();
+    let game: Vec<PathBuf> = installed(root)
+        .into_iter()
+        .filter(|path| Some(path) != cache.as_ref())
+        .collect();
+    let card = vec![root.join("memcard.ps2"), root.join("backups")];
+    let states = vec![root.join("states")];
+    let captures = vec![root.join("captures")];
+    let logs = vec![crate::logs::dir(root)];
+    let mut parts = vec![
+        (Part::Game, size(&game)),
+        (Part::ShaderCache, cache.map_or(0, |c| size(&[c]))),
+        (Part::MemoryCard, size(&card)),
+        (Part::SaveStates, size(&states)),
+        (Part::Captures, size(&captures)),
+        (Part::Logs, size(&logs)),
+    ];
+    // Everything in the folder that no part above counts.
+    let counted: u64 = parts
+        .iter()
+        .filter(|(part, _)| *part != Part::ShaderCache)
+        .map(|(_, n)| n)
+        .sum();
+    let folder = size(&[root.to_path_buf()]);
+    parts.push((Part::Other, folder.saturating_sub(counted)));
+    Usage {
+        parts,
+        free: free_space(root),
+    }
+}
+
+/// The bytes free for the player on the disk that holds `path`.
+fn free_space(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `stat` is a valid out-pointer.
+    if unsafe { libc::statfs(c.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    Some(stat.f_bavail * u64::from(stat.f_bsize))
+}
+
 /// Bytes on disk under `paths`, without following links.
 pub fn size(paths: &[PathBuf]) -> u64 {
     fn walk(path: &Path) -> u64 {
@@ -185,6 +261,29 @@ mod tests {
         remove(&[root.clone()]).unwrap();
         assert!(!root.exists());
         assert!(iso.is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn usage_counts_each_file_once() {
+        let dir = scratch("usage");
+        let root = dir.join("GT4");
+        fs::create_dir_all(root.join("generated")).unwrap();
+        fs::write(root.join("generated/a.cpp"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("memcard.ps2"), vec![0u8; 30]).unwrap();
+        fs::create_dir_all(root.join("backups")).unwrap();
+        fs::write(root.join("backups/memcard-1.ps2"), vec![0u8; 30]).unwrap();
+        fs::create_dir_all(root.join("states")).unwrap();
+        fs::write(root.join("states/1.state"), vec![0u8; 20]).unwrap();
+        fs::write(root.join("launcher.json"), vec![0u8; 5]).unwrap();
+        let usage = usage(&root);
+        let of = |part| usage.parts.iter().find(|(p, _)| *p == part).unwrap().1;
+        assert_eq!(of(Part::Game), 100);
+        assert_eq!(of(Part::MemoryCard), 60);
+        assert_eq!(of(Part::SaveStates), 20);
+        assert_eq!(of(Part::Captures), 0);
+        assert_eq!(of(Part::Other), 5);
+        assert!(usage.free.is_some_and(|free| free > 0));
         fs::remove_dir_all(&dir).unwrap();
     }
 

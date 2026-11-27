@@ -1,0 +1,58 @@
+<!-- A disc seen from its data side, drawn for the launcher's Game section: a silver face with
+     a rainbow sheen, the clear hub and the centre hole cut out. Original drawing, MIT like the
+     rest of the repo. Drawn at 240 x 240 so GPUI's 2x raster stays sharp at 120 x 120 points on
+     a Retina screen. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+  <defs>
+    <radialGradient id="face" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.18" stop-color="#f3f4f7"/>
+      <stop offset="0.7" stop-color="#dcdee4"/>
+      <stop offset="1" stop-color="#c4c7cf"/>
+    </radialGradient>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7ac8" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#ff7ac8" stop-opacity="0.45"/>
+      <stop offset="0.6" stop-color="#ffd36b" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffd36b" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cool" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fd4ff" stop-opacity="0"/>
+      <stop offset="0.4" stop-color="#5fd4ff" stop-opacity="0.4"/>
+      <stop offset="0.7" stop-color="#9b8cff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#9b8cff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <!-- The disc's outline with the centre hole cut out, so the panel shows through it. -->
+    <mask id="hole">
+      <circle cx="120" cy="120" r="112" fill="#ffffff"/>
+      <circle cx="120" cy="120" r="12" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <!-- Soft shadow under the disc -->
+  <circle cx="120" cy="126" r="108" fill="#000000" opacity="0.16" filter="url(#shadow)" mask="url(#hole)"/>
+
+  <g mask="url(#hole)">
+    <!-- Silver face -->
+    <circle cx="120" cy="120" r="112" fill="url(#face)"/>
+    <!-- Rainbow sheen: two pairs of opposite wedges from the centre -->
+    <g filter="url(#soft)">
+      <path d="M120 120 L240 20 L240 130 Z M120 120 L0 220 L0 110 Z" fill="url(#warm)"/>
+      <path d="M120 120 L20 0 L130 0 Z M120 120 L220 240 L110 240 Z" fill="url(#cool)"/>
+    </g>
+    <!-- Rim and the edge of the data area -->
+    <circle cx="120" cy="120" r="111" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="2"/>
+    <circle cx="120" cy="120" r="111.5" fill="none" stroke="#9fa3ad" stroke-width="1"/>
+    <circle cx="120" cy="120" r="46" fill="none" stroke="#a9adb7" stroke-opacity="0.8" stroke-width="1.5"/>
+    <!-- Clear hub -->
+    <circle cx="120" cy="120" r="44" fill="#eef0f3" fill-opacity="0.85"/>
+    <circle cx="120" cy="120" r="30" fill="none" stroke="#c3c6cd" stroke-width="1.5"/>
+    <circle cx="120" cy="120" r="19" fill="#e2e4e9"/>
+    <circle cx="120" cy="120" r="13" fill="none" stroke="#b3b7c0" stroke-width="1.5"/>
+  </g>
+</svg>

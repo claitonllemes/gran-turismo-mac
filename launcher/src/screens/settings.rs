@@ -1,6 +1,6 @@
 //! The Settings screen, in five sections picked in a sidebar that collapses to its icons: Video (the window, resolution, MetalFX, 32-bit colour,
-//! 480p), Controls and Memory card (their own files in `screens/`), Game (the disc, the
-//! preparation, the builds) and Support (logs, tools).
+//! 480p), Controls, Memory card and Game (their own files in `screens/`) and Support (logs,
+//! tools).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -97,6 +97,7 @@ fn enter(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
     match tab {
         Tab::Controls => super::controls::on_enter(this, cx),
         Tab::Card => super::card::on_enter(this, cx),
+        Tab::Game => super::game::measure(this, cx),
         _ => {}
     }
 }
@@ -547,7 +548,7 @@ pub fn render(
         Tab::Video => video(this, p, cx),
         Tab::Controls => super::controls::render(this, p, _window, cx),
         Tab::Card => super::card::render(this, p, _window, cx),
-        Tab::Game => game(this, p, cx),
+        Tab::Game => super::game::render(this, p, cx),
         Tab::Support => support(this, p, cx),
     }
 }
@@ -993,168 +994,6 @@ pub(crate) fn fold(
         .overflow_hidden()
         .child(header)
         .children(body))
-}
-
-/// The disc, the preparation and the builds: what Home only needs once.
-fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let s = this.status.clone();
-    let busy = this.backend.busy;
-
-    let mut disc_items: Vec<AnyElement> = Vec::new();
-    match &s.disc {
-        Some(disc) => disc_items.push(any(div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(14.))
-            .child(
-                div()
-                    .flex_none()
-                    .font_family(ui::MONO)
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .bg(p.panel_2)
-                    .rounded(px(8.))
-                    .px(px(12.))
-                    .py(px(9.))
-                    .child(disc.serial.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(disc.region.clone())
-                    .child(small(p, disc.path.display().to_string()).truncate()),
-            ))),
-        None => disc_items.push(any(muted(
-            p,
-            t(
-                "Escolha a imagem ISO do seu disco de Gran Turismo 4.",
-                "Choose the ISO image of your Gran Turismo 4 disc.",
-            ),
-        ))),
-    }
-    if let Some(error) = &s.disc_error {
-        disc_items.push(any(note(p, Tone::Error, error.clone())));
-    }
-    disc_items.push(any(ui::row().child(
-        ui::button(
-            "settings-choose-iso",
-            if s.disc.is_some() {
-                t("Trocar ISO…", "Change ISO…")
-            } else {
-                t("Escolher ISO…", "Choose ISO…")
-            },
-        )
-        .disabled(busy != Busy::Idle)
-        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(false, cx))),
-    )));
-
-    let state = match busy {
-        Busy::Preparing => note(p, Tone::Info, t("Instalando agora.", "Installing now.")),
-        Busy::Playing => note(p, Tone::Info, t("O jogo está aberto.", "The game is open.")),
-        Busy::Idle if s.ready => note(
-            p,
-            Tone::Ok,
-            t("O jogo está instalado.", "The game is installed."),
-        ),
-        // The same words as Home: never installed, or installed but out of date.
-        Busy::Idle => match s.reason.as_deref().filter(|_| s.prepared) {
-            Some(reason) => note(
-                p,
-                Tone::Warn,
-                tr!(
-                    "Precisa reinstalar: {reason}.",
-                    "Reinstall needed: {reason}."
-                ),
-            ),
-            None => note(p, Tone::Warn, t("Não instalado.", "Not installed.")),
-        },
-    };
-    let quick = s.ready && busy == Busy::Idle && s.pending.any();
-    // Without a disc, Install asks for the ISO first, as on Home.
-    let can_install = busy == Busy::Idle && (s.disc.is_none() || s.tools.ready());
-    // The details only say something about an install this session ran.
-    let ran = this.prep.started.is_some();
-    let mut prep_items: Vec<AnyElement> = vec![
-        any(small(
-            p,
-            t(
-                "A instalação traduz o código do disco para C++ e o compila no seu Mac. Do zero \
-             leva uns 3 minutos num M3 Pro. Reinstale depois de atualizar o app.",
-                "Installing translates the disc's code to C++ and builds it on your Mac. From \
-             scratch it takes about 3 minutes on an M3 Pro. Reinstall after updating the app.",
-            ),
-        )),
-        any(state),
-    ];
-    if quick {
-        prep_items.push(any(small(
-            p,
-            tr!(
-                "{} desde a instalação.",
-                "{} since the installation.",
-                super::home::recorded(s.pending.functions, s.pending.programs)
-            ),
-        )));
-    }
-    prep_items.push(any(ui::row()
-        .child(
-            ui::button(
-                "settings-prepare",
-                if s.prepared {
-                    t("Reinstalar", "Reinstall")
-                } else {
-                    t("Instalar", "Install")
-                },
-            )
-            .disabled(!can_install)
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.status.disc.is_some() {
-                    this.start_prepare(false, cx)
-                } else {
-                    this.choose_iso(true, cx)
-                }
-            })),
-        )
-        .when(quick, |row| {
-            row.child(
-                ui::button(
-                    "settings-prepare-quick",
-                    t("Instalação rápida", "Quick Install"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
-            )
-        })
-        .when(ran, |row| {
-            row.child(
-                ui::button(
-                    "settings-show-prepare",
-                    t("Ver progresso e log", "Progress and Log"),
-                )
-                .on_click(
-                    cx.listener(|this, _, window, cx| super::prepare::open(this, window, cx)),
-                ),
-            )
-        })
-        .when(s.installed, |row| {
-            row.child(
-                ui::destructive_button(p, "settings-uninstall", t("Desinstalar…", "Uninstall…"))
-                    .disabled(busy != Busy::Idle)
-                    .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Game, cx))),
-            )
-        })));
-
-    vec![
-        any(card(p, t("Disco", "Disc"), disc_items)),
-        any(card(p, t("Instalação", "Installation"), prep_items)),
-        any(card(
-            p,
-            t("Versão", "Version"),
-            vec![any(super::home::versions(this, p))],
-        )),
-    ]
 }
 
 /// Logs, the tools the installation needs and the data the launcher keeps.

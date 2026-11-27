@@ -555,16 +555,7 @@ pub fn render(
         .child(bottom)
 }
 
-/// Which build is running and which build the game was prepared with.
-pub fn versions(this: &Launcher, p: &Palette) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .children(version_lines(this).into_iter().map(|line| small(p, line)))
-}
-
-/// The lines of [`versions`]: the running build and, once installed, the game's.
+/// The version lines, for the About popover: the running build and, once installed, the game's.
 pub fn version_lines(this: &Launcher) -> Vec<String> {
     let build = prep::version::label(this.backend.build.as_ref());
     let version = env!("CARGO_PKG_VERSION");
