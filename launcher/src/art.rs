@@ -3,7 +3,11 @@
 //!
 //! The Gran Turismo series logo (`gt-logo.svg`, from Wikimedia Commons: public domain as a
 //! text logo, trademark of Polyphony Digital and Sony Interactive Entertainment) heads Home and
-//! leads back to it from the other screens.
+//! leads back to it from the other screens. Its two bars use the app icon's blue (#0c00b1) and
+//! red (#f20000) instead of the Commons file's, so the logo and the Dock icon match.
+//!
+//! `assets/extra/` keeps three close-ups of the same car (door and front wheel, tail light,
+//! rear wheel) that no screen uses yet; they are not embedded.
 //!
 //! The photos sit on a flat #f1f1f1 backdrop, which is the launcher's background colour, so
 //! they blend into the window without a frame.

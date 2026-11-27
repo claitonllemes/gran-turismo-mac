@@ -145,8 +145,12 @@ fn summary_card(p: Palette, rows: Vec<(&'static str, String)>) -> gpui::Div {
                 .child(div().text_color(p.text).child(value))
         }))
         .child(
+            // The line runs edge to edge: out through the card's 4 px and the popover's 12 px
+            // padding, with the text kept in line with the rows above.
             div()
                 .mt(px(4.))
+                .mx(px(-16.))
+                .px(px(16.))
                 .pt(px(8.))
                 .border_t_1()
                 .border_color(p.line)

@@ -57,7 +57,7 @@ impl Palette {
             ink: c(0x161616),
             accent: c(0xd52b1e),
             accent_hover: c(0xe2473b),
-            ok: c(0x1f8f5a),
+            ok: c(0x00c853),
             warn: c(0xa86a12),
             error: c(0xc93030),
             info: c(0x2f63c0),
