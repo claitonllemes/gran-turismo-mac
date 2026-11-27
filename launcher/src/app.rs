@@ -26,23 +26,22 @@ use crate::ui;
 pub enum Screen {
     /// The hero: the car, the game's state and Play.
     Home,
-    /// Everything else, in sections: picture, display, controls, memory card, game, support.
+    /// Everything else, in sections: video, controls, memory card, game, support.
     Settings,
 }
 
 impl Launcher {
-    /// The secondary screens' header: title, one line under it and the photo, which follows
-    /// the open section of Settings.
-    fn header_content(&self) -> (&'static str, &'static str, Photo) {
+    /// The secondary screens' header: title and one line under it. The photo is always the
+    /// rear view.
+    fn header_content(&self) -> (&'static str, &'static str) {
         match self.screen {
-            Screen::Home => ("", "", Photo::Front),
+            Screen::Home => ("", ""),
             Screen::Settings => (
                 t("Ajustes", "Settings"),
                 t(
                     "Vídeo, controles, memory card e o jogo.",
                     "Video, controls, memory card and the game.",
                 ),
-                self.settings_tab.photo(),
             ),
         }
     }
@@ -517,10 +516,10 @@ impl Launcher {
         }
     }
 
-    /// The secondary screens' header: back to Home, the title and the photo on the right,
+    /// The secondary screens' header: a chevron back to Home, the title and the photo on the right,
     /// which fades into the same grey as the window.
     fn header(&self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let (title, subtitle, photo) = self.header_content();
+        let (title, subtitle) = self.header_content();
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
         let photo_h = HEADER_H * 1.5;
@@ -534,7 +533,7 @@ impl Launcher {
             .overflow_hidden()
             .bg(p.bg)
             .child(
-                img(crate::art::image(photo))
+                img(crate::art::image(Photo::Rear))
                     .absolute()
                     .top(px(-(photo_h - HEADER_H) * 0.55))
                     .right(px(-photo_w * 0.08))
@@ -565,8 +564,7 @@ impl Launcher {
                             .hover(move |style| style.text_color(back_text.1))
                             .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Home, cx)))
                             .gap(px(8.))
-                            .child(div().text_size(px(18.)).child("‹"))
-                            .child(ui::logo(26.)),
+                            .child(div().text_size(px(18.)).child("‹")),
                     )
                     .child(
                         div()

@@ -1,13 +1,13 @@
 //! The studio photographs behind the screens, embedded in the binary: Home shows the front
-//! three-quarter view, the secondary screens show the profile or the rear in their header.
+//! three-quarter view, Settings shows the rear in its header, whatever the section.
 //!
 //! The Gran Turismo series logo (`gt-logo.svg`, from Wikimedia Commons: public domain as a
 //! text logo, trademark of Polyphony Digital and Sony Interactive Entertainment) heads Home and
 //! leads back to it from the other screens. Its two bars use the app icon's blue (#0c00b1) and
 //! red (#f20000) instead of the Commons file's, so the logo and the Dock icon match.
 //!
-//! `assets/extra/` keeps three close-ups of the same car (door and front wheel, tail light,
-//! rear wheel) that no screen uses yet; they are not embedded.
+//! `assets/extra/` keeps the side profile and three close-ups of the same car (door and front
+//! wheel, tail light, rear wheel) that no screen uses; they are not embedded.
 //!
 //! The photos sit on a flat #f1f1f1 backdrop, which is the launcher's background colour, so
 //! they blend into the window without a frame.
@@ -20,22 +20,19 @@ use gpui::{Image, ImageFormat};
 pub enum Photo {
     /// Front three-quarter view, for Home.
     Front,
-    /// Side profile, for Settings.
-    Side,
-    /// Rear three-quarter view, for the Controls section and the preparation.
+    /// Rear three-quarter view, for the Settings header.
     Rear,
 }
 
-const BYTES: [&[u8]; 3] = [
+const BYTES: [&[u8]; 2] = [
     include_bytes!("../assets/home.webp"),
     include_bytes!("../assets/settings.webp"),
-    include_bytes!("../assets/controls.webp"),
 ];
 
 /// The decoded-once handle of a photo; GPUI caches the decoded image by the handle's id, so
 /// the bytes are not decoded again on each frame.
 pub fn image(photo: Photo) -> Arc<Image> {
-    static IMAGES: OnceLock<[Arc<Image>; 3]> = OnceLock::new();
+    static IMAGES: OnceLock<[Arc<Image>; 2]> = OnceLock::new();
     let images = IMAGES.get_or_init(|| {
         BYTES.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
     });

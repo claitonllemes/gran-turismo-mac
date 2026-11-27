@@ -17,7 +17,6 @@ use prep::i18n::t;
 use prep::tr;
 
 use crate::app::{Launcher, Removal};
-use crate::art::Photo;
 use crate::settings::{Resolution, Settings};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
@@ -50,14 +49,6 @@ impl Tab {
             Tab::Card => "Memory card",
             Tab::Game => t("Jogo", "Game"),
             Tab::Support => t("Suporte", "Support"),
-        }
-    }
-
-    /// The header's photo: the rear for the controls, the profile for the rest.
-    pub fn photo(self) -> Photo {
-        match self {
-            Tab::Controls => Photo::Rear,
-            _ => Photo::Side,
         }
     }
 }
