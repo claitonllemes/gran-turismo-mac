@@ -490,6 +490,12 @@ impl CardFiles {
         memcard::import(path, &self.card, &self.root)
     }
 
+    /// Writes saves into the card, replacing directories of the same name; the
+    /// current card becomes a backup first. The caller checks that the game is closed.
+    pub fn import_saves(&self, saves: &[memcard::SaveDir]) -> Result<Option<PathBuf>, String> {
+        memcard::import_saves(saves, &self.card, &self.root)
+    }
+
     pub fn export(&self, path: &Path) -> Result<(), String> {
         memcard::export(&self.card, path)
     }

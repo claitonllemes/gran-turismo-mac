@@ -1,7 +1,12 @@
 //! Memory card in PCSX2's format, the same as `gt4-run`'s: the raw image of
 //! 8 MiB with ECC, 16,384 pages of 528 bytes (512 of data and 16 of ECC).
-//! Here the file system is only read, to list the saves; the game is
-//! what writes.
+//! This module reads the file system, to list the saves; [`write`] adds a save
+//! directory to a card (#179), and [`savefile`] reads saves exported by PS2
+//! save tools (`.psu`, `.max`, `.cbs`, `.xps`/`.sps`) or another card.
+
+mod lzari;
+pub mod savefile;
+mod write;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,9 +20,30 @@ pub const DATA: usize = 512;
 pub const PAGES: usize = 0x4000;
 pub const CARD_BYTES: usize = PAGE * PAGES;
 const MAGIC: &[u8] = b"Sony PS2 Memory Card Format ";
-/// "Exists" and directory bits in an entry's mode.
+/// Bits of an entry's mode.
 const EXISTS: u16 = 0x8000;
 const DIRECTORY: u16 = 0x0020;
+const FILE: u16 = 0x0010;
+
+/// A save as it travels between cards and save files: one directory in the
+/// card's root with its files. Dates are the PS2's 8-byte `sod`, in Japan time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveDir {
+    pub name: String,
+    pub mode: u16,
+    pub created: [u8; 8],
+    pub modified: [u8; 8],
+    pub files: Vec<SaveFile>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SaveFile {
+    pub name: String,
+    pub mode: u16,
+    pub created: [u8; 8],
+    pub modified: [u8; 8],
+    pub data: Vec<u8>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
@@ -139,6 +165,64 @@ pub fn export(card: &Path, target: &Path) -> Result<(), String> {
     copy(card, target)
 }
 
+/// Writes `saves` into the game's card, replacing directories of the same name; the
+/// current card becomes a backup first. Without a card, or with an unformatted one,
+/// starts from a card formatted the way the game's own format leaves it.
+pub fn import_saves(
+    saves: &[SaveDir],
+    card: &Path,
+    root: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let data = if card.is_file() {
+        let data = fs::read(card).map_err(|error| format!("{}: {error}", card.display()))?;
+        read(&data)?;
+        data
+    } else {
+        Vec::new()
+    };
+    let mut writer = write::Writer::open(data)?;
+    for save in saves {
+        writer.put(save)?;
+    }
+    let data = writer.finish();
+    // What was written must read back, with every save in place.
+    let check = read(&data)?;
+    for save in saves {
+        if !check.saves.iter().any(|s| s.name == save.name) {
+            return Err(tr!(
+                "{} não ficou no card",
+                "{} is not on the card after the write",
+                save.name
+            ));
+        }
+    }
+    let saved = if card.is_file() {
+        Some(backup(card, root)?)
+    } else {
+        None
+    };
+    let partial = card.with_extension("ps2.partial");
+    fs::write(&partial, &data)
+        .and_then(|()| fs::rename(&partial, card))
+        .map_err(|error| format!("{}: {error}", card.display()))?;
+    Ok(saved)
+}
+
+/// The save directories of a card image, with their files.
+pub fn saves_in(data: &[u8]) -> Result<Vec<SaveDir>, String> {
+    let card = read(data)?;
+    if !card.formatted {
+        return Err(t("o card não está formatado", "the card is not formatted").into());
+    }
+    Fs { data }.save_dirs().ok_or_else(|| {
+        t(
+            "o sistema de arquivos do card está corrompido",
+            "the card's file system is corrupted",
+        )
+        .into()
+    })
+}
+
 /// Writes alongside and renames: the card is never left half-written.
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     let partial = to.with_extension("ps2.partial");
@@ -174,7 +258,8 @@ impl Fs<'_> {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
     }
 
-    fn card(&self) -> Option<Card> {
+    /// The superblock's geometry and the root directory's first cluster.
+    fn geometry(&self) -> Option<(Geometry, u32)> {
         let sb = self.page(0);
         let pages_per_cluster = Self::u16(sb, 0x2A) as usize;
         if Self::u16(sb, 0x28) as usize != DATA || pages_per_cluster == 0 {
@@ -186,7 +271,61 @@ impl Fs<'_> {
             alloc_end: Self::u32(sb, 0x38),
             ifc: Self::u32(sb, 0x50),
         };
-        let root_cluster = Self::u32(sb, 0x3C);
+        Some((geometry, Self::u32(sb, 0x3C)))
+    }
+
+    /// Every directory in the root, with its files' data.
+    fn save_dirs(&self) -> Option<Vec<SaveDir>> {
+        let (geometry, root_cluster) = self.geometry()?;
+        let root = self.entry(&geometry, root_cluster, 0)?;
+        let count = Self::u32(&root, 4) as usize;
+        let mut dirs = Vec::new();
+        for index in 2..count {
+            let entry = self.entry(&geometry, root_cluster, index)?;
+            let mode = Self::u16(&entry, 0);
+            if mode & EXISTS == 0 || mode & DIRECTORY == 0 {
+                continue;
+            }
+            let first = Self::u32(&entry, 0x10);
+            let mut files = Vec::new();
+            for file_index in 2..Self::u32(&entry, 4) as usize {
+                let file = self.entry(&geometry, first, file_index)?;
+                let mode = Self::u16(&file, 0);
+                if mode & EXISTS == 0 || mode & FILE == 0 {
+                    continue;
+                }
+                let length = Self::u32(&file, 4) as usize;
+                let mut data = Vec::with_capacity(length);
+                if length > 0 {
+                    for cluster in self.chain(&geometry, Self::u32(&file, 0x10))? {
+                        data.extend(self.cluster(&geometry, geometry.alloc_offset + cluster)?);
+                    }
+                }
+                if data.len() < length {
+                    return None;
+                }
+                data.truncate(length);
+                files.push(SaveFile {
+                    name: name(&file),
+                    mode,
+                    created: file[0x08..0x10].try_into().unwrap(),
+                    modified: file[0x18..0x20].try_into().unwrap(),
+                    data,
+                });
+            }
+            dirs.push(SaveDir {
+                name: name(&entry),
+                mode,
+                created: entry[0x08..0x10].try_into().unwrap(),
+                modified: entry[0x18..0x20].try_into().unwrap(),
+                files,
+            });
+        }
+        Some(dirs)
+    }
+
+    fn card(&self) -> Option<Card> {
+        let (geometry, root_cluster) = self.geometry()?;
         let root = self.entry(&geometry, root_cluster, 0)?;
         let count = Self::u32(&root, 4) as usize;
         let mut saves = Vec::new();
@@ -197,7 +336,6 @@ impl Fs<'_> {
             if mode & EXISTS == 0 || mode & DIRECTORY == 0 {
                 continue;
             }
-            let name_end = entry[0x40..0x60].iter().position(|&b| b == 0).unwrap_or(32);
             let first = Self::u32(&entry, 0x10);
             let files = Self::u32(&entry, 4) as usize;
             let mut kib = self.chain(&geometry, first)?.len() as u32 * geometry.kib_per_cluster();
@@ -209,7 +347,7 @@ impl Fs<'_> {
                 }
             }
             saves.push(Save {
-                name: String::from_utf8_lossy(&entry[0x40..0x40 + name_end]).into_owned(),
+                name: name(&entry),
                 modified: date(&entry[0x18..0x20]),
                 kib,
             });
@@ -284,6 +422,13 @@ impl Fs<'_> {
         let at = index % per_cluster * DATA;
         Some(data[at..at + DATA].to_vec())
     }
+}
+
+/// An entry's name: 32 bytes at 0x40, ended by a zero.
+fn name(entry: &[u8]) -> String {
+    let field = &entry[0x40..0x60];
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
 }
 
 struct Geometry {

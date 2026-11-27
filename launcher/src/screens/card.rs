@@ -1,5 +1,6 @@
 //! The Memory card screen (#41): the saves on the slot 1 card, backup, import and
-//! export in PCSX2's format, and the list of backups with restore.
+//! export in PCSX2's format, import of a single GT4 save from a save tool's file
+//! (#179), and the list of backups with restore.
 //!
 //! The screen's state is in [`State`], kept in `Launcher::card`.
 
@@ -16,7 +17,7 @@ use prep::i18n::t;
 use prep::tr;
 
 use crate::app::Launcher;
-use crate::memcard::{Backup, Save};
+use crate::memcard::{Backup, Save, SaveDir, savefile};
 use crate::state::{Busy, CardFiles, CardState};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
@@ -165,6 +166,75 @@ fn choose_import(cx: &mut Context<Launcher>) {
     .detach();
 }
 
+fn import_saves(this: &mut Launcher, saves: Vec<SaveDir>, cx: &mut Context<Launcher>) {
+    if !closed(this, cx) {
+        return;
+    }
+    run(this, cx, move |files| {
+        let names = saves
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(files.import_saves(&saves).map(|saved| match saved {
+            Some(saved) => tr!(
+                "Save importado: {names}. O card anterior ficou em {}.",
+                "Save imported: {names}. The previous card is in {}.",
+                saved.display()
+            ),
+            None => tr!("Save importado: {names}.", "Save imported: {names}."),
+        }))
+    });
+}
+
+/// Picks a save file, reads it off the interface thread, keeps the GT4 directories and
+/// asks before replacing a save that is already on the card.
+fn choose_save(cx: &mut Context<Launcher>) {
+    let dialog = AsyncFileDialog::new()
+        .set_title(t("Importar save do GT4", "Import a GT4 Save"))
+        .add_filter(t("Save de PS2", "PS2 save"), &savefile::EXTENSIONS);
+    cx.spawn(async move |this, cx| {
+        let Some(file) = dialog.pick_file().await else {
+            return;
+        };
+        let path = file.path().to_path_buf();
+        let read = cx
+            .background_executor()
+            .spawn(async move { savefile::read(&path).and_then(savefile::for_installed_game) })
+            .await;
+        let saves = match read {
+            Ok(saves) => saves,
+            Err(error) => {
+                let _ = this.update(cx, |this, cx| this.attempt(Err(error), cx));
+                return;
+            }
+        };
+        let Ok(taken) = this.update(cx, |this, _| {
+            let on_card = this.card.card.as_ref().and_then(|c| c.card.as_ref());
+            saves
+                .iter()
+                .filter(|save| on_card.is_some_and(|c| c.saves.iter().any(|s| s.name == save.name)))
+                .map(|save| save.name.clone())
+                .collect::<Vec<_>>()
+        }) else {
+            return;
+        };
+        if !taken.is_empty() {
+            let names = taken.join(", ");
+            let question = tr!(
+                "O card já tem {names}. Trocar pelo save de {}? O card atual vira um backup antes.",
+                "The card already has {names}. Replace it with the save from {}? The current card is backed up first.",
+                file.file_name()
+            );
+            if !confirm(t("Importar save", "Import Save"), question, t("Trocar", "Replace")).await {
+                return;
+            }
+        }
+        let _ = this.update(cx, |this, cx| import_saves(this, saves, cx));
+    })
+    .detach();
+}
+
 /// Asks with the `ok` and Cancel buttons; `true` if `ok` was chosen.
 pub(crate) async fn confirm(title: &str, question: String, ok: &str) -> bool {
     AsyncMessageDialog::new()
@@ -272,9 +342,17 @@ pub fn render(
                 .on_click(cx.listener(|this, _, _, cx| backup(this, cx))),
         )
         .child(
-            ui::button("card-import", t("Importar do PCSX2…", "Import from PCSX2…"))
+            ui::button("card-save", t("Importar save do GT4…", "Import GT4 Save…"))
                 .disabled(playing || working)
-                .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
+                .on_click(cx.listener(|_, _, _, cx| choose_save(cx))),
+        )
+        .child(
+            ui::button(
+                "card-import",
+                t("Trocar o card (.ps2)…", "Replace Card (.ps2)…"),
+            )
+            .disabled(playing || working)
+            .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
         )
         .child(
             ui::button("card-export", t("Exportar…", "Export…"))
@@ -294,10 +372,12 @@ pub fn render(
     items.push(any(small(
         p,
         t(
-            "O formato é o do PCSX2 (.ps2 de 8 MiB com ECC). Importar ou restaurar faz um \
-         backup do card atual antes.",
-            "The format is PCSX2's (8 MiB .ps2 with ECC). Importing or restoring backs up \
-         the current card first.",
+            "Importar save grava um save do GT4 americano (.psu, .max, .cbs, .xps, .sps ou \
+         de outro card .ps2) neste card. Trocar o card usa um card inteiro do PCSX2 (.ps2 de \
+         8 MiB com ECC). Os dois fazem um backup do card atual antes.",
+            "Import Save writes a US GT4 save (.psu, .max, .cbs, .xps, .sps or from another \
+         .ps2 card) into this card. Replace Card uses a whole PCSX2 card (8 MiB .ps2 with \
+         ECC). Both back up the current card first.",
         ),
     )
     .mt(px(10.))));
@@ -348,8 +428,8 @@ fn content(state: Option<&CardState>, p: &Palette) -> AnyElement {
             p,
             Tone::Info,
             t(
-                "Ainda não há memory card. O jogo cria um quando você salvar, ou importe um do PCSX2.",
-                "There is no memory card yet. The game creates one when you save, or import one from PCSX2.",
+                "Ainda não há memory card. O jogo cria um quando você salvar; importar um save ou trocar o card também cria.",
+                "There is no memory card yet. The game creates one when you save; importing a save or replacing the card also creates one.",
             ),
         ));
     }
