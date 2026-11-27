@@ -29,6 +29,9 @@ const SLIDES: [Photo; 2] = [Photo::Front, Photo::Rear];
 /// How long each photo stays before the next one fades in over it.
 const HOLD: Duration = Duration::from_secs(8);
 const FADE: Duration = Duration::from_millis(1600);
+/// The top of the logo and the gear: a clear gap of about 36 points under the traffic lights'
+/// bottom edge, so the logo does not crowd them.
+const TOP_ROW_Y: f32 = crate::screens::settings::LIGHTS.1 + 14. + 36.;
 
 /// Which of Home's photos shows: the slide count since the launcher opened.
 #[derive(Default)]
@@ -505,7 +508,7 @@ pub fn render(
         .items_start()
         .justify_between()
         .px(px(40.))
-        .pt(px(crate::app::DRAG_H + 14.))
+        .pt(px(TOP_ROW_Y))
         .child(ui::logo(60.))
         .child(gear(p, cx));
 
