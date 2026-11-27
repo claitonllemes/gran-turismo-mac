@@ -940,11 +940,9 @@ fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher
                 "An 8 MiB .ps2 file with ECC, as PCSX2 writes it. The current card is backed \
                  up first.",
             ),
-            any(
-                ui::button("card-import", t("Escolher .ps2", "Choose .ps2"))
-                    .disabled(playing || working)
-                    .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
-            ),
+            any(ui::button("card-import", t("Escolher .ps2", "Choose .ps2"))
+                .disabled(playing || working)
+                .on_click(cx.listener(|_, _, _, cx| choose_import(cx)))),
         ),
         option_row(
             p,
