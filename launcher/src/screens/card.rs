@@ -600,11 +600,7 @@ fn saves(state: &State, card: &Card, p: &Palette, cx: &mut Context<Launcher>) ->
     let mut list: Vec<&Save> = card.saves.iter().collect();
     list.sort_by_key(|s| std::cmp::Reverse(epoch(&s.modified)));
     let used: u32 = card.saves.iter().map(|s| s.kib).sum();
-    let rows = list
-        .into_iter()
-        .enumerate()
-        .map(|(ix, save)| save_row(save, ix > 0, p))
-        .collect();
+    let rows = list.into_iter().map(|save| save_row(save, p)).collect();
     fold(
         p,
         "card-saves",
@@ -622,13 +618,13 @@ fn saves(state: &State, card: &Card, p: &Palette, cx: &mut Context<Launcher>) ->
     )
 }
 
-fn save_row(save: &Save, line: bool, p: &Palette) -> AnyElement {
+fn save_row(save: &Save, p: &Palette) -> AnyElement {
     let (title, sub) = if is_gt4(save) {
         ("Gran Turismo 4".to_string(), Some(save.name.clone()))
     } else {
         (save.name.clone(), None)
     };
-    any(list_row(p, line)
+    any(list_row()
         .child(
             div()
                 .flex()
@@ -678,7 +674,7 @@ fn backups(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>
     }
     for backup in &state.backups {
         let restore = backup.clone();
-        rows.push(any(list_row(p, true)
+        rows.push(any(list_row()
             .child(
                 div()
                     .flex_1()
@@ -802,15 +798,14 @@ fn count(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// A row of a list, with a rule above it.
-fn list_row(p: &Palette, line: bool) -> gpui::Div {
+/// A row of a list. No line between rows, as in Video: the spacing groups them.
+fn list_row() -> gpui::Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(16.))
         .py(px(10.))
-        .when(line, |row| row.border_t_1().border_color(p.line))
 }
 
 /// A backup's date from its name, `memcard-20261127-132426.ps2` (the Mac's time when it was
