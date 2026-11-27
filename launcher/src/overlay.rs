@@ -34,6 +34,19 @@ use std::time::Duration;
 /// filter GPUI already strips.
 const BLUR_RADIUS: f64 = 10.;
 
+/// Core Graphics' colour, only as the type of `-[CALayer setBackgroundColor:]`'s argument, so
+/// objc2's check of the message's types passes (a nil object fails it and aborts).
+#[repr(C)]
+struct CGColor {
+    _private: [u8; 0],
+}
+
+// SAFETY: a `CGColorRef` is a pointer to the opaque `struct CGColor`.
+unsafe impl objc2::encode::RefEncode for CGColor {
+    const ENCODING_REF: objc2::encode::Encoding =
+        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+}
+
 /// The open overlay.
 pub struct Overlay {
     handle: AnyWindowHandle,
@@ -320,7 +333,7 @@ fn soften_blur(child: usize) -> Option<String> {
         // A layer copies its filters: set them again, the blur alone, so the change takes.
         let only: *mut AnyObject = msg_send![objc2::class!(NSArray), arrayWithObject: filter];
         let _: () = msg_send![backdrop, setFilters: only];
-        let _: () = msg_send![backdrop, setBackgroundColor: std::ptr::null_mut::<AnyObject>()];
+        let _: () = msg_send![backdrop, setBackgroundColor: std::ptr::null::<CGColor>()];
 
         // The material's tint and fill sit beside the backdrop.
         let mut hidden = Vec::new();
@@ -341,7 +354,7 @@ fn soften_blur(child: usize) -> Option<String> {
                 let class: *mut AnyObject = msg_send![layer, className];
                 hidden.push(describe(class));
             }
-            let _: () = msg_send![parent, setBackgroundColor: std::ptr::null_mut::<AnyObject>()];
+            let _: () = msg_send![parent, setBackgroundColor: std::ptr::null::<CGColor>()];
         }
         Some(format!(
             "radius {before} -> {BLUR_RADIUS}; filters dropped: [{}]; layers hidden: [{}]",
