@@ -64,7 +64,7 @@ pub fn logo() -> Arc<Image> {
     .clone()
 }
 
-/// The Settings sidebar's icons (Lucide, ISC licence, `assets/icons/`).
+/// The Settings icons (Lucide, ISC licence, `assets/icons/`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Video,
@@ -75,6 +75,15 @@ pub enum Icon {
     Back,
     Collapse,
     Expand,
+    /// The open and the closed state of a panel that folds, such as Video's Advanced.
+    Open,
+    Closed,
+    /// Beside an option's name: its explanation is in the tooltip.
+    Info,
+    /// The chosen entry of a menu.
+    Check,
+    /// Video's Advanced panel.
+    Sliders,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -85,9 +94,11 @@ pub enum Shade {
     Muted,
     /// The open section, on the ink pill.
     White,
+    /// Near-black like the text, for a mark that must stand out (a menu's check).
+    Ink,
 }
 
-const ICONS: [&str; 8] = [
+const ICONS: [&str; 13] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -96,17 +107,24 @@ const ICONS: [&str; 8] = [
     include_str!("../assets/icons/chevron-left.svg"),
     include_str!("../assets/icons/panel-left-close.svg"),
     include_str!("../assets/icons/panel-left-open.svg"),
+    include_str!("../assets/icons/chevron-down.svg"),
+    include_str!("../assets/icons/chevron-right.svg"),
+    include_str!("../assets/icons/info.svg"),
+    include_str!("../assets/icons/check.svg"),
+    include_str!("../assets/icons/sliders-horizontal.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
 pub fn icon(icon: Icon, shade: Shade) -> Arc<Image> {
     const NONE: OnceLock<Arc<Image>> = OnceLock::new();
-    static CACHE: [OnceLock<Arc<Image>>; 16] = [NONE; 16];
-    CACHE[icon as usize * 2 + shade as usize]
+    const SHADES: usize = 3;
+    static CACHE: [OnceLock<Arc<Image>>; SHADES * ICONS.len()] = [NONE; SHADES * ICONS.len()];
+    CACHE[icon as usize * SHADES + shade as usize]
         .get_or_init(|| {
             let colour = match shade {
                 Shade::Muted => "#7c7c7c",
                 Shade::White => "#ffffff",
+                Shade::Ink => "#161616",
             };
             let svg = ICONS[icon as usize].replace("currentColor", colour);
             Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))

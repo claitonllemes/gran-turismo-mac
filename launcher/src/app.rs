@@ -61,6 +61,10 @@ pub struct Launcher {
     pub slideshow: screens::home::Slideshow,
     /// The open section of Settings.
     pub settings_tab: screens::settings::Tab,
+    /// Video's Display and Advanced panels are unfolded; they go back to Display open and
+    /// Advanced folded when the launcher restarts.
+    pub video_display: screens::settings::Fold,
+    pub video_advanced: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
     status_generation: u64,
 }
@@ -113,6 +117,8 @@ impl Launcher {
             card: Default::default(),
             slideshow: Default::default(),
             settings_tab: Default::default(),
+            video_display: screens::settings::Fold::new(true),
+            video_advanced: screens::settings::Fold::new(false),
             status_generation: 0,
         }
     }

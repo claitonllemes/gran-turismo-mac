@@ -5,14 +5,20 @@
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, ease_in_out, img,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::{Disableable, FocusableExt};
 
 use prep::i18n::t;
 use prep::tr;
@@ -227,168 +233,449 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
-    let mut out = match this.settings_tab {
+    match this.settings_tab {
         Tab::Video => video(this, p, cx),
         Tab::Controls => super::controls::render(this, p, _window, cx),
         Tab::Card => super::card::render(this, p, _window, cx),
         Tab::Game => game(this, p, cx),
         Tab::Support => support(this, p, cx),
-    };
-    if this.settings_tab == Tab::Video {
-        out.push(any(small(
+    }
+}
+
+/// What most players change first, in one panel: how sharp (resolution), how big (fullscreen)
+/// and what shape (widescreen, and filling a 16:10 screen in races). The image options that
+/// stay on their defaults for almost everyone fold under Advanced, with a line saying which
+/// are on. Each option says in one line what it does; the (i) beside its name adds what the
+/// line leaves out. The game reads the settings when it opens, which only needs saying while
+/// it is open.
+fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    let settings = this.backend.settings.clone();
+    let mut out = Vec::new();
+    if this.backend.busy == Busy::Playing {
+        out.push(any(note(
             p,
+            Tone::Info,
             t(
-                "Os ajustes valem na próxima vez que você abrir o jogo.",
-                "Settings apply the next time you open the game.",
+                "O jogo está aberto: as mudanças valem na próxima vez que ele abrir.",
+                "The game is open: changes apply the next time it opens.",
             ),
         )
-        .px(px(4.))));
+        .my(px(0.))));
     }
+    let mut display = vec![
+        option_row(
+            p,
+            "resolution",
+            t("Resolução", "Resolution"),
+            resolution_hint(settings.resolution),
+            t(
+                "O jogo é desenhado na GPU com pelo menos as linhas da resolução escolhida. O \
+                 menu mostra o tamanho de cada uma.",
+                "The game is drawn on the GPU with at least the lines of the chosen \
+                 resolution. The menu shows the size of each one.",
+            ),
+            resolution_menu(p, &settings, cx),
+        ),
+        toggle(
+            p,
+            "fullscreen",
+            t("Tela cheia", "Fullscreen"),
+            t(
+                "Abre o jogo em tela cheia.",
+                "Opens the game in fullscreen.",
+            ),
+            t(
+                "Durante o jogo, F11 ou o menu (Esc) alternam entre janela e tela cheia.",
+                "While playing, F11 or the menu (Esc) switch between window and fullscreen.",
+            ),
+            settings.fullscreen,
+            true,
+            |s, on| s.fullscreen = on,
+            cx,
+        ),
+        toggle(
+            p,
+            "widescreen",
+            "Widescreen",
+            t("Janela e imagem em 16:9.", "16:9 window and picture."),
+            t(
+                "O jogo desenha em 16:9 mesmo com o save em 4:3, e o save não muda.",
+                "The game draws in 16:9 even with a 4:3 save, and the save does not change.",
+            ),
+            settings.widescreen,
+            true,
+            |s, on| s.widescreen = on,
+            cx,
+        ),
+    ];
+    // Filling the screen needs the 16:9 picture, so it shows under widescreen only when it is on.
+    if settings.widescreen {
+        display.push(any(div().pl(px(20.)).child(toggle(
+            p,
+            "fill-screen",
+            t("Preencher a tela nas corridas", "Fill the screen in races"),
+            t(
+                "Numa tela 16:10, como a do MacBook, a corrida ocupa a tela toda.",
+                "On a 16:10 screen, such as a MacBook's, races use the whole screen.",
+            ),
+            t(
+                "O 3D mostra mais em cima e embaixo; o HUD, o texto e o retrovisor ficam como em \
+                 16:9. Menus, vídeos e o modo foto continuam com faixas. Uma mudança vale na \
+                 corrida seguinte.",
+                "The 3D shows more above and below; the HUD, text and mirror stay as in 16:9. \
+                 Menus, movies and photo mode keep their bars. A change applies from the next \
+                 race.",
+            ),
+            settings.fill_screen,
+            true,
+            |s, on| s.fill_screen = on,
+            cx,
+        ))));
+    }
+    let mut shown = vec![settings.resolution.label()];
+    if settings.fullscreen {
+        shown.push(t("Tela cheia", "Fullscreen"));
+    }
+    if settings.widescreen {
+        shown.push("Widescreen");
+    }
+    out.push(fold(
+        p,
+        "video-display",
+        Icon::Video,
+        t("Tela", "Display"),
+        shown.join(" · "),
+        &this.video_display,
+        |this| &mut this.video_display,
+        display,
+        cx,
+    ));
+    out.push(advanced(this, p, &settings, cx));
     out
 }
 
-/// The window first (it sets the shape), then how the image is drawn, then the video signal.
-fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let settings = this.backend.settings.clone();
-    vec![
-        any(card(
-            p,
-            t("Janela", "Window"),
-            vec![
-                toggle(
-                    p,
-                    "fullscreen",
-                    t("Tela cheia", "Fullscreen"),
-                    t(
-                        "Abre o jogo em tela cheia. F11 alterna durante o jogo, e o menu \
-                     (Esc) também.",
-                        "Opens the game in fullscreen. F11 toggles it while playing, and so \
-                     does the menu (Esc).",
-                    ),
-                    settings.fullscreen,
-                    false,
-                    |s, on| s.fullscreen = on,
-                    cx,
+/// The line under Resolution, for the chosen one.
+fn resolution_hint(resolution: Resolution) -> &'static str {
+    match resolution {
+        Resolution::P1080 => t(
+            "O padrão: nítido e leve para a GPU.",
+            "The default: sharp and light on the GPU.",
+        ),
+        Resolution::P1440 => t(
+            "Mais nítido, e pesa mais na GPU.",
+            "Sharper, and heavier on the GPU.",
+        ),
+        Resolution::P2160 => t(
+            "Desenha como 1440p e amplia com o MetalFX, para manter 60 fps.",
+            "Drawn as 1440p and scaled up with MetalFX, to keep 60 fps.",
+        ),
+    }
+}
+
+/// The chosen resolution in a button; all three in its menu, each with the size the game draws
+/// at, and a check on the chosen one. gpui-component's own caret and check are icons from an
+/// asset source the launcher does not load, so both are the launcher's Lucide icons.
+fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let muted = p.muted;
+    let current = settings.resolution;
+    let widescreen = settings.widescreen;
+    let launcher = cx.entity();
+    any(Button::new("resolution")
+        .accessibility_label(tr!("Resolução: {}", "Resolution: {}", current.label()))
+        .rounded(px(9.))
+        .h(px(34.))
+        .pl(px(14.))
+        .pr(px(10.))
+        .min_w(px(112.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .w_full()
+                .child(div().text_size(px(14.)).child(current.label()))
+                .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.min_w(px(230.));
+            for resolution in Resolution::ALL {
+                let launcher = launcher.clone();
+                let size = resolution.internal_size(widescreen);
+                let chosen = resolution == current;
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .w_full()
+                            .child(div().flex_none().size(px(15.)).when(chosen, |slot| {
+                                slot.child(
+                                    img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)),
+                                )
+                            }))
+                            .child(div().flex_1().child(resolution.label()))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .child(size.clone()),
+                            )
+                    })
+                    .on_click(move |_, _, cx| {
+                        launcher.update(cx, |this, cx| {
+                            change(this, cx, |s| s.resolution = resolution)
+                        });
+                    }),
+                );
+            }
+            menu
+        }))
+}
+
+/// The image options past the console's picture, folded by default: the header names the ones
+/// that are on, so their state shows without unfolding.
+fn advanced(
+    this: &Launcher,
+    p: &Palette,
+    settings: &Settings,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let on: Vec<&str> = [
+        (settings.color32, t("Cor de 32 bits", "32-bit colour")),
+        (settings.progressive, "480p"),
+        (settings.upscale(), "MetalFX"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    let summary = if on.is_empty() {
+        t("Como no PS2", "As on the PS2").to_string()
+    } else {
+        on.join(" · ")
+    };
+    let metalfx_forced = settings.resolution.metalfx();
+    let options = {
+        vec![
+            toggle(
+                p,
+                "color32",
+                t("Cor de 32 bits", "32-bit colour"),
+                t(
+                    "Corridas sem faixas nem pontilhado no céu e na pintura.",
+                    "Races without banding or dither dots in skies and paint.",
                 ),
-                toggle(
-                    p,
-                    "widescreen",
-                    "Widescreen",
-                    t(
-                        "Janela e imagem em 16:9. O jogo desenha em 16:9 mesmo com o save \
-                     em 4:3, e o save não muda.",
-                        "16:9 window and image. The game draws in 16:9 even with a 4:3 save, \
-                     and the save does not change.",
-                    ),
-                    settings.widescreen,
-                    true,
-                    |s, on| s.widescreen = on,
-                    cx,
+                t(
+                    "As corridas saem com 8 bits por cor, em vez dos 5 bits da tela do PS2. Os \
+                     menus não mudam. Desligado, a imagem fica como no console.",
+                    "Races show 8 bits per colour instead of the PS2 screen's 5. The menus do \
+                     not change. Off, the picture stays as on the console.",
                 ),
-                toggle(
-                    p,
-                    "fill-screen",
-                    t("Preencher a tela nas corridas", "Fill the screen in races"),
-                    t(
-                        "Numa tela que não é 16:9, como a do MacBook em tela cheia (16:10), a \
-                     corrida ocupa a tela toda: o 3D mostra mais em cima e embaixo, e o HUD, o \
-                     texto e o retrovisor ficam como em 16:9. Menus, vídeos e o modo foto \
-                     continuam em 16:9 com faixas. Segue o formato da janela (uma mudança \
-                     vale na corrida seguinte) e precisa do widescreen.",
-                        "On a screen that is not 16:9, such as a MacBook's in fullscreen (16:10), \
-                     races fill the whole screen: the 3D shows more above and below, and the \
-                     HUD, text and mirror stay as in 16:9. Menus, movies and photo mode stay \
-                     16:9 with bars. It follows the window's shape (a change \
-                     applies from the next race) and needs widescreen.",
-                    ),
-                    settings.fill_screen,
-                    true,
-                    |s, on| s.fill_screen = on,
-                    cx,
-                ),
-            ],
-        )),
-        any(card(
-            p,
-            t("Resolução", "Resolution"),
-            vec![
-                any(div().flex().flex_row().child(segmented(p, &settings, cx))),
-                any(small(
-                    p,
-                    t(
-                        "O jogo é desenhado na GPU com pelo menos as linhas da resolução escolhida \
-                     (o tamanho embaixo de cada uma). 1080p é o padrão; 1440p deixa a imagem mais \
-                     nítida e pesa mais na GPU. 4K desenha como 1440p e amplia com o MetalFX, para \
-                     manter 60 fps.",
-                        "The game is drawn on the GPU with at least the lines of the chosen \
-                     resolution (the size under each one). 1080p is the default; 1440p makes the \
-                     image sharper and weighs more on the GPU. 4K draws as 1440p and scales up \
-                     with MetalFX, to keep 60 fps.",
-                    ),
-                )
-                .mt(px(12.))),
-            ],
-        )),
-        any(card(
-            p,
-            t("Qualidade", "Quality"),
-            vec![
-                toggle(
-                    p,
-                    "metalfx",
-                    "MetalFX",
-                    t(
-                        "Quando a janela é maior que a imagem, amplia com o MetalFX da Apple: \
-                     bordas e texto mais definidos. Não acrescenta detalhe como uma \
-                     resolução maior.",
-                        "When the window is larger than the image, scales it up with Apple's \
-                     MetalFX: crisper edges and text. It does not add detail like a higher \
-                     resolution.",
-                    ),
-                    settings.metalfx,
-                    false,
-                    |s, on| s.metalfx = on,
-                    cx,
-                ),
-                toggle(
-                    p,
-                    "color32",
-                    t("Cor de 32 bits", "32-bit colour"),
-                    t(
-                        "As corridas saem com 8 bits por cor, em vez dos 5 bits da tela do PS2: \
-                     céu e pintura sem faixas nem pontilhado. Os menus não mudam. Vai além do \
-                     PS2; desligado, a imagem fica como no console.",
-                        "Races show 8 bits per colour instead of the PS2 screen's 5 bits: skies \
-                     and paint without banding or dither dots. The menus do not change. It goes \
-                     beyond the PS2; off, the image stays as on the console.",
-                    ),
-                    settings.color32,
-                    true,
-                    |s, on| s.color32 = on,
-                    cx,
-                ),
-            ],
-        )),
-        any(card(
-            p,
-            t("Sinal de vídeo", "Video signal"),
-            vec![toggle(
+                settings.color32,
+                true,
+                |s, on| s.color32 = on,
+                cx,
+            ),
+            toggle(
                 p,
                 "progressive",
                 t("Progressivo (480p)", "Progressive (480p)"),
                 t(
-                    "As corridas usam o modo 480p do próprio jogo: quadros inteiros, sem \
-                 linhas dobradas. Os menus do jogo seguem em 480i. O save não muda.",
-                    "Races use the game's own 480p mode: full frames, no doubled lines. \
-                 The game's menus stay 480i. The save does not change.",
+                    "Corridas em quadros inteiros, sem linhas dobradas.",
+                    "Races in full frames, without doubled lines.",
+                ),
+                t(
+                    "Usa o modo 480p do próprio jogo. Os menus do jogo seguem em 480i, e o save \
+                     não muda.",
+                    "Uses the game's own 480p mode. The game's menus stay 480i, and the save \
+                     does not change.",
                 ),
                 settings.progressive,
-                false,
+                true,
                 |s, on| s.progressive = on,
                 cx,
-            )],
-        )),
-    ]
+            ),
+            toggle(
+                p,
+                "metalfx",
+                "MetalFX",
+                if metalfx_forced {
+                    t("Sempre ligado em 4K.", "Always on at 4K.")
+                } else {
+                    t(
+                        "Bordas e texto mais definidos quando a janela é maior que a imagem.",
+                        "Crisper edges and text when the window is larger than the picture.",
+                    )
+                },
+                if metalfx_forced {
+                    t(
+                        "Em 4K o jogo desenha como 1440p e o MetalFX amplia até a tela.",
+                        "At 4K the game draws as 1440p and MetalFX scales it up to the screen.",
+                    )
+                } else {
+                    t(
+                        "O ampliador da Apple. Não acrescenta detalhe como uma resolução maior.",
+                        "Apple's upscaler. It does not add detail like a higher resolution does.",
+                    )
+                },
+                settings.upscale(),
+                !metalfx_forced,
+                |s, on| s.metalfx = on,
+                cx,
+            ),
+        ]
+    };
+    fold(
+        p,
+        "video-advanced",
+        Icon::Sliders,
+        t("Avançado", "Advanced"),
+        summary,
+        &this.video_advanced,
+        |this| &mut this.video_advanced,
+        options,
+        cx,
+    )
+}
+
+/// A foldable panel's state, kept in [`Launcher`]: whether it is open, when that last changed
+/// (the height animates for [`FOLD`] after it) and the height its options take open, measured
+/// on each frame they are drawn.
+pub struct Fold {
+    pub open: bool,
+    changed: Option<Instant>,
+    /// Grows with each change, so each animation is a new element and starts from its beginning.
+    turn: u32,
+    height: Rc<Cell<f32>>,
+}
+
+impl Fold {
+    pub fn new(open: bool) -> Fold {
+        Fold {
+            open,
+            changed: None,
+            turn: 0,
+            height: Rc::new(Cell::new(0.)),
+        }
+    }
+
+    fn flip(&mut self) {
+        self.open = !self.open;
+        self.changed = Some(Instant::now());
+        self.turn += 1;
+    }
+
+    /// Still unfolding or folding. Coming back to the screen later shows the panel as it is,
+    /// without playing the last change again.
+    fn moving(&self) -> bool {
+        self.changed.is_some_and(|at| at.elapsed() < FOLD)
+    }
+}
+
+/// How long a panel takes to unfold or fold.
+const FOLD: Duration = Duration::from_millis(240);
+
+/// A panel that folds: its icon and title, a chevron and, folded, a line saying what is set;
+/// unfolded, a hairline across the whole panel under the title, then the options. GPUI does not
+/// animate an automatic height, so the options are measured as they are drawn (a canvas over
+/// them) and the panel animates an explicit height between 0 and that, with the options fading
+/// with it; at rest the height is automatic again.
+#[allow(clippy::too_many_arguments)]
+fn fold(
+    p: &Palette,
+    id: &'static str,
+    icon: Icon,
+    title: &'static str,
+    summary: String,
+    state: &Fold,
+    get: fn(&mut Launcher) -> &mut Fold,
+    children: Vec<AnyElement>,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let open = state.open;
+    let header = div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.))
+        .px(px(22.))
+        .py(px(16.))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            get(this).flip();
+            cx.notify();
+        }))
+        .child(
+            img(crate::art::icon(icon, Shade::Muted))
+                .flex_none()
+                .size(px(16.)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(title.to_uppercase()),
+        )
+        .when(!open, |row| row.child(small(p, summary)))
+        .child(
+            img(crate::art::icon(
+                if open { Icon::Open } else { Icon::Closed },
+                Shade::Muted,
+            ))
+            .flex_none()
+            .size(px(16.)),
+        );
+    let moving = state.moving();
+    let measured = state.height.clone();
+    // The options at their own height, with the canvas that measures them.
+    let options = div()
+        .relative()
+        .flex_none()
+        .border_t_1()
+        .border_color(p.line)
+        .px(px(22.))
+        .pt(px(8.))
+        .pb(px(10.))
+        .children(children)
+        .child(
+            canvas(
+                move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+    let body = (open || moving).then(|| {
+        let clip = div().flex().flex_col().overflow_hidden().child(options);
+        if !moving {
+            return any(clip);
+        }
+        let height = state.height.clone();
+        any(clip.with_animation(
+            SharedString::from(format!("{id}-fold-{}", state.turn)),
+            Animation::new(FOLD).with_easing(ease_in_out),
+            move |clip, delta| {
+                let shown = if open { delta } else { 1. - delta };
+                clip.h(px(height.get() * shown)).opacity(shown)
+            },
+        ))
+    });
+    any(div()
+        .flex()
+        .flex_col()
+        .bg(p.panel)
+        .rounded(px(14.))
+        .overflow_hidden()
+        .child(header)
+        .children(body))
 }
 
 /// The disc, the preparation and the builds: what Home only needs once.
@@ -640,71 +927,23 @@ fn change(this: &mut Launcher, cx: &mut Context<Launcher>, edit: impl FnOnce(&mu
     this.attempt(result, cx);
 }
 
-/// The resolutions side by side: a border around them, a line between them and the
-/// chosen one in red.
-fn segmented(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> gpui::Div {
-    const ALL: [Resolution; 3] = Resolution::ALL;
-    // The inner radius: 9 px of the border minus 1 px of the line.
-    let inner = px(8.);
-    div()
-        .flex()
-        .flex_row()
-        .border_1()
-        .border_color(p.line)
-        .rounded(px(9.))
-        .children(ALL.into_iter().enumerate().map(|(i, resolution)| {
-            let active = resolution == settings.resolution;
-            let size = resolution.internal_size(settings.widescreen);
-            let label = SharedString::from(resolution.label());
-            Button::new(SharedString::from(format!(
-                "resolution-{}",
-                resolution.label()
-            )))
-            .accessibility_label(format!("{label}, {size}"))
-            .toggled(active)
-            .map(|b| if active { b.primary() } else { b.ghost() })
-            .rounded(px(0.))
-            .h_auto()
-            .px(px(22.))
-            .py(px(8.))
-            .when(i == 0, |b| b.rounded_l(inner))
-            .when(i == ALL.len() - 1, |b| b.rounded_r(inner))
-            .when(i > 0, |b| b.border_l_1().border_color(p.line))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(div().text_size(px(14.)).child(label))
-                    .child(div().text_size(px(11.)).opacity(0.75).child(size)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                change(this, cx, |s| s.resolution = resolution);
-            }))
-        }))
-}
-
-/// One option: the name and the hint on the left, the switch on the right, and a hairline
-/// above it when it follows another option in the same panel.
-#[allow(clippy::too_many_arguments)]
-fn toggle(
+/// One option: its name with an (i) whose tooltip adds what the hint leaves out, the hint under
+/// them, and the control on the right. No line between rows: the spacing groups them.
+fn option_row(
     p: &Palette,
     id: &'static str,
     label: &'static str,
     hint: &'static str,
-    value: bool,
-    rule: bool,
-    set: fn(&mut Settings, bool),
-    cx: &mut Context<Launcher>,
+    info: &'static str,
+    control: AnyElement,
 ) -> AnyElement {
-    let launcher = cx.weak_entity();
+    let text = p.text;
     any(div()
         .flex()
         .flex_row()
-        .items_start()
+        .items_center()
         .gap(px(24.))
-        .py(px(12.))
-        .when(rule, |row| row.border_t_1().border_color(p.line))
+        .py(px(10.))
         .child(
             div()
                 .flex()
@@ -712,19 +951,65 @@ fn toggle(
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.))
-                .child(div().text_size(px(14.)).child(label))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(div().text_size(px(14.)).child(label))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("info-{id}")))
+                                .flex_none()
+                                .opacity(0.8)
+                                .hover(|style| style.opacity(1.))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::element(move |_, _| {
+                                        div()
+                                            .max_w(px(300.))
+                                            .py(px(2.))
+                                            .text_size(px(12.))
+                                            .line_height(px(17.))
+                                            .text_color(text)
+                                            .child(info)
+                                    })
+                                    .build(window, cx)
+                                })
+                                .child(
+                                    img(crate::art::icon(Icon::Info, Shade::Muted)).size(px(14.)),
+                                ),
+                        ),
+                )
                 .child(small(p, hint)),
         )
-        .child(
-            div().flex_none().pt(px(2.)).child(
-                Switch::new(id)
-                    .checked(value)
-                    .color(p.ink)
-                    .accessibility_label(label)
-                    .on_click(move |on, _, cx| {
-                        let on = *on;
-                        let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
-                    }),
-            ),
-        ))
+        .child(div().flex_none().child(control)))
+}
+
+/// An [`option_row`] with a switch; a disabled one shows its value and cannot change.
+#[allow(clippy::too_many_arguments)]
+fn toggle(
+    p: &Palette,
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    info: &'static str,
+    value: bool,
+    enabled: bool,
+    set: fn(&mut Settings, bool),
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let launcher = cx.weak_entity();
+    let switch = Switch::new(id)
+        .checked(value)
+        .color(p.ink)
+        .disabled(!enabled)
+        // No ring around a switch the mouse just flipped: the thumb already shows the change.
+        .focus_ring(false)
+        .accessibility_label(label)
+        .on_click(move |on, _, cx| {
+            let on = *on;
+            let _ = launcher.update(cx, |this, cx| change(this, cx, |s| set(s, on)));
+        });
+    option_row(p, id, label, hint, info, any(switch))
 }
