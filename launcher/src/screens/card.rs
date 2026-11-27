@@ -873,7 +873,7 @@ fn backups(
                 ui::destructive_button(
                     p,
                     ElementId::Name(format!("delete-{}", backup.name).into()),
-                    t("Excluir…", "Delete…"),
+                    t("Excluir", "Delete"),
                 )
                 .disabled(working)
                 .on_click(cx.listener(move |_, _, _, cx| confirm_delete(&delete, cx))),
