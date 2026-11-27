@@ -109,12 +109,12 @@ fn stage(this: &Launcher) -> Stage {
             tone: Tone::Info,
         },
         Busy::Preparing if this.prep.cancelling => Stage {
-            title: t("Cancelando…", "Cancelling…"),
+            title: t("Cancelando", "Cancelling"),
             detail: String::new(),
             tone: Tone::Info,
         },
         Busy::Preparing => Stage {
-            title: t("Instalando…", "Installing…"),
+            title: t("Instalando", "Installing"),
             detail: running_step(this).unwrap_or_else(|| {
                 t(
                     "Traduzindo e compilando o jogo.",
@@ -470,7 +470,7 @@ pub fn render(
                 ui::big_secondary_button(
                     "cancel-prepare",
                     if this.prep.cancelling {
-                        t("Cancelando…", "Cancelling…")
+                        t("Cancelando", "Cancelling")
                     } else {
                         t("Cancelar", "Cancel")
                     },
