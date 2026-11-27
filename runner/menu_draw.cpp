@@ -285,14 +285,14 @@ void option(CGContextRef ctx, double u, const Row &row, bool selected, double x,
 }
 
 // The panel's measures, in units of a 600-line picture. The size is fixed, so switching sections does not move anything.
-constexpr double kPanelW = 820, kPanelH = 500, kPad = 14, kSidebarW = 176, kFooterH = 46, kItemH = 38, kItemGap = 4, kRowH = 34,
+constexpr double kPanelW = 820, kPanelH = 500, kPad = 14, kInset = 10, kSidebarW = 204, kFooterH = 46, kItemH = 38, kItemGap = 4, kRowH = 34,
                  kCardHeader = 62, kHintH = 66;
 
 void panel(CGContextRef ctx, const View &view, double width, double height, double u) {
     const double pw = std::min(kPanelW * u, width - 40 * u), ph = std::min(kPanelH * u, height - 24 * u);
     const double px = (width - pw) / 2, py = (height - ph) / 2;
 
-    // The game dims behind the launcher's grey frame with a soft shadow. The shadow's offset is in the unflipped space: negative goes down.
+    // The game dims behind the launcher's grey window with a soft shadow. The shadow's offset is in the unflipped space: negative goes down.
     fill(ctx, hex(0x000000, 0.55));
     CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
     CGContextSaveGState(ctx);
@@ -305,47 +305,50 @@ void panel(CGContextRef ctx, const View &view, double width, double height, doub
     CGColorRelease(shadow_color);
     CGColorSpaceRelease(space);
 
-    // The sidebar: the game's name, the title, then the sections like the launcher's.
-    const double sx = px + kPad * u, text_x = sx + 12 * u;
-    if (!view.brand.empty()) Text(view.brand, kSemiBold, 10.5 * u, kMuted, 1.1 * u).draw(ctx, text_x, py + 32 * u);
-    Text(view.title, kSemiBold, 26 * u, kInk).draw(ctx, text_x, py + 60 * u);
+    // The sidebar, as in the launcher: a white card with a thin edge holding the game's name, the title and the sections.
+    const double sx = px + kInset * u, sy = py + kInset * u, sw = kSidebarW * u, sh = ph - 2 * kInset * u;
+    round_rect(ctx, sx, sy, sw, sh, 16 * u, kPanel);
+    round_frame(ctx, sx, sy, sw, sh, 16 * u, std::max(1.0, u), kLine);
+    const double item_x = sx + 12 * u, item_w = sw - 24 * u, text_x = item_x + 12 * u;
+    if (!view.brand.empty()) Text(view.brand, kSemiBold, 10.5 * u, kMuted, 1.1 * u).draw(ctx, text_x, sy + 28 * u);
+    Text(view.title, kSemiBold, 26 * u, kInk).draw(ctx, text_x, sy + 56 * u);
     for (std::size_t i = 0; i < view.sections.size(); ++i) {
-        const double iy = py + 92 * u + static_cast<double>(i) * (kItemH + kItemGap) * u;
+        const double iy = sy + 86 * u + static_cast<double>(i) * (kItemH + kItemGap) * u;
         const bool chosen = static_cast<int>(i) == view.section;
-        if (chosen) round_rect(ctx, sx, iy, kSidebarW * u, kItemH * u, 10 * u, kInk);
+        if (chosen) round_rect(ctx, item_x, iy, item_w, kItemH * u, 9 * u, kInk);
         Text(view.sections[i], chosen ? kMedium : kRegular, 15 * u, chosen ? kWhite : kMuted).draw(ctx, text_x, iy + kItemH * u / 2);
     }
 
-    // The chosen section's card.
-    const double cx = sx + (kSidebarW + 12) * u, cy = py + kPad * u, cw = px + pw - kPad * u - cx, ch = ph - kPad * u - kFooterH * u;
-    round_rect(ctx, cx, cy, cw, ch, 16 * u, kPanel);
+    // The chosen section's options, straight on the grey backdrop like the launcher's screens.
+    const double cx = sx + sw + 14 * u, cy = py + kPad * u, cw = px + pw - kPad * u - cx, ch = ph - kPad * u - kFooterH * u;
     if (view.section >= 0 && view.section < static_cast<int>(view.sections.size()))
-        Text(view.sections[view.section], kSemiBold, 20 * u, kInk).draw(ctx, cx + 22 * u, cy + 34 * u);
+        Text(view.sections[view.section], kSemiBold, 20 * u, kInk).draw(ctx, cx + 12 * u, cy + 26 * u);
 
-    // The rows, scrolled so the chosen one stays in view when a section holds more than the card.
-    const double rows_top = cy + kCardHeader * u, rows_h = ch - kCardHeader * u - kHintH * u - 6 * u;
+    // The rows, scrolled so the chosen one stays in view when a section holds more than the space.
+    const double rows_top = cy + kCardHeader * u - 8 * u, rows_h = ch - (kCardHeader - 8) * u - kHintH * u - 6 * u;
     const int count = static_cast<int>(view.rows.size()), visible = std::max(1, static_cast<int>(rows_h / (kRowH * u)));
     const int first = std::clamp(view.selected - visible + 1, 0, std::max(0, count - visible));
     for (int i = first; i < count && i < first + visible; ++i)
-        option(ctx, u, view.rows[i], i == view.selected, cx + 10 * u, rows_top + (i - first) * kRowH * u, cw - 20 * u, kRowH * u - 2 * u);
-    if (first > 0) chevron_up(ctx, cx + cw - 30 * u, cy + 34 * u, 9 * u, true, 1.6 * u, kMuted);
-    if (first + visible < count) chevron_up(ctx, cx + cw - 30 * u, cy + 34 * u + (first > 0 ? 10 * u : 0), 9 * u, false, 1.6 * u, kMuted);
+        option(ctx, u, view.rows[i], i == view.selected, cx, rows_top + (i - first) * kRowH * u, cw, kRowH * u - 2 * u);
+    if (first > 0) chevron_up(ctx, cx + cw - 20 * u, cy + 26 * u, 9 * u, true, 1.6 * u, kMuted);
+    if (first + visible < count) chevron_up(ctx, cx + cw - 20 * u, cy + 26 * u + (first > 0 ? 10 * u : 0), 9 * u, false, 1.6 * u, kMuted);
 
     // What the chosen option does.
     const double hint_y = cy + ch - kHintH * u;
     fill(ctx, kLine);
-    CGContextFillRect(ctx, CGRectMake(cx + 22 * u, hint_y, cw - 44 * u, std::max(1.0, u)));
-    const std::vector<CTLineRef> lines = wrap(view.hint, kRegular, 13 * u, kMuted, cw - 44 * u, 2);
+    CGContextFillRect(ctx, CGRectMake(cx + 12 * u, hint_y, cw - 24 * u, std::max(1.0, u)));
+    const std::vector<CTLineRef> lines = wrap(view.hint, kRegular, 13 * u, kMuted, cw - 24 * u, 2);
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        CGContextSetTextPosition(ctx, cx + 22 * u, hint_y + 26 * u + static_cast<double>(i) * 19 * u);
+        CGContextSetTextPosition(ctx, cx + 12 * u, hint_y + 26 * u + static_cast<double>(i) * 19 * u);
         CTLineDraw(lines[i], ctx);
         CFRelease(lines[i]);
     }
 
     // The keys along the bottom, or what a save or load just reported.
-    const double footer_middle = py + ph - kFooterH * u / 2;
-    if (!view.toast.empty()) note(ctx, u, px + pw / 2, footer_middle - 14 * u, 28 * u, view.toast, view.tone, 13 * u);
-    else keys(ctx, u, px + pw / 2, footer_middle, view.keys);
+    // Centred under the options, beside the sidebar.
+    const double footer_middle = py + ph - kFooterH * u / 2, footer_centre = cx + cw / 2;
+    if (!view.toast.empty()) note(ctx, u, footer_centre, footer_middle - 14 * u, 28 * u, view.toast, view.tone, 13 * u);
+    else keys(ctx, u, footer_centre, footer_middle, view.keys);
 }
 
 }
