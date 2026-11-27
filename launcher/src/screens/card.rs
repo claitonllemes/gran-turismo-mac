@@ -461,8 +461,10 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
         None => t("Nenhum backup ainda", "No backups yet").into(),
     };
 
-    let actions = ui::row()
-        .mt(px(16.))
+    let actions = div()
+        .flex()
+        .flex_row()
+        .gap(px(10.))
         .child(
             ui::button("card-backup", t("Fazer backup", "Back Up"))
                 .primary()
@@ -481,11 +483,12 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
                 .on_click(cx.listener(|_, _, _, cx| choose_save(cx))),
         );
 
-    let info = div()
+    // What is on the card on the left, what to do with it on the right; they stack when the
+    // window is too narrow for both.
+    let status = div()
         .flex()
         .flex_col()
-        .flex_1()
-        .min_w_0()
+        .min_w(px(200.))
         .child(
             div()
                 .mb(px(4.))
@@ -501,17 +504,38 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(headline),
         )
-        .children(detail.map(|d| muted(p, d).text_size(px(13.)).mt(px(2.))))
-        .children(formatted.map(|c| meter(c, p)))
-        .children(problem)
+        .children(detail.map(|d| muted(p, d).text_size(px(13.)).mt(px(2.))));
+    let side = div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(10.))
         .child(actions)
-        .child(small(p, last_backup).mt(px(10.)));
+        .child(small(p, last_backup));
+    let top = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .justify_between()
+        .gap(px(16.))
+        .child(status)
+        .child(side);
+
+    let info = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .child(top)
+        .children(problem)
+        .children(formatted.map(|c| meter(c, p)));
 
     any(div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(30.))
+        .gap(px(32.))
         .bg(p.panel)
         .rounded(px(14.))
         .px(px(30.))
@@ -557,7 +581,8 @@ fn illustration(present: bool, gt4: bool) -> gpui::Div {
         })
 }
 
-/// How full the card is: a bar and the space in words.
+/// How full the card is: the bar across the panel, the space used under its left end and the
+/// space free under its right end.
 fn meter(card: &Card, p: &Palette) -> gpui::Div {
     let used: u32 = card.saves.iter().map(|s| s.kib).sum();
     let total = (used + card.free_kib).max(1);
@@ -565,9 +590,8 @@ fn meter(card: &Card, p: &Palette) -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .mt(px(14.))
-        .max_w(px(360.))
+        .gap(px(8.))
+        .mt(px(24.))
         .child(
             div()
                 .h(px(6.))
@@ -583,15 +607,19 @@ fn meter(card: &Card, p: &Palette) -> gpui::Div {
                         .w(relative(if used > 0 { share.max(0.02) } else { 0. })),
                 ),
         )
-        .child(small(
-            p,
-            tr!(
-                "{} usados · {} livres de 8 MiB",
-                "{} used · {} free of 8 MiB",
-                kib(used),
-                kib(card.free_kib)
-            ),
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .gap(px(12.))
+                .text_size(px(13.))
+                .child(tr!("{} usados", "{} used", kib(used)))
+                .child(muted(
+                    p,
+                    tr!("{} livres de 8 MiB", "{} free of 8 MiB", kib(card.free_kib)),
+                )),
+        )
 }
 
 /// The saves on the card, newest first. A GT4 save reads as the game's name with its directory
