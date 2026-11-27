@@ -12,7 +12,6 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 
 use prep::i18n::t;
-use prep::kit::Engine;
 use prep::tr;
 
 use crate::art::Photo;
@@ -477,38 +476,6 @@ impl Launcher {
         })
         .detach();
         cx.notify();
-    }
-
-    /// `0.1.0 · 161`, with a DEV badge when the engine is the repository (`cargo run`) and not
-    /// the app's kit.
-    pub fn version(&self, p: &Palette) -> gpui::Div {
-        let dev = matches!(self.backend.engine, Engine::Source(_));
-        let build = self
-            .backend
-            .build
-            .as_ref()
-            .map_or("?".to_string(), |b| b.short());
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .child(ui::small(
-                p,
-                format!("{} · {build}", env!("CARGO_PKG_VERSION")),
-            ))
-            .when(dev, |row| {
-                row.child(
-                    div()
-                        .px(px(5.))
-                        .rounded(px(4.))
-                        .bg(p.accent)
-                        .text_color(gpui::white())
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::BOLD)
-                        .child("DEV"),
-                )
-            })
     }
 
     fn body(

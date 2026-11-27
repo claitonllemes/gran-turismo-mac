@@ -16,11 +16,14 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::popover::Popover;
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable, FocusableExt};
 
+use gpui::Anchor;
 use prep::i18n::t;
+use prep::kit::Engine;
 use prep::tr;
 
 use crate::app::{Launcher, Removal, Screen};
@@ -125,9 +128,13 @@ pub const LIGHTS: (f32, f32) = (INSET + 14., INSET + 14.);
 /// The traffic lights' centre line, which the toggle and the breadcrumb share.
 const TOP_ROW_Y: f32 = LIGHTS.1 + 7.;
 
-/// The toggle's side (its hover is square) and its top on the traffic lights' line.
-const TOGGLE: f32 = 32.;
+/// The toggle's gap to the open panel's top and right edges: the same on both sides, so its
+/// hover sits square in the panel's corner, with its radius concentric to the panel's.
+const TOGGLE_PAD: f32 = 8.;
+/// The toggle's side (its hover is square), centred on the traffic lights' line.
+const TOGGLE: f32 = 2. * (TOP_ROW_Y - INSET - TOGGLE_PAD);
 const TOGGLE_Y: f32 = TOP_ROW_Y - TOGGLE / 2.;
+const TOGGLE_RADIUS: f32 = SIDEBAR_RADIUS - TOGGLE_PAD;
 
 fn panel_width(collapsed: bool) -> f32 {
     if collapsed {
@@ -227,14 +234,14 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
         // The first row starts under the traffic lights and the open panel's toggle, at the same
         // height open or collapsed, so the icons never move up or down.
         .pt(px(TOGGLE_Y + TOGGLE + 10. - INSET))
-        .pb(px(10.))
+        .pb(px(12.))
         .px(px(12.))
         .gap(px(4.))
         .child(back)
         .child(div().h(px(14.)))
         .children(sections)
         .child(div().flex_1())
-        .child(about(this, p, k, cx));
+        .child(about(this, p, cx));
     div()
         .flex_none()
         .h_full()
@@ -264,7 +271,7 @@ fn sidebar_toggle(
         .items_center()
         .justify_center()
         .size(px(TOGGLE))
-        .rounded(px(8.))
+        .rounded(px(TOGGLE_RADIUS))
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
@@ -299,7 +306,7 @@ pub fn toolbar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<
     // traffic lights, so it sits just past the panel's edge, before the breadcrumb.
     let toggle_x = lerp(
         sidebar_width(true) + 8.,
-        INSET + SIDEBAR_W - 10. - TOGGLE,
+        INSET + SIDEBAR_W - TOGGLE_PAD - TOGGLE,
         k,
     );
     let crumb_x = lerp(
@@ -327,89 +334,107 @@ pub fn toolbar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<
     vec![any(toggle), any(breadcrumb)]
 }
 
-/// The foot of the sidebar: the app, its version and build, and the DEV badge for a repository
-/// engine. Hovered it shows the full versions (the commit, the build the game was installed
-/// with); clicked it copies them for a problem report. Collapsed it keeps the build number.
-fn about(
-    this: &Launcher,
-    p: &Palette,
-    k: f32,
-    cx: &mut Context<Launcher>,
-) -> gpui::Stateful<gpui::Div> {
-    // The short form and the long one swap half-way, each fading in.
-    let collapsed = k < 0.5;
+/// The foot of the sidebar: an (i) in the icons' column, open or collapsed. Clicked it opens a
+/// popover above it with the app, its version and build, the DEV badge for a repository engine,
+/// the full versions (the commit, the build the game was installed with) and a button that
+/// copies them for a problem report.
+fn about(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let lines: Vec<SharedString> = super::home::version_lines(this)
         .into_iter()
         .map(SharedString::from)
         .collect();
-    let copied = lines.join("\n");
     let build = this
         .backend
         .build
         .as_ref()
         .map_or("?".to_string(), |b| b.short());
-    let text = p.text;
-    let faint = p.muted;
-    let hover_bg = if collapsed { p.line } else { p.panel_2 };
-    div()
-        .id("settings-about")
-        .w_full()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(3.))
-        .mt(px(8.))
-        .pt(px(10.))
-        .pb(px(8.))
-        .border_t_1()
-        .border_color(p.line)
-        .rounded_b(px(9.))
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg))
-        .map(|col| {
-            let col = col.opacity((2. * k - 1.).abs());
-            // Lined up with the icons above.
-            let col = col.px(px((ITEM - 18.) / 2.));
-            if collapsed {
-                col.child(small(p, build))
-            } else {
-                col.child(
+    let short: SharedString = format!("{} · {build}", env!("CARGO_PKG_VERSION")).into();
+    let dev = matches!(this.backend.engine, Engine::Source(_));
+    let launcher = cx.entity().downgrade();
+    let palette = *p;
+    let trigger = Button::new("settings-about")
+        .ghost()
+        .accessibility_label(t("Sobre", "About"))
+        .tooltip(t("Sobre", "About"))
+        .size(px(ITEM))
+        .rounded(px(ITEM_RADIUS))
+        .child(img(crate::art::icon(Icon::Info, Shade::Muted)).size(px(18.)));
+    any(Popover::new("settings-about-popover")
+        .anchor(Anchor::BottomLeft)
+        .offset(px(6.))
+        .trigger(trigger)
+        .content(move |_, _, cx| {
+            let p = &palette;
+            let copied = lines.join("\n");
+            let launcher = launcher.clone();
+            let popover = cx.entity().downgrade();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .w(px(300.))
+                .p(px(4.))
+                .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(p.text)
                         .font_weight(FontWeight::MEDIUM)
                         .child(t("Gran Turismo 4 para macOS", "Gran Turismo 4 for macOS")),
                 )
-                .child(this.version(p))
-            }
-        })
-        .tooltip(move |window, cx| {
-            let lines = lines.clone();
-            Tooltip::element(move |_, _| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .max_w(px(340.))
-                    .py(px(2.))
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(text)
-                    .children(lines.clone())
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .text_color(faint)
-                            .child(t("Clique para copiar", "Click to copy")),
-                    )
-            })
-            .build(window, cx)
-        })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-            this.notice = Some(t("Versão copiada.", "Version copied.").into());
-            cx.notify();
+                .child(version_row(p, short.clone(), dev))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .mt(px(6.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(p.line)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(p.muted)
+                        .children(lines.clone()),
+                )
+                .child(
+                    // A row, so the button is only as wide as its label.
+                    div().flex().flex_row().mt(px(8.)).child(
+                        ui::button("settings-about-copy", t("Copiar versões", "Copy Versions"))
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                let _ = launcher.update(cx, |this, cx| {
+                                    this.notice =
+                                        Some(t("Versões copiadas.", "Versions copied.").into());
+                                    cx.notify();
+                                });
+                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            }),
+                    ),
+                )
         }))
+}
+
+/// `0.1.0 · 161`, with a DEV badge when the engine is the repository (`cargo run`) and not the
+/// app's kit.
+fn version_row(p: &Palette, short: SharedString, dev: bool) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .child(small(p, short))
+        .when(dev, |row| {
+            row.child(
+                div()
+                    .px(px(5.))
+                    .rounded(px(4.))
+                    .bg(p.accent)
+                    .text_color(gpui::white())
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("DEV"),
+            )
+        })
 }
 
 /// One sidebar row: the icon and, open, the name; the open section is the ink pill. Collapsed
@@ -442,7 +467,7 @@ fn item(
         // The icon keeps its place, open or collapsed: only the row's width changes.
         .pl(px((ITEM - 18.) / 2.))
         .overflow_hidden()
-        .rounded(px(9.))
+        .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
         .text_size(px(14.))
         .when(k == 0., |row| {
@@ -473,6 +498,8 @@ fn item(
 
 /// A sidebar row's height, and its side collapsed.
 const ITEM: f32 = 36.;
+/// A sidebar row's corners.
+const ITEM_RADIUS: f32 = 9.;
 
 pub fn render(
     this: &mut Launcher,
