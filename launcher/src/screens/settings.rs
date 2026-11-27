@@ -241,7 +241,7 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
         .child(div().h(px(14.)))
         .children(sections)
         .child(div().flex_1())
-        .child(about(this, p, cx));
+        .child(about(this, p, k, inner, cx));
     div()
         .flex_none()
         .h_full()
@@ -334,11 +334,18 @@ pub fn toolbar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<
     vec![any(toggle), any(breadcrumb)]
 }
 
-/// The foot of the sidebar: an (i) in the icons' column, open or collapsed. Clicked it opens a
-/// popover above it with the app, its version and build, the DEV badge for a repository engine,
+/// The foot of the sidebar: an (i) in the icons' column and, open, the version and build beside
+/// it, faint; it grows with the panel like the rows above (`k` and `inner` as in [`item`]).
+/// Clicked it opens a popover above it with the app, its version and build, the DEV badge for a repository engine,
 /// the full versions (the commit, the build the game was installed with) and a button that
 /// copies them for a problem report.
-fn about(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+fn about(
+    this: &Launcher,
+    p: &Palette,
+    k: f32,
+    inner: f32,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
     let lines: Vec<SharedString> = super::home::version_lines(this)
         .into_iter()
         .map(SharedString::from)
@@ -347,7 +354,7 @@ fn about(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement
         .backend
         .build
         .as_ref()
-        .map_or("?".to_string(), |b| b.short());
+        .map_or("?".to_string(), |b| b.number.to_string());
     let short: SharedString = format!("{} · {build}", env!("CARGO_PKG_VERSION")).into();
     let dev = matches!(this.backend.engine, Engine::Source(_));
     let launcher = cx.entity().downgrade();
@@ -356,9 +363,35 @@ fn about(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement
         .ghost()
         .accessibility_label(t("Sobre", "About"))
         .tooltip(t("Sobre", "About"))
-        .size(px(ITEM))
+        .h(px(ITEM))
+        .w(px(lerp(ITEM, inner, k)))
+        // The icon keeps its place, open or collapsed, as in the rows above.
+        .px(px((ITEM - 18.) / 2.))
         .rounded(px(ITEM_RADIUS))
-        .child(img(crate::art::icon(Icon::Info, Shade::Muted)).size(px(18.)));
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    img(crate::art::icon(Icon::Info, Shade::Muted))
+                        .flex_none()
+                        .size(px(18.)),
+                )
+                .when(k > 0., |row| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .opacity(k)
+                            .child(short.clone()),
+                    )
+                }),
+        );
     any(Popover::new("settings-about-popover")
         .anchor(Anchor::BottomLeft)
         .offset(px(6.))

@@ -78,10 +78,6 @@ impl Build {
         }
     }
 
-    /// `161`, `161+` with local changes: short enough for the sidebar.
-    pub fn short(&self) -> String {
-        format!("{}{}", self.number, if self.dirty { "+" } else { "" })
-    }
 }
 
 /// `build 161 (a26871a)` or "unknown build".
