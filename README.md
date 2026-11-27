@@ -111,6 +111,8 @@ With the menu open the PS2 receives nothing from the keyboard or the controller,
 
 GT4's own default controller setup (Options, DUALSHOCK 2 button config) accelerates with Cross, brakes with Square, shifts a manual gearbox up with R2 and down with L2, and puts the rear view on L1. So the default mapping, in `gt4-run` and in the launcher, puts the triggers on the pedals: RT on Cross and LT on Square, next to A and X. R2 and L2 keep the keys 1 and 2 and have no controller input by default; a manual-gearbox driver gives them one on the launcher's Controls screen, which has a second controller column for this.
 
+GT4 reads every stick axis through its own curve, which treats about 29% of each half around the centre as centre: made for the DualShock 2, on a Mac controller it leaves the steering dead and then too steep. So the runner, always and on all four axes, maps a stick past a small host dead zone (10%) onto the part of the byte outside that band, and the game sees the stick almost in proportion (#149). On top of that the menu's Steering row can bend the left stick's X (linear, 1.5 or 2) for finer corrections (#165).
+
 In a race, R3 + D-pad up and down zoom the camera in and out, and L3 + R3 resets it (the FoV zoom under Native hooks); the menu's Zoom row sets the same value. With Camera 360 on, the right stick X turns the chase camera.
 
 ## MetalFX
@@ -119,7 +121,7 @@ With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the picture re
 
 ## Credits
 
-The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause). Several fixes and much of the GT4 knowledge come from [GT4Recomp](https://github.com/moesuito/gt4-staticrecomp) (MIT, João Alano and GT4Recomp contributors), the Windows recompilation of the same game: the SPU2 release fix, the license demo guard (`gt4/license.cpp`), the FoV zoom's site and rule (`gt4/fov.cpp`), the 360-degree camera's sites and rule (`gt4/camera.cpp`), the sites, formulas and scene rule for races at the screen's shape (`gt4/aspect.cpp`), the idea of the launcher's disc and settings checks (#148) and addresses and findings cited in the issues.
+The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause). Several fixes and much of the GT4 knowledge come from [GT4Recomp](https://github.com/moesuito/gt4-staticrecomp) (MIT, João Alano and GT4Recomp contributors), the Windows recompilation of the same game: the SPU2 release fix, the license demo guard (`gt4/license.cpp`), the FoV zoom's site and rule (`gt4/fov.cpp`), the 360-degree camera's sites and rule (`gt4/camera.cpp`), the sites, formulas and scene rule for races at the screen's shape (`gt4/aspect.cpp`), the idea of the steering response curve (#165), the idea of the launcher's disc and settings checks (#148) and addresses and findings cited in the issues.
 
 The app includes [SDL2](https://www.libsdl.org) (zlib) and [Ninja](https://ninja-build.org) (Apache 2.0); the licenses go in `Contents/Resources/kit/licenses`.
 
