@@ -64,6 +64,7 @@ pub struct Launcher {
     pub prepare_screen: screens::prepare::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
+    pub slideshow: screens::home::Slideshow,
     /// The open section of Settings.
     pub settings_tab: screens::settings::Tab,
     /// Grows with each status check; only the latest check's result is kept.
@@ -99,6 +100,7 @@ impl Launcher {
             async {}
         })
         .detach();
+        screens::home::start_slideshow(cx);
         let backend = Backend::new();
         // The first check runs before the window shows, so Home never draws an empty state.
         let status = crate::state::status(&backend.status_inputs());
@@ -114,6 +116,7 @@ impl Launcher {
             prepare_screen: Default::default(),
             controls: Default::default(),
             card: Default::default(),
+            slideshow: Default::default(),
             settings_tab: Default::default(),
             status_generation: 0,
         }
@@ -523,7 +526,7 @@ impl Launcher {
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
         let photo_h = HEADER_H * 1.5;
-        let photo_w = photo_h * 1400. / 751.;
+        let photo_w = photo_h * crate::art::REAR_ASPECT;
         let back_text = (p.muted, p.text);
         div()
             .relative()

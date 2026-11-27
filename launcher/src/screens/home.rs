@@ -2,9 +2,9 @@
 //! or what stands before it: the disc, the tools, the preparation). A gear leads to Settings.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, img,
-    prelude::FluentBuilder, px, relative,
+    Animation, AnimationExt, AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div,
+    ease_in_out, img, prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
@@ -23,6 +23,69 @@ use crate::prepare::StepState;
 use crate::state::{Busy, GameExit, duration};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, card, muted, note, row, small};
+
+/// Home's photos, in the order they take turns.
+const SLIDES: [Photo; 2] = [Photo::Front, Photo::Rear];
+/// How long each photo stays before the next one fades in over it.
+const HOLD: Duration = Duration::from_secs(8);
+const FADE: Duration = Duration::from_millis(1600);
+
+/// Which of Home's photos shows: the slide count since the launcher opened.
+#[derive(Default)]
+pub struct Slideshow {
+    turn: usize,
+}
+
+/// Advances Home's photo every hold and fade. Between fades nothing redraws: a timer moves the
+/// turn, and only the fade itself animates, once (#176).
+pub fn start_slideshow(cx: &mut Context<Launcher>) {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(HOLD + FADE).await;
+            let alive = this.update(cx, |this, cx| {
+                this.slideshow.turn += 1;
+                if this.screen == Screen::Home {
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// The photo behind Home: the current slide fading in over the previous one. Before the first
+/// turn the next slide already sits under the first, hidden by it, so it is decoded by the time
+/// it fades in.
+fn photo(this: &Launcher) -> AnyElement {
+    let layer = |photo: Photo| {
+        img(crate::art::image(photo))
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+    };
+    let turn = this.slideshow.turn;
+    let current = SLIDES[turn % SLIDES.len()];
+    let under = SLIDES[(turn + SLIDES.len() - 1) % SLIDES.len()];
+    let stack = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(layer(under));
+    if turn == 0 {
+        return any(stack.child(layer(current)));
+    }
+    any(stack.child(layer(current).with_animation(
+        ("home-photo", turn),
+        Animation::new(FADE).with_easing(ease_in_out),
+        |photo, delta| photo.opacity(delta),
+    )))
+}
 
 /// What Home says about the game, from the most to the least urgent.
 struct Stage {
@@ -488,14 +551,7 @@ pub fn render(
         .size_full()
         .overflow_hidden()
         .bg(p.bg)
-        .child(
-            img(crate::art::image(Photo::Front))
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .object_fit(ObjectFit::Cover),
-        )
+        .child(photo(this))
         .child(top)
         .child(bottom)
 }
