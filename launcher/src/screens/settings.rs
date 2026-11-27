@@ -395,6 +395,8 @@ fn about(
     any(Popover::new("settings-about-popover")
         .anchor(Anchor::BottomLeft)
         .offset(px(6.))
+        // The launcher's corners, like the sidebar and the cards.
+        .rounded(px(SIDEBAR_RADIUS))
         .trigger(trigger)
         .content(move |_, _, cx| {
             let p = &palette;
@@ -432,8 +434,8 @@ fn about(
                 .child(
                     // A row, so the button is only as wide as its label.
                     div().flex().flex_row().mt(px(8.)).child(
-                        ui::button("settings-about-copy", t("Copiar versões", "Copy Versions"))
-                            .on_click(move |_, window, cx| {
+                        ui::button("settings-about-copy", t("Copiar", "Copy")).on_click(
+                            move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 let _ = launcher.update(cx, |this, cx| {
                                     this.notice =
@@ -441,7 +443,8 @@ fn about(
                                     cx.notify();
                                 });
                                 let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            }),
+                            },
+                        ),
                     ),
                 )
         }))
