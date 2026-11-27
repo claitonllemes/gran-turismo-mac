@@ -530,7 +530,7 @@ fn hero(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher>) -
 
     let mut problem: Option<AnyElement> = None;
     let (headline, detail): (String, Option<String>) = match read {
-        None => (t("Lendo o card…", "Reading the card…").into(), None),
+        None => (t("Lendo o card", "Reading the card").into(), None),
         Some(s) if !s.exists => (
             t("Nenhum memory card ainda", "No memory card yet").into(),
             Some(
@@ -941,7 +941,7 @@ fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher
                  up first.",
             ),
             any(
-                ui::button("card-import", t("Escolher .ps2…", "Choose .ps2…"))
+                ui::button("card-import", t("Escolher .ps2", "Choose .ps2"))
                     .disabled(playing || working)
                     .on_click(cx.listener(|_, _, _, cx| choose_import(cx))),
             ),
@@ -959,7 +959,7 @@ fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher
                 "The copy is in PCSX2's format (8 MiB with ECC) and opens in PCSX2 or on \
                  another Mac.",
             ),
-            any(ui::button("card-export", t("Exportar…", "Export…"))
+            any(ui::button("card-export", t("Exportar", "Export"))
                 .disabled(!exists || working)
                 .on_click(cx.listener(|_, _, _, cx| choose_export(cx)))),
         ),

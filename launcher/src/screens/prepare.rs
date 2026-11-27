@@ -137,7 +137,7 @@ pub fn render(
         .find(|&(step, _)| prep.step(step).state == StepState::Error)
         .map(|(_, label)| label);
     let state = if running && prep.cancelling {
-        t("Cancelando…", "Cancelling…").to_string()
+        t("Cancelando", "Cancelling").to_string()
     } else if running {
         let seconds = prep
             .started

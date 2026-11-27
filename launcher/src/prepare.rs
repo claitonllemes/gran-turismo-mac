@@ -202,8 +202,8 @@ impl Prep {
                 self.push(
                     LogKind::Info,
                     tr!(
-                        "rodada {round}/{rounds}: {frames} quadros…",
-                        "round {round}/{rounds}: {frames} frames…"
+                        "rodada {round}/{rounds}: {frames} quadros",
+                        "round {round}/{rounds}: {frames} frames"
                     ),
                 );
             }

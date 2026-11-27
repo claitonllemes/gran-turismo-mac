@@ -53,7 +53,7 @@ fn main() {
             name: "Gran Turismo 4".into(),
             items: vec![
                 MenuItem::action(t("Abrir a pasta de logs", "Open Logs Folder"), OpenLogs),
-                MenuItem::action(t("Exportar logs…", "Export Logs…"), ExportLogs),
+                MenuItem::action(t("Exportar logs", "Export Logs"), ExportLogs),
                 MenuItem::separator(),
                 MenuItem::action(t("Sair do Gran Turismo 4", "Quit Gran Turismo 4"), Quit),
             ],

@@ -507,7 +507,7 @@ pub fn render(
         let waiting_key = waiting(this, id, Kind::Key);
 
         let key_text = if waiting_key {
-            t("Aperte uma tecla…", "Press a key…").to_string()
+            t("Aperte uma tecla", "Press a key").to_string()
         } else {
             key_label(key.map(String::as_str))
         };
