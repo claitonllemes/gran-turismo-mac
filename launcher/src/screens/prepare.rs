@@ -16,7 +16,7 @@ use gpui::{
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 
-use crate::app::Launcher;
+use crate::app::{Launcher, Screen};
 use prep::i18n::t;
 use prep::tr;
 
@@ -108,7 +108,7 @@ pub fn before_message(this: &mut Launcher) {
     }
 }
 
-/// The modal over the whole window, or nothing while it is closed. A click on the dimmed
+/// The modal over the whole window, or nothing while it is closed. A click on the frosted
 /// backdrop, the × or Escape closes it.
 ///
 /// Laid out like the rest of the launcher: a light title with the state under it, Home's
@@ -460,6 +460,15 @@ pub fn render(
         modal = modal.track_focus(focus);
     }
 
+    // On Home the blurred photo already stands for the frosted glass: a light dim is enough.
+    // Elsewhere nothing behind can be blurred, so the window's grey washes over it instead.
+    let backdrop = if this.screen == Screen::Home {
+        hsla(0., 0., 0.08, 0.12)
+    } else {
+        let mut wash = p.bg;
+        wash.a = 0.82;
+        wash
+    };
     Some(any(div()
         .id("install-backdrop")
         .absolute()
@@ -469,7 +478,7 @@ pub fn render(
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(0., 0., 0.08, 0.28))
+        .bg(backdrop)
         .occlude()
         .on_mouse_down(
             MouseButton::Left,
