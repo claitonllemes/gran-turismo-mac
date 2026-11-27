@@ -299,22 +299,33 @@ fn sidebar_toggle(
 
 /// The title bar's controls, over the drag strip so they take clicks: the sidebar's toggle and
 /// the breadcrumb (Settings > the section). Each is only as wide as its content, so the rest of
-/// the strip still moves the window.
-pub fn toolbar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+/// the strip still moves the window. `fullscreen` is the window's state: macOS hides the traffic
+/// lights there.
+pub fn toolbar(
+    this: &Launcher,
+    p: &Palette,
+    fullscreen: bool,
+    cx: &mut Context<Launcher>,
+) -> Vec<AnyElement> {
     let collapsed = this.backend.settings.sidebar_collapsed;
     let k = openness(this);
-    // Open, the toggle is in the panel's top right; collapsed, the panel only has room for the
-    // traffic lights, so it sits just past the panel's edge, before the breadcrumb.
-    let toggle_x = lerp(
-        sidebar_width(true) + 8.,
-        INSET + SIDEBAR_W - TOGGLE_PAD - TOGGLE,
-        k,
-    );
-    let crumb_x = lerp(
-        sidebar_width(true) + 8. + TOGGLE + 8.,
-        sidebar_width(false) + 20.,
-        k,
-    );
+    // Open, the toggle is in the panel's top right. Collapsed, the panel only has room for the
+    // traffic lights, so it sits just past the panel's edge, before the breadcrumb; in
+    // fullscreen there are no lights, so it takes their place, centred over the icons' column,
+    // and the breadcrumb starts past the panel's edge as it does open.
+    let (toggle_closed, crumb_closed) = if fullscreen {
+        (
+            INSET + 1. + 12. + (ITEM - TOGGLE) / 2.,
+            sidebar_width(true) + 20.,
+        )
+    } else {
+        (
+            sidebar_width(true) + 8.,
+            sidebar_width(true) + 8. + TOGGLE + 8.,
+        )
+    };
+    let toggle_x = lerp(toggle_closed, INSET + SIDEBAR_W - TOGGLE_PAD - TOGGLE, k);
+    let crumb_x = lerp(crumb_closed, sidebar_width(false) + 20., k);
     let breadcrumb = div()
         .absolute()
         .top(px(TOGGLE_Y))

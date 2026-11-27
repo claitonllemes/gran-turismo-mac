@@ -641,7 +641,7 @@ impl Render for Launcher {
             );
         // Over the drag strip, so its button takes clicks; the installation's details cover it.
         let toolbar = if details.is_none() {
-            screens::settings::toolbar(self, &p, cx)
+            screens::settings::toolbar(self, &p, window.is_fullscreen(), cx)
         } else {
             Vec::new()
         };
