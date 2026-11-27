@@ -1,6 +1,6 @@
-//! Home, Settings and Preparation, and the Settings sections that have their own file
-//! (Controls, Memory card). Each has `on_enter` when it opens, `render` and, if needed, the
-//! state in `State`.
+//! Home, Settings and the Settings sections that have their own file (Controls, Memory card),
+//! plus the installation's details modal (`prepare`). Each has `render`, `on_enter` when it
+//! opens and, if needed, the state in `State`.
 
 pub mod card;
 pub mod controls;

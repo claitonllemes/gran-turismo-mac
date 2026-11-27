@@ -1,6 +1,7 @@
 //! Gran Turismo 4 preparation: reads the player's disc and generates what the
 //! recompiler consumes.
 
+pub mod cancel;
 pub mod cnf;
 pub mod core_gt4;
 pub mod disc;
@@ -29,6 +30,8 @@ pub enum Error {
         tool: String,
         message: String,
     },
+    /// The player cancelled the preparation (`cancel::Cancel`).
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -43,6 +46,9 @@ impl fmt::Display for Error {
             )),
             Error::Invalid(message) => f.write_str(message),
             Error::Tool { tool, message } => write!(f, "{tool}: {message}"),
+            Error::Cancelled => {
+                f.write_str(i18n::t("instalação cancelada", "installation cancelled"))
+            }
         }
     }
 }

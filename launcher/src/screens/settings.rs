@@ -17,7 +17,7 @@ use gpui_component::switch::Switch;
 use prep::i18n::t;
 use prep::tr;
 
-use crate::app::{Launcher, Screen};
+use crate::app::{Launcher, Removal};
 use crate::art::Photo;
 use crate::settings::{Resolution, Settings};
 use crate::state::Busy;
@@ -117,11 +117,17 @@ pub fn tabs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::D
                 .id(SharedString::from(format!("settings-tab-{tab:?}")))
                 .pb(px(10.))
                 .border_b_2()
-                .border_color(if active { p.ink } else { gpui::transparent_black() })
+                .border_color(if active {
+                    p.ink
+                } else {
+                    gpui::transparent_black()
+                })
                 .cursor_pointer()
                 .text_size(px(14.))
                 .text_color(if active { p.text } else { rest })
-                .when(!active, |tab| tab.hover(move |style| style.text_color(hover)))
+                .when(!active, |tab| {
+                    tab.hover(move |style| style.text_color(hover))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| open(this, tab, cx)))
                 .child(tab.label())
         }));
@@ -362,7 +368,7 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
             },
         )
         .disabled(busy != Busy::Idle)
-        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+        .on_click(cx.listener(|this, _, _, cx| this.choose_iso(false, cx))),
     )));
 
     let state = match busy {
@@ -373,20 +379,24 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
             Tone::Ok,
             t("O jogo está instalado.", "The game is installed."),
         ),
-        Busy::Idle => note(
-            p,
-            Tone::Warn,
-            tr!(
-                "Precisa instalar: {}.",
-                "Install needed: {}.",
-                s.reason
-                    .as_deref()
-                    .unwrap_or(t("motivo desconhecido", "unknown reason"))
+        // The same words as Home: never installed, or installed but out of date.
+        Busy::Idle => match s.reason.as_deref().filter(|_| s.prepared) {
+            Some(reason) => note(
+                p,
+                Tone::Warn,
+                tr!(
+                    "Precisa reinstalar: {reason}.",
+                    "Reinstall needed: {reason}."
+                ),
             ),
-        ),
+            None => note(p, Tone::Warn, t("Não instalado.", "Not installed.")),
+        },
     };
     let quick = s.ready && busy == Busy::Idle && s.pending.any();
-    let idle_ready = busy == Busy::Idle && s.disc.is_some() && s.tools.ready();
+    // Without a disc, Install asks for the ISO first, as on Home.
+    let can_install = busy == Busy::Idle && (s.disc.is_none() || s.tools.ready());
+    // The details only say something about an install this session ran.
+    let ran = this.prep.started.is_some();
     let mut prep_items: Vec<AnyElement> = vec![
         any(small(
             p,
@@ -413,25 +423,48 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
         .child(
             ui::button(
                 "settings-prepare",
-                if s.never_prepared {
-                    t("Instalar", "Install")
-                } else {
+                if s.prepared {
                     t("Reinstalar", "Reinstall")
+                } else {
+                    t("Instalar", "Install")
                 },
             )
-            .disabled(!idle_ready)
-            .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
+            .disabled(!can_install)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.status.disc.is_some() {
+                    this.start_prepare(false, cx)
+                } else {
+                    this.choose_iso(true, cx)
+                }
+            })),
         )
         .when(quick, |row| {
             row.child(
-                ui::button("settings-prepare-quick", t("Instalação rápida", "Quick Install"))
-                    .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
+                ui::button(
+                    "settings-prepare-quick",
+                    t("Instalação rápida", "Quick Install"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
             )
         })
-        .child(
-            ui::button("settings-show-prepare", t("Ver progresso e log", "Progress and Log"))
-                .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
-        )));
+        .when(ran, |row| {
+            row.child(
+                ui::button(
+                    "settings-show-prepare",
+                    t("Ver progresso e log", "Progress and Log"),
+                )
+                .on_click(
+                    cx.listener(|this, _, window, cx| super::prepare::open(this, window, cx)),
+                ),
+            )
+        })
+        .when(s.installed, |row| {
+            row.child(
+                ui::destructive_button(p, "settings-uninstall", t("Desinstalar…", "Uninstall…"))
+                    .disabled(busy != Busy::Idle)
+                    .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Game, cx))),
+            )
+        })));
 
     vec![
         any(card(p, t("Disco", "Disc"), disc_items)),
@@ -447,8 +480,9 @@ fn game(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElem
     ]
 }
 
-/// Logs and the tools the preparation needs.
+/// Logs, the tools the installation needs and the data the launcher keeps.
 fn support(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    let running = this.backend.busy != Busy::Idle;
     vec![
         any(card(
             p,
@@ -475,10 +509,50 @@ fn support(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyE
                             t("Abrir a pasta de logs", "Open Logs Folder"),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
+                    )
+                    .child(
+                        ui::destructive_button(
+                            p,
+                            "settings-clear-logs",
+                            t("Limpar logs…", "Clear Logs…"),
+                        )
+                        .disabled(running)
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.remove_data(Removal::Logs, cx)),
+                        ),
                     )),
             ],
         )),
         any(super::home::tools(this, p, cx)),
+        any(card(
+            p,
+            t("Dados", "Data"),
+            vec![
+                any(small(
+                    p,
+                    tr!(
+                        "Tudo o que o launcher guarda fica em {}, mais o cache de shaders do jogo. \
+                         Apagar tudo leva o jogo instalado, o memory card com os seus saves, os save \
+                         states, as capturas, os ajustes e os logs; o seu ISO fica.",
+                        "Everything the launcher keeps is in {}, plus the game's shader cache. \
+                         Deleting it all takes the installed game, the memory card with your saves, \
+                         save states, captures, settings and logs; your ISO stays.",
+                        this.backend.root.display()
+                    ),
+                )),
+                any(ui::row().child(
+                    ui::destructive_button(
+                        p,
+                        "settings-delete-all",
+                        t("Apagar todos os dados…", "Delete All Data…"),
+                    )
+                    .disabled(running)
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.remove_data(Removal::Everything, cx)),
+                    ),
+                )),
+            ],
+        )),
     ]
 }
 
@@ -506,28 +580,31 @@ fn segmented(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> gp
             let active = resolution == settings.resolution;
             let size = resolution.internal_size(settings.widescreen);
             let label = SharedString::from(resolution.label());
-            Button::new(SharedString::from(format!("resolution-{}", resolution.label())))
-                .accessibility_label(format!("{label}, {size}"))
-                .toggled(active)
-                .map(|b| if active { b.primary() } else { b.ghost() })
-                .rounded(px(0.))
-                .h_auto()
-                .px(px(22.))
-                .py(px(8.))
-                .when(i == 0, |b| b.rounded_l(inner))
-                .when(i == ALL.len() - 1, |b| b.rounded_r(inner))
-                .when(i > 0, |b| b.border_l_1().border_color(p.line))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(div().text_size(px(14.)).child(label))
-                        .child(div().text_size(px(11.)).opacity(0.75).child(size)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    change(this, cx, |s| s.resolution = resolution);
-                }))
+            Button::new(SharedString::from(format!(
+                "resolution-{}",
+                resolution.label()
+            )))
+            .accessibility_label(format!("{label}, {size}"))
+            .toggled(active)
+            .map(|b| if active { b.primary() } else { b.ghost() })
+            .rounded(px(0.))
+            .h_auto()
+            .px(px(22.))
+            .py(px(8.))
+            .when(i == 0, |b| b.rounded_l(inner))
+            .when(i == ALL.len() - 1, |b| b.rounded_r(inner))
+            .when(i > 0, |b| b.border_l_1().border_color(p.line))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().text_size(px(14.)).child(label))
+                    .child(div().text_size(px(11.)).opacity(0.75).child(size)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                change(this, cx, |s| s.resolution = resolution);
+            }))
         }))
 }
 

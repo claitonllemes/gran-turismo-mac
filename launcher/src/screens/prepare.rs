@@ -1,55 +1,68 @@
-//! The Prepare screen (#38): the state of each `prep` step, the progress
-//! bar, the elapsed time and the log.
+//! The installation's details (#38, #171): the state of each `prep` step, its progress and the
+//! log, in a modal over Home or Settings. Home itself shows the install's line and bar; this is
+//! only where to look when something needs a closer look.
 //!
-//! The screen's state is in [`State`], kept in `Launcher::prepare_screen`.
+//! The modal's state is in [`State`], kept in `Launcher::prepare_screen`.
 //! The model of the steps and the log comes from `crate::prepare`.
 
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    pulsating_between, px, relative,
+    Animation, AnimationExt, AnyElement, Context, FocusHandle, FontWeight, InteractiveElement,
+    KeyDownEvent, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
+    Window, div, hsla, prelude::FluentBuilder, pulsating_between, px, relative,
 };
-use gpui_component::Disableable;
-use gpui_component::button::ButtonVariants;
+use gpui_component::button::{Button, ButtonVariants};
 
-use crate::app::{Launcher, Screen};
+use crate::app::Launcher;
 use prep::i18n::t;
 use prep::tr;
 
 use crate::prepare::{LogKind, StepState, steps};
 use crate::state::{Busy, duration};
 use crate::theme::{Palette, Tone};
-use crate::ui::{self, any, card, muted, note, row, small};
+use crate::ui::{self, any, muted, small};
 
-/// About how much of the window sits above and below the log: the header, the Preparation card with its
-/// seven steps, the Log card's title and the screen's padding.
-const LOG_TOP: f32 = 760.;
+/// The widest and tallest the modal gets; on a smaller window it keeps a margin around it.
+const MODAL_W: f32 = 760.;
+const MODAL_H: f32 = 720.;
+const MODAL_MARGIN: f32 = 40.;
 
-/// The screen's own state.
+/// The modal's own state.
 #[derive(Default)]
 pub struct State {
+    /// Whether the details are open.
+    pub open: bool,
     /// The log's scroll, which follows the end while nobody scrolls up.
     log: ScrollHandle,
+    /// Takes the keyboard while the modal is open, for Escape.
+    focus: Option<FocusHandle>,
 }
 
-/// Called when the tab opens.
-pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
-    this.prepare_screen.log.scroll_to_bottom();
+/// Opens the details over the current screen, with the log at its end.
+pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+    let state = &mut this.prepare_screen;
+    state.open = true;
+    state.log.scroll_to_bottom();
+    let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+    window.focus(&focus, cx);
+    cx.notify();
 }
 
-/// Called when the preparation starts: redraws every second so the elapsed
-/// time advances, until the preparation ends.
+pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    this.prepare_screen.open = false;
+    cx.notify();
+}
+
+/// Called when the installation starts: redraws every second so the elapsed time advances,
+/// until the installation ends.
 pub fn on_start(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.prepare_screen.log = ScrollHandle::new();
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let running = this.update(cx, |this, cx| {
-                if this.screen == Screen::Prepare {
-                    cx.notify();
-                }
+                cx.notify();
                 this.backend.busy == Busy::Preparing
             });
             if !matches!(running, Ok(true)) {
@@ -69,63 +82,131 @@ pub fn before_message(this: &mut Launcher) {
     }
 }
 
+/// The modal over the whole window, or nothing while it is closed. A click on the dimmed
+/// backdrop, the × or Escape closes it.
+///
+/// Laid out like the rest of the launcher: a light title with the state under it, Home's
+/// progress bar, the steps as a quiet list with room between them, and the log as a sunken
+/// studio-grey panel that takes the height left.
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
     window: &mut Window,
     cx: &mut Context<Launcher>,
-) -> Vec<AnyElement> {
-    let s = this.status.clone();
+) -> Option<AnyElement> {
+    if !this.prepare_screen.open {
+        return None;
+    }
     let busy = this.backend.busy;
     let running = busy == Busy::Preparing;
     let prep = &this.prep;
+    let s = &this.status;
+    let (step_number, progress) = super::home::install_progress(this);
 
-    let header = if running {
-        let elapsed = prep
+    // The state, in one line under the title.
+    let elapsed = duration;
+    let failed_step = steps()
+        .into_iter()
+        .find(|&(step, _)| prep.step(step).state == StepState::Error)
+        .map(|(_, label)| label);
+    let state = if running && prep.cancelling {
+        t("Cancelando…", "Cancelling…").to_string()
+    } else if running {
+        let seconds = prep
             .started
-            .map(|started| duration(started.elapsed().as_secs()))
-            .unwrap_or_default();
-        note(
-            p,
-            Tone::Info,
-            tr!(
-                "Instalando há {elapsed}. Do zero leva uns 3 minutos num M3 Pro; a exploração \
-                 roda o jogo sem janela.",
-                "Installing for {elapsed}. From scratch it takes about 3 minutes on an M3 Pro; exploration \
-                 runs the game without a window."
-            ),
+            .map_or(0, |started| started.elapsed().as_secs());
+        tr!(
+            "Etapa {step_number} de 7 · {}",
+            "Step {step_number} of 7 · {}",
+            elapsed(seconds)
         )
     } else if let Some(finished) = prep.finished {
-        if finished.ok {
-            note(
-                p,
-                Tone::Ok,
-                tr!(
-                    "Pronto em {}. Volte ao Início para jogar.",
-                    "Done in {}. Go back to Home to play.",
-                    duration(finished.seconds)
-                ),
-            )
+        let took = elapsed(finished.seconds);
+        if finished.cancelled {
+            tr!("Cancelada depois de {took}", "Cancelled after {took}")
+        } else if finished.ok {
+            tr!("Pronta em {took}", "Done in {took}")
         } else {
-            let failed = steps()
-                .into_iter()
-                .find(|&(step, _)| prep.step(step).state == StepState::Error)
-                .map(|(_, label)| tr!(" em \"{label}\"", " in \"{label}\""))
-                .unwrap_or_default();
-            note(
-                p,
-                Tone::Error,
-                tr!(
-                    "A instalação falhou{failed}. O motivo está no log abaixo; a saída de cada \
-                     ferramenta fica em {}.",
-                    "The installation failed{failed}. The reason is in the log below; each \
-                     tool's output is in {}.",
-                    this.backend.layout().prep_logs().display()
+            match failed_step {
+                Some(label) => tr!(
+                    "Falhou em \"{label}\" depois de {took}",
+                    "Failed in \"{label}\" after {took}"
                 ),
-            )
+                None => tr!("Falhou depois de {took}", "Failed after {took}"),
+            }
+        }
+    } else if s.ready {
+        t("O jogo está instalado.", "The game is installed.").to_string()
+    } else {
+        t(
+            "Nenhuma instalação desde que o launcher abriu.",
+            "No installation since the launcher opened.",
+        )
+        .to_string()
+    };
+    let failed = !running && prep.finished.is_some_and(|f| !f.ok && !f.cancelled);
+    let shown_progress = match prep.finished {
+        Some(finished) if !running && finished.ok => 1.,
+        _ => progress,
+    };
+
+    let close_button = Button::new("close-install")
+        .ghost()
+        .accessibility_label(t("Fechar", "Close"))
+        .tooltip(t("Fechar", "Close"))
+        .size(px(32.))
+        .rounded(px(999.))
+        .child(div().text_size(px(18.)).text_color(p.muted).child("×"))
+        .on_click(cx.listener(|this, _, _, cx| close(this, cx)));
+
+    let header = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_start()
+        .justify_between()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(28.))
+                        .font_weight(FontWeight::LIGHT)
+                        .line_height(relative(1.1))
+                        .child(t("Instalação", "Installation")),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(if failed { p.error } else { p.muted })
+                        .child(state),
+                ),
+        )
+        .child(close_button.mr(px(-8.)).mt(px(-4.)));
+
+    // A failure says where the tools' output is and how to send it.
+    let failure = failed.then(|| {
+        ui::note_box(p, Tone::Error)
+            .my(px(0.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .text_size(px(13.))
+            .child(tr!(
+                "O motivo está no fim do log. A saída de cada ferramenta fica em {}.",
+                "The reason is at the end of the log. Each tool's output is in {}.",
+                this.backend.layout().prep_logs().display()
+            ))
             .child(
-                row()
-                    .mt(px(8.))
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
                     .child(crate::app::export_logs_button("prep-export-logs", cx))
                     .child(small(
                         p,
@@ -135,78 +216,71 @@ pub fn render(
                         ),
                     )),
             )
-        }
-    } else if s.ready {
-        note(
-            p,
-            Tone::Ok,
-            t("O jogo já está instalado.", "The game is already installed."),
-        )
-    } else if let Some(reason) = &s.reason {
-        note(
-            p,
-            Tone::Warn,
-            tr!("Precisa instalar: {reason}.", "Install needed: {reason}."),
-        )
-    } else {
-        note(
-            p,
-            Tone::Warn,
-            t("Escolha o ISO no Início.", "Choose the ISO on Home."),
-        )
-    };
+    });
 
-    let steps = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .mt(px(14.))
-        .children(steps().into_iter().map(|(step, label)| {
-            let view = prep.step(step);
-            let color = match view.state {
-                StepState::Pending => p.muted,
-                StepState::Running | StepState::Done => p.text,
-                StepState::Error => p.error,
-            };
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(10.))
-                .text_color(color)
-                .child(mark(p, step.id(), view.state))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(label)
-                        .when(!view.detail.is_empty(), |this| {
-                            this.child(small(p, view.detail.clone()))
-                        })
-                        .when_some(
-                            view.progress.filter(|_| view.state == StepState::Running),
-                            |this, progress| this.child(bar(p, progress)),
-                        ),
-                )
-        }));
+    let step_rows =
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(4.))
+            .children(steps().into_iter().map(|(step, label)| {
+                let view = prep.step(step);
+                let active = view.state == StepState::Running;
+                let color = match view.state {
+                    StepState::Pending => p.muted,
+                    StepState::Running | StepState::Done => p.text,
+                    StepState::Error => p.error,
+                };
+                // The detail ("gt4-run: 57 of 330") only says something while the step runs.
+                let detail = (active && !view.detail.is_empty()).then(|| view.detail.clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .py(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(mark(p, step.id(), view.state))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(14.))
+                                    .text_color(color)
+                                    .when(active, |label| label.font_weight(FontWeight::MEDIUM))
+                                    .child(label),
+                            )
+                            .children(detail.map(|detail| {
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(detail)
+                            })),
+                    )
+                    .when_some(view.progress.filter(|_| active), |row, progress| {
+                        row.child(bar(p, progress).ml(px(32.)).mt(px(8.)))
+                    })
+            }));
 
-    // The log takes the height the steps leave on a tall window, and at least 220 px on a short
-    // one, where the screen scrolls.
-    let log_height = (window.viewport_size().height - px(LOG_TOP)).max(px(220.));
     let log = div()
         .id("prep-log")
-        .h(log_height)
+        .flex_1()
+        .min_h(px(96.))
         .overflow_y_scroll()
         .track_scroll(&this.prepare_screen.log)
-        .bg(p.nav)
-        .rounded(px(8.))
-        .px(px(10.))
-        .py(px(8.))
+        .bg(p.bg)
+        .rounded(px(12.))
+        .px(px(18.))
+        .py(px(14.))
         .font_family(ui::MONO)
-        .text_size(px(12.))
-        .line_height(relative(1.55))
+        .text_size(px(11.5))
+        .line_height(relative(1.6))
+        .text_color(p.text)
         .when(prep.log.is_empty(), |log| {
             log.child(muted(p, t("Nada ainda.", "Nothing yet.")))
         })
@@ -214,88 +288,110 @@ pub fn render(
             let line_div = div().child(line.text.clone());
             match line.kind {
                 LogKind::Info => line_div,
-                LogKind::Step => line_div.mt(px(4.)).text_color(p.info),
+                LogKind::Step => line_div.mt(px(8.)).text_color(p.muted),
                 LogKind::Warning => line_div.text_color(p.warn),
                 LogKind::Error => line_div.text_color(p.error),
             }
         }));
 
-    let can_prepare = !running && s.disc.is_some() && s.tools.ready() && busy == Busy::Idle;
-    vec![
-        any(card(
-            p,
-            t("Instalação", "Installation"),
-            vec![
-                any(header),
-                any(row()
-                    .child(
-                        ui::button(
-                            "prepare-again",
-                            if s.ready {
-                                t("Reinstalar", "Reinstall")
-                            } else {
-                                t("Instalar", "Install")
-                            },
-                        )
-                        .primary()
-                        .disabled(!can_prepare)
-                        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
-                    )
-                    .child(small(p, this.backend.root.display().to_string()))),
-                any(steps),
-            ],
-        )),
-        any(card(p, "Log", vec![any(log)])),
-    ]
+    let section = |title: &'static str| {
+        div()
+            .flex_none()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.muted)
+            .child(title.to_uppercase())
+    };
+
+    let viewport = window.viewport_size();
+    let width = (viewport.width - px(2. * MODAL_MARGIN)).min(px(MODAL_W));
+    let height = (viewport.height - px(2. * MODAL_MARGIN)).min(px(MODAL_H));
+    let mut modal = div()
+        .id("install-details")
+        .flex()
+        .flex_col()
+        .w(width)
+        .h(height)
+        .bg(p.panel)
+        .rounded(px(20.))
+        .shadow_2xl()
+        .px(px(36.))
+        .pt(px(30.))
+        .pb(px(32.))
+        // A click inside the modal does not reach the backdrop.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                close(this, cx);
+            }
+        }))
+        .child(header)
+        .child(
+            div()
+                .flex_none()
+                .mt(px(22.))
+                .child(super::home::install_bar(p, shown_progress)),
+        )
+        .children(failure.map(|failure| failure.mt(px(20.))))
+        .child(section(t("Etapas", "Steps")).mt(px(26.)).mb(px(6.)))
+        .child(step_rows)
+        .child(section("Log").mt(px(22.)).mb(px(10.)))
+        .child(log);
+    if let Some(focus) = &this.prepare_screen.focus {
+        modal = modal.track_focus(focus);
+    }
+
+    Some(any(div()
+        .id("install-backdrop")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(0., 0., 0.08, 0.28))
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| close(this, cx)),
+        )
+        .child(modal)))
 }
 
-/// Each step's circle: empty, pulsing, ✓ or ✗.
+/// Each step's mark, in the launcher's ink: an empty ring to come, a pulsing ring while it
+/// runs, a filled disc with ✓ when done, red with ✗ when it failed.
 fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
-    let (border, symbol, color) = match state {
-        StepState::Pending => (p.line, "", p.muted),
-        StepState::Running => (p.accent, "", p.accent),
-        StepState::Done => (p.ok, "✓", p.ok),
-        StepState::Error => (p.error, "✗", p.error),
-    };
-    let circle = div()
+    let base = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(20.))
-        .mt(px(1.))
+        .size(px(18.))
         .rounded_full()
-        .border_2()
-        .border_color(border)
-        .text_size(px(11.))
+        .text_size(px(10.))
         .font_weight(FontWeight::BOLD)
-        .text_color(color)
-        .child(symbol);
-    if state == StepState::Running {
-        any(circle.with_animation(
+        .text_color(gpui::white());
+    match state {
+        StepState::Pending => any(base.border_2().border_color(p.line)),
+        StepState::Done => any(base.bg(p.ink).child("✓")),
+        StepState::Error => any(base.bg(p.error).child("✕")),
+        StepState::Running => any(base.border_2().border_color(p.ink).with_animation(
             id,
             Animation::new(Duration::from_millis(1200))
                 .repeat()
                 .with_easing(pulsating_between(0.3, 1.0)),
-            |circle, delta| circle.opacity(delta),
-        ))
-    } else {
-        any(circle)
+            |ring, delta| ring.opacity(delta),
+        )),
     }
 }
 
-/// A build's progress bar, from 0 to 1.
-fn bar(p: &Palette, progress: f32) -> AnyElement {
-    any(div()
-        .h(px(4.))
-        .mt(px(5.))
-        .rounded(px(2.))
+/// The running step's own progress, thinner than the install's bar above.
+fn bar(p: &Palette, progress: f32) -> gpui::Div {
+    div()
+        .h(px(2.))
+        .rounded(px(1.))
         .overflow_hidden()
-        .bg(p.panel_2)
-        .child(
-            div()
-                .h_full()
-                .w(relative(progress.clamp(0., 1.)))
-                .bg(p.accent),
-        ))
+        .bg(p.line)
+        .child(div().h_full().w(relative(progress.clamp(0., 1.))).bg(p.ink))
 }

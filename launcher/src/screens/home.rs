@@ -4,7 +4,7 @@
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, img,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
@@ -43,20 +43,26 @@ fn stage(this: &Launcher) -> Stage {
             .into(),
             tone: Tone::Info,
         },
+        Busy::Preparing if this.prep.cancelling => Stage {
+            title: t("Cancelando…", "Cancelling…"),
+            detail: String::new(),
+            tone: Tone::Info,
+        },
         Busy::Preparing => Stage {
             title: t("Instalando…", "Installing…"),
             detail: running_step(this).unwrap_or_else(|| {
-                t("Traduzindo e compilando o jogo.", "Translating and building the game.").into()
+                t(
+                    "Traduzindo e compilando o jogo.",
+                    "Translating and building the game.",
+                )
+                .into()
             }),
             tone: Tone::Info,
         },
+        // No disc yet is the same as never installed: Install starts by asking for the ISO.
         Busy::Idle if s.disc.is_none() => Stage {
-            title: t("Escolha o disco", "Choose your disc"),
-            detail: t(
-                "A imagem ISO do seu disco de Gran Turismo 4.",
-                "The ISO image of your Gran Turismo 4 disc.",
-            )
-            .into(),
+            title: t("Não instalado", "Not installed"),
+            detail: String::new(),
             tone: Tone::Warn,
         },
         // Ready needs no explanation: the picture settings it will use show on hover.
@@ -164,13 +170,52 @@ fn summary_card(p: Palette, rows: Vec<(&'static str, String)>) -> gpui::Div {
 
 /// The step the preparation is on, with its progress when it has one.
 fn running_step(this: &Launcher) -> Option<String> {
-    crate::prepare::steps().into_iter().find_map(|(step, label)| {
-        let view = this.prep.step(step);
-        (view.state == StepState::Running).then(|| match view.progress {
-            Some(progress) => format!("{label} · {:.0}%", progress * 100.),
-            None => label.to_string(),
+    crate::prepare::steps()
+        .into_iter()
+        .find_map(|(step, label)| {
+            let view = this.prep.step(step);
+            (view.state == StepState::Running).then(|| match view.progress {
+                Some(progress) => format!("{label} · {:.0}%", progress * 100.),
+                None => label.to_string(),
+            })
         })
-    })
+}
+
+/// The running step (1 to 7) and the whole install's share done, from 0 to 1: each step
+/// counts the same, and the running one adds its own progress when it reports one.
+pub(crate) fn install_progress(this: &Launcher) -> (usize, f32) {
+    let steps = crate::prepare::steps();
+    let mut done = 0.;
+    let mut current = 1;
+    for (i, (step, _)) in steps.iter().enumerate() {
+        let view = this.prep.step(*step);
+        match view.state {
+            StepState::Done => done += 1.,
+            StepState::Running => {
+                current = i + 1;
+                done += view.progress.unwrap_or(0.);
+            }
+            _ => {}
+        }
+    }
+    (current, done / steps.len() as f32)
+}
+
+/// The install's progress across the bottom of Home, and at the top of its details.
+pub(crate) fn install_bar(p: &Palette, progress: f32) -> impl IntoElement {
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded(px(2.))
+        .overflow_hidden()
+        .bg(p.line)
+        .child(
+            div()
+                .h_full()
+                .w(relative(progress.clamp(0., 1.)))
+                .rounded(px(2.))
+                .bg(p.ink),
+        )
 }
 
 /// The gear at the top right, the one way to Settings (and from there to the controls, the
@@ -228,6 +273,28 @@ pub fn render(
                 recorded(s.pending.functions, s.pending.programs)
             ),
         )));
+    }
+
+    // The install runs on Home, so its failure shows here too; Details has the log.
+    if let Some(finished) = this
+        .prep
+        .finished
+        .filter(|f| !f.ok && !f.cancelled && busy == Busy::Idle)
+    {
+        notes.push(any(note(
+            p,
+            Tone::Error,
+            tr!(
+                "A instalação falhou depois de {}.",
+                "The installation failed after {}.",
+                duration(finished.seconds)
+            ),
+        )
+        .child(row().mt(px(8.)).child(
+            ui::button("failed-details", t("Ver o log", "View Log")).on_click(
+                cx.listener(|this, _, window, cx| super::prepare::open(this, window, cx)),
+            ),
+        ))));
     }
 
     let dot = match stage.tone {
@@ -288,14 +355,32 @@ pub fn render(
         .gap(px(4.))
         .min_w_0()
         .child(headline)
-        .children(session.map(|session| small(p, session).pl(px(18.))));
+        .children(session.map(|session| small(p, session).pl(px(18.))))
+        .when(busy == Busy::Preparing, |state| {
+            let (step, _) = install_progress(this);
+            let elapsed = this
+                .prep
+                .started
+                .map_or(0, |started| started.elapsed().as_secs());
+            state.child(
+                small(
+                    p,
+                    tr!(
+                        "Etapa {step} de 7 · {}",
+                        "Step {step} of 7 · {}",
+                        duration(elapsed)
+                    ),
+                )
+                .pl(px(18.)),
+            )
+        });
 
     let primary = match busy {
-        Busy::Preparing => ui::big_button("show-prepare", t("Ver instalação", "View Progress"))
-            .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Prepare, cx))),
-        _ if s.disc.is_none() => ui::big_button("choose-iso", t("Escolher ISO…", "Choose ISO…"))
+        Busy::Preparing => ui::big_secondary_button("show-prepare", t("Detalhes", "Details"))
+            .on_click(cx.listener(|this, _, window, cx| super::prepare::open(this, window, cx))),
+        _ if s.disc.is_none() => ui::big_button("choose-iso", t("Instalar", "Install"))
             .disabled(busy != Busy::Idle)
-            .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.choose_iso(true, cx))),
         _ if !s.ready => ui::big_button(
             "prepare",
             if s.never_prepared {
@@ -304,8 +389,8 @@ pub fn render(
                 t("Reinstalar", "Reinstall")
             },
         )
-            .disabled(busy != Busy::Idle || !s.tools.ready())
-            .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
+        .disabled(busy != Busy::Idle || !s.tools.ready())
+        .on_click(cx.listener(|this, _, _, cx| this.start_prepare(false, cx))),
         _ => ui::big_button("play", t("Jogar", "Play"))
             .disabled(busy != Busy::Idle)
             .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
@@ -318,10 +403,24 @@ pub fn render(
         .flex_none()
         .items_center()
         .gap(px(12.))
+        .when(busy == Busy::Preparing, |row| {
+            row.child(
+                ui::big_secondary_button(
+                    "cancel-prepare",
+                    if this.prep.cancelling {
+                        t("Cancelando…", "Cancelling…")
+                    } else {
+                        t("Cancelar", "Cancel")
+                    },
+                )
+                .disabled(this.prep.cancelling)
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_prepare(cx))),
+            )
+        })
         .when(change_iso, |row| {
             row.child(
                 ui::big_secondary_button("change-iso", t("Trocar", "Change"))
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_iso(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_iso(false, cx))),
             )
         })
         .when(quick, |row| {
@@ -379,7 +478,10 @@ pub fn render(
                 .gap(px(24.))
                 .child(state)
                 .child(actions),
-        );
+        )
+        .when(busy == Busy::Preparing, |bottom| {
+            bottom.child(install_bar(p, install_progress(this).1))
+        });
 
     div()
         .relative()

@@ -18,8 +18,6 @@ pub enum Tone {
 pub struct Palette {
     /// The studio backdrop, the same grey as the photos' background.
     pub bg: Hsla,
-    /// Sunken areas, such as the preparation log.
-    pub nav: Hsla,
     /// The white panels the options sit on.
     pub panel: Hsla,
     /// Fills inside a panel: chips, progress tracks, a hovered row.
@@ -48,7 +46,6 @@ impl Palette {
     pub fn studio() -> Palette {
         Palette {
             bg: c(0xf1f1f1),
-            nav: c(0xf6f6f6),
             panel: c(0xffffff),
             panel_2: c(0xf2f2f2),
             line: c(0xe4e4e4),

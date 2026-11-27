@@ -81,6 +81,21 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
         .px(px(16.))
 }
 
+/// A [`button`] for an action that deletes something: the same white button, red text.
+pub fn destructive_button(
+    p: &Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .rounded(px(999.))
+        .h(px(34.))
+        .px(px(16.))
+        .child(div().text_size(px(14.)).text_color(p.error).child(label))
+}
+
 /// The big black Play button.
 pub fn big_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     sized_button(id, label.into(), px(16.), FontWeight::SEMIBOLD)

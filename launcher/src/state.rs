@@ -55,6 +55,9 @@ pub struct Status {
     pub prepared: bool,
     /// The engine build the game was prepared with.
     pub game_build: Option<Build>,
+    /// Something an install wrote is on disk, even from one that did not finish: what
+    /// Uninstall would remove (#172).
+    pub installed: bool,
 }
 
 /// The memory card in slot 1.
@@ -96,6 +99,15 @@ pub struct Backend {
     /// Why the settings were reset at start, shown on Home.
     pub settings_note: Option<String>,
     pub busy: Busy,
+    /// Stops the installation running now (#171); `None` when none runs.
+    cancel: Option<prep::cancel::Cancel>,
+}
+
+/// Closing the window drops the launcher: an installation still running stops with it.
+impl Drop for Backend {
+    fn drop(&mut self) {
+        self.cancel_prepare();
+    }
 }
 
 impl Backend {
@@ -116,6 +128,7 @@ impl Backend {
             settings,
             settings_note,
             busy: Busy::Idle,
+            cancel: None,
         }
     }
 
@@ -177,6 +190,23 @@ impl Backend {
 
     pub fn release(&mut self) {
         self.busy = Busy::Idle;
+        self.cancel = None;
+    }
+
+    /// After all data was deleted (#172): the settings go back to the defaults, as on a Mac
+    /// that never ran the launcher.
+    pub fn forget(&mut self) {
+        self.settings = Settings::default();
+        self.settings_note = None;
+    }
+
+    /// Asks the running installation to stop: its tool ends now and a
+    /// [`Message::Finished`] with `cancelled` follows.
+    pub fn cancel_prepare(&self) {
+        if let Some(cancel) = &self.cancel {
+            log::info!("preparation cancelled by the player");
+            cancel.cancel();
+        }
     }
 
     /// Runs the `prep` pipeline on a thread. Each event arrives through the channel
@@ -203,6 +233,8 @@ impl Backend {
         );
         let mut config = Config::new(iso, self.root.clone(), self.engine.clone());
         config.explore = !quick;
+        config.cancel = prep::cancel::Cancel::new();
+        self.cancel = Some(config.cancel.clone());
         let (sender, receiver) = smol::channel::unbounded();
         let spawned = std::thread::Builder::new()
             .name("prep".into())
@@ -212,9 +244,14 @@ impl Backend {
                     let _ = sender.send_blocking(Message::Event(event));
                 };
                 let result = pipeline::run(&config, &mut emit);
+                let cancelled = matches!(result, Err(prep::Error::Cancelled));
                 match &result {
                     Ok(()) => log::info!(
                         "preparation finished in {}",
+                        duration(started.elapsed().as_secs())
+                    ),
+                    Err(_) if cancelled => log::info!(
+                        "preparation cancelled after {}",
                         duration(started.elapsed().as_secs())
                     ),
                     Err(error) => log::error!(
@@ -222,13 +259,16 @@ impl Backend {
                         duration(started.elapsed().as_secs())
                     ),
                 }
-                if let Err(error) = &result {
+                if let Err(error) = &result
+                    && !cancelled
+                {
                     emit(prep::events::Event::Error {
                         message: error.to_string(),
                     });
                 }
                 let _ = sender.send_blocking(Message::Finished(Finished {
                     ok: result.is_ok(),
+                    cancelled,
                     seconds: started.elapsed().as_secs(),
                 }));
             });
@@ -377,6 +417,9 @@ pub fn status(inputs: &StatusInputs) -> Status {
         pending: pipeline::pending(root),
         prepared: stamp.is_some(),
         game_build: stamp.and_then(|stamp| stamp.build),
+        installed: crate::data::installed(root)
+            .iter()
+            .any(|path| std::fs::symlink_metadata(path).is_ok()),
     }
 }
 

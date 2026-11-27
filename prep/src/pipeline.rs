@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::cancel::Cancel;
 use crate::core_gt4::Core;
 use crate::events::{Event, Step};
 use crate::explore;
@@ -59,6 +60,8 @@ pub struct Config {
     /// Without exploration it is the quick preparation: it only translates what the game
     /// recorded while playing and rebuilds what changed.
     pub explore: bool,
+    /// Stops the preparation from another thread: the launcher's Cancel (#171).
+    pub cancel: Cancel,
 }
 
 impl Config {
@@ -72,6 +75,7 @@ impl Config {
             rounds: 8,
             presses: Vec::new(),
             explore: true,
+            cancel: Cancel::default(),
         }
     }
 }
@@ -178,6 +182,7 @@ pub fn run(config: &Config, emit: &mut dyn FnMut(Event)) -> Result<()> {
         out: Out {
             logs: layout.prep_logs(),
             emit,
+            cancel: config.cancel.clone(),
         },
         layout,
         kit,
@@ -222,6 +227,16 @@ pub fn pending(root: &Path) -> Pending {
 /// goes in `root/engine` and the kit in `root/kit`. It copies only what changed, so the
 /// game's Ninja does not rebuild needlessly.
 pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Result<Kit> {
+    build_kit_cancellable(source, root, emit, &Cancel::default())
+}
+
+/// [`build_kit`] that [`Cancel`] can stop.
+fn build_kit_cancellable(
+    source: &Path,
+    root: &Path,
+    emit: &mut dyn FnMut(Event),
+    cancel: &Cancel,
+) -> Result<Kit> {
     if !source.join("CMakeLists.txt").is_file() {
         return Err(invalid(crate::tr!(
             "{} não é o repositório do gran-turismo-mac (falta o CMakeLists.txt)",
@@ -236,6 +251,7 @@ pub fn build_kit(source: &Path, root: &Path, emit: &mut dyn FnMut(Event)) -> Res
     let mut out = Out {
         logs: layout.prep_logs(),
         emit,
+        cancel: cancel.clone(),
     };
     let engine = layout.engine();
     out.tool(
@@ -305,7 +321,7 @@ impl Pipeline<'_> {
         clean_prep_logs(&self.layout)?;
         Stamp::remove(&self.layout.root)?;
 
-        self.step(Step::Disc);
+        self.step(Step::Disc)?;
         let serial = disc.serial.clone();
         self.info(format!(
             "{serial} v{}, {}",
@@ -314,7 +330,7 @@ impl Pipeline<'_> {
         ));
         link_disc(&self.config.iso, &self.layout.disc())?;
 
-        self.step(Step::Core);
+        self.step(Step::Core)?;
         let entry = image.find("CORE.GT4")?.ok_or_else(|| {
             invalid(crate::i18n::t(
                 "o disco não tem CORE.GT4: não é o Gran Turismo 4",
@@ -331,10 +347,15 @@ impl Pipeline<'_> {
         ));
         drop(image);
 
-        self.step(Step::Tools);
+        self.step(Step::Tools)?;
         match &self.config.engine {
             Engine::Source(source) => {
-                self.kit = build_kit(source, &self.layout.root, self.out.emit)?;
+                self.kit = build_kit_cancellable(
+                    source,
+                    &self.layout.root,
+                    self.out.emit,
+                    &self.config.cancel,
+                )?;
                 self.info(crate::tr!(
                     "kit do motor compilado em {}",
                     "engine kit built in {}",
@@ -351,7 +372,7 @@ impl Pipeline<'_> {
             }
         }
 
-        self.step(Step::Translate);
+        self.step(Step::Translate)?;
         if !self.layout.entries().exists() {
             fs::write(self.layout.entries(), "")?;
         }
@@ -364,7 +385,7 @@ impl Pipeline<'_> {
         }
         self.translate(&serial)?;
 
-        self.step(Step::Explore);
+        self.step(Step::Explore)?;
         if self.config.explore {
             self.explore(&serial)?;
         } else {
@@ -374,7 +395,7 @@ impl Pipeline<'_> {
             ));
         }
 
-        self.step(Step::Vu);
+        self.step(Step::Vu)?;
         let recorded = count_programs(&self.layout.vu1());
         let microcode = crate::microcode::image(&fs::read(self.layout.elf())?);
         match &microcode {
@@ -402,7 +423,7 @@ impl Pipeline<'_> {
             ));
         }
 
-        self.step(Step::Build);
+        self.step(Step::Build)?;
         self.build_game()?;
         self.info(crate::i18n::t(
             "compilando os shaders do renderer (só demora quando eles mudam)",
@@ -421,8 +442,11 @@ impl Pipeline<'_> {
         Ok(())
     }
 
-    fn step(&mut self, step: Step) {
+    /// Starts a step, unless the preparation was cancelled.
+    fn step(&mut self, step: Step) -> Result<()> {
+        self.config.cancel.check()?;
         (self.out.emit)(Event::Step { step });
+        Ok(())
     }
 
     fn info(&mut self, message: impl Into<String>) {
@@ -541,26 +565,31 @@ impl Pipeline<'_> {
         let log_path = self.layout.prep_logs().join("warm.log");
         let log = fs::File::create(&log_path)?;
         let started = Instant::now();
-        let child = Command::new(self.layout.runner())
-            .arg(self.layout.elf())
-            .arg("--disc")
-            .arg(self.layout.disc())
-            // The renderer starts once the game's IOP modules are up, a few dozen frames in.
-            .args(["--frames", "120", "--renderer", "hw"])
-            .arg("--frames-dir")
-            .arg(&dir)
-            .env("PS2_GPU_LOW_POWER", "1")
-            // #62: the pipelines recorded by earlier games (after a runtime update, a new archive) are all built
-            // before the run ends and writes the archive.
-            .env("PS2_HW_PREBUILD_WAIT", "1")
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()
+        let child = self
+            .config
+            .cancel
+            .spawn(
+                Command::new(self.layout.runner())
+                    .arg(self.layout.elf())
+                    .arg("--disc")
+                    .arg(self.layout.disc())
+                    // The renderer starts once the game's IOP modules are up, a few dozen frames in.
+                    .args(["--frames", "120", "--renderer", "hw"])
+                    .arg("--frames-dir")
+                    .arg(&dir)
+                    .env("PS2_GPU_LOW_POWER", "1")
+                    // #62: the pipelines recorded by earlier games (after a runtime update, a new archive) are all built
+                    // before the run ends and writes the archive.
+                    .env("PS2_HW_PREBUILD_WAIT", "1")
+                    .stdin(Stdio::null())
+                    .stdout(log.try_clone()?)
+                    .stderr(log),
+            )?
             .map_err(|error| missing_tool("gt4-run", error))?;
-        let status = wait_with_timeout(child, Duration::from_secs(900))?;
+        let status = wait_with_timeout(child, Duration::from_secs(900), &self.config.cancel)?;
         let _ = fs::remove_dir_all(&dir);
-        let ready = fs::read_to_string(&log_path).is_ok_and(|text| text.contains("[hw] draw pipelines"));
+        let ready =
+            fs::read_to_string(&log_path).is_ok_and(|text| text.contains("[hw] draw pipelines"));
         if ready {
             self.info(crate::tr!(
                 "shaders do renderer prontos em {} s",
@@ -647,12 +676,14 @@ impl Pipeline<'_> {
             for press in &presses {
                 command.arg("--press").arg(press);
             }
-            let child = command
-                .spawn()
+            let child = self
+                .config
+                .cancel
+                .spawn(&mut command)?
                 .map_err(|error| missing_tool("gt4-run", error))?;
             // The game may hang without advancing frames; the limit is generous.
             let limit = Duration::from_secs(120 + frames as u64 / 6);
-            let status = wait_with_timeout(child, limit)?;
+            let status = wait_with_timeout(child, limit, &self.config.cancel)?;
 
             let outcome = explore::outcome(&fs::read_to_string(&log_path).unwrap_or_default());
             let reason = outcome.reason.unwrap_or_else(|| match status {
@@ -768,6 +799,7 @@ impl Pipeline<'_> {
 struct Out<'a> {
     logs: PathBuf,
     emit: &'a mut dyn FnMut(Event),
+    cancel: Cancel,
 }
 
 impl Out<'_> {
@@ -775,14 +807,17 @@ impl Out<'_> {
     fn ninja(&mut self, program: &Path, dir: &Path, targets: &[&str], name: &str) -> Result<()> {
         let log_path = self.logs.join(format!("ninja-{name}.log"));
         let mut log = fs::File::create(&log_path)?;
-        let mut child = Command::new(program)
-            .arg("-C")
-            .arg(dir)
-            .args(targets)
-            .env("NINJA_STATUS", "[%f/%t] ")
-            .stdout(Stdio::piped())
-            .stderr(log.try_clone()?)
-            .spawn()
+        let mut child = self
+            .cancel
+            .spawn(
+                Command::new(program)
+                    .arg("-C")
+                    .arg(dir)
+                    .args(targets)
+                    .env("NINJA_STATUS", "[%f/%t] ")
+                    .stdout(Stdio::piped())
+                    .stderr(log.try_clone()?),
+            )?
             .map_err(|error| missing_tool("ninja", error))?;
         let stdout = child.stdout.take().unwrap();
         let mut last = None;
@@ -804,7 +839,10 @@ impl Out<'_> {
                 }
             }
         }
-        let status = child.wait()?;
+        let status = child.wait();
+        self.cancel.finished();
+        self.cancel.check()?;
+        let status = status?;
         if !status.success() {
             return Err(Error::Tool {
                 tool: "ninja".into(),
@@ -826,8 +864,9 @@ impl Out<'_> {
     /// Runs a tool with output to a log; returns the standard output.
     fn tool(&mut self, name: &str, command: &mut Command) -> Result<String> {
         let log_path = self.logs.join(format!("{name}.log"));
-        let output = command
-            .output()
+        let output = self
+            .cancel
+            .output(command)?
             .map_err(|error| missing_tool(name, error))?;
         let mut log = fs::File::create(&log_path)?;
         log.write_all(&output.stdout)?;
@@ -878,19 +917,28 @@ fn count_programs(dir: &Path) -> usize {
     })
 }
 
-fn wait_with_timeout(mut child: Child, limit: Duration) -> Result<Option<ExitStatus>> {
+/// Waits for a child started by [`Cancel::spawn`]: `None` when it ran past `limit` and was
+/// killed, [`Error::Cancelled`] when the preparation was cancelled meanwhile.
+fn wait_with_timeout(
+    mut child: Child,
+    limit: Duration,
+    cancel: &Cancel,
+) -> Result<Option<ExitStatus>> {
     let start = Instant::now();
-    loop {
+    let status = loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            break Some(status);
         }
         if start.elapsed() > limit {
             child.kill()?;
             child.wait()?;
-            return Ok(None);
+            break None;
         }
         std::thread::sleep(Duration::from_millis(250));
-    }
+    };
+    cancel.finished();
+    cancel.check()?;
+    Ok(status)
 }
 
 fn describe(status: ExitStatus) -> String {

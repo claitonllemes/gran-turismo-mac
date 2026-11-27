@@ -4725,6 +4725,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 name = "prep"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "miniz_oxide 0.9.1",
  "sha2 0.10.9",
 ]

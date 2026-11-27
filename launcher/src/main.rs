@@ -3,6 +3,7 @@
 
 mod app;
 mod art;
+mod data;
 mod logs;
 mod memcard;
 mod prepare;

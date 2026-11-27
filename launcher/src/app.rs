@@ -1,14 +1,13 @@
-//! The window: Home with the car and Play, and the secondary screens (Settings, with its
-//! sections, and Preparation), each under a header with its photo and a way back to Home.
+//! The window: Home with the car and Play, and Settings with its sections under a header with
+//! its photo and a way back to Home. The installation's details open as a modal over either.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Context, FontWeight, Global, InteractiveElement, IntoElement, MouseButton,
-    ObjectFit,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, StyledImage,
-    WeakEntity, Window, div, img, prelude::FluentBuilder, px,
+    ObjectFit, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, WeakEntity, Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 
@@ -27,8 +26,6 @@ use crate::ui;
 pub enum Screen {
     /// The hero: the car, the game's state and Play.
     Home,
-    /// The preparation's steps and log, opened from Home or from Settings > Game.
-    Prepare,
     /// Everything else, in sections: picture, display, controls, memory card, game, support.
     Settings,
 }
@@ -39,14 +36,6 @@ impl Launcher {
     fn header_content(&self) -> (&'static str, &'static str, Photo) {
         match self.screen {
             Screen::Home => ("", "", Photo::Front),
-            Screen::Prepare => (
-                t("Instalação", "Installation"),
-                t(
-                    "Traduz e compila o jogo no seu Mac.",
-                    "Translates and builds the game on your Mac.",
-                ),
-                Photo::Rear,
-            ),
             Screen::Settings => (
                 t("Ajustes", "Settings"),
                 t(
@@ -72,7 +61,7 @@ pub struct Launcher {
     pub show_tail: bool,
     /// The preparation in progress, or the last one.
     pub prep: Prep,
-    /// Each screen's own state, in `screens/`.
+    /// Each screen's own state, in `screens/`; `prepare_screen` is the installation's modal.
     pub prepare_screen: screens::prepare::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
@@ -105,6 +94,12 @@ impl Launcher {
             }
         })
         .detach();
+        // Quitting during an installation stops its tools instead of leaving them running.
+        cx.on_app_quit(|this, _| {
+            this.backend.cancel_prepare();
+            async {}
+        })
+        .detach();
         let backend = Backend::new();
         // The first check runs before the window shows, so Home never draws an empty state.
         let status = crate::state::status(&backend.status_inputs());
@@ -129,6 +124,16 @@ impl Launcher {
     /// reads `CORE.GT4` and runs `xcode-select`. Only what can change the status calls it (the
     /// ISO, a preparation, the game closing, the window coming back), not every click.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_then(cx, |_, _| {});
+    }
+
+    /// [`Self::refresh`], then `after` with the new status in place (skipped when a newer
+    /// check started meanwhile).
+    fn refresh_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         self.status_generation += 1;
         let generation = self.status_generation;
         let inputs = self.backend.status_inputs();
@@ -140,6 +145,7 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 if this.status_generation == generation {
                     this.status = status;
+                    after(this, cx);
                     cx.notify();
                 }
             });
@@ -156,7 +162,6 @@ impl Launcher {
         self.notice = None;
         match screen {
             Screen::Home => {}
-            Screen::Prepare => screens::prepare::on_enter(self, cx),
             Screen::Settings => screens::settings::on_enter(self, cx),
         }
         cx.notify();
@@ -235,7 +240,13 @@ impl Launcher {
             .map_or("none in this run".to_string(), |f| {
                 format!(
                     "{} in {}",
-                    if f.ok { "ok" } else { "failed" },
+                    if f.ok {
+                        "ok"
+                    } else if f.cancelled {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    },
                     crate::state::duration(f.seconds)
                 )
             });
@@ -274,8 +285,9 @@ impl Launcher {
         )
     }
 
-    /// Opens the macOS dialog and changes the ISO.
-    pub fn choose_iso(&mut self, cx: &mut Context<Self>) {
+    /// Opens the macOS dialog and changes the ISO. With `install`, a disc that is not installed
+    /// yet starts installing right away: on Home, choosing the ISO is the first step of Install.
+    pub fn choose_iso(&mut self, install: bool, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(t(
                 "Escolher o ISO do Gran Turismo 4",
@@ -297,7 +309,13 @@ impl Launcher {
                 let result = this.backend.choose_iso(path, disc);
                 if result.is_ok() {
                     this.last_exit = None;
-                    this.refresh(cx);
+                    this.refresh_then(cx, move |this, cx| {
+                        let s = &this.status;
+                        let installable = s.disc.is_some() && s.tools.ready() && !s.ready;
+                        if install && installable && this.backend.busy == crate::state::Busy::Idle {
+                            this.start_prepare(false, cx);
+                        }
+                    });
                 }
                 this.attempt(result, cx);
             });
@@ -305,7 +323,7 @@ impl Launcher {
         .detach();
     }
 
-    /// Starts the preparation and opens the Prepare screen. Each `prep` event
+    /// Starts the installation and shows its progress on Home. Each `prep` event
     /// arrives through the channel and redraws the screen; there is no polling. `quick` skips
     /// the exploration.
     pub fn start_prepare(&mut self, quick: bool, cx: &mut Context<Self>) {
@@ -319,7 +337,7 @@ impl Launcher {
         self.error = None;
         self.notice = None;
         self.prep = Prep::start();
-        self.screen = Screen::Prepare;
+        self.go(Screen::Home, cx);
         screens::prepare::on_start(self, cx);
         cx.spawn(async move |this, cx| {
             while let Ok(message) = receiver.recv().await {
@@ -341,6 +359,85 @@ impl Launcher {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Stops the running installation; Home goes back to the state before it once the
+    /// `prep` thread reports the end.
+    pub fn cancel_prepare(&mut self, cx: &mut Context<Self>) {
+        if self.backend.busy == crate::state::Busy::Preparing && !self.prep.cancelling {
+            self.prep.cancelling = true;
+            self.backend.cancel_prepare();
+            cx.notify();
+        }
+    }
+
+    /// Asks, with the space it frees, and removes what `what` names on the background
+    /// executor (#172). Only while nothing runs: an install or the game keeps its files.
+    pub fn remove_data(&mut self, what: Removal, cx: &mut Context<Self>) {
+        if self.backend.busy != crate::state::Busy::Idle {
+            return self.attempt(
+                Err(t(
+                    "espere a instalação ou o jogo terminar",
+                    "wait for the installation or the game to finish",
+                )
+                .into()),
+                cx,
+            );
+        }
+        self.error = None;
+        self.notice = None;
+        let root = self.backend.root.clone();
+        cx.spawn(async move |this, cx| {
+            let (paths, size) = cx
+                .background_executor()
+                .spawn(async move {
+                    let paths = what.paths(&root);
+                    let size = crate::data::size(&paths);
+                    (paths, size)
+                })
+                .await;
+            if size == 0 {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some(what.nothing().into());
+                    cx.notify();
+                });
+                return;
+            }
+            let freed = crate::data::bytes(size);
+            let ok = what.ok();
+            if !screens::card::confirm(what.title(), what.question(&freed), ok).await {
+                return;
+            }
+            let idle = this
+                .update(cx, |this, _| this.backend.busy == crate::state::Busy::Idle)
+                .unwrap_or(false);
+            if !idle {
+                return;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::data::remove(&paths) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match &result {
+                    Ok(()) => log::info!("{what:?} removed, {freed} freed"),
+                    Err(error) => log::warn!("{what:?} not fully removed: {error}"),
+                }
+                if result.is_ok() {
+                    this.notice = Some(what.done(&freed).into());
+                    if what != Removal::Logs {
+                        this.prep = Prep::default();
+                    }
+                    if what == Removal::Everything {
+                        this.backend.forget();
+                        this.last_exit = None;
+                    }
+                }
+                this.attempt(result, cx);
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     /// Opens `gt4-run` and hides the launcher until the game closes.
@@ -416,7 +513,6 @@ impl Launcher {
     ) -> Vec<AnyElement> {
         match self.screen {
             Screen::Home => Vec::new(),
-            Screen::Prepare => screens::prepare::render(self, p, window, cx),
             Screen::Settings => screens::settings::render(self, p, window, cx),
         }
     }
@@ -522,18 +618,21 @@ impl Render for Launcher {
                     window.start_window_move();
                 }
             });
+        // The installation's details sit over the screen, under the drag strip so the window
+        // still moves.
+        let details = screens::prepare::render(self, &p, window, cx);
         if self.screen == Screen::Home {
             return root
                 .relative()
                 .child(screens::home::render(self, &p, banners, cx))
+                .children(details)
                 .child(drag);
         }
         let any_banner = !banners.is_empty();
-        let tabs = (self.screen == Screen::Settings)
-            .then(|| screens::settings::tabs(self, &p, cx));
+        let tabs = (self.screen == Screen::Settings).then(|| screens::settings::tabs(self, &p, cx));
         let body = self.body(&p, window, cx);
         // The banners stay above the scrolling content, so an error shows even when the screen
-        // is scrolled down (the end of the Controls table, the Prepare log).
+        // is scrolled down (the end of the Controls table).
         let column = content_column;
         root.relative()
             .flex()
@@ -542,12 +641,11 @@ impl Render for Launcher {
             .children(tabs)
             .when(any_banner, |screen| {
                 screen.child(
-                    div().flex().flex_col().flex_none().child(
-                        column()
-                            .pt(px(14.))
-                            .gap(px(8.))
-                            .children(banners),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .child(column().pt(px(14.)).gap(px(8.)).children(banners)),
                 )
             })
             .child(
@@ -566,6 +664,7 @@ impl Render for Launcher {
                             .children(body),
                     ),
             )
+            .children(details)
             .child(drag)
     }
 }
@@ -611,6 +710,95 @@ fn banner(
                     cx.notify();
                 })),
         )
+}
+
+/// What [`Launcher::remove_data`] removes (#172).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// The installed game; the player's data stays.
+    Game,
+    /// The logs, but the running session's.
+    Logs,
+    /// The whole GT4 folder and the shader cache.
+    Everything,
+}
+
+impl Removal {
+    fn paths(self, root: &std::path::Path) -> Vec<PathBuf> {
+        match self {
+            Removal::Game => crate::data::installed(root),
+            Removal::Logs => crate::data::logs(root),
+            Removal::Everything => crate::data::everything(root),
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Removal::Game => t("Desinstalar o jogo?", "Uninstall the game?"),
+            Removal::Logs => t("Limpar os logs?", "Clear the logs?"),
+            Removal::Everything => t("Apagar todos os dados?", "Delete all data?"),
+        }
+    }
+
+    fn question(self, size: &str) -> String {
+        match self {
+            Removal::Game => tr!(
+                "Apaga o jogo instalado ({size}): o código traduzido, a compilação e o cache \
+                 de shaders. O memory card, os save states, as capturas e os ajustes ficam, e \
+                 Instalar traz o jogo de volta.",
+                "Removes the installed game ({size}): the translated code, the build and the \
+                 shader cache. Your memory card, save states, captures and settings stay, and \
+                 Install brings the game back."
+            ),
+            Removal::Logs => tr!(
+                "Apaga os logs da instalação e do jogo e os de sessões anteriores ({size}). O \
+                 log desta sessão fica.",
+                "Removes the installation and game logs and those of earlier sessions \
+                 ({size}). This session's log stays."
+            ),
+            Removal::Everything => tr!(
+                "Apaga tudo o que o launcher guarda neste Mac ({size}): o jogo instalado, o \
+                 memory card com os seus saves do GT4, os save states, as capturas, os backups, \
+                 os ajustes e os logs. Não dá para desfazer. O seu ISO não é apagado.",
+                "Removes everything the launcher keeps on this Mac ({size}): the installed \
+                 game, the memory card with your GT4 saves, save states, captures, backups, \
+                 settings and logs. This cannot be undone. Your ISO is not deleted."
+            ),
+        }
+    }
+
+    fn ok(self) -> &'static str {
+        match self {
+            Removal::Game => t("Desinstalar", "Uninstall"),
+            Removal::Logs => t("Limpar", "Clear"),
+            Removal::Everything => t("Apagar tudo", "Delete All"),
+        }
+    }
+
+    fn done(self, size: &str) -> String {
+        match self {
+            Removal::Game => tr!(
+                "Jogo desinstalado; {size} liberados.",
+                "Game uninstalled; {size} freed."
+            ),
+            Removal::Logs => tr!(
+                "Logs limpos; {size} liberados.",
+                "Logs cleared; {size} freed."
+            ),
+            Removal::Everything => tr!(
+                "Todos os dados apagados; {size} liberados.",
+                "All data deleted; {size} freed."
+            ),
+        }
+    }
+
+    fn nothing(self) -> &'static str {
+        match self {
+            Removal::Game => t("Não há jogo instalado.", "No game is installed."),
+            Removal::Logs => t("Não há logs para limpar.", "No logs to clear."),
+            Removal::Everything => t("Não há dados para apagar.", "No data to delete."),
+        }
+    }
 }
 
 /// The launcher, for the app menu actions, which have no window.

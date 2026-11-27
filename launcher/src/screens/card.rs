@@ -166,7 +166,7 @@ fn choose_import(cx: &mut Context<Launcher>) {
 }
 
 /// Asks with the `ok` and Cancel buttons; `true` if `ok` was chosen.
-async fn confirm(title: &str, question: String, ok: &str) -> bool {
+pub(crate) async fn confirm(title: &str, question: String, ok: &str) -> bool {
     AsyncMessageDialog::new()
         .set_level(MessageLevel::Warning)
         .set_title(title)

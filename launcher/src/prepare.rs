@@ -84,6 +84,8 @@ pub struct LogLine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finished {
     pub ok: bool,
+    /// The player cancelled it (#171): not a failure.
+    pub cancelled: bool,
     pub seconds: u64,
 }
 
@@ -100,6 +102,8 @@ pub struct Prep {
     pub log: VecDeque<LogLine>,
     pub started: Option<Instant>,
     pub finished: Option<Finished>,
+    /// Cancel was pressed and the installation is stopping.
+    pub cancelling: bool,
 }
 
 impl Prep {
@@ -137,7 +141,20 @@ impl Prep {
     pub fn apply(&mut self, message: Message) {
         match message {
             Message::Event(event) => self.on_event(event),
-            Message::Finished(finished) => self.finished = Some(finished),
+            Message::Finished(finished) => {
+                if finished.cancelled {
+                    // The step that was running did not end: back to pending.
+                    if let Some(current) = self.running() {
+                        *current = StepView::default();
+                    }
+                    self.push(
+                        LogKind::Warning,
+                        t("Instalação cancelada.", "Installation cancelled.").into(),
+                    );
+                }
+                self.cancelling = false;
+                self.finished = Some(finished);
+            }
         }
     }
 

@@ -81,6 +81,7 @@ dependencies = [
 name = "prep"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "miniz_oxide",
  "sha2",
 ]
