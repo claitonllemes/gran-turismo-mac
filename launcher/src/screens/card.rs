@@ -538,20 +538,21 @@ fn illustration(present: bool, gt4: bool) -> gpui::Div {
                 .h(px(160.)),
         )
         .when(gt4, |d| {
-            // The label recess spans 18-102 x 75-134 points of the drawing.
+            // The label recess spans 18-102 x 75-134 points of the drawing; the sticker fills it
+            // with a 3-point margin, its corners following the recess's.
             d.child(
                 div()
                     .absolute()
-                    .left(px(24.))
-                    .top(px(85.))
-                    .w(px(72.))
-                    .h(px(40.))
+                    .left(px(21.))
+                    .top(px(78.))
+                    .w(px(78.))
+                    .h(px(53.))
                     .rounded(px(3.))
                     .bg(white())
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(ui::logo(18.)),
+                    .child(ui::logo(22.)),
             )
         })
 }
