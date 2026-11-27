@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, FocusHandle, FontWeight,
-    InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Rgba, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window, div, hsla, prelude::FluentBuilder,
+    InteractiveElement, KeyDownEvent, MouseButton, ParentElement, PathBuilder, Rgba, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, canvas, div, hsla, point, prelude::FluentBuilder,
     pulsating_between, px, relative, rgb,
 };
 use gpui_component::Disableable;
@@ -267,7 +267,12 @@ pub fn render(
                         .flex_row()
                         .items_center()
                         .gap(px(14.))
-                        .child(mark(p, step.id(), view.state))
+                        .child(mark(
+                            p,
+                            step.id(),
+                            view.state,
+                            view.progress.filter(|_| active),
+                        ))
                         .child(
                             div()
                                 .flex_1()
@@ -473,9 +478,10 @@ pub fn render(
         .child(modal)))
 }
 
-/// Each step's mark: an empty ring to come, a pulsing ink ring while it runs, a green disc with
-/// ✓ when done, red with ✕ when it failed.
-fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
+/// Each step's mark: an empty ring to come; while it runs, the ring fills clockwise in ink with
+/// the step's progress, or pulses when the step reports none; a green disc with ✓ when done, red
+/// with ✕ when it failed.
+fn mark(p: &Palette, id: &'static str, state: StepState, progress: Option<f32>) -> AnyElement {
     let base = div()
         .flex()
         .flex_none()
@@ -490,6 +496,7 @@ fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
         StepState::Pending => any(base.border_2().border_color(p.line)),
         StepState::Done => any(base.bg(p.ok).child("✓")),
         StepState::Error => any(base.bg(p.error).child("✕")),
+        StepState::Running if progress.is_some() => any(progress_ring(p, progress.unwrap_or(0.))),
         StepState::Running => any(base.border_2().border_color(p.ink).with_animation(
             id,
             Animation::new(Duration::from_millis(1200))
@@ -498,4 +505,50 @@ fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
             |ring, delta| ring.opacity(delta),
         )),
     }
+}
+
+/// The running step's ring: the [`mark`]'s 18 pt ring in the line colour, with an ink arc from
+/// the top, clockwise, as long as the step's progress. Drawn as polylines along the middle of
+/// the 2 pt stroke, fine enough at this size that the segments do not show.
+fn progress_ring(p: &Palette, progress: f32) -> gpui::Div {
+    let (track, ink) = (p.line, p.ink);
+    let progress = progress.clamp(0., 1.);
+    div().flex_none().size(px(18.)).child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let centre = bounds.center();
+                let radius = f32::from(bounds.size.width) / 2. - 1.;
+                let arc = |share: f32, closed: bool| {
+                    let steps = ((64. * share).ceil() as usize).max(2);
+                    let mut path = PathBuilder::stroke(px(2.));
+                    for i in 0..=steps {
+                        let angle = std::f32::consts::TAU * share * i as f32 / steps as f32;
+                        let at = point(
+                            centre.x + px(radius * angle.sin()),
+                            centre.y - px(radius * angle.cos()),
+                        );
+                        if i == 0 {
+                            path.move_to(at);
+                        } else {
+                            path.line_to(at);
+                        }
+                    }
+                    if closed {
+                        path.close();
+                    }
+                    path.build().ok()
+                };
+                if let Some(path) = arc(1., true) {
+                    window.paint_path(path, track);
+                }
+                if progress > 0.
+                    && let Some(path) = arc(progress, false)
+                {
+                    window.paint_path(path, ink);
+                }
+            },
+        )
+        .size_full(),
+    )
 }
