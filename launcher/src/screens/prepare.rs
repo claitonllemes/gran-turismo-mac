@@ -480,8 +480,8 @@ pub fn render(
         .child(modal)))
 }
 
-/// Each step's mark, in the launcher's ink: an empty ring to come, a pulsing ring while it
-/// runs, a filled disc with ✓ when done, red with ✗ when it failed.
+/// Each step's mark: an empty ring to come, a pulsing ink ring while it runs, a green disc with
+/// ✓ when done, red with ✕ when it failed.
 fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
     let base = div()
         .flex()
@@ -495,7 +495,7 @@ fn mark(p: &Palette, id: &'static str, state: StepState) -> AnyElement {
         .text_color(gpui::white());
     match state {
         StepState::Pending => any(base.border_2().border_color(p.line)),
-        StepState::Done => any(base.bg(p.ink).child("✓")),
+        StepState::Done => any(base.bg(p.ok).child("✓")),
         StepState::Error => any(base.bg(p.error).child("✕")),
         StepState::Running => any(base.border_2().border_color(p.ink).with_animation(
             id,
