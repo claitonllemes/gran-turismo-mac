@@ -18,6 +18,9 @@ numbers, #17 and #45 hold the speed numbers.
   "Sub-issues" list in the body of an epic or issue: GitHub already shows it.
 - A change that touches a file another session is editing waits for that session to commit. Check `git status` for
   unknown modifications before editing shared files such as `runtime/src/gs/hw/draw.mm`.
+- The user verifies every change themself. Do not launch the launcher or the game, drive their UI or take
+  screenshots to check a change unless the user asks for it: build it (and run the unit tests it touches), then hand
+  it over saying it is not checked in the app.
 - Report outcomes as: improves / does not improve / still undecided. Do not run test after test; read the issues that
   already hold numbers before measuring. Before opening a game window on the user's screen, say which configuration
   each run is.
