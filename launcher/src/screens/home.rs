@@ -29,7 +29,7 @@ const SLIDES: [Photo; 2] = [Photo::Front, Photo::Rear];
 /// How long each photo stays before the next one fades in over it.
 const HOLD: Duration = Duration::from_secs(8);
 const FADE: Duration = Duration::from_millis(1600);
-/// The top of the logo and the gear: a clear gap of about 36 points under the traffic lights'
+/// The top of the logo: a clear gap of about 36 points under the traffic lights'
 /// bottom edge, so the logo does not crowd them.
 const TOP_ROW_Y: f32 = crate::screens::settings::LIGHTS.1 + 14. + 36.;
 
@@ -284,23 +284,33 @@ pub(crate) fn install_bar(p: &Palette, progress: f32) -> impl IntoElement {
         )
 }
 
-/// The gear at the top right, the one way to Settings (and from there to the controls, the
-/// memory card, the disc and the logs).
-fn gear(p: &Palette, cx: &mut Context<Launcher>) -> impl IntoElement {
+/// The gear in the window's top-right corner, the one way to Settings (and from there to the
+/// controls, the memory card, the disc and the logs). It mirrors the traffic lights: centred on
+/// their line, the glyph as far from the right edge as they are from the left. It sits over the
+/// window's drag strip, so the window draws it after the strip.
+pub fn gear(p: &Palette, cx: &mut Context<Launcher>) -> gpui::Stateful<gpui::Div> {
+    let (lights_x, lights_y) = crate::screens::settings::LIGHTS;
     let hover = p.panel;
     div()
         .id("go-settings")
+        .absolute()
+        .top(px(lights_y + 7. - GEAR / 2.))
+        .right(px(lights_x - (GEAR - GEAR_GLYPH) / 2.))
         .flex()
         .items_center()
         .justify_center()
-        .size(px(40.))
+        .size(px(GEAR))
         .rounded_full()
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .tooltip(|window, cx| Tooltip::new(t("Ajustes", "Settings")).build(window, cx))
         .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
-        .child(img(crate::art::gear()).size(px(22.)))
+        .child(img(crate::art::gear()).size(px(GEAR_GLYPH)))
 }
+
+/// The gear's round hover and its glyph.
+const GEAR: f32 = 32.;
+const GEAR_GLYPH: f32 = 20.;
 
 /// Home: the car fills the window; the name and the links to the secondary screens sit in
 /// the empty studio above it, the game's state and Play on the floor below it.
@@ -509,8 +519,7 @@ pub fn render(
         .justify_between()
         .px(px(40.))
         .pt(px(TOP_ROW_Y))
-        .child(ui::logo(60.))
-        .child(gear(p, cx));
+        .child(ui::logo(60.));
 
     let bottom = div()
         .absolute()
