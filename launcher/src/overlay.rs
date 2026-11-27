@@ -22,6 +22,15 @@ use objc2::msg_send;
 use objc2::runtime::{AnyObject, Bool, Sel};
 
 use crate::app::{DRAG_H, Launcher};
+use objc2_foundation::NSString;
+use std::time::Duration;
+
+/// How much the overlay blurs the launcher behind it, in points. The window-background material
+/// of `NSVisualEffectView` blurs by about 30, which wipes the screen out; at this radius its
+/// shapes still read. The material has no public setting for it: [`soften_blur`] sets the
+/// radius on the `gaussianBlur` filter of its backdrop layer, the same layer whose saturation
+/// filter GPUI already strips.
+const BLUR_RADIUS: f64 = 10.;
 
 /// The open overlay.
 pub struct Overlay {
@@ -112,9 +121,26 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
         let _ = handle.update(cx, |_, window, cx| {
             if let Some(child) = ns_window(window) {
                 attach(main_ns, child);
+                soften_blur(child);
             }
             if let Some(focus) = &focus {
                 window.focus(focus, cx);
+            }
+        });
+        // The backdrop layer may only exist once the window has drawn: soften it again then.
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+        let _ = handle.update(cx, |_, window, _| {
+            if let Some(child) = ns_window(window) {
+                let softened = soften_blur(child);
+                log::info!(
+                    "installation overlay blur: {}",
+                    match softened {
+                        Some(before) => format!("radius {before} -> {BLUR_RADIUS}"),
+                        None => "no gaussianBlur filter found, left as macOS draws it".into(),
+                    }
+                );
             }
         });
         let _ = this.update(cx, |this, cx| {
@@ -233,5 +259,82 @@ fn drag(main: usize) {
         if !event.is_null() {
             let _: () = msg_send![main as *mut AnyObject, performWindowDragWithEvent: event];
         }
+    }
+}
+
+/// Sets [`BLUR_RADIUS`] on the overlay's blur, the `gaussianBlur` filter of the backdrop layer
+/// under its `NSVisualEffectView`; returns the radius it had, or `None` when there is no such
+/// filter (yet, or in another macOS), which leaves the blur as macOS draws it.
+fn soften_blur(child: usize) -> Option<f64> {
+    // SAFETY: a live NSWindow of this app, on the main thread; every object is checked for nil,
+    // and `name` is asked only of filters that answer it.
+    unsafe {
+        let content: *mut AnyObject = msg_send![child as *mut AnyObject, contentView];
+        if content.is_null() {
+            return None;
+        }
+        let root: *mut AnyObject = msg_send![content, layer];
+        let backdrop = find_layer(root, "CABackdropLayer", 0)?;
+        let filters: *mut AnyObject = msg_send![backdrop, filters];
+        if filters.is_null() {
+            return None;
+        }
+        let blur_name = NSString::from_str("gaussianBlur");
+        let radius_key = NSString::from_str("inputRadius");
+        let name_sel = Sel::register(c"name");
+        let count: usize = msg_send![filters, count];
+        for i in 0..count {
+            let filter: *mut AnyObject = msg_send![filters, objectAtIndex: i];
+            let answers: Bool = msg_send![filter, respondsToSelector: name_sel];
+            if !answers.as_bool() {
+                continue;
+            }
+            let name: *mut AnyObject = msg_send![filter, name];
+            if name.is_null() {
+                continue;
+            }
+            let is_blur: Bool = msg_send![name, isEqualToString: &*blur_name];
+            if !is_blur.as_bool() {
+                continue;
+            }
+            let old: *mut AnyObject = msg_send![filter, valueForKey: &*radius_key];
+            let before: f64 = if old.is_null() {
+                0.
+            } else {
+                msg_send![old, doubleValue]
+            };
+            let radius: *mut AnyObject =
+                msg_send![objc2::class!(NSNumber), numberWithDouble: BLUR_RADIUS];
+            let _: () = msg_send![filter, setValue: radius, forKey: &*radius_key];
+            // A layer copies its filters: set them again so the new radius takes.
+            let _: () = msg_send![backdrop, setFilters: filters];
+            return Some(before);
+        }
+        None
+    }
+}
+
+/// The first layer of class `class` in `layer`'s tree, depth first, a few levels down at most.
+unsafe fn find_layer(layer: *mut AnyObject, class: &str, depth: usize) -> Option<*mut AnyObject> {
+    if layer.is_null() || depth > 8 {
+        return None;
+    }
+    // SAFETY: as in `soften_blur`.
+    unsafe {
+        let name: *mut AnyObject = msg_send![layer, className];
+        let wanted = NSString::from_str(class);
+        let hit: Bool = msg_send![name, isEqualToString: &*wanted];
+        if hit.as_bool() {
+            return Some(layer);
+        }
+        let sublayers: *mut AnyObject = msg_send![layer, sublayers];
+        if sublayers.is_null() {
+            return None;
+        }
+        let count: usize = msg_send![sublayers, count];
+        (0..count).find_map(|i| {
+            let sublayer: *mut AnyObject = msg_send![sublayers, objectAtIndex: i];
+            find_layer(sublayer, class, depth + 1)
+        })
     }
 }
