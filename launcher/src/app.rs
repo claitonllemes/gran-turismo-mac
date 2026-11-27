@@ -31,18 +31,12 @@ pub enum Screen {
 }
 
 impl Launcher {
-    /// The secondary screens' header: title and one line under it. The photo is always the
-    /// rear view.
+    /// The secondary screens' header: a small line naming the screen over the open section's
+    /// title. The photo is always the rear view.
     fn header_content(&self) -> (&'static str, &'static str) {
         match self.screen {
             Screen::Home => ("", ""),
-            Screen::Settings => (
-                t("Ajustes", "Settings"),
-                t(
-                    "Vídeo, controles, memory card e o jogo.",
-                    "Video, controls, memory card and the game.",
-                ),
-            ),
+            Screen::Settings => (t("Ajustes", "Settings"), self.settings_tab.label()),
         }
     }
 }
@@ -75,8 +69,9 @@ pub struct Launcher {
 /// stretching across it.
 const CONTENT_MAX_W: f32 = 860.;
 
-/// The secondary screens' header, with the photo on its right.
-const HEADER_H: f32 = 224.;
+/// The secondary screens' header, with the photo on its right: lower than the 224 points it
+/// had over the tabs, so the first panel starts higher.
+const HEADER_H: f32 = 176.;
 
 /// The strip at the top that stands in for the transparent title bar: dragging it moves the
 /// window and a double click zooms it. Nothing clickable sits in it.
@@ -519,15 +514,14 @@ impl Launcher {
         }
     }
 
-    /// The secondary screens' header: a chevron back to Home, the title and the photo on the right,
-    /// which fades into the same grey as the window.
-    fn header(&self, p: &Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let (title, subtitle) = self.header_content();
+    /// The secondary screens' header, right of the sidebar: the screen's name over the section's
+    /// title, and the photo on the right, which fades into the same grey as the window.
+    fn header(&self, p: &Palette) -> gpui::Div {
+        let (eyebrow, title) = self.header_content();
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
-        let photo_h = HEADER_H * 1.5;
+        let photo_h = HEADER_H * 1.6;
         let photo_w = photo_h * crate::art::REAR_ASPECT;
-        let back_text = (p.muted, p.text);
         div()
             .relative()
             .flex_none()
@@ -552,35 +546,15 @@ impl Launcher {
                     .left_0()
                     .right_0()
                     .h_full()
-                    .justify_between()
-                    .pt(px(DRAG_H + 6.))
-                    .pb(px(26.))
+                    .justify_end()
+                    .gap(px(2.))
+                    .pb(px(22.))
+                    .child(ui::muted(p, eyebrow).text_size(px(13.)))
                     .child(
                         div()
-                            .id("back")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .cursor_pointer()
-                            .text_size(px(13.))
-                            .text_color(back_text.0)
-                            .hover(move |style| style.text_color(back_text.1))
-                            .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Home, cx)))
-                            .gap(px(8.))
-                            .child(div().text_size(px(18.)).child("‹")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .text_size(px(34.))
-                                    .font_weight(FontWeight::LIGHT)
-                                    .child(title),
-                            )
-                            .child(ui::muted(p, subtitle).text_size(px(13.))),
+                            .text_size(px(34.))
+                            .font_weight(FontWeight::LIGHT)
+                            .child(title),
                     ),
             )
     }
@@ -630,23 +604,24 @@ impl Render for Launcher {
                 .child(drag);
         }
         let any_banner = !banners.is_empty();
-        let tabs = (self.screen == Screen::Settings).then(|| screens::settings::tabs(self, &p, cx));
         let body = self.body(&p, window, cx);
         // The banners stay above the scrolling content, so an error shows even when the screen
         // is scrolled down (the end of the Controls table).
         let column = content_column;
-        root.relative()
+        let main = div()
             .flex()
             .flex_col()
-            .child(self.header(&p, cx))
-            .children(tabs)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.header(&p))
             .when(any_banner, |screen| {
                 screen.child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .child(column().pt(px(14.)).gap(px(8.)).children(banners)),
+                        .child(column().gap(px(8.)).children(banners)),
                 )
             })
             .child(
@@ -657,21 +632,20 @@ impl Render for Launcher {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(
-                        column()
-                            .pt(px(if any_banner { 14. } else { 20. }))
-                            .pb(px(32.))
-                            .gap(px(14.))
-                            .children(body),
-                    ),
-            )
+                    .child(column().pt(px(14.)).pb(px(32.)).gap(px(14.)).children(body)),
+            );
+        root.relative()
+            .flex()
+            .flex_row()
+            .child(screens::settings::sidebar(self, &p, cx))
+            .child(main)
             .children(details)
             .child(drag)
     }
 }
 
-/// The secondary screens' centred column, shared by the header text, the Settings sections
-/// and the panels, so they all start at the same left edge.
+/// The secondary screens' centred column, shared by the header text and the panels, so they
+/// start at the same left edge.
 pub fn content_column() -> gpui::Div {
     div()
         .flex()

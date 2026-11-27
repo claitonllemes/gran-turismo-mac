@@ -31,6 +31,8 @@ pub struct Settings {
     pub fill_screen: bool,
     pub fullscreen: bool,
     pub controls: Controls,
+    /// The launcher's Settings sidebar shows only its icons. The game does not read it.
+    pub sidebar_collapsed: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             fill_screen: false,
             fullscreen: false,
             controls: Controls::default(),
+            sidebar_collapsed: false,
         }
     }
 }

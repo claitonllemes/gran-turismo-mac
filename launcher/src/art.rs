@@ -64,6 +64,56 @@ pub fn logo() -> Arc<Image> {
     .clone()
 }
 
+/// The Settings sidebar's icons (Lucide, ISC licence, `assets/icons/`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Video,
+    Controls,
+    Card,
+    Game,
+    Support,
+    Back,
+    Collapse,
+    Expand,
+}
+
+/// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
+/// own rasterised copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shade {
+    /// The resting sidebar items, #7c7c7c like the muted text.
+    Muted,
+    /// The open section, on the ink pill.
+    White,
+}
+
+const ICONS: [&str; 8] = [
+    include_str!("../assets/icons/monitor.svg"),
+    include_str!("../assets/icons/gamepad-2.svg"),
+    include_str!("../assets/icons/memory-stick.svg"),
+    include_str!("../assets/icons/disc-3.svg"),
+    include_str!("../assets/icons/life-buoy.svg"),
+    include_str!("../assets/icons/chevron-left.svg"),
+    include_str!("../assets/icons/panel-left-close.svg"),
+    include_str!("../assets/icons/panel-left-open.svg"),
+];
+
+/// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
+pub fn icon(icon: Icon, shade: Shade) -> Arc<Image> {
+    const NONE: OnceLock<Arc<Image>> = OnceLock::new();
+    static CACHE: [OnceLock<Arc<Image>>; 16] = [NONE; 16];
+    CACHE[icon as usize * 2 + shade as usize]
+        .get_or_init(|| {
+            let colour = match shade {
+                Shade::Muted => "#7c7c7c",
+                Shade::White => "#ffffff",
+            };
+            let svg = ICONS[icon as usize].replace("currentColor", colour);
+            Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        })
+        .clone()
+}
+
 /// The gear that opens Settings from Home (Lucide's "settings", ISC licence).
 pub fn gear() -> Arc<Image> {
     static GEAR: OnceLock<Arc<Image>> = OnceLock::new();

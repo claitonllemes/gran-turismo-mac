@@ -1,4 +1,4 @@
-//! The Settings screen, in five sections: Video (the window, resolution, MetalFX, 32-bit colour,
+//! The Settings screen, in five sections picked in a sidebar that collapses to its icons: Video (the window, resolution, MetalFX, 32-bit colour,
 //! 480p), Controls and Memory card (their own files in `screens/`), Game (the disc, the
 //! preparation, the builds) and Support (logs, tools).
 //!
@@ -7,16 +7,18 @@
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
+use gpui_component::tooltip::Tooltip;
 
 use prep::i18n::t;
 use prep::tr;
 
-use crate::app::{Launcher, Removal};
+use crate::app::{Launcher, Removal, Screen};
+use crate::art::{Icon, Shade};
 use crate::settings::{Resolution, Settings};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
@@ -42,7 +44,18 @@ impl Tab {
         Tab::Support,
     ];
 
-    fn label(self) -> &'static str {
+    fn icon(self) -> Icon {
+        match self {
+            Tab::Video => Icon::Video,
+            Tab::Controls => Icon::Controls,
+            Tab::Card => Icon::Card,
+            Tab::Game => Icon::Game,
+            Tab::Support => Icon::Support,
+        }
+    }
+
+    /// The section's name, in the sidebar and as the header's title.
+    pub fn label(self) -> &'static str {
         match self {
             Tab::Video => t("Vídeo", "Video"),
             Tab::Controls => t("Controles", "Controls"),
@@ -91,39 +104,121 @@ fn open(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
     cx.notify();
 }
 
-/// The row of sections under the header: the open one in ink with a line under it.
-pub fn tabs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+/// The sidebar's width open, and collapsed to its icons. Collapsed it still holds the traffic
+/// lights (16 to about 70 points from the left edge).
+const SIDEBAR_W: f32 = 212.;
+const SIDEBAR_COLLAPSED_W: f32 = 80.;
+
+/// The sections down the left: back to Home on top, the sections, and the button that collapses
+/// the sidebar to its icons at the bottom. Collapsed, each icon names itself in a tooltip.
+pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
+    let collapsed = this.backend.settings.sidebar_collapsed;
     let current = this.settings_tab;
-    let sections = crate::app::content_column()
-        .flex_row()
-        .gap(px(26.))
-        .children(Tab::ALL.into_iter().map(|tab| {
-            let active = tab == current;
-            let (rest, hover) = (p.muted, p.text);
-            div()
-                .id(SharedString::from(format!("settings-tab-{tab:?}")))
-                .pb(px(10.))
-                .border_b_2()
-                .border_color(if active {
-                    p.ink
-                } else {
-                    gpui::transparent_black()
-                })
-                .cursor_pointer()
-                .text_size(px(14.))
-                .text_color(if active { p.text } else { rest })
-                .when(!active, |tab| {
-                    tab.hover(move |style| style.text_color(hover))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| open(this, tab, cx)))
-                .child(tab.label())
-        }));
+    let back = item(
+        p,
+        "settings-back",
+        Icon::Back,
+        t("Início", "Home"),
+        false,
+        collapsed,
+    )
+    .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Home, cx)));
+    let sections = Tab::ALL.into_iter().map(|tab| {
+        item(
+            p,
+            SharedString::from(format!("settings-tab-{tab:?}")),
+            tab.icon(),
+            tab.label(),
+            tab == current,
+            collapsed,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| open(this, tab, cx)))
+    });
+    let (toggle_icon, toggle_label) = if collapsed {
+        (Icon::Expand, t("Expandir a barra", "Expand Sidebar"))
+    } else {
+        (Icon::Collapse, t("Recolher a barra", "Collapse Sidebar"))
+    };
+    let toggle = item(
+        p,
+        "settings-sidebar-toggle",
+        toggle_icon,
+        toggle_label,
+        false,
+        collapsed,
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        change(this, cx, |s| s.sidebar_collapsed = !s.sidebar_collapsed)
+    }));
     div()
         .flex_none()
-        .w_full()
-        .border_b_1()
+        .flex()
+        .flex_col()
+        .h_full()
+        .w(px(if collapsed {
+            SIDEBAR_COLLAPSED_W
+        } else {
+            SIDEBAR_W
+        }))
+        .border_r_1()
         .border_color(p.line)
-        .child(sections)
+        .pt(px(crate::app::DRAG_H + 14.))
+        .pb(px(16.))
+        .px(px(12.))
+        .gap(px(4.))
+        .child(back)
+        .child(div().h(px(14.)))
+        .children(sections)
+        .child(div().flex_1())
+        .child(toggle)
+}
+
+/// One sidebar row: the icon and, open, the name; the open section is the ink pill.
+fn item(
+    p: &Palette,
+    id: impl Into<gpui::ElementId>,
+    icon: Icon,
+    label: &'static str,
+    active: bool,
+    collapsed: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let mut hover_bg = p.panel;
+    hover_bg.a = 0.7;
+    let hover_text = p.text;
+    let shade = if active { Shade::White } else { Shade::Muted };
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .h(px(36.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .text_size(px(14.))
+        .map(|row| {
+            if collapsed {
+                row.justify_center()
+                    .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            } else {
+                row.px(px(11.))
+            }
+        })
+        .map(|row| {
+            if active {
+                row.bg(p.ink)
+                    .text_color(gpui::white())
+                    .font_weight(FontWeight::MEDIUM)
+            } else {
+                row.text_color(p.muted)
+                    .hover(move |style| style.bg(hover_bg).text_color(hover_text))
+            }
+        })
+        .child(img(crate::art::icon(icon, shade)).flex_none().size(px(18.)))
+        .when(!collapsed, |row| {
+            row.child(div().min_w_0().truncate().child(label))
+        })
 }
 
 pub fn render(
