@@ -6,6 +6,7 @@ mod art;
 mod data;
 mod logs;
 mod memcard;
+mod overlay;
 mod prepare;
 mod screens;
 mod settings;

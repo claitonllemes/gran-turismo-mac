@@ -60,19 +60,15 @@ pub fn start_slideshow(cx: &mut Context<Launcher>) {
 
 /// The photo behind Home: the current slide fading in over the previous one. Before the first
 /// turn the next slide already sits under the first, hidden by it, so it is decoded by the time
-/// it fades in. `frosted` swaps in the blurred copies, for behind the installation dialog.
-fn photo(this: &Launcher, frosted: bool) -> AnyElement {
+/// it fades in.
+fn photo(this: &Launcher) -> AnyElement {
     let layer = |photo: Photo| {
-        img(if frosted {
-            crate::art::blurred(photo)
-        } else {
-            crate::art::image(photo)
-        })
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .object_fit(ObjectFit::Cover)
+        img(crate::art::image(photo))
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover)
     };
     let turn = this.slideshow.turn;
     let current = SLIDES[turn % SLIDES.len()];
@@ -302,16 +298,13 @@ fn gear(cx: &mut Context<Launcher>) -> Button {
 }
 
 /// Home: the car fills the window; the name and the links to the secondary screens sit in
-/// the empty studio above it, the game's state and Play on the floor below it. Behind the
-/// installation dialog only the blurred photo shows, like frosted glass: GPUI cannot blur the
-/// logo and the buttons, so they step out.
+/// the empty studio above it, the game's state and Play on the floor below it.
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
     banners: Vec<gpui::Div>,
     cx: &mut Context<Launcher>,
 ) -> gpui::Div {
-    let frosted = this.prepare_screen.open;
     let s = this.status.clone();
     let busy = this.backend.busy;
     let stage = stage(this);
@@ -556,8 +549,9 @@ pub fn render(
         .size_full()
         .overflow_hidden()
         .bg(p.bg)
-        .child(photo(this, frosted))
-        .when(!frosted, |home| home.child(top).child(bottom))
+        .child(photo(this))
+        .child(top)
+        .child(bottom)
 }
 
 /// Which build is running and which build the game was prepared with.

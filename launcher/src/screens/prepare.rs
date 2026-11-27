@@ -16,7 +16,7 @@ use gpui::{
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 
-use crate::app::{Launcher, Screen};
+use crate::app::Launcher;
 use prep::i18n::t;
 use prep::tr;
 
@@ -54,18 +54,28 @@ pub struct State {
     focus: Option<FocusHandle>,
 }
 
-/// Opens the details over the current screen, with the log at its end.
+impl State {
+    /// What takes the keyboard while the modal is open, once it has opened.
+    pub fn focus(&self) -> Option<FocusHandle> {
+        self.focus.clone()
+    }
+}
+
+/// Opens the details over the current screen, with the log at its end, in the overlay window
+/// that blurs the screen behind it ([`crate::overlay`]).
 pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
     let state = &mut this.prepare_screen;
     state.open = true;
     state.log.scroll_to_bottom();
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&focus, cx);
+    crate::overlay::show(this, window, cx);
     cx.notify();
 }
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.prepare_screen.open = false;
+    crate::overlay::hide(this, cx);
     cx.notify();
 }
 
@@ -108,7 +118,7 @@ pub fn before_message(this: &mut Launcher) {
     }
 }
 
-/// The modal over the whole window, or nothing while it is closed. A click on the frosted
+/// The modal over the whole window, or nothing while it is closed. A click on the dimmed
 /// backdrop, the × or Escape closes it.
 ///
 /// Laid out like the rest of the launcher: a light title with the state under it, Home's
@@ -460,14 +470,12 @@ pub fn render(
         modal = modal.track_focus(focus);
     }
 
-    // On Home the blurred photo already stands for the frosted glass: a light dim is enough.
-    // Elsewhere nothing behind can be blurred, so the window's grey washes over it instead.
-    let backdrop = if this.screen == Screen::Home {
+    // Over the overlay's blur a light dim is enough; drawn in the launcher's own window, where
+    // nothing blurs, a darker one sets the modal apart.
+    let backdrop = if this.overlay.shows_dialog() {
         hsla(0., 0., 0.08, 0.12)
     } else {
-        let mut wash = p.bg;
-        wash.a = 0.82;
-        wash
+        hsla(0., 0., 0.08, 0.28)
     };
     Some(any(div()
         .id("install-backdrop")

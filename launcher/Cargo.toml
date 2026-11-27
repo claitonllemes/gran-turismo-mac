@@ -31,6 +31,8 @@ gilrs = "0.11"
 # Unhides the launcher when the game exits: GPUI only exposes activate(),
 # which macOS 14+ may refuse. Same versions GPUI already pulls in.
 objc2 = "0.6"
+# The launcher's and the installation overlay's NSWindows (`overlay.rs`); the version GPUI uses.
+raw-window-handle = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 # The preferred languages of macOS, for the launcher's language; NSFileManager moves a memory card
 # backup to the Trash.

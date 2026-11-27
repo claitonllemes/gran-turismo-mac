@@ -55,6 +55,8 @@ pub struct Launcher {
     pub prep: Prep,
     /// Each screen's own state, in `screens/`; `prepare_screen` is the installation's modal.
     pub prepare_screen: screens::prepare::State,
+    /// The window the installation's modal opens in, over this one, so the screen behind blurs.
+    pub overlay: crate::overlay::State,
     pub controls: screens::controls::State,
     pub card: screens::card::State,
     pub slideshow: screens::home::Slideshow,
@@ -114,6 +116,7 @@ impl Launcher {
             show_tail: false,
             prep: Prep::default(),
             prepare_screen: Default::default(),
+            overlay: Default::default(),
             controls: Default::default(),
             card: Default::default(),
             slideshow: Default::default(),
@@ -548,6 +551,13 @@ impl Render for Launcher {
             })
         });
         let banners: Vec<gpui::Div> = error.into_iter().chain(notice).collect();
+        // The overlay's window draws only the installation's modal, over the blur.
+        if self.overlay.is(window) {
+            let dialog = screens::prepare::render(self, &p, window, cx);
+            return crate::overlay::render(self, dialog)
+                .text_color(p.text)
+                .text_size(px(14.));
+        }
         let root = div()
             .size_full()
             .bg(p.bg)
@@ -569,7 +579,12 @@ impl Render for Launcher {
             });
         // The installation's details sit over the screen, under the drag strip so the window
         // still moves.
-        let details = screens::prepare::render(self, &p, window, cx);
+        // In the launcher's own window only while the overlay cannot show it.
+        let details = if self.overlay.shows_dialog() {
+            None
+        } else {
+            screens::prepare::render(self, &p, window, cx)
+        };
         if self.screen == Screen::Home {
             return root
                 .relative()

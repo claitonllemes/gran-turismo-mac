@@ -15,11 +15,6 @@
 //! stays sharp up to a window about 860 points tall, which takes in the default 1040 x 680
 //! window and most windowed sizes, for about 100 KB each in the binary and 22 MB once decoded.
 //!
-//! Each photo has a frosted copy (`home-blur.webp`, `settings-blur.webp`) that Home shows behind
-//! the installation dialog, since GPUI cannot blur what is under an element: 640 px wide with a
-//! Gaussian blur of radius 14, about 1.7 KB each, which GPUI scales up smoothly. Remake them
-//! with `scripts/blur-photo.swift` when a photo changes.
-//!
 //! The photos sit on a flat #f1f1f1 backdrop, which is the launcher's background colour, so
 //! they blend into the window without a frame.
 
@@ -49,20 +44,6 @@ pub fn image(photo: Photo) -> Arc<Image> {
     static IMAGES: OnceLock<[Arc<Image>; 2]> = OnceLock::new();
     let images = IMAGES.get_or_init(|| {
         BYTES.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
-    });
-    images[photo as usize].clone()
-}
-
-const BLURRED_BYTES: [&[u8]; 2] = [
-    include_bytes!("../assets/home-blur.webp"),
-    include_bytes!("../assets/settings-blur.webp"),
-];
-
-/// A photo's frosted copy, for behind a dialog; decoded once like [`image`].
-pub fn blurred(photo: Photo) -> Arc<Image> {
-    static IMAGES: OnceLock<[Arc<Image>; 2]> = OnceLock::new();
-    let images = IMAGES.get_or_init(|| {
-        BLURRED_BYTES.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
     });
     images[photo as usize].clone()
 }
