@@ -27,12 +27,12 @@ use crate::app::{DRAG_H, Launcher};
 use objc2_foundation::NSString;
 use std::time::Duration;
 
-/// How much the overlay blurs the launcher behind it, in points, with no colour added. The window-background material
-/// of `NSVisualEffectView` blurs by about 30, which wipes the screen out; at this radius its
-/// shapes still read. The material has no public setting for it: [`soften_blur`] sets the
-/// radius on the `gaussianBlur` filter of its backdrop layer, the same layer whose saturation
-/// filter GPUI already strips.
-const BLUR_RADIUS: f64 = 10.;
+/// How much the overlay blurs the launcher behind it, in points, with no colour added: a
+/// discreet blur that keeps the screen readable behind the dialog. The window-background
+/// material of `NSVisualEffectView` blurs by 30, which wipes the screen out, and has no public
+/// setting for it: [`soften_blur`] sets the radius on the `gaussianBlur` filter of its backdrop
+/// layer, the same layer whose saturation filter GPUI already strips.
+const BLUR_RADIUS: f64 = 4.;
 
 /// Core Graphics' colour, only as the type of `-[CALayer setBackgroundColor:]`'s argument, so
 /// objc2's check of the message's types passes (a nil object fails it and aborts).
