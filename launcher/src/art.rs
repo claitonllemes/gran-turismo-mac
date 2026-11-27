@@ -191,3 +191,17 @@ pub fn lifebuoy() -> Arc<Image> {
     })
     .clone()
 }
+
+/// The display drawn for the Video section (`assets/display.svg`, an original drawing). Its SVG
+/// is 240 x 240, so GPUI's 2x raster stays sharp at 120 x 120 points.
+pub fn display() -> Arc<Image> {
+    static DISPLAY: OnceLock<Arc<Image>> = OnceLock::new();
+    DISPLAY
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../assets/display.svg").to_vec(),
+            ))
+        })
+        .clone()
+}

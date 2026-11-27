@@ -583,20 +583,8 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         )
         .my(px(0.))));
     }
+    out.push(video_hero(p, &settings, cx));
     let mut display = vec![
-        option_row(
-            p,
-            "resolution",
-            t("Resolução", "Resolution"),
-            resolution_hint(settings.resolution),
-            t(
-                "O jogo é desenhado na GPU com pelo menos as linhas da resolução escolhida. O \
-                 menu mostra o tamanho de cada uma.",
-                "The game is drawn on the GPU with at least the lines of the chosen \
-                 resolution. The menu shows the size of each one.",
-            ),
-            resolution_menu(p, &settings, cx),
-        ),
         toggle(
             p,
             "fullscreen",
@@ -653,13 +641,18 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
             cx,
         ))));
     }
-    let mut shown = vec![settings.resolution.label()];
-    if settings.fullscreen {
-        shown.push(t("Tela cheia", "Fullscreen"));
-    }
-    if settings.widescreen {
-        shown.push("Widescreen");
-    }
+    let shown = [
+        if settings.fullscreen {
+            t("Tela cheia", "Fullscreen")
+        } else {
+            t("Janela", "Window")
+        },
+        if settings.widescreen {
+            "Widescreen"
+        } else {
+            "4:3"
+        },
+    ];
     out.push(fold(
         p,
         "video-display",
@@ -675,7 +668,82 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
     out
 }
 
-/// The line under Resolution, for the chosen one.
+/// Video's own panel, like Game's and Memory card's: the display on the left and, on the
+/// right, the resolution in a headline with the size the game draws at above it, one line on
+/// what it costs under it, and the menu that changes it.
+fn video_hero(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let resolution = settings.resolution;
+    let label = format!(
+        "{} · {}",
+        resolution.internal_size(settings.widescreen),
+        if settings.widescreen { "16:9" } else { "4:3" }
+    )
+    .to_uppercase();
+    let status = div()
+        .flex()
+        .flex_col()
+        .min_w(px(200.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(7.))
+                .mb(px(4.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(label),
+                )
+                .child(info_icon(
+                    p,
+                    "resolution",
+                    t(
+                        "O tamanho em que o jogo é desenhado na GPU, com pelo menos as linhas da \
+                         resolução escolhida.",
+                        "The size the game is drawn at on the GPU, with at least the lines of \
+                         the chosen resolution.",
+                    ),
+                )),
+        )
+        .child(
+            div()
+                .text_size(px(24.))
+                .line_height(px(30.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(resolution.label()),
+        )
+        .child(
+            muted(p, resolution_hint(resolution))
+                .text_size(px(13.))
+                .mt(px(2.)),
+        );
+    // What is set on the left, the menu on the right; they stack when the window is too narrow.
+    let top = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(16.))
+        .child(status)
+        .child(resolution_menu(p, settings, cx));
+    any(div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(32.))
+        .bg(p.panel)
+        .rounded(px(14.))
+        .px(px(30.))
+        .py(px(26.))
+        .child(img(crate::art::display()).flex_none().size(px(120.)))
+        .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
+}
+
+/// The line under the resolution, for the chosen one.
 fn resolution_hint(resolution: Resolution) -> &'static str {
     match resolution {
         Resolution::P1080 => t(
@@ -693,8 +761,8 @@ fn resolution_hint(resolution: Resolution) -> &'static str {
     }
 }
 
-/// The chosen resolution in a button; all three in its menu, each with the size the game draws
-/// at, and a check on the chosen one. gpui-component's own caret and check are icons from an
+/// A Change Resolution button; all three resolutions in its menu, each with the size the game
+/// draws at, and a check on the chosen one. gpui-component's own caret and check are icons from an
 /// asset source the launcher does not load, so both are the launcher's Lucide icons.
 fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
     let muted = p.muted;
@@ -702,7 +770,11 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
     let widescreen = settings.widescreen;
     let launcher = cx.entity();
     any(Button::new("resolution")
-        .accessibility_label(tr!("Resolução: {}", "Resolution: {}", current.label()))
+        .accessibility_label(tr!(
+            "Mudar a resolução: {}",
+            "Change Resolution: {}",
+            current.label()
+        ))
         .rounded(px(9.))
         .h(px(34.))
         .pl(px(14.))
@@ -716,7 +788,11 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                 .justify_between()
                 .gap(px(10.))
                 .w_full()
-                .child(div().text_size(px(14.)).child(current.label()))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .child(t("Mudar a resolução", "Change Resolution")),
+                )
                 .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
         )
         .dropdown_menu(move |menu, _, _| {
