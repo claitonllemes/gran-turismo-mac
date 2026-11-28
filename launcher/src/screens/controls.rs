@@ -53,64 +53,250 @@ const PS2_BUTTONS: [(&str, &str, &str, &str); 16] = [
     ("select", "Select", "Select", "Select"),
 ];
 
-/// One button of a controller: its SDL name, its name in Portuguese and in English, and where
-/// its mark sits, in the photo's own pixels.
+/// How a controller button's label is placed and how its line runs to the button, in points of
+/// the photo as drawn (its top left is 0, 0; labels sit outside it).
+#[derive(Clone, Copy)]
+enum Route {
+    /// In the left column, the line running sideways at the label's height: the button's own
+    /// when `None`, or `Some` height when neighbours' labels would touch.
+    Left(Option<f32>),
+    /// The same in the right column.
+    Right(Option<f32>),
+    /// Above the photo: the line goes up from the button to `bend`, sideways to under the
+    /// label centred on `cx` and up into it; straight up when `cx` is `None`.
+    Up { cx: Option<f32>, bend: f32 },
+    /// Below the grips, in the photo's empty middle: straight down.
+    Down,
+}
+
+/// One button of a controller: its SDL name, its name in Portuguese and in English, the short
+/// tag its label starts with, where it sits in the photo's pixels with its radius, and its
+/// label's route.
 struct Input {
     sdl: &'static str,
     pt: &'static str,
     en: &'static str,
+    tag: &'static str,
     x: f32,
     y: f32,
+    /// Read by the tests, which keep the lines off the other buttons.
+    #[cfg_attr(not(test), allow(dead_code))]
+    r: f32,
+    route: Route,
 }
 
-const fn input(sdl: &'static str, pt: &'static str, en: &'static str, x: f32, y: f32) -> Input {
-    Input { sdl, pt, en, x, y }
+#[allow(clippy::too_many_arguments)]
+const fn input(
+    sdl: &'static str,
+    pt: &'static str,
+    en: &'static str,
+    tag: &'static str,
+    x: f32,
+    y: f32,
+    r: f32,
+    route: Route,
+) -> Input {
+    Input {
+        sdl,
+        pt,
+        en,
+        tag,
+        x,
+        y,
+        r,
+        route,
+    }
 }
 
-/// The Xbox One controller's buttons on `assets/xbox-one.webp` (1500 x 1048). The triggers sit
-/// behind the bumpers, so their marks float just above the photo's top edge.
+/// The Xbox One controller's buttons on `assets/xbox-one.webp` (1500 x 1048). The labels stay
+/// off the photo and a line runs from each to its button: sideways for most, up from the
+/// buttons in the middle and the face's X, which the other face buttons would hide from the
+/// side, and down from Share. The routes keep the lines apart and off the other buttons (the
+/// tests check it); a label is 22 points high and the left and right ones are 24 apart or more.
 static XBOX_ONE: [Input; 18] = [
-    input("lefttrigger", "LT (gatilho)", "LT (trigger)", 345., -14.),
-    input("righttrigger", "RT (gatilho)", "RT (trigger)", 1160., -14.),
-    input("leftshoulder", "LB", "LB", 345., 70.),
-    input("rightshoulder", "RB", "RB", 1160., 68.),
-    input("guide", "Xbox", "Xbox", 748., 118.),
-    input("back", "Ver (View)", "View", 640., 288.),
-    input("start", "Menu", "Menu", 860., 288.),
-    input("misc1", "Compartilhar (Share)", "Share", 748., 372.),
+    input(
+        "lefttrigger",
+        "LT (gatilho)",
+        "LT (trigger)",
+        "LT",
+        400.,
+        8.,
+        6.,
+        Route::Left(None),
+    ),
+    input(
+        "leftshoulder",
+        "LB",
+        "LB",
+        "LB",
+        320.,
+        97.,
+        30.,
+        Route::Left(None),
+    ),
     input(
         "leftstick",
         "Analógico esquerdo (L3)",
         "Left stick (L3)",
+        "LS",
         370.,
         292.,
+        105.,
+        Route::Left(None),
     ),
+    input(
+        "dpup",
+        "Direcional ↑",
+        "D-pad ↑",
+        "D↑",
+        552.,
+        470.,
+        38.,
+        Route::Left(Some(147.)),
+    ),
+    input(
+        "dpleft",
+        "Direcional ←",
+        "D-pad ←",
+        "D←",
+        487.,
+        535.,
+        38.,
+        Route::Left(None),
+    ),
+    input(
+        "dpdown",
+        "Direcional ↓",
+        "D-pad ↓",
+        "D↓",
+        552.,
+        600.,
+        38.,
+        Route::Left(Some(195.5)),
+    ),
+    input(
+        "dpright",
+        "Direcional →",
+        "D-pad →",
+        "D→",
+        617.,
+        535.,
+        38.,
+        Route::Left(Some(222.)),
+    ),
+    input(
+        "back",
+        "Ver (View)",
+        "View",
+        "View",
+        640.,
+        288.,
+        28.,
+        Route::Up {
+            cx: Some(120.),
+            bend: -12.,
+        },
+    ),
+    input(
+        "guide",
+        "Xbox",
+        "Xbox",
+        "Xbox",
+        748.,
+        118.,
+        45.,
+        Route::Up { cx: None, bend: 0. },
+    ),
+    input(
+        "start",
+        "Menu",
+        "Menu",
+        "Menu",
+        860.,
+        288.,
+        28.,
+        Route::Up {
+            cx: Some(359.4),
+            bend: -12.,
+        },
+    ),
+    input(
+        "x",
+        "X",
+        "X",
+        "X",
+        1034.,
+        288.,
+        52.,
+        Route::Up {
+            cx: Some(479.4),
+            bend: -2.,
+        },
+    ),
+    input(
+        "misc1",
+        "Compartilhar (Share)",
+        "Share",
+        "Share",
+        748.,
+        372.,
+        28.,
+        Route::Down,
+    ),
+    input(
+        "righttrigger",
+        "RT (gatilho)",
+        "RT (trigger)",
+        "RT",
+        1110.,
+        12.,
+        6.,
+        Route::Right(None),
+    ),
+    input(
+        "rightshoulder",
+        "RB",
+        "RB",
+        "RB",
+        1190.,
+        88.,
+        30.,
+        Route::Right(None),
+    ),
+    input("y", "Y", "Y", "Y", 1140., 187., 52., Route::Right(None)),
+    input("b", "B", "B", "B", 1243., 298., 52., Route::Right(None)),
+    input("a", "A", "A", "A", 1140., 392., 52., Route::Right(None)),
     input(
         "rightstick",
         "Analógico direito (R3)",
         "Right stick (R3)",
+        "RS",
         945.,
         512.,
+        105.,
+        Route::Right(None),
     ),
-    input("dpup", "Direcional ↑", "D-pad ↑", 552., 472.),
-    input("dpdown", "Direcional ↓", "D-pad ↓", 552., 600.),
-    input("dpleft", "Direcional ←", "D-pad ←", 487., 536.),
-    input("dpright", "Direcional →", "D-pad →", 617., 536.),
-    input("y", "Y", "Y", 1140., 187.),
-    input("x", "X", "X", 1034., 288.),
-    input("b", "B", "B", 1243., 298.),
-    input("a", "A", "A", 1140., 392.),
 ];
 
 /// The photo's size in pixels.
 const PHOTO: (f32, f32) = (1500., 1048.);
-/// The photo's width on screen, in points: 2.3x of detail in the file at Retina.
-const PHOTO_W: f32 = 640.;
-/// Room above the photo for the triggers' marks.
-const TOP: f32 = 24.;
-/// A mark's size.
-const MARK_W: f32 = 42.;
-const MARK_H: f32 = 22.;
+/// The photo's width on screen, in points: 3.1x of detail in the file at Retina.
+const PHOTO_W: f32 = 480.;
+/// A label's size, and the gap between it and the photo.
+const CALLOUT_W: f32 = 110.;
+const CALLOUT_H: f32 = 22.;
+const GAP: f32 = 24.;
+/// Where the photo's top left sits in the diagram: the left column and the row of labels
+/// above the photo.
+const LEFT: f32 = CALLOUT_W + GAP;
+const TOP: f32 = 56.;
+/// The labels above the photo are centred at this height (the photo's own points) and the line
+/// ends at their bottom; the one below sits in the grips' gap.
+const UP_CY: f32 = -34.;
+const DOWN_CY: f32 = 260.;
+/// The lines' thickness and the dots' size.
+const LINE_W: f32 = 1.5;
+const DOT: f32 = 8.;
 
 /// The PS2 column's width in the keyboard table.
 const LABEL_W: f32 = 140.;
@@ -486,27 +672,87 @@ fn header(p: &Palette, text: &'static str) -> Div {
     ui::small(p, text).px(px(6.)).py(px(4.))
 }
 
-/// Where a mark's top left corner sits in the diagram, in points: its centre is the button's
-/// place in the photo.
-fn mark_corner(input: &Input) -> (f32, f32) {
-    let scale = PHOTO_W / PHOTO.0;
-    (
-        input.x * scale - MARK_W / 2.,
-        TOP + input.y * scale - MARK_H / 2.,
-    )
+/// A label and the line to its button, in the photo's points.
+struct Callout {
+    /// The label's centre.
+    label: (f32, f32),
+    /// The line from the label's edge to the button, as corners.
+    path: Vec<(f32, f32)>,
+    /// The button's centre.
+    target: (f32, f32),
 }
 
-/// One controller button's mark over the photo: the PS2 button it presses, and a menu to pick
-/// another.
-fn mark(
+fn callout(input: &Input) -> Callout {
+    let scale = PHOTO_W / PHOTO.0;
+    let (tx, ty) = (input.x * scale, input.y * scale);
+    let sideways = |edge: f32, centre_x: f32, height: Option<f32>| {
+        let y = height.unwrap_or(ty);
+        let mut path = vec![(edge, y), (tx, y)];
+        if (y - ty).abs() > 0.5 {
+            path.push((tx, ty));
+        }
+        ((centre_x, y), path)
+    };
+    let ((label, path), target) = match input.route {
+        Route::Left(height) => (sideways(-GAP, -GAP - CALLOUT_W / 2., height), (tx, ty)),
+        Route::Right(height) => (
+            sideways(PHOTO_W + GAP, PHOTO_W + GAP + CALLOUT_W / 2., height),
+            (tx, ty),
+        ),
+        Route::Up { cx, bend } => {
+            let bottom = UP_CY + CALLOUT_H / 2.;
+            match cx {
+                Some(cx) => (
+                    (
+                        (cx, UP_CY),
+                        vec![(cx, bottom), (cx, bend), (tx, bend), (tx, ty)],
+                    ),
+                    (tx, ty),
+                ),
+                None => (((tx, UP_CY), vec![(tx, bottom), (tx, ty)]), (tx, ty)),
+            }
+        }
+        Route::Down => (
+            (
+                (tx, DOWN_CY),
+                vec![(tx, DOWN_CY - CALLOUT_H / 2.), (tx, ty)],
+            ),
+            (tx, ty),
+        ),
+    };
+    Callout {
+        label,
+        path,
+        target,
+    }
+}
+
+/// A straight piece of a line, `from` and `to` sharing an x or a y.
+fn segment(colour: gpui::Hsla, from: (f32, f32), to: (f32, f32)) -> AnyElement {
+    let (left, top) = (from.0.min(to.0) + LEFT, from.1.min(to.1) + TOP);
+    let (width, height) = ((from.0 - to.0).abs(), (from.1 - to.1).abs());
+    any(div()
+        .absolute()
+        .left(px(left - if height > width { LINE_W / 2. } else { 0. }))
+        .top(px(top - if width >= height { LINE_W / 2. } else { 0. }))
+        .w(px(width.max(LINE_W)))
+        .h(px(height.max(LINE_W)))
+        .bg(colour))
+}
+
+/// One controller button's label, at the end of a line from the button: its tag, the PS2
+/// button it presses, and a menu to pick another.
+fn label(
     p: &Palette,
     controls: &Controls,
     selected: bool,
     input: &'static Input,
+    callout: &Callout,
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
     let current = owner(controls, input.sdl);
-    let (left, top) = mark_corner(input);
+    let left = callout.label.0 - CALLOUT_W / 2. + LEFT;
+    let top = callout.label.1 - CALLOUT_H / 2. + TOP;
     let text = current.map_or("—", ps2_short);
     let name = input_label(input);
     let target = current.map_or(t("nenhum", "none"), ps2_label);
@@ -514,16 +760,30 @@ fn mark(
     let button = Button::new(SharedString::from(format!("pad-{}", input.sdl)))
         .accessibility_label(tr!("{name}: {target}", "{name}: {target}"))
         .rounded(px(999.))
-        .h(px(MARK_H))
+        .h(px(CALLOUT_H))
         .w_full()
-        .px(px(2.))
+        .px(px(10.))
         .when(selected, |button| button.border_2().border_color(p.accent))
         .child(
             div()
-                .text_size(px(if text.chars().count() > 3 { 10.5 } else { 12. }))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(current.is_none(), |mark| mark.text_color(p.muted))
-                .child(text),
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(input.tag),
+                )
+                .child(
+                    div()
+                        .text_size(px(if text.chars().count() > 3 { 11. } else { 13. }))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(current.is_none(), |value| value.text_color(p.muted))
+                        .child(text),
+                ),
         )
         .tooltip(tr!("{name} → {target}", "{name} → {target}"))
         .dropdown_menu(move |menu, _, _| {
@@ -545,19 +805,19 @@ fn mark(
             menu
         });
     // The menu's popover wraps the button in its own element, which does not take the button's
-    // size: the wrapper gives the mark its place and size, and the button fills its width.
+    // size: the wrapper gives the label its place and size, and the button fills its width.
     any(div()
         .absolute()
         .left(px(left))
         .top(px(top))
-        .w(px(MARK_W))
-        .h(px(MARK_H))
+        .w(px(CALLOUT_W))
+        .h(px(CALLOUT_H))
         .flex()
         .flex_col()
         .child(button))
 }
 
-/// The controller photo with a mark on each button.
+/// The controller photo with a label for each button, outside it, and a line to the button.
 fn diagram(
     this: &Launcher,
     p: &Palette,
@@ -566,26 +826,45 @@ fn diagram(
 ) -> AnyElement {
     let photo_h = PHOTO_W * PHOTO.1 / PHOTO.0;
     let selected = this.controls.selected;
-    let marks: Vec<AnyElement> = XBOX_ONE
-        .iter()
-        .map(|input| mark(p, controls, selected == Some(input.sdl), input, cx))
-        .collect();
+    let mut lines: Vec<AnyElement> = Vec::new();
+    let mut dots: Vec<AnyElement> = Vec::new();
+    let mut labels: Vec<AnyElement> = Vec::new();
+    for input in XBOX_ONE.iter() {
+        let callout = callout(input);
+        let chosen = selected == Some(input.sdl);
+        for pair in callout.path.windows(2) {
+            lines.push(segment(p.muted, pair[0], pair[1]));
+        }
+        // A white ring keeps the dot visible on the black controller.
+        dots.push(any(div()
+            .absolute()
+            .left(px(callout.target.0 + LEFT - DOT / 2.))
+            .top(px(callout.target.1 + TOP - DOT / 2.))
+            .size(px(DOT))
+            .rounded(px(999.))
+            .border_1()
+            .border_color(gpui::white())
+            .bg(if chosen { p.accent } else { p.ink })));
+        labels.push(label(p, controls, chosen, input, &callout, cx));
+    }
     any(div().flex().flex_row().justify_center().child(
         div()
             .relative()
             .flex_none()
-            .w(px(PHOTO_W))
+            .w(px(LEFT + PHOTO_W + GAP + CALLOUT_W))
             .h(px(TOP + photo_h + 4.))
             .child(
                 img(crate::art::xbox_one())
                     .absolute()
-                    .left_0()
+                    .left(px(LEFT))
                     .top(px(TOP))
                     .w(px(PHOTO_W))
                     .h(px(photo_h))
                     .object_fit(ObjectFit::Contain),
             )
-            .children(marks),
+            .children(lines)
+            .children(dots)
+            .children(labels),
     ))
 }
 
@@ -689,22 +968,7 @@ pub fn render(
         .clone();
     let controls = this.backend.settings.controls.clone();
 
-    let mut items: Vec<AnyElement> = vec![any(ui::muted(
-        p,
-        t(
-            "Cada marca mostra o botão do PS2 que aquele botão do controle aperta; clique nela \
-             para escolher outro. O primeiro controle comanda o jogador 1 e um segundo vira o \
-             jogador 2. O GT4 acelera com ✕ e freia com □, e RT e LT apertam ✕ e □ na medida \
-             do gatilho. No câmbio manual ele sobe marcha com R2 e desce com L2, que não têm \
-             botão do controle por padrão.",
-            "Each mark shows the PS2 button that controller button presses; click it to pick \
-             another. The first controller drives player 1 and a second one becomes player 2. \
-             GT4 accelerates with ✕ and brakes with □, and RT and LT press ✕ and □ as far as the \
-             trigger is pulled. With a manual gearbox it shifts up with R2 and down with L2, \
-             which have no controller button by default.",
-        ),
-    )
-    .text_size(px(12.)))];
+    let mut items: Vec<AnyElement> = Vec::new();
     if let Some(note) = this.controls.note.clone() {
         items.push(any(ui::note(p, Tone::Info, note)));
     }
@@ -745,7 +1009,23 @@ pub fn render(
         .child(
             ui::button("controls-reset", t("Voltar ao padrão", "Restore Defaults"))
                 .on_click(cx.listener(|this, _, _, cx| reset(this, cx))),
-        )));
+        )
+        .child(super::settings::info_icon(
+            p,
+            "controls",
+            t(
+                "Cada rótulo mostra o botão do PS2 que aquele botão do controle aperta; clique \
+                 nele para escolher outro. O primeiro controle comanda o jogador 1 e um segundo \
+                 vira o jogador 2. O GT4 acelera com ✕ e freia com □, e RT e LT apertam ✕ e □ \
+                 na medida do gatilho. No câmbio manual ele sobe marcha com R2 e desce com L2, \
+                 que não têm botão do controle por padrão.",
+                "Each label shows the PS2 button that controller button presses; click it to \
+                 pick another. The first controller drives player 1 and a second one becomes \
+                 player 2. GT4 accelerates with ✕ and brakes with □, and RT and LT press ✕ and \
+                 □ as far as the trigger is pulled. With a manual gearbox it shifts up with R2 \
+                 and down with L2, which have no controller button by default.",
+            ),
+        ))));
 
     let keys_set = controls.keys.values().filter(|key| !key.is_empty()).count();
     let keyboard = keyboard_rows(this, p, &controls, cx);
@@ -783,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    fn every_default_pad_input_has_a_mark() {
+    fn every_default_pad_input_has_a_label() {
         for (_, _, input, alt) in BUTTONS {
             for input in [input, alt].into_iter().filter(|name| !name.is_empty()) {
                 assert!(XBOX_ONE.iter().any(|mark| mark.sdl == input), "{input}");
@@ -792,25 +1072,105 @@ mod tests {
         assert!(strays(&Controls::default()).is_empty());
     }
 
+    /// The thin rectangle a straight piece of a line covers, grown by `grow` all round.
+    fn bar(from: (f32, f32), to: (f32, f32), grow: f32) -> (f32, f32, f32, f32) {
+        (
+            from.0.min(to.0) - LINE_W / 2. - grow,
+            from.1.min(to.1) - LINE_W / 2. - grow,
+            from.0.max(to.0) + LINE_W / 2. + grow,
+            from.1.max(to.1) + LINE_W / 2. + grow,
+        )
+    }
+
+    fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    }
+
+    fn label_rect(callout: &Callout) -> (f32, f32, f32, f32) {
+        let (x, y) = callout.label;
+        (
+            x - CALLOUT_W / 2.,
+            y - CALLOUT_H / 2.,
+            x + CALLOUT_W / 2.,
+            y + CALLOUT_H / 2.,
+        )
+    }
+
     #[test]
-    fn every_mark_has_its_own_input_and_place() {
+    fn every_button_has_its_own_name_and_label_place() {
+        let callouts: Vec<_> = XBOX_ONE.iter().map(callout).collect();
         for (i, a) in XBOX_ONE.iter().enumerate() {
-            for b in &XBOX_ONE[i + 1..] {
+            for (j, b) in XBOX_ONE.iter().enumerate().skip(i + 1) {
                 assert_ne!(a.sdl, b.sdl);
-                let ((ax, ay), (bx, by)) = (mark_corner(a), mark_corner(b));
-                let apart = (ax - bx).abs() >= MARK_W || (ay - by).abs() >= MARK_H;
-                assert!(apart, "{} and {} overlap", a.sdl, b.sdl);
+                // A hand's breadth between labels: they are 22 high and 2 apart at least.
+                let (ra, rb) = (label_rect(&callouts[i]), label_rect(&callouts[j]));
+                assert!(!overlap(ra, rb), "{} and {} labels overlap", a.sdl, b.sdl);
             }
         }
     }
 
     #[test]
-    fn marks_stay_inside_the_diagram() {
-        let height = TOP + PHOTO_W * PHOTO.1 / PHOTO.0;
-        for mark in &XBOX_ONE {
-            let (x, y) = mark_corner(mark);
-            assert!(x >= 0. && x + MARK_W <= PHOTO_W, "{} sideways", mark.sdl);
-            assert!(y >= 0. && y + MARK_H <= height, "{} vertically", mark.sdl);
+    fn labels_and_lines_stay_inside_the_diagram() {
+        let (width, height) = (
+            LEFT + PHOTO_W + GAP + CALLOUT_W,
+            TOP + PHOTO_W * PHOTO.1 / PHOTO.0,
+        );
+        for input in XBOX_ONE.iter() {
+            let callout = callout(input);
+            let (l, t, r, b) = label_rect(&callout);
+            assert!(
+                l + LEFT >= 0. && r + LEFT <= width,
+                "{} sideways",
+                input.sdl
+            );
+            assert!(
+                t + TOP >= 0. && b + TOP <= height,
+                "{} vertically",
+                input.sdl
+            );
+        }
+    }
+
+    #[test]
+    fn lines_do_not_cross_each_other_or_other_labels_or_buttons() {
+        let scale = PHOTO_W / PHOTO.0;
+        let callouts: Vec<_> = XBOX_ONE.iter().map(callout).collect();
+        for (i, a) in XBOX_ONE.iter().enumerate() {
+            for (j, b) in XBOX_ONE.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                for pair in callouts[i].path.windows(2) {
+                    let own = bar(pair[0], pair[1], 1.);
+                    // Another's label.
+                    assert!(
+                        !overlap(own, label_rect(&callouts[j])),
+                        "{} line runs into {}'s label",
+                        a.sdl,
+                        b.sdl
+                    );
+                    // Another's line (each pair once).
+                    if j > i {
+                        for other in callouts[j].path.windows(2) {
+                            assert!(
+                                !overlap(own, bar(other[0], other[1], 1.)),
+                                "{} and {} lines cross",
+                                a.sdl,
+                                b.sdl
+                            );
+                        }
+                    }
+                    // Another's button: the line stays out of its disc, with a point to spare.
+                    let (cx, cy) = (b.x * scale, b.y * scale);
+                    let r = b.r * scale + 2.;
+                    let nearest = (
+                        cx.clamp(pair[0].0.min(pair[1].0), pair[0].0.max(pair[1].0)),
+                        cy.clamp(pair[0].1.min(pair[1].1), pair[0].1.max(pair[1].1)),
+                    );
+                    let distance = ((nearest.0 - cx).powi(2) + (nearest.1 - cy).powi(2)).sqrt();
+                    assert!(distance >= r, "{} line runs over {}", a.sdl, b.sdl);
+                }
+            }
         }
     }
 
