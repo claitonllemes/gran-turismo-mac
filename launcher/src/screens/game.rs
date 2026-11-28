@@ -40,20 +40,26 @@ pub fn measure(this: &mut Launcher, cx: &mut Context<Launcher>) {
 }
 
 pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
+    // The divider runs edge to edge of the panel, so the padding is on the two halves instead.
     let panel = div()
         .flex()
         .flex_col()
         .bg(p.panel)
         .rounded(px(14.))
-        .px(px(30.))
-        .py(px(28.))
-        .child(status(this, p, cx))
+        .overflow_hidden()
         .child(
             div()
-                .mt(px(24.))
+                .px(px(30.))
+                .pt(px(28.))
+                .pb(px(24.))
+                .child(status(this, p, cx)),
+        )
+        .child(div().h(px(1.)).w_full().bg(p.line))
+        .child(
+            div()
+                .px(px(30.))
                 .pt(px(22.))
-                .border_t_1()
-                .border_color(p.line)
+                .pb(px(28.))
                 .child(storage(this.game_usage.as_ref(), p)),
         );
     vec![any(panel), advanced(this, p, cx)]

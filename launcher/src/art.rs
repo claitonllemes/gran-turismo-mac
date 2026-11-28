@@ -194,4 +194,3 @@ pub fn lifebuoy() -> Arc<Image> {
     })
     .clone()
 }
-
