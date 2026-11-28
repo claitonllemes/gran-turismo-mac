@@ -563,8 +563,8 @@ pub fn render(
     }
 }
 
-/// What most players change first, in one panel: how sharp (resolution), how big (fullscreen)
-/// and what shape (widescreen, and filling a 16:10 screen in races). The image options that
+/// What most players change first, in panels that start folded: how sharp (resolution), how big
+/// (fullscreen) and what shape (widescreen, and filling a 16:10 screen in races). The image options that
 /// stay on their defaults for almost everyone fold under Advanced, with a line saying which
 /// are on. Each option says in one line what it does; the (i) beside its name adds what the
 /// line leaves out. The game reads the settings when it opens, which only needs saying while
@@ -583,7 +583,7 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         )
         .my(px(0.))));
     }
-    out.push(video_hero(p, &settings, cx));
+    out.push(resolution(this, p, &settings, cx));
     let mut display = vec![
         toggle(
             p,
@@ -660,8 +660,14 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         t("Tela", "Display"),
         shown.join(" · "),
         &this.video_display,
-        |this| vec![&mut this.video_display, &mut this.video_advanced],
-        0,
+        |this| {
+            vec![
+                &mut this.video_resolution,
+                &mut this.video_display,
+                &mut this.video_advanced,
+            ]
+        },
+        1,
         display,
         cx,
     ));
@@ -669,84 +675,47 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
     out
 }
 
-/// Video's own panel, like Game's and Memory card's: the display on the left and, on the
-/// right, the resolution in a headline with the size the game draws at above it, one line on
-/// what it costs under it, and the menu that changes it.
-fn video_hero(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
-    let resolution = settings.resolution;
-    let label = format!(
-        "{} · {}",
-        resolution.internal_size(settings.widescreen),
-        if settings.widescreen { "16:9" } else { "4:3" }
+/// The first panel: the resolution, with the size the game draws at in its header and one line
+/// under the choice on what it costs.
+fn resolution(
+    this: &Launcher,
+    p: &Palette,
+    settings: &Settings,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let chosen = settings.resolution;
+    let summary = format!("{} · {}", chosen.label(), chosen.internal_size(settings.widescreen));
+    let rows = vec![option_row(
+        p,
+        "resolution-row",
+        t("Resolução", "Resolution"),
+        resolution_hint(chosen),
+        t(
+            "O tamanho em que o jogo é desenhado na GPU, com pelo menos as linhas da resolução \
+             escolhida.",
+            "The size the game is drawn at on the GPU, with at least the lines of the chosen \
+             resolution.",
+        ),
+        resolution_menu(p, settings, cx),
+    )];
+    fold(
+        p,
+        "video-resolution",
+        Icon::Scan,
+        t("Resolução", "Resolution"),
+        summary,
+        &this.video_resolution,
+        |this| {
+            vec![
+                &mut this.video_resolution,
+                &mut this.video_display,
+                &mut this.video_advanced,
+            ]
+        },
+        0,
+        rows,
+        cx,
     )
-    .to_uppercase();
-    let status = div()
-        .flex()
-        .flex_col()
-        .min_w(px(200.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(7.))
-                .mb(px(4.))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.muted)
-                        .child(label),
-                )
-                .child(info_icon(
-                    p,
-                    "resolution",
-                    t(
-                        "O tamanho em que o jogo é desenhado na GPU, com pelo menos as linhas da \
-                         resolução escolhida.",
-                        "The size the game is drawn at on the GPU, with at least the lines of \
-                         the chosen resolution.",
-                    ),
-                )),
-        )
-        .child(
-            div()
-                .text_size(px(24.))
-                .line_height(px(30.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(resolution.label()),
-        )
-        .child(
-            muted(p, resolution_hint(resolution))
-                .text_size(px(13.))
-                .mt(px(2.)),
-        );
-    // What is set on the left, the menu on the right; they stack when the window is too narrow.
-    let top = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(16.))
-        .child(status)
-        .child(resolution_menu(p, settings, cx));
-    any(div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(32.))
-        .bg(p.panel)
-        .rounded(px(14.))
-        .px(px(30.))
-        .py(px(26.))
-        .child(ui::hero_art(
-            img(crate::art::resolution_line())
-                .flex_none()
-                .w(px(120.))
-                .h(px(160.)),
-        ))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
 }
 
 /// The line under the resolution, for the chosen one.
@@ -767,7 +736,7 @@ fn resolution_hint(resolution: Resolution) -> &'static str {
     }
 }
 
-/// A Change Resolution button; all three resolutions in its menu, each with the size the game
+/// A button with the chosen resolution; all three resolutions in its menu, each with the size the game
 /// draws at, and a check on the chosen one. gpui-component's own caret and check are icons from an
 /// asset source the launcher does not load, so both are the launcher's Lucide icons.
 fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
@@ -797,7 +766,7 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                 .child(
                     div()
                         .text_size(px(14.))
-                        .child(t("Mudar a resolução", "Change Resolution")),
+                        .child(current.label()),
                 )
                 .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
         )
@@ -938,8 +907,14 @@ fn advanced(
         t("Avançado", "Advanced"),
         summary,
         &this.video_advanced,
-        |this| vec![&mut this.video_display, &mut this.video_advanced],
-        1,
+        |this| {
+            vec![
+                &mut this.video_resolution,
+                &mut this.video_display,
+                &mut this.video_advanced,
+            ]
+        },
+        2,
         options,
         cx,
     )

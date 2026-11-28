@@ -103,6 +103,8 @@ pub enum Icon {
     Save,
     /// Support's Tools panel.
     Wrench,
+    /// Video's Resolution panel.
+    Scan,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -117,7 +119,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 16] = [
+const ICONS: [&str; 17] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -134,6 +136,7 @@ const ICONS: [&str; 16] = [
     include_str!("../assets/icons/history.svg"),
     include_str!("../assets/icons/save.svg"),
     include_str!("../assets/icons/wrench.svg"),
+    include_str!("../assets/icons/scan.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
@@ -205,17 +208,3 @@ pub fn lifebuoy() -> Arc<Image> {
     .clone()
 }
 
-/// The drawing in the Video section's main panel (`assets/resolution-line.svg`, an original
-/// drawing made by `tools/resolution-line/make_line.py`): a racing line that starts as coarse
-/// blocks and sharpens into a vector stroke ending in a red apex. Its SVG is 240 x 320, so GPUI's
-/// 2x raster stays sharp at 120 x 160 points.
-pub fn resolution_line() -> Arc<Image> {
-    static LINE: OnceLock<Arc<Image>> = OnceLock::new();
-    LINE.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            include_bytes!("../assets/resolution-line.svg").to_vec(),
-        ))
-    })
-    .clone()
-}
