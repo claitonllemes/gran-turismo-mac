@@ -1,7 +1,7 @@
 <!-- A PS2-style 8 MB memory card drawn for the launcher's Memory card section (#180): two screw
      holes and a triangle on top, a label recess and grip ridges on the lower sides. Original
-     drawing, MIT like the rest of the repo. Drawn at 240 x 320 so GPUI's 2x raster stays sharp at
-     120 x 160 points on a Retina screen. -->
+     drawing, MIT like the rest of the repo. The body is 216 x 288, the 3:4 of a real PS2 card.
+     Drawn at 240 x 320 so GPUI's 2x raster stays sharp at 120 x 160 points on a Retina screen. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="240" height="320" viewBox="0 0 240 320">
   <defs>
     <linearGradient id="body" x1="0" y1="0" x2="0.35" y2="1">
@@ -25,51 +25,51 @@
   </defs>
 
   <!-- Soft shadow under the card -->
-  <rect x="30" y="22" width="180" height="290" rx="16" fill="#000000" opacity="0.22" filter="url(#shadow)"/>
+  <rect x="24" y="22" width="192" height="282" rx="16" fill="#000000" opacity="0.22" filter="url(#shadow)"/>
 
   <!-- Body: straight upper sides, scalloped grips on the lower sides -->
   <path fill="url(#body)" d="
-    M 32 8
-    H 208
-    Q 222 8 222 22
-    V 168
-    Q 216 177 222 186
-    Q 216 195 222 204
-    Q 216 213 222 222
-    Q 216 231 222 240
-    V 292
-    Q 222 304 210 304
-    H 30
-    Q 18 304 18 292
-    V 240
-    Q 24 231 18 222
-    Q 24 213 18 204
-    Q 24 195 18 186
-    Q 24 177 18 168
-    V 22
-    Q 18 8 32 8
+    M 28 8
+    H 212
+    Q 228 8 228 24
+    V 164
+    Q 222 173 228 182
+    Q 222 191 228 200
+    Q 222 209 228 218
+    Q 222 227 228 236
+    V 284
+    Q 228 296 216 296
+    H 24
+    Q 12 296 12 284
+    V 236
+    Q 18 227 12 218
+    Q 18 209 12 200
+    Q 18 191 12 182
+    Q 18 173 12 164
+    V 24
+    Q 12 8 28 8
     Z"/>
 
   <!-- Top edge highlight -->
-  <path d="M 30 9.5 H 210" stroke="#6a6a6f" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
+  <path d="M 28 9.5 H 212" stroke="#6a6a6f" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
   <!-- Diagonal sheen across the upper half -->
-  <rect x="18" y="8" width="204" height="140" rx="14" fill="url(#sheen)"/>
+  <rect x="12" y="8" width="216" height="136" rx="14" fill="url(#sheen)"/>
 
   <!-- Screw holes -->
-  <circle cx="42" cy="32" r="7" fill="#161618"/>
-  <circle cx="42" cy="32" r="7" fill="none" stroke="#56565b" stroke-width="1" opacity="0.7"/>
-  <circle cx="198" cy="32" r="7" fill="#161618"/>
-  <circle cx="198" cy="32" r="7" fill="none" stroke="#56565b" stroke-width="1" opacity="0.7"/>
+  <circle cx="38" cy="32" r="7" fill="#161618"/>
+  <circle cx="38" cy="32" r="7" fill="none" stroke="#56565b" stroke-width="1" opacity="0.7"/>
+  <circle cx="202" cy="32" r="7" fill="#161618"/>
+  <circle cx="202" cy="32" r="7" fill="none" stroke="#56565b" stroke-width="1" opacity="0.7"/>
 
   <!-- Embossed triangle -->
   <path d="M 120 22 L 142 44 H 98 Z" fill="#1d1d20" stroke="#1d1d20" stroke-width="3" stroke-linejoin="round"/>
   <path d="M 99 45.5 H 141" stroke="#5a5a5f" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>
 
   <!-- Label recess -->
-  <rect x="36" y="150" width="168" height="118" rx="9" fill="url(#recess)"/>
-  <path d="M 45 268 H 195" stroke="#4a4a4f" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>
+  <rect x="30" y="146" width="180" height="118" rx="9" fill="url(#recess)"/>
+  <path d="M 42 264 H 198" stroke="#4a4a4f" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>
 
   <!-- Ridge above the connector end -->
-  <path d="M 30 284 H 210" stroke="#18181a" stroke-width="2" stroke-linecap="round"/>
-  <path d="M 30 286.5 H 210" stroke="#48484d" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
+  <path d="M 24 276 H 216" stroke="#18181a" stroke-width="2" stroke-linecap="round"/>
+  <path d="M 24 278.5 H 216" stroke="#48484d" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
 </svg>
