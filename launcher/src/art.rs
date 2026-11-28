@@ -169,19 +169,6 @@ pub fn gear() -> Arc<Image> {
     .clone()
 }
 
-/// The disc drawn for the Game section (`assets/disc.svg`, an original drawing). Its SVG is
-/// 240 x 240, so GPUI's 2x raster stays sharp at 120 x 120 points.
-pub fn disc() -> Arc<Image> {
-    static DISC: OnceLock<Arc<Image>> = OnceLock::new();
-    DISC.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            include_bytes!("../assets/disc.svg").to_vec(),
-        ))
-    })
-    .clone()
-}
-
 /// The memory card drawn for the Memory card section (`assets/memory-card.svg`, an original
 /// drawing). Its SVG is 240 x 320, so GPUI's 2x raster stays sharp at 120 x 160 points.
 pub fn memory_card() -> Arc<Image> {

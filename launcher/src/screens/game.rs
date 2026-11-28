@@ -1,11 +1,11 @@
-//! The Game section of Settings, laid out by importance like Video and Memory card (#202): the
-//! game's state with a drawing of the disc and the one action that matters on top, the space the
-//! launcher's files take in a segmented bar, and the ISO and Uninstall in a folded Advanced
-//! panel. The versions are in the sidebar's About popover.
+//! The Game section of Settings, laid out by importance like Video and Memory card (#202): one
+//! panel with the game's state and the one action that matters on top and, under a divider, the
+//! space the launcher's files take in a segmented bar; then the ISO and Uninstall in a folded
+//! Advanced panel. The versions are in the sidebar's About popover.
 
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, img, prelude::FluentBuilder, px, relative, rgb,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative, rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
@@ -40,18 +40,29 @@ pub fn measure(this: &mut Launcher, cx: &mut Context<Launcher>) {
 }
 
 pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    vec![
-        hero(this, p, cx),
-        storage(this.game_usage.as_ref(), p),
-        advanced(this, p, cx),
-    ]
+    let panel = div()
+        .flex()
+        .flex_col()
+        .bg(p.panel)
+        .rounded(px(14.))
+        .px(px(30.))
+        .py(px(28.))
+        .child(status(this, p, cx))
+        .child(
+            div()
+                .mt(px(24.))
+                .pt(px(22.))
+                .border_t_1()
+                .border_color(p.line)
+                .child(storage(this.game_usage.as_ref(), p)),
+        );
+    vec![any(panel), advanced(this, p, cx)]
 }
 
-/// The game's own panel: the disc on the left (faded without one), and on the right the disc's
-/// serial and region, the state in a headline with one line under it, and the action the state
-/// calls for: Choose ISO, Install, Reinstall or Quick Install. A plain Reinstall is a secondary
-/// button: an installed game does not need it.
-fn hero(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+/// The game's state: the disc's serial and region, the state in a headline with one line under
+/// it, and on the right the action the state calls for: Choose ISO, Install, Reinstall or Quick
+/// Install. A plain Reinstall is a secondary button: an installed game does not need it.
+fn status(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let s = &this.status;
     let busy = this.backend.busy;
     let idle = busy == Busy::Idle;
@@ -191,7 +202,7 @@ fn hero(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
 
     // What state the game is in on the left, what to do on the right; they stack when the
     // window is too narrow for both.
-    let status = div()
+    let state = div()
         .flex()
         .flex_col()
         .min_w(px(200.))
@@ -225,37 +236,14 @@ fn hero(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
         .items_start()
         .justify_between()
         .gap(px(16.))
-        .child(status)
+        .child(state)
         .child(side);
     let problem = s
         .disc_error
         .clone()
-        .map(|error| any(note(p, Tone::Error, error).mb(px(0.))));
+        .map(|error| any(note(p, Tone::Error, error).mt(px(16.)).mb(px(0.))));
 
-    any(div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(32.))
-        .bg(p.panel)
-        .rounded(px(14.))
-        .px(px(30.))
-        .py(px(26.))
-        .child(ui::hero_art(
-            img(crate::art::disc())
-                .flex_none()
-                .size(px(120.))
-                .when(s.disc.is_none(), |d| d.opacity(0.3)),
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(top)
-                .children(problem),
-        ))
+    any(div().flex().flex_col().child(top).children(problem))
 }
 
 /// "the app was updated" as a sentence: capital first letter, full stop.
@@ -299,7 +287,7 @@ fn part_colour(part: Part) -> Hsla {
     .into()
 }
 
-/// How much the launcher's files take: the total in large type with the space still free on
+/// How much the launcher's files take, the lower half of the Game panel: the total in large type with the space still free on
 /// the Mac beside it, a bar split into the parts (each names itself on hover) and a legend with
 /// each part's size. Empty parts are left out of both.
 fn storage(usage: Option<&Usage>, p: &Palette) -> AnyElement {
@@ -308,14 +296,7 @@ fn storage(usage: Option<&Usage>, p: &Palette) -> AnyElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(t("ARMAZENAMENTO", "STORAGE"));
-    let panel = div()
-        .flex()
-        .flex_col()
-        .bg(p.panel)
-        .rounded(px(14.))
-        .px(px(30.))
-        .py(px(24.))
-        .child(title);
+    let panel = div().flex().flex_col().child(title);
     let Some(usage) = usage else {
         return any(panel.child(muted(p, t("Medindo", "Measuring")).mt(px(8.))));
     };
