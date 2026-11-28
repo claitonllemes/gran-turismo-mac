@@ -2,6 +2,10 @@
 
 Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game's code is translated to C++ and compiled on your Mac, and the rest of the PS2 is reimplemented by a C++ runtime that draws with Metal.
 
+<p align="center">
+  <img src="docs/images/launcher.webp" alt="The launcher: Ready to race, with the Play button" width="900">
+</p>
+
 > **Work in progress.** What is open and what is done lives in the [issues](https://github.com/claitonllemes/gran-turismo-mac/issues). The original plan is [epic #1](https://github.com/claitonllemes/gran-turismo-mac/issues/1) and the gameplay options are [epic #132](https://github.com/claitonllemes/gran-turismo-mac/issues/132), both closed.
 
 ## What you get
@@ -11,19 +15,6 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - Widescreen, 480p races, and races that fill a 16:10 screen.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera and wind volume.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
-
-## The launcher
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/launcher-home.webp" alt="Home: Ready to race, with the Play button"><br><sub><b>Home</b>: pick the ISO, prepare the game and press Play.</sub></td>
-    <td width="50%"><img src="docs/images/launcher-controls.webp" alt="Controls: the Xbox One controller mapped to the PS2 buttons"><br><sub><b>Controls</b>: every button of an Xbox or PS5 controller, with the PS2 button it presses.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/launcher-memory-card.webp" alt="Memory card: slot 1 with its saves, backups and import"><br><sub><b>Memory card</b>: saves, backups, import and export.</sub></td>
-    <td width="50%"><img src="docs/images/launcher-game.webp" alt="Game: the installed disc, build and storage in use"><br><sub><b>Game</b>: the installed disc and build, and where the storage goes.</sub></td>
-  </tr>
-</table>
 
 ## You need your own game
 
