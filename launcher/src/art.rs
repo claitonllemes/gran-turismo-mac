@@ -12,9 +12,6 @@
 //! 2.3x, and its backdrop is transparent, so it sits on the white panel. `tools/controller-cutout/`
 //! makes it from a photo on white.
 //!
-//! `assets/extra/` keeps the side profile and three close-ups of the same car (door and front
-//! wheel, tail light, rear wheel) that no screen uses; they are not embedded.
-//!
 //! Both photos are upscales of the originals (front 5600 x 3004, rear 4705 x 2553) brought down
 //! to 3200 px wide, WebP quality 85 (#176): a photo covers Home's window, so at Retina 2x it
 //! stays sharp up to a window about 860 points tall, which takes in the default 1040 x 680

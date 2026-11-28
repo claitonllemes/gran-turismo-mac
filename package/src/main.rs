@@ -113,6 +113,12 @@ fn run() -> Result<()> {
             .arg(out.join("kit"))
             .arg(resources.join("kit")),
     )?;
+    // Finder drops these into a folder it has opened; they do not belong in the app.
+    exec(
+        Command::new("find")
+            .arg(resources.join("kit"))
+            .args(["-name", ".DS_Store", "-delete"]),
+    )?;
     // The kit binaries are already signed; this signs the launcher and seals
     // the bundle (Info.plist and Resources).
     exec(
