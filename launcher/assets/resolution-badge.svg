@@ -1,0 +1,47 @@
+<!-- A resolution plate drawn for the launcher's Video section (#213): the memory card's graphite
+     body, the two bars of the series logo on top and a ridge near the foot. The number and its
+     caption (1080p, 1440p or 4K) are drawn over it by the launcher, so one plate serves every
+     resolution. Original drawing, MIT like the rest of the repo. The body is 216 x 288 like the
+     memory card's; drawn at 240 x 320 so GPUI's 2x raster stays sharp at 120 x 160 points. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320" viewBox="0 0 240 320">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#46464a"/>
+      <stop offset="0.55" stop-color="#2e2e31"/>
+      <stop offset="1" stop-color="#232326"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.42" cy="0.12" r="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a1fd0"/>
+      <stop offset="1" stop-color="#0c00b1"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff2a1f"/>
+      <stop offset="1" stop-color="#d00000"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-10%" width="140%" height="130%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+
+  <!-- Soft shadow under the plate -->
+  <rect x="24" y="22" width="192" height="282" rx="26" fill="#000000" opacity="0.22" filter="url(#shadow)"/>
+
+  <!-- Body -->
+  <rect x="12" y="8" width="216" height="288" rx="26" fill="url(#body)"/>
+  <!-- Top edge highlight -->
+  <path d="M 34 9.5 H 206" stroke="#6a6a6f" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
+  <!-- Sheen from the upper left, fading out before the foot -->
+  <rect x="12" y="8" width="216" height="288" rx="26" fill="url(#sheen)"/>
+
+  <!-- The logo's two bars -->
+  <path d="M 67 50 L 119 50 L 109 76 L 57 76 Z" fill="url(#blue)" stroke="url(#blue)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M 131 50 L 183 50 L 173 76 L 121 76 Z" fill="url(#red)" stroke="url(#red)" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Ridge above the foot -->
+  <path d="M 36 270 H 204" stroke="#18181a" stroke-width="2" stroke-linecap="round"/>
+  <path d="M 36 272.5 H 204" stroke="#48484d" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
+</svg>

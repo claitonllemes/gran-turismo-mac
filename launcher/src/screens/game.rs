@@ -241,12 +241,12 @@ fn hero(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
         .rounded(px(14.))
         .px(px(30.))
         .py(px(26.))
-        .child(
+        .child(ui::hero_art(
             img(crate::art::disc())
                 .flex_none()
                 .size(px(120.))
                 .when(s.disc.is_none(), |d| d.opacity(0.3)),
-        )
+        ))
         .child(
             div()
                 .flex()

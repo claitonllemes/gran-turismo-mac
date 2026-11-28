@@ -118,7 +118,9 @@ fn hero(p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
         .rounded(px(14.))
         .px(px(30.))
         .py(px(26.))
-        .child(img(crate::art::lifebuoy()).flex_none().size(px(120.)))
+        .child(ui::hero_art(
+            img(crate::art::lifebuoy()).flex_none().size(px(120.)),
+        ))
         .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
 }
 

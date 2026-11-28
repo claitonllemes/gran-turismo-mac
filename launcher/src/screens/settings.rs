@@ -740,8 +740,54 @@ fn video_hero(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> A
         .rounded(px(14.))
         .px(px(30.))
         .py(px(26.))
-        .child(img(crate::art::display()).flex_none().size(px(120.)))
+        .child(resolution_badge(resolution))
         .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
+}
+
+/// The plate drawn for the Video panel with the chosen resolution on it: the number big and
+/// white, and what it is called under it.
+fn resolution_badge(resolution: Resolution) -> gpui::Div {
+    let caption = match resolution {
+        Resolution::P1080 => "FULL HD",
+        Resolution::P1440 => "QUAD HD",
+        Resolution::P2160 => "ULTRA HD",
+    };
+    ui::hero_art(
+        div()
+            .relative()
+            .flex_none()
+            .w(px(120.))
+            .h(px(160.))
+            .child(img(crate::art::resolution_badge()).absolute().top_0().left_0().size_full())
+            // The plate's body spans 6-114 x 4-148 points; the text sits below its two bars.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(6.))
+                    .top(px(52.))
+                    .w(px(108.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .line_height(px(34.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::white())
+                            .child(resolution.label()),
+                    )
+                    .child(
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(10.))
+                            .line_height(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(gpui::rgb(0xa0a0a6))
+                            .child(caption),
+                    ),
+            ),
+    )
 }
 
 /// The line under the resolution, for the chosen one.

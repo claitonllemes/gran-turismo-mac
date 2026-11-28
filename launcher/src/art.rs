@@ -205,15 +205,15 @@ pub fn lifebuoy() -> Arc<Image> {
     .clone()
 }
 
-/// The display drawn for the Video section (`assets/display.svg`, an original drawing). Its SVG
-/// is 240 x 240, so GPUI's 2x raster stays sharp at 120 x 120 points.
-pub fn display() -> Arc<Image> {
-    static DISPLAY: OnceLock<Arc<Image>> = OnceLock::new();
-    DISPLAY
+/// The resolution plate drawn for the Video section (`assets/resolution-badge.svg`, an original
+/// drawing). Its SVG is 240 x 320, so GPUI's 2x raster stays sharp at 120 x 160 points.
+pub fn resolution_badge() -> Arc<Image> {
+    static BADGE: OnceLock<Arc<Image>> = OnceLock::new();
+    BADGE
         .get_or_init(|| {
             Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
-                include_bytes!("../assets/display.svg").to_vec(),
+                include_bytes!("../assets/resolution-badge.svg").to_vec(),
             ))
         })
         .clone()
