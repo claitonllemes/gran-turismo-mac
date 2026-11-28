@@ -124,6 +124,18 @@ pub enum Icon {
     Scan,
     /// Controls' Keyboard panel.
     Keyboard,
+    /// The PS2 face buttons, drawn in one family for Controls (#218).
+    Ps2Cross,
+    Ps2Circle,
+    Ps2Square,
+    Ps2Triangle,
+    /// The D-pad's four directions.
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    /// A controller button with no PS2 button.
+    Minus,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -138,7 +150,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 18] = [
+const ICONS: [&str; 27] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -157,6 +169,15 @@ const ICONS: [&str; 18] = [
     include_str!("../assets/icons/wrench.svg"),
     include_str!("../assets/icons/scan.svg"),
     include_str!("../assets/icons/keyboard.svg"),
+    include_str!("../assets/icons/ps2-cross.svg"),
+    include_str!("../assets/icons/ps2-circle.svg"),
+    include_str!("../assets/icons/ps2-square.svg"),
+    include_str!("../assets/icons/ps2-triangle.svg"),
+    include_str!("../assets/icons/arrow-up.svg"),
+    include_str!("../assets/icons/arrow-down.svg"),
+    include_str!("../assets/icons/arrow-left.svg"),
+    include_str!("../assets/icons/arrow-right.svg"),
+    include_str!("../assets/icons/minus.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
