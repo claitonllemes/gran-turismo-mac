@@ -7,6 +7,11 @@
 //! leads back to it from the other screens. Its two bars use the app icon's blue (#0c00b1) and
 //! red (#f20000) instead of the Commons file's, so the logo and the Dock icon match.
 //!
+//! Controls draws the controller as a cut-out photo, `assets/xbox-one.webp` (1500 x 1048, WebP
+//! quality 90 with an alpha channel, #218): the photo is shown at 640 points wide, which is
+//! 2.3x, and its backdrop is transparent, so it sits on the white panel. `tools/controller-cutout/`
+//! makes it from a photo on white.
+//!
 //! `assets/extra/` keeps the side profile and three close-ups of the same car (door and front
 //! wheel, tail light, rear wheel) that no screen uses; they are not embedded.
 //!
@@ -46,6 +51,18 @@ pub fn image(photo: Photo) -> Arc<Image> {
         BYTES.map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
     });
     images[photo as usize].clone()
+}
+
+/// The Xbox One controller's photo for Controls, with a transparent backdrop (#218).
+pub fn xbox_one() -> Arc<Image> {
+    static XBOX: OnceLock<Arc<Image>> = OnceLock::new();
+    XBOX.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Webp,
+            include_bytes!("../assets/xbox-one.webp").to_vec(),
+        ))
+    })
+    .clone()
 }
 
 /// The logo's width over its height, from the SVG's own size (585 x 191).
@@ -105,6 +122,8 @@ pub enum Icon {
     Wrench,
     /// Video's Resolution panel.
     Scan,
+    /// Controls' Keyboard panel.
+    Keyboard,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -119,7 +138,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 17] = [
+const ICONS: [&str; 18] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -137,6 +156,7 @@ const ICONS: [&str; 17] = [
     include_str!("../assets/icons/save.svg"),
     include_str!("../assets/icons/wrench.svg"),
     include_str!("../assets/icons/scan.svg"),
+    include_str!("../assets/icons/keyboard.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.

@@ -58,6 +58,8 @@ pub struct Launcher {
     /// The window the installation's modal opens in, over this one, so the screen behind blurs.
     pub overlay: crate::overlay::State,
     pub controls: screens::controls::State,
+    /// Controls' Keyboard panel, folded at start.
+    pub controls_keyboard: screens::settings::Fold,
     pub card: screens::card::State,
     pub slideshow: screens::home::Slideshow,
     /// The open section of Settings.
@@ -126,6 +128,7 @@ impl Launcher {
             prepare_screen: Default::default(),
             overlay: Default::default(),
             controls: Default::default(),
+            controls_keyboard: screens::settings::Fold::new(false),
             card: Default::default(),
             slideshow: Default::default(),
             settings_tab: Default::default(),
