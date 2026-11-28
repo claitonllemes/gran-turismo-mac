@@ -12,6 +12,19 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera and wind volume.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
 
+## The launcher
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/launcher-home.webp" alt="Home: Ready to race, with the Play button"><br><sub><b>Home</b>: pick the ISO, prepare the game and press Play.</sub></td>
+    <td width="50%"><img src="docs/images/launcher-controls.webp" alt="Controls: the Xbox One controller mapped to the PS2 buttons"><br><sub><b>Controls</b>: every button of an Xbox or PS5 controller, with the PS2 button it presses.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/launcher-memory-card.webp" alt="Memory card: slot 1 with its saves, backups and import"><br><sub><b>Memory card</b>: saves, backups, import and export.</sub></td>
+    <td width="50%"><img src="docs/images/launcher-game.webp" alt="Game: the installed disc, build and storage in use"><br><sub><b>Game</b>: the installed disc and build, and where the storage goes.</sub></td>
+  </tr>
+</table>
+
 ## You need your own game
 
 This repository contains no game code or data. You use an ISO image of **your own** Gran Turismo 4 disc: the US version, SCUS-97328 v2.00. Before preparing, the launcher and `prep` check the image size against its volume and the SHA-256 of `CORE.GT4`, and refuse another region, revision or game, and a cut or modified image (#148). The generated C++ and the builds are translations of the game, they belong to its owners and stay only on your machine: never publish them.
