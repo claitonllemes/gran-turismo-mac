@@ -65,6 +65,18 @@ pub fn xbox_one() -> Arc<Image> {
     .clone()
 }
 
+/// The PS5 DualSense's photo for Controls, with a transparent backdrop (#219).
+pub fn ps5() -> Arc<Image> {
+    static PS5: OnceLock<Arc<Image>> = OnceLock::new();
+    PS5.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Webp,
+            include_bytes!("../assets/ps5.webp").to_vec(),
+        ))
+    })
+    .clone()
+}
+
 /// The logo's width over its height, from the SVG's own size (585 x 191).
 pub const LOGO_ASPECT: f32 = 585.019 / 191.0043;
 

@@ -8,6 +8,16 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "launcher.json";
 
+/// The controller Controls draws, in its photo: the launcher's own choice, which the game does not
+/// read. `launcher.json` keeps it as `xbox-one` or `ps5` (#219).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pad {
+    #[default]
+    XboxOne,
+    Ps5,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -31,6 +41,8 @@ pub struct Settings {
     pub fill_screen: bool,
     pub fullscreen: bool,
     pub controls: Controls,
+    /// Which controller Controls shows.
+    pub controller: Pad,
     /// The launcher's Settings sidebar shows only its icons. The game does not read it.
     pub sidebar_collapsed: bool,
     /// How many of the memory card backups the launcher makes by itself (before an import or a
@@ -55,6 +67,7 @@ impl Default for Settings {
             fill_screen: false,
             fullscreen: false,
             controls: Controls::default(),
+            controller: Pad::default(),
             sidebar_collapsed: false,
             card_backups: Some(10),
         }
@@ -399,6 +412,7 @@ mod tests {
         assert!(settings.color32);
         assert!(!settings.fill_screen);
         assert!(!settings.fullscreen);
+        assert_eq!(settings.controller, Pad::XboxOne);
         assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");
     }

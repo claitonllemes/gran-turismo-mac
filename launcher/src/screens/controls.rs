@@ -17,7 +17,7 @@ use gpui::{
     ModifiersChangedEvent, ObjectFit, ParentElement, SharedString, Styled, StyledImage, Window,
     canvas, div, img, prelude::FluentBuilder, px,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 use prep::i18n::t;
@@ -27,7 +27,7 @@ use super::controls_keys::{self as keys, key_label};
 use super::controls_pad::{self as pad, Press};
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
-use crate::settings::{BUTTONS, Controls};
+use crate::settings::{BUTTONS, Controls, Pad};
 use crate::state::Backend;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any};
@@ -62,6 +62,8 @@ struct Input {
     en: &'static str,
     tag: &'static str,
     tint: Option<u32>,
+    /// An icon in place of the tag's text: the D-pad's arrows and the PS5's face symbols.
+    icon: Option<Icon>,
 }
 
 const fn input(
@@ -70,6 +72,7 @@ const fn input(
     en: &'static str,
     tag: &'static str,
     tint: Option<u32>,
+    icon: Option<Icon>,
 ) -> Input {
     Input {
         sdl,
@@ -77,39 +80,91 @@ const fn input(
         en,
         tag,
         tint,
+        icon,
     }
 }
 
 /// The Xbox One controller's buttons.
 static XBOX_ONE: [Input; 18] = [
-    input("lefttrigger", "LT (gatilho)", "LT (trigger)", "LT", None),
-    input("leftshoulder", "LB", "LB", "LB", None),
+    input(
+        "lefttrigger",
+        "LT (gatilho)",
+        "LT (trigger)",
+        "LT",
+        None,
+        None,
+    ),
+    input("leftshoulder", "LB", "LB", "LB", None, None),
     input(
         "leftstick",
         "Analógico esquerdo (L3)",
         "Left stick (L3)",
         "LS",
         None,
+        None,
     ),
-    input("dpup", "Direcional acima", "D-pad up", "↑", None),
-    input("dpdown", "Direcional abaixo", "D-pad down", "↓", None),
-    input("dpleft", "Direcional à esquerda", "D-pad left", "←", None),
-    input("dpright", "Direcional à direita", "D-pad right", "→", None),
-    input("back", "Ver (View)", "View", "View", None),
-    input("guide", "Xbox", "Xbox", "Xbox", None),
-    input("start", "Menu", "Menu", "Menu", None),
-    input("misc1", "Compartilhar (Share)", "Share", "Share", None),
-    input("righttrigger", "RT (gatilho)", "RT (trigger)", "RT", None),
-    input("rightshoulder", "RB", "RB", "RB", None),
-    input("y", "Y", "Y", "Y", Some(0xd9a400)),
-    input("x", "X", "X", "X", Some(0x1b8be0)),
-    input("b", "B", "B", "B", Some(0xe0382b)),
-    input("a", "A", "A", "A", Some(0x3fae49)),
+    input(
+        "dpup",
+        "Direcional acima",
+        "D-pad up",
+        "↑",
+        None,
+        Some(Icon::ArrowUp),
+    ),
+    input(
+        "dpdown",
+        "Direcional abaixo",
+        "D-pad down",
+        "↓",
+        None,
+        Some(Icon::ArrowDown),
+    ),
+    input(
+        "dpleft",
+        "Direcional à esquerda",
+        "D-pad left",
+        "←",
+        None,
+        Some(Icon::ArrowLeft),
+    ),
+    input(
+        "dpright",
+        "Direcional à direita",
+        "D-pad right",
+        "→",
+        None,
+        Some(Icon::ArrowRight),
+    ),
+    input("back", "Ver (View)", "View", "View", None, None),
+    input("guide", "Xbox", "Xbox", "Xbox", None, None),
+    input("start", "Menu", "Menu", "Menu", None, None),
+    input(
+        "misc1",
+        "Compartilhar (Share)",
+        "Share",
+        "Share",
+        None,
+        None,
+    ),
+    input(
+        "righttrigger",
+        "RT (gatilho)",
+        "RT (trigger)",
+        "RT",
+        None,
+        None,
+    ),
+    input("rightshoulder", "RB", "RB", "RB", None, None),
+    input("y", "Y", "Y", "Y", Some(0xd9a400), None),
+    input("x", "X", "X", "X", Some(0x1b8be0), None),
+    input("b", "B", "B", "B", Some(0xe0382b), None),
+    input("a", "A", "A", "A", Some(0x3fae49), None),
     input(
         "rightstick",
         "Analógico direito (R3)",
         "Right stick (R3)",
         "RS",
+        None,
         None,
     ),
 ];
@@ -139,7 +194,7 @@ struct Group {
 
 /// The groups of [`XBOX_ONE`], in the order of the diagram. The tests keep the cards apart and
 /// the lines off the other buttons.
-static GROUPS: [Group; 7] = [
+static XBOX_GROUPS: [Group; 7] = [
     // The left bumper and trigger.
     Group {
         rows: &["lefttrigger", "leftshoulder"],
@@ -196,15 +251,237 @@ static GROUPS: [Group; 7] = [
     },
 ];
 
-/// The photo's size in pixels.
-const PHOTO: (f32, f32) = (1500., 1048.);
+/// The PS5 DualSense's buttons, under the SDL names SDL gives it: Create is `back`, Options is
+/// `start`, PS is `guide` and the microphone button is `misc1`. The face buttons wear their
+/// symbols as tags, drawn in the same family as the PS2 side.
+static PS5: [Input; 19] = [
+    input(
+        "lefttrigger",
+        "L2 (gatilho)",
+        "L2 (trigger)",
+        "L2",
+        None,
+        None,
+    ),
+    input("leftshoulder", "L1", "L1", "L1", None, None),
+    input(
+        "leftstick",
+        "Analógico esquerdo (L3)",
+        "Left stick (L3)",
+        "L3",
+        None,
+        None,
+    ),
+    input(
+        "dpup",
+        "Direcional acima",
+        "D-pad up",
+        "↑",
+        None,
+        Some(Icon::ArrowUp),
+    ),
+    input(
+        "dpdown",
+        "Direcional abaixo",
+        "D-pad down",
+        "↓",
+        None,
+        Some(Icon::ArrowDown),
+    ),
+    input(
+        "dpleft",
+        "Direcional à esquerda",
+        "D-pad left",
+        "←",
+        None,
+        Some(Icon::ArrowLeft),
+    ),
+    input(
+        "dpright",
+        "Direcional à direita",
+        "D-pad right",
+        "→",
+        None,
+        Some(Icon::ArrowRight),
+    ),
+    input("back", "Create", "Create", "Create", None, None),
+    input("touchpad", "Touchpad", "Touchpad", "Touchpad", None, None),
+    input("start", "Options", "Options", "Options", None, None),
+    input("guide", "PS", "PS", "PS", None, None),
+    input("misc1", "Microfone (Mute)", "Mute", "Mute", None, None),
+    input(
+        "righttrigger",
+        "R2 (gatilho)",
+        "R2 (trigger)",
+        "R2",
+        None,
+        None,
+    ),
+    input("rightshoulder", "R1", "R1", "R1", None, None),
+    input(
+        "y",
+        "Triangle",
+        "Triangle",
+        "△",
+        None,
+        Some(Icon::Ps2Triangle),
+    ),
+    input("x", "Square", "Square", "□", None, Some(Icon::Ps2Square)),
+    input("b", "Circle", "Circle", "○", None, Some(Icon::Ps2Circle)),
+    input("a", "Cross", "Cross", "✕", None, Some(Icon::Ps2Cross)),
+    input(
+        "rightstick",
+        "Analógico direito (R3)",
+        "Right stick (R3)",
+        "R3",
+        None,
+        None,
+    ),
+];
+
+static PS5_GROUPS: [Group; 7] = [
+    // The left trigger and bumper.
+    Group {
+        rows: &["lefttrigger", "leftshoulder"],
+        columns: 1,
+        side: Side::Left(None),
+        target: (280., 40.),
+        diagonal: 0.,
+    },
+    Group {
+        rows: &["dpup", "dpdown", "dpleft", "dpright"],
+        columns: 1,
+        side: Side::Left(Some(130.)),
+        target: (268., 272.),
+        diagonal: 0.,
+    },
+    Group {
+        rows: &["leftstick"],
+        columns: 1,
+        side: Side::Left(Some(232.)),
+        target: (488., 475.),
+        diagonal: 0.,
+    },
+    // Create, the touchpad, Options, PS and Mute, over the touchpad.
+    Group {
+        rows: &["back", "touchpad", "start", "guide", "misc1"],
+        columns: 3,
+        side: Side::Top,
+        target: (718., 175.),
+        diagonal: 0.,
+    },
+    Group {
+        rows: &["righttrigger", "rightshoulder"],
+        columns: 1,
+        side: Side::Right(None),
+        target: (1160., 40.),
+        diagonal: 0.,
+    },
+    // The face buttons: the diamond closes in on its middle, as the Xbox's does.
+    Group {
+        rows: &["y", "x", "b", "a"],
+        columns: 1,
+        side: Side::Right(None),
+        target: (1158., 272.),
+        diagonal: 55.,
+    },
+    Group {
+        rows: &["rightstick"],
+        columns: 1,
+        side: Side::Right(Some(240.)),
+        target: (942., 475.),
+        diagonal: 0.,
+    },
+];
+
+/// Each button's place and radius on the photo, in its pixels: what the lines must keep off
+/// (read by the tests).
+type Discs = [(&'static str, f32, f32, f32)];
+
+static XBOX_DISCS: [(&str, f32, f32, f32); 18] = [
+    ("lefttrigger", 400., 8., 6.),
+    ("leftshoulder", 320., 97., 30.),
+    ("leftstick", 364., 288., 105.),
+    ("dpup", 553., 462., 38.),
+    ("dpdown", 553., 608., 38.),
+    ("dpleft", 478., 537., 38.),
+    ("dpright", 626., 537., 38.),
+    ("back", 641., 285., 28.),
+    ("guide", 750., 137., 45.),
+    ("start", 858., 287., 28.),
+    ("misc1", 750., 369., 28.),
+    ("righttrigger", 1110., 12., 6.),
+    ("rightshoulder", 1190., 88., 30.),
+    ("y", 1139., 199., 55.),
+    ("x", 1035., 290., 55.),
+    ("b", 1241., 297., 55.),
+    ("a", 1140., 389., 55.),
+    ("rightstick", 950., 516., 105.),
+];
+
+static PS5_DISCS: [(&str, f32, f32, f32); 19] = [
+    ("lefttrigger", 270., 28., 15.),
+    ("leftshoulder", 260., 65., 15.),
+    ("leftstick", 488., 475., 92.),
+    ("dpup", 270., 187., 42.),
+    ("dpdown", 272., 358., 42.),
+    ("dpleft", 180., 272., 42.),
+    ("dpright", 355., 272., 42.),
+    ("back", 380., 105., 30.),
+    ("touchpad", 718., 175., 120.),
+    ("start", 1045., 105., 30.),
+    ("guide", 715., 470., 25.),
+    ("misc1", 715., 543., 25.),
+    ("righttrigger", 1160., 28., 15.),
+    ("rightshoulder", 1160., 65., 15.),
+    ("y", 1158., 170., 48.),
+    ("x", 1053., 272., 48.),
+    ("b", 1262., 272., 48.),
+    ("a", 1158., 375., 48.),
+    ("rightstick", 942., 475., 92.),
+];
+
+/// A controller as the screen draws it: its photo, its buttons and the groups they sit in.
+struct Layout {
+    inputs: &'static [Input],
+    groups: &'static [Group],
+    /// The photo's size in pixels.
+    photo: (f32, f32),
+    image: fn() -> std::sync::Arc<gpui::Image>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    discs: &'static Discs,
+}
+
+static XBOX_LAYOUT: Layout = Layout {
+    inputs: &XBOX_ONE,
+    groups: &XBOX_GROUPS,
+    photo: (1500., 1048.),
+    image: crate::art::xbox_one,
+    discs: &XBOX_DISCS,
+};
+
+static PS5_LAYOUT: Layout = Layout {
+    inputs: &PS5,
+    groups: &PS5_GROUPS,
+    photo: (1429., 1003.),
+    image: crate::art::ps5,
+    discs: &PS5_DISCS,
+};
+
+fn layout(pad: Pad) -> &'static Layout {
+    match pad {
+        Pad::XboxOne => &XBOX_LAYOUT,
+        Pad::Ps5 => &PS5_LAYOUT,
+    }
+}
+
 /// The photo's width on screen, in points: 1.9x of detail in the file at Retina.
 const PHOTO_W: f32 = 400.;
 /// A card's padding and its rows: a row is 28 high and as wide as `ROW_W[columns - 1]`.
 const CARD_PAD: f32 = 6.;
 const ROW_H: f32 = 28.;
 const ROW_GAP: f32 = 2.;
-const ROW_W: [f32; 2] = [116., 92.];
+const ROW_W: [f32; 3] = [116., 92., 92.];
 /// The column at each side of the photo (a one-column card's width) and the air between it and
 /// the photo.
 const COLUMN_W: f32 = 2. * CARD_PAD + 116.;
@@ -373,7 +650,8 @@ fn assign(
     let mut settings = this.backend.settings.clone();
     let replaced = assign_input(&mut settings.controls, input.sdl, button);
     if let (Some(replaced), Some(button)) = (replaced, button) {
-        let shown = XBOX_ONE
+        let shown = layout(this.backend.settings.controller)
+            .inputs
             .iter()
             .find(|other| other.sdl.eq_ignore_ascii_case(&replaced))
             .map_or(replaced.clone(), |other| input_label(other).to_string());
@@ -463,7 +741,10 @@ fn detect(this: &mut Launcher, cx: &mut Context<Launcher>) {
                 return;
             }
             let found = match press {
-                Some(Press::Input(name)) => XBOX_ONE.iter().find(|input| input.sdl == name),
+                Some(Press::Input(name)) => layout(this.backend.settings.controller)
+                    .inputs
+                    .iter()
+                    .find(|input| input.sdl == name),
                 _ => None,
             };
             match (press, found) {
@@ -556,6 +837,26 @@ fn on_modifiers_changed(
     }
 }
 
+/// Shows another controller: the choice is kept in `launcher.json`.
+fn select_pad(this: &mut Launcher, pad: Pad, cx: &mut Context<Launcher>) {
+    this.controls.stop(None);
+    let mut settings = this.backend.settings.clone();
+    settings.controller = pad;
+    let result = this.backend.save_settings(settings);
+    this.attempt(result, cx);
+}
+
+/// One of the controller choices at the top of the panel: the shown one is the dark button.
+fn pad_button(pad: Pad, label: &'static str, shown: Pad, cx: &mut Context<Launcher>) -> AnyElement {
+    let button = ui::button(SharedString::from(format!("pad-choice-{label}")), label)
+        .on_click(cx.listener(move |this, _, _, cx| select_pad(this, pad, cx)));
+    any(if pad == shown {
+        button.primary()
+    } else {
+        button
+    })
+}
+
 fn reset(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.controls.stop(None);
     let mut settings = this.backend.settings.clone();
@@ -605,8 +906,8 @@ struct Placed {
     target: (f32, f32),
 }
 
-fn place(group: &Group) -> Placed {
-    let scale = PHOTO_W / PHOTO.0;
+fn place(layout: &Layout, group: &Group) -> Placed {
+    let scale = PHOTO_W / layout.photo.0;
     let (tx, ty) = (group.target.0 * scale, group.target.1 * scale);
     let rows = group.rows.len().div_ceil(group.columns) as f32;
     let width = 2. * CARD_PAD
@@ -700,16 +1001,10 @@ fn ps2_row(p: &Palette, button: Option<&str>) -> Div {
         .child(name)
 }
 
-/// A row's tag: the D-pad's directions as the arrow icons the PS2 side uses, the rest as text.
+/// A row's tag: an icon where the controller has one (the D-pad's arrows, the PS5's symbols,
+/// in the muted shade), otherwise text.
 fn tag(p: &Palette, input: &Input) -> AnyElement {
-    let arrow = match input.sdl {
-        "dpup" => Some(Icon::ArrowUp),
-        "dpdown" => Some(Icon::ArrowDown),
-        "dpleft" => Some(Icon::ArrowLeft),
-        "dpright" => Some(Icon::ArrowRight),
-        _ => None,
-    };
-    if let Some(icon) = arrow {
+    if let Some(icon) = input.icon {
         return any(img(crate::art::icon(icon, Shade::Muted)).size(px(14.)));
     }
     let colour: gpui::Hsla = input.tint.map_or(p.muted, |hex| gpui::rgb(hex).into());
@@ -824,13 +1119,14 @@ fn diagram(
     controls: &Controls,
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
-    let photo_h = PHOTO_W * PHOTO.1 / PHOTO.0;
+    let layout = layout(this.backend.settings.controller);
+    let photo_h = PHOTO_W * layout.photo.1 / layout.photo.0;
     let selected = this.controls.selected;
     let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
     let mut dots: Vec<AnyElement> = Vec::new();
     let mut cards: Vec<AnyElement> = Vec::new();
-    for group in GROUPS.iter() {
-        let placed = place(group);
+    for group in layout.groups.iter() {
+        let placed = place(layout, group);
         let chosen = group.rows.iter().any(|sdl| selected == Some(*sdl));
         paths.push(placed.path.clone());
         // A white ring keeps the dot visible on the black controller.
@@ -853,7 +1149,11 @@ fn diagram(
                     .flex_row()
                     .gap(px(ROW_GAP))
                     .children(chunk.iter().map(|sdl| {
-                        let input = XBOX_ONE.iter().find(|input| input.sdl == *sdl).unwrap();
+                        let input = layout
+                            .inputs
+                            .iter()
+                            .find(|input| input.sdl == *sdl)
+                            .unwrap();
                         row(p, controls, selected == Some(*sdl), input, width, cx)
                     })))
             })
@@ -880,7 +1180,7 @@ fn diagram(
             .w(px(LEFT + PHOTO_W + GAP + COLUMN_W))
             .h(px(TOP + photo_h + 6.))
             .child(
-                img(crate::art::xbox_one())
+                img((layout.image)())
                     .absolute()
                     .left(px(LEFT))
                     .top(px(TOP))
@@ -896,14 +1196,15 @@ fn diagram(
 
 /// The controller inputs the photo does not have (one written by hand in `launcher.json`, or
 /// left by an older launcher), each with the PS2 button it presses and a way to remove it.
-fn strays(controls: &Controls) -> Vec<(String, &'static str)> {
+fn strays(controls: &Controls, layout: &Layout) -> Vec<(String, &'static str)> {
     let mut found = Vec::new();
     for column in [&controls.pad, &controls.pad_alt] {
         for &(id, ..) in &BUTTONS {
             let Some(name) = column.get(id).filter(|name| !name.is_empty()) else {
                 continue;
             };
-            if !XBOX_ONE
+            if !layout
+                .inputs
                 .iter()
                 .any(|input| input.sdl.eq_ignore_ascii_case(name))
             {
@@ -999,12 +1300,19 @@ pub fn render(
         .clone();
     let controls = this.backend.settings.controls.clone();
 
-    let mut items: Vec<AnyElement> = Vec::new();
+    let pad = this.backend.settings.controller;
+    let mut items: Vec<AnyElement> = vec![any(div()
+        .flex()
+        .flex_row()
+        .gap(px(8.))
+        .mb(px(6.))
+        .child(pad_button(Pad::XboxOne, "Xbox One", pad, cx))
+        .child(pad_button(Pad::Ps5, "PS5", pad, cx)))];
     if let Some(note) = this.controls.note.clone() {
         items.push(any(ui::note(p, Tone::Info, note)));
     }
     items.push(diagram(this, p, &controls, cx));
-    for (name, id) in strays(&controls) {
+    for (name, id) in strays(&controls, layout(pad)) {
         let target = ps2_label(id);
         let remove = name.clone();
         items.push(any(ui::row()
@@ -1061,7 +1369,7 @@ pub fn render(
     let keys_set = controls.keys.values().filter(|key| !key.is_empty()).count();
     let keyboard = keyboard_rows(this, p, &controls, cx);
     vec![
-        any(ui::card(p, "Xbox One", items)
+        any(ui::card(p, t("Controle", "Controller"), items)
             .track_focus(&focus)
             .on_key_down(cx.listener(|this, event, _, cx| on_key_down(this, event, cx)))
             .on_modifiers_changed(
@@ -1097,33 +1405,20 @@ mod tests {
     fn every_default_pad_input_has_a_label() {
         for (_, _, input, alt) in BUTTONS {
             for input in [input, alt].into_iter().filter(|name| !name.is_empty()) {
-                assert!(XBOX_ONE.iter().any(|mark| mark.sdl == input), "{input}");
+                for layout in LAYOUTS {
+                    assert!(
+                        layout.inputs.iter().any(|mark| mark.sdl == input),
+                        "{input}"
+                    );
+                }
             }
         }
-        assert!(strays(&Controls::default()).is_empty());
+        for layout in LAYOUTS {
+            assert!(strays(&Controls::default(), layout).is_empty());
+        }
     }
 
-    /// Each button's place and radius on the photo, in its pixels: what the lines must keep off.
-    const BUTTONS_ON_PHOTO: [(&str, f32, f32, f32); 18] = [
-        ("lefttrigger", 400., 8., 6.),
-        ("leftshoulder", 320., 97., 30.),
-        ("leftstick", 364., 288., 105.),
-        ("dpup", 553., 462., 38.),
-        ("dpdown", 553., 608., 38.),
-        ("dpleft", 478., 537., 38.),
-        ("dpright", 626., 537., 38.),
-        ("back", 641., 285., 28.),
-        ("guide", 750., 137., 45.),
-        ("start", 858., 287., 28.),
-        ("misc1", 750., 369., 28.),
-        ("righttrigger", 1110., 12., 6.),
-        ("rightshoulder", 1190., 88., 30.),
-        ("y", 1139., 199., 55.),
-        ("x", 1035., 290., 55.),
-        ("b", 1241., 297., 55.),
-        ("a", 1140., 389., 55.),
-        ("rightstick", 950., 516., 105.),
-    ];
+    const LAYOUTS: [&Layout; 2] = [&XBOX_LAYOUT, &PS5_LAYOUT];
 
     /// The thin rectangle a straight piece of a line covers, grown by `grow` all round.
     fn bar(from: (f32, f32), to: (f32, f32), grow: f32) -> (f32, f32, f32, f32) {
@@ -1154,69 +1449,76 @@ mod tests {
 
     #[test]
     fn every_button_is_in_one_group_and_on_the_photo() {
-        let mut seen = Vec::new();
-        for group in GROUPS.iter() {
-            for sdl in group.rows {
-                assert!(XBOX_ONE.iter().any(|input| input.sdl == *sdl), "{sdl}");
-                assert!(!seen.contains(sdl), "{sdl} twice");
-                seen.push(*sdl);
+        for layout in LAYOUTS {
+            let mut seen = Vec::new();
+            for group in layout.groups {
+                for sdl in group.rows {
+                    assert!(layout.inputs.iter().any(|input| input.sdl == *sdl), "{sdl}");
+                    assert!(!seen.contains(sdl), "{sdl} twice");
+                    seen.push(*sdl);
+                }
             }
-        }
-        assert_eq!(seen.len(), XBOX_ONE.len());
-        for (sdl, ..) in BUTTONS_ON_PHOTO {
-            assert!(seen.contains(&sdl), "{sdl}");
+            assert_eq!(seen.len(), layout.inputs.len());
+            assert_eq!(layout.discs.len(), layout.inputs.len());
+            for (sdl, ..) in layout.discs {
+                assert!(seen.contains(sdl), "{sdl}");
+            }
         }
     }
 
     #[test]
     fn cards_stay_apart_and_inside_the_diagram() {
-        let (width, height) = (
-            LEFT + PHOTO_W + GAP + COLUMN_W,
-            TOP + PHOTO_W * PHOTO.1 / PHOTO.0,
-        );
-        let placed: Vec<_> = GROUPS.iter().map(place).collect();
-        for (i, a) in placed.iter().enumerate() {
-            let (l, t, r, b) = a.card;
-            assert!(l + LEFT >= 0. && r + LEFT <= width, "card {i} sideways");
-            assert!(t + TOP >= 0. && b + TOP <= height, "card {i} vertically");
-            for (j, other) in placed.iter().enumerate().skip(i + 1) {
-                // At least 16 points of air between two cards.
-                let (l, t, r, b) = other.card;
-                let grown = (l - 16., t - 16., r + 16., b + 16.);
-                assert!(!overlap(a.card, grown), "cards {i} and {j} are too close");
+        for layout in LAYOUTS {
+            let (width, height) = (
+                LEFT + PHOTO_W + GAP + COLUMN_W,
+                TOP + PHOTO_W * layout.photo.1 / layout.photo.0,
+            );
+            let placed: Vec<_> = layout.groups.iter().map(|g| place(layout, g)).collect();
+            for (i, a) in placed.iter().enumerate() {
+                let (l, t, r, b) = a.card;
+                assert!(l + LEFT >= 0. && r + LEFT <= width, "card {i} sideways");
+                assert!(t + TOP >= 0. && b + TOP <= height, "card {i} vertically");
+                for (j, other) in placed.iter().enumerate().skip(i + 1) {
+                    // At least 16 points of air between two cards.
+                    let (l, t, r, b) = other.card;
+                    let grown = (l - 16., t - 16., r + 16., b + 16.);
+                    assert!(!overlap(a.card, grown), "cards {i} and {j} are too close");
+                }
             }
         }
     }
 
     #[test]
     fn lines_stay_off_other_cards_lines_and_buttons() {
-        let scale = PHOTO_W / PHOTO.0;
-        let placed: Vec<_> = GROUPS.iter().map(place).collect();
-        for (i, group) in GROUPS.iter().enumerate() {
-            for pair in placed[i].path.windows(2) {
-                let own = bar(pair[0], pair[1], 1.);
-                for (j, other) in placed.iter().enumerate() {
-                    if i == j {
-                        continue;
-                    }
-                    assert!(!overlap(own, other.card), "line {i} runs into card {j}");
-                    if j > i {
-                        for piece in other.path.windows(2) {
-                            assert!(
-                                !overlap(own, bar(piece[0], piece[1], 1.)),
-                                "lines {i} and {j} cross"
-                            );
+        for layout in LAYOUTS {
+            let scale = PHOTO_W / layout.photo.0;
+            let placed: Vec<_> = layout.groups.iter().map(|g| place(layout, g)).collect();
+            for (i, group) in layout.groups.iter().enumerate() {
+                for pair in placed[i].path.windows(2) {
+                    let own = bar(pair[0], pair[1], 1.);
+                    for (j, other) in placed.iter().enumerate() {
+                        if i == j {
+                            continue;
+                        }
+                        assert!(!overlap(own, other.card), "line {i} runs into card {j}");
+                        if j > i {
+                            for piece in other.path.windows(2) {
+                                assert!(
+                                    !overlap(own, bar(piece[0], piece[1], 1.)),
+                                    "lines {i} and {j} cross"
+                                );
+                            }
                         }
                     }
-                }
-                // The other groups' buttons: the line keeps a couple of points off their discs.
-                for &(sdl, x, y, r) in &BUTTONS_ON_PHOTO {
-                    if group.rows.contains(&sdl) {
-                        continue;
+                    // The other groups' buttons: the line keeps a couple of points off their discs.
+                    for &(sdl, x, y, r) in layout.discs {
+                        if group.rows.contains(&sdl) {
+                            continue;
+                        }
+                        let (cx, cy) = (x * scale, y * scale);
+                        let distance = distance_to_segment((cx, cy), pair[0], pair[1]);
+                        assert!(distance >= r * scale + 2., "line {i} runs over {sdl}");
                     }
-                    let (cx, cy) = (x * scale, y * scale);
-                    let distance = distance_to_segment((cx, cy), pair[0], pair[1]);
-                    assert!(distance >= r * scale + 2., "line {i} runs over {sdl}");
                 }
             }
         }
@@ -1271,6 +1573,11 @@ mod tests {
     fn strays_are_inputs_without_a_mark() {
         let mut controls = Controls::default();
         controls.pad.insert("l2".into(), "touchpad".into());
-        assert_eq!(strays(&controls), vec![("touchpad".to_string(), "l2")]);
+        assert_eq!(
+            strays(&controls, &XBOX_LAYOUT),
+            vec![("touchpad".to_string(), "l2")]
+        );
+        // The DualSense has a touchpad.
+        assert!(strays(&controls, &PS5_LAYOUT).is_empty());
     }
 }
