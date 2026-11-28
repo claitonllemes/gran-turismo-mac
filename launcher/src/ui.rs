@@ -123,19 +123,6 @@ fn sized_button(
         .child(div().text_size(size).font_weight(weight).child(label))
 }
 
-/// The room a section's drawing gets in its main panel: 120 x 160 points, the memory card's size,
-/// so every section's panel has the same height. A shorter drawing is centred in it.
-pub fn hero_art(art: impl gpui::IntoElement) -> gpui::Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(120.))
-        .h(px(160.))
-        .child(art)
-}
-
 /// The Gran Turismo logo at `height` points.
 pub fn logo(height: f32) -> gpui::Img {
     gpui::img(crate::art::logo())

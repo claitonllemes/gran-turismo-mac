@@ -74,8 +74,9 @@ pub struct Launcher {
     /// until the first measure.
     pub game_advanced: screens::settings::Fold,
     pub game_usage: Option<crate::data::Usage>,
-    /// Support's Tools panel (shown open on its own when a tool is missing) and Advanced panel,
-    /// both folded at start.
+    /// Support's Logs, Tools (shown open on its own when a tool is missing) and Advanced panels,
+    /// all folded at start.
+    pub support_logs: screens::settings::Fold,
     pub support_tools: screens::settings::Fold,
     pub support_advanced: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
@@ -138,6 +139,7 @@ impl Launcher {
             video_advanced: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
             game_usage: None,
+            support_logs: screens::settings::Fold::new(false),
             support_tools: screens::settings::Fold::new(false),
             support_advanced: screens::settings::Fold::new(false),
             status_generation: 0,

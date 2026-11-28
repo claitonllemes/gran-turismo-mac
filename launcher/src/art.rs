@@ -136,6 +136,8 @@ pub enum Icon {
     Scan,
     /// Controls' Keyboard panel.
     Keyboard,
+    /// Support's Logs panel.
+    Logs,
     /// The PS2 face buttons, drawn in one family for Controls (#218).
     Ps2Cross,
     Ps2Circle,
@@ -162,7 +164,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 27] = [
+const ICONS: [&str; 28] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -181,6 +183,7 @@ const ICONS: [&str; 27] = [
     include_str!("../assets/icons/wrench.svg"),
     include_str!("../assets/icons/scan.svg"),
     include_str!("../assets/icons/keyboard.svg"),
+    include_str!("../assets/icons/file-text.svg"),
     include_str!("../assets/icons/ps2-cross.svg"),
     include_str!("../assets/icons/ps2-circle.svg"),
     include_str!("../assets/icons/ps2-square.svg"),
@@ -230,19 +233,6 @@ pub fn memory_card() -> Arc<Image> {
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,
             include_bytes!("../assets/memory-card.svg").to_vec(),
-        ))
-    })
-    .clone()
-}
-
-/// The life buoy drawn for the Support section (`assets/lifebuoy.svg`, an original drawing). Its
-/// SVG is 240 x 240, so GPUI's 2x raster stays sharp at 120 x 120 points.
-pub fn lifebuoy() -> Arc<Image> {
-    static BUOY: OnceLock<Arc<Image>> = OnceLock::new();
-    BUOY.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            include_bytes!("../assets/lifebuoy.svg").to_vec(),
         ))
     })
     .clone()

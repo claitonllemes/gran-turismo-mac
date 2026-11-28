@@ -1,7 +1,7 @@
-//! The Support section of Settings, laid out by importance like Video, Memory card and Game: the
-//! logs to send with a problem report on top, with a drawing of a life buoy; the tools the
-//! installation needs, folded while they are all there and open on their own when one is
-//! missing; and clearing the logs or every file the launcher keeps in a folded Advanced panel.
+//! The Support section of Settings: only foldable panels, like Video's. Logs (export them for a
+//! problem report) come first; then the tools the installation needs, folded while they are all
+//! there and open on their own when one is missing; then clearing the logs or every file the
+//! launcher keeps in Advanced.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, ParentElement,
@@ -13,7 +13,7 @@ use gpui_component::button::ButtonVariants;
 use prep::i18n::t;
 use prep::tr;
 
-use super::settings::{fold, info_icon, option_row};
+use super::settings::{fold, option_row};
 use crate::app::{Launcher, Removal};
 use crate::art::Icon;
 use crate::state::Busy;
@@ -21,7 +21,7 @@ use crate::theme::Palette;
 use crate::ui::{self, any, muted, small};
 
 pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let mut out = vec![hero(p, cx)];
+    let mut out = vec![logs(this, p, cx)];
     // A missing tool stops the installation: it shows open, right under the logs.
     if this.status.tools.ready() {
         out.push(tools_fold(this, p, cx));
@@ -32,96 +32,62 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
     out
 }
 
-/// The section's own panel: the buoy on the left and, on the right, what to do when something
-/// goes wrong, with Export Logs as the one action and the folder beside it. What the .zip holds
-/// is in the (i)'s tooltip.
-fn hero(p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
-    let status = div()
-        .flex()
-        .flex_col()
-        .min_w(px(200.))
-        .child(
-            div()
-                .mb(px(4.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.muted)
-                .child("LOGS"),
-        )
-        .child(
-            div()
-                .text_size(px(24.))
-                .line_height(px(30.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t("Algo deu errado?", "Something wrong?")),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(7.))
-                .mt(px(2.))
-                .child(
-                    muted(
-                        p,
-                        t(
-                            "Exporte os logs e anexe o .zip ao relato do problema.",
-                            "Export the logs and attach the .zip to your problem report.",
-                        ),
-                    )
-                    .text_size(px(13.)),
-                )
-                .child(info_icon(
-                    p,
-                    "support-zip",
-                    t(
-                        "O .zip leva os logs do launcher, da instalação e do jogo (desta sessão e \
-                         da anterior), os ajustes, um resumo do Mac e os relatórios de crash do \
-                         macOS da última semana.",
-                        "The .zip holds the launcher, installation and game logs (this session \
-                         and the previous one), the settings, a summary of the Mac and the macOS \
-                         crash reports from the last week.",
-                    ),
-                )),
-        );
-    let actions = div()
-        .flex()
-        .flex_row()
-        .gap(px(10.))
-        .child(crate::app::export_logs_button("support-export-logs", cx).primary())
-        .child(
-            ui::button(
+/// What to do when something goes wrong: Export Logs, whose .zip goes with the problem report
+/// (what it holds is in the (i)'s tooltip), and the logs' folder.
+fn logs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let rows = vec![
+        option_row(
+            p,
+            "support-zip",
+            t("Exportar os logs", "Export the logs"),
+            t(
+                "Algo deu errado? Anexe o .zip ao relato do problema.",
+                "Something wrong? Attach the .zip to your problem report.",
+            ),
+            t(
+                "O .zip leva os logs do launcher, da instalação e do jogo (desta sessão e da \
+                 anterior), os ajustes, um resumo do Mac e os relatórios de crash do macOS da \
+                 última semana.",
+                "The .zip holds the launcher, installation and game logs (this session and the \
+                 previous one), the settings, a summary of the Mac and the macOS crash reports \
+                 from the last week.",
+            ),
+            any(crate::app::export_logs_button("support-export-logs", cx).primary()),
+        ),
+        option_row(
+            p,
+            "support-open-logs",
+            t("Pasta de logs", "Logs folder"),
+            t("Abre a pasta no Finder.", "Opens the folder in Finder."),
+            t(
+                "Os logs ficam no seu Mac e só saem dele quando você os exporta e os envia.",
+                "The logs stay on your Mac and only leave it when you export and send them.",
+            ),
+            any(ui::button(
                 "support-open-logs",
                 t("Abrir a pasta de logs", "Open Logs Folder"),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
-        );
-    // What happened on the left, what to do on the right; they stack when the window is too
-    // narrow for both.
-    let top = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_start()
-        .justify_between()
-        .gap(px(16.))
-        .child(status)
-        .child(actions);
-
-    any(div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(32.))
-        .bg(p.panel)
-        .rounded(px(14.))
-        .px(px(30.))
-        .py(px(26.))
-        .child(ui::hero_art(
-            img(crate::art::lifebuoy()).flex_none().size(px(120.)),
-        ))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
+            .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx)))),
+        ),
+    ];
+    fold(
+        p,
+        "support-logs",
+        Icon::Logs,
+        "Logs",
+        t("Exportar, abrir a pasta", "Export, open the folder").to_string(),
+        &this.support_logs,
+        |this| {
+            vec![
+                &mut this.support_logs,
+                &mut this.support_tools,
+                &mut this.support_advanced,
+            ]
+        },
+        0,
+        rows,
+        cx,
+    )
 }
 
 /// One row per tool the installation needs, with Installed or Missing on the right.
@@ -201,8 +167,14 @@ fn tools_fold(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyEl
         t("Ferramentas", "Tools"),
         t("Tudo instalado", "All installed").to_string(),
         &this.support_tools,
-        |this| vec![&mut this.support_tools, &mut this.support_advanced],
-        0,
+        |this| {
+            vec![
+                &mut this.support_logs,
+                &mut this.support_tools,
+                &mut this.support_advanced,
+            ]
+        },
+        1,
         rows,
         cx,
     )
@@ -387,8 +359,14 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         t("Limpar logs, apagar dados", "Clear logs, delete data").to_string(),
         &this.support_advanced,
-        |this| vec![&mut this.support_tools, &mut this.support_advanced],
-        1,
+        |this| {
+            vec![
+                &mut this.support_logs,
+                &mut this.support_tools,
+                &mut this.support_advanced,
+            ]
+        },
+        2,
         rows,
         cx,
     )
