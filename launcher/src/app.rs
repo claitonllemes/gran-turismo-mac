@@ -64,8 +64,7 @@ pub struct Launcher {
     pub settings_tab: screens::settings::Tab,
     /// When the Settings sidebar last collapsed or expanded: it eases for a moment after.
     pub sidebar_moved: Option<std::time::Instant>,
-    /// Video's Display and Advanced panels are unfolded; they go back to Display open and
-    /// Advanced folded when the launcher restarts.
+    /// Video's Display and Advanced panels, folded at start; at most one is open.
     pub video_display: screens::settings::Fold,
     pub video_advanced: screens::settings::Fold,
     /// Game's Advanced panel (folded at start) and the space its storage bar shows, `None`
@@ -130,7 +129,7 @@ impl Launcher {
             slideshow: Default::default(),
             settings_tab: Default::default(),
             sidebar_moved: None,
-            video_display: screens::settings::Fold::new(true),
+            video_display: screens::settings::Fold::new(false),
             video_advanced: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
             game_usage: None,

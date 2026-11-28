@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, ParentElement, SharedString, Styled, Window, div,
-    img, prelude::FluentBuilder, px, relative, white,
+    img, prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
@@ -46,7 +46,7 @@ pub struct State {
     message: Option<SharedString>,
     /// Reads, backups, imports and exports running: the buttons wait for them.
     working: u32,
-    /// The Saves panel starts open, Backups and Advanced folded; they go back to that when the
+    /// The three panels start folded and at most one is open; they go back to folded when the
     /// launcher restarts.
     saves_panel: Fold,
     backups_panel: Fold,
@@ -60,7 +60,7 @@ impl Default for State {
             backups: Vec::new(),
             message: None,
             working: 0,
-            saves_panel: Fold::new(true),
+            saves_panel: Fold::default(),
             backups_panel: Fold::default(),
             advanced_panel: Fold::default(),
         }
@@ -685,21 +685,19 @@ fn illustration(present: bool, gt4: bool) -> gpui::Div {
                 .h(px(160.)),
         )
         .when(gt4, |d| {
-            // The label recess spans 15-105 x 73-132 points of the drawing; the sticker fills it
-            // with a 3-point margin, its corners following the recess's.
+            // The label recess spans 15-105 x 73-132 points of the drawing, and its dark colour is
+            // the label's background: the logo goes on it all in white, centred.
             d.child(
                 div()
                     .absolute()
-                    .left(px(18.))
-                    .top(px(76.))
-                    .w(px(84.))
-                    .h(px(53.))
-                    .rounded(px(3.))
-                    .bg(white())
+                    .left(px(15.))
+                    .top(px(73.))
+                    .w(px(90.))
+                    .h(px(59.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(ui::logo(22.)),
+                    .child(ui::logo_white(24.)),
             )
         })
 }
@@ -763,7 +761,14 @@ fn saves(state: &State, card: &Card, p: &Palette, cx: &mut Context<Launcher>) ->
             kib(used)
         ),
         &state.saves_panel,
-        |this| &mut this.card.saves_panel,
+        |this| {
+            vec![
+                &mut this.card.saves_panel,
+                &mut this.card.backups_panel,
+                &mut this.card.advanced_panel,
+            ]
+        },
+        0,
         rows,
         cx,
     )
@@ -886,7 +891,14 @@ fn backups(
         "Backups",
         summary,
         &state.backups_panel,
-        |this| &mut this.card.backups_panel,
+        |this| {
+            vec![
+                &mut this.card.saves_panel,
+                &mut this.card.backups_panel,
+                &mut this.card.advanced_panel,
+            ]
+        },
+        1,
         rows,
         cx,
     )
@@ -984,7 +996,14 @@ fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher
         t("Avançado", "Advanced"),
         t("Trocar, exportar, arquivo", "Replace, export, file").to_string(),
         &state.advanced_panel,
-        |this| &mut this.card.advanced_panel,
+        |this| {
+            vec![
+                &mut this.card.saves_panel,
+                &mut this.card.backups_panel,
+                &mut this.card.advanced_panel,
+            ]
+        },
+        2,
         rows,
         cx,
     )

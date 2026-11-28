@@ -660,7 +660,8 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         t("Tela", "Display"),
         shown.join(" · "),
         &this.video_display,
-        |this| &mut this.video_display,
+        |this| vec![&mut this.video_display, &mut this.video_advanced],
+        0,
         display,
         cx,
     ));
@@ -932,7 +933,8 @@ fn advanced(
         t("Avançado", "Advanced"),
         summary,
         &this.video_advanced,
-        |this| &mut this.video_advanced,
+        |this| vec![&mut this.video_display, &mut this.video_advanced],
+        1,
         options,
         cx,
     )
@@ -979,10 +981,22 @@ impl Fold {
     }
 }
 
+/// Flips the panel at `slot` of its screen's `panels`. Opening one folds the one that was open,
+/// so a screen shows at most one unfolded panel; folding the open one leaves all folded.
+fn open_one(panels: Vec<&mut Fold>, slot: usize) {
+    let opening = !panels[slot].open;
+    for (i, panel) in panels.into_iter().enumerate() {
+        if i == slot || (opening && panel.open) {
+            panel.flip();
+        }
+    }
+}
+
 /// How long a panel takes to unfold or fold.
 const FOLD: Duration = Duration::from_millis(240);
 
-/// A panel that folds: its icon and title, a chevron and, folded, a line saying what is set;
+/// A panel that folds (`group` lists its screen's panels and `slot` is its place in it, so that
+/// one open panel folds the others): its icon and title, a chevron and, folded, a line saying what is set;
 /// unfolded, a hairline across the whole panel under the title, then the options. GPUI does not
 /// animate an automatic height, so the options are measured as they are drawn (a canvas over
 /// them) and the panel animates an explicit height between 0 and that, with the options fading
@@ -995,7 +1009,8 @@ pub(crate) fn fold(
     title: &'static str,
     summary: String,
     state: &Fold,
-    get: fn(&mut Launcher) -> &mut Fold,
+    group: fn(&mut Launcher) -> Vec<&mut Fold>,
+    slot: usize,
     children: Vec<AnyElement>,
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
@@ -1010,7 +1025,7 @@ pub(crate) fn fold(
         .py(px(16.))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            get(this).flip();
+            open_one(group(this), slot);
             cx.notify();
         }))
         .child(

@@ -130,3 +130,11 @@ pub fn logo(height: f32) -> gpui::Img {
         .h(px(height))
         .w(px(height * crate::art::LOGO_ASPECT))
 }
+
+/// The Gran Turismo logo all in white at `height` points, for dark backgrounds.
+pub fn logo_white(height: f32) -> gpui::Img {
+    gpui::img(crate::art::logo_white())
+        .flex_none()
+        .h(px(height))
+        .w(px(height * crate::art::LOGO_ASPECT))
+}

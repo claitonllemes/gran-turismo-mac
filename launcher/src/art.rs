@@ -64,6 +64,19 @@ pub fn logo() -> Arc<Image> {
     .clone()
 }
 
+/// The series logo all in white, for dark backgrounds such as the memory card's label recess
+/// (`assets/gt-logo-white.svg`, the colour logo with every fill set to white).
+pub fn logo_white() -> Arc<Image> {
+    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            include_bytes!("../assets/gt-logo-white.svg").to_vec(),
+        ))
+    })
+    .clone()
+}
+
 /// The Settings icons (Lucide, ISC licence, `assets/icons/`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {

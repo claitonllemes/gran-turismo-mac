@@ -478,7 +478,8 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         summary.to_string(),
         &this.game_advanced,
-        |this| &mut this.game_advanced,
+        |this| vec![&mut this.game_advanced],
+        0,
         rows,
         cx,
     )

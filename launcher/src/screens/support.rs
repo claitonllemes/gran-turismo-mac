@@ -199,7 +199,8 @@ fn tools_fold(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyEl
         t("Ferramentas", "Tools"),
         t("Tudo instalado", "All installed").to_string(),
         &this.support_tools,
-        |this| &mut this.support_tools,
+        |this| vec![&mut this.support_tools, &mut this.support_advanced],
+        0,
         rows,
         cx,
     )
@@ -384,7 +385,8 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         t("Limpar logs, apagar dados", "Clear logs, delete data").to_string(),
         &this.support_advanced,
-        |this| &mut this.support_advanced,
+        |this| vec![&mut this.support_tools, &mut this.support_advanced],
+        1,
         rows,
         cx,
     )
