@@ -15,7 +15,7 @@ use gpui::FontWeight;
 use gpui::{
     AnyElement, Context, Div, ElementId, FocusHandle, InteractiveElement, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, ObjectFit, ParentElement, SharedString, Styled, StyledImage, Window,
-    div, img, prelude::FluentBuilder, px,
+    canvas, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -152,7 +152,7 @@ static XBOX_ONE: [Input; 18] = [
         552.,
         470.,
         38.,
-        Route::Left(Some(147.)),
+        Route::Left(Some(118.)),
     ),
     input(
         "dpleft",
@@ -172,7 +172,7 @@ static XBOX_ONE: [Input; 18] = [
         552.,
         600.,
         38.,
-        Route::Left(Some(195.5)),
+        Route::Left(Some(167.)),
     ),
     input(
         "dpright",
@@ -182,7 +182,7 @@ static XBOX_ONE: [Input; 18] = [
         617.,
         535.,
         38.,
-        Route::Left(Some(222.)),
+        Route::Left(Some(191.)),
     ),
     input(
         "back",
@@ -193,8 +193,8 @@ static XBOX_ONE: [Input; 18] = [
         288.,
         28.,
         Route::Up {
-            cx: Some(120.),
-            bend: -12.,
+            cx: Some(69.5),
+            bend: -16.,
         },
     ),
     input(
@@ -216,8 +216,8 @@ static XBOX_ONE: [Input; 18] = [
         288.,
         28.,
         Route::Up {
-            cx: Some(359.4),
-            bend: -12.,
+            cx: Some(329.5),
+            bend: -16.,
         },
     ),
     input(
@@ -229,8 +229,8 @@ static XBOX_ONE: [Input; 18] = [
         288.,
         52.,
         Route::Up {
-            cx: Some(479.4),
-            bend: -2.,
+            cx: Some(459.5),
+            bend: -8.,
         },
     ),
     input(
@@ -251,7 +251,7 @@ static XBOX_ONE: [Input; 18] = [
         1110.,
         12.,
         6.,
-        Route::Right(None),
+        Route::Right(Some(6.)),
     ),
     input(
         "rightshoulder",
@@ -261,9 +261,18 @@ static XBOX_ONE: [Input; 18] = [
         1190.,
         88.,
         30.,
-        Route::Right(None),
+        Route::Right(Some(30.)),
     ),
-    input("y", "Y", "Y", "Y", 1140., 187., 52., Route::Right(None)),
+    input(
+        "y",
+        "Y",
+        "Y",
+        "Y",
+        1140.,
+        187.,
+        52.,
+        Route::Right(Some(54.)),
+    ),
     input("b", "B", "B", "B", 1243., 298., 52., Route::Right(None)),
     input("a", "A", "A", "A", 1140., 392., 52., Route::Right(None)),
     input(
@@ -280,12 +289,12 @@ static XBOX_ONE: [Input; 18] = [
 
 /// The photo's size in pixels.
 const PHOTO: (f32, f32) = (1500., 1048.);
-/// The photo's width on screen, in points: 3.1x of detail in the file at Retina.
-const PHOTO_W: f32 = 480.;
+/// The photo's width on screen, in points: 1.9x of detail in the file at Retina.
+const PHOTO_W: f32 = 400.;
 /// A label's size, and the gap between it and the photo.
-const CALLOUT_W: f32 = 110.;
+const CALLOUT_W: f32 = 120.;
 const CALLOUT_H: f32 = 22.;
-const GAP: f32 = 24.;
+const GAP: f32 = 28.;
 /// Where the photo's top left sits in the diagram: the left column and the row of labels
 /// above the photo.
 const LEFT: f32 = CALLOUT_W + GAP;
@@ -293,9 +302,11 @@ const TOP: f32 = 56.;
 /// The labels above the photo are centred at this height (the photo's own points) and the line
 /// ends at their bottom; the one below sits in the grips' gap.
 const UP_CY: f32 = -34.;
-const DOWN_CY: f32 = 260.;
-/// The lines' thickness and the dots' size.
-const LINE_W: f32 = 1.5;
+const DOWN_CY: f32 = 218.;
+/// The lines are dotted: a dot of `LINE_W` points every `DASH` points. `DOT` is the dot on the
+/// button.
+const LINE_W: f32 = 2.;
+const DASH: f32 = 5.;
 const DOT: f32 = 8.;
 
 /// The PS2 column's width in the keyboard table.
@@ -727,17 +738,40 @@ fn callout(input: &Input) -> Callout {
     }
 }
 
-/// A straight piece of a line, `from` and `to` sharing an x or a y.
-fn segment(colour: gpui::Hsla, from: (f32, f32), to: (f32, f32)) -> AnyElement {
-    let (left, top) = (from.0.min(to.0) + LEFT, from.1.min(to.1) + TOP);
-    let (width, height) = ((from.0 - to.0).abs(), (from.1 - to.1).abs());
-    any(div()
-        .absolute()
-        .left(px(left - if height > width { LINE_W / 2. } else { 0. }))
-        .top(px(top - if width >= height { LINE_W / 2. } else { 0. }))
-        .w(px(width.max(LINE_W)))
-        .h(px(height.max(LINE_W)))
-        .bg(colour))
+/// Paints the lines as dots, one quad each, in a single canvas over the photo.
+fn lines(colour: gpui::Hsla, paths: Vec<Vec<(f32, f32)>>) -> AnyElement {
+    any(canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            for path in &paths {
+                for pair in path.windows(2) {
+                    let (from, to) = (pair[0], pair[1]);
+                    let length = (to.0 - from.0).abs() + (to.1 - from.1).abs();
+                    let steps = (length / DASH).round().max(1.) as u32;
+                    for step in 0..=steps {
+                        let k = step as f32 / steps as f32;
+                        let at = (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k);
+                        let origin = bounds.origin
+                            + gpui::point(
+                                px(at.0 + LEFT - LINE_W / 2.),
+                                px(at.1 + TOP - LINE_W / 2.),
+                            );
+                        window.paint_quad(
+                            gpui::fill(
+                                gpui::Bounds::new(origin, gpui::size(px(LINE_W), px(LINE_W))),
+                                colour,
+                            )
+                            .corner_radii(px(LINE_W / 2.)),
+                        );
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full())
 }
 
 /// One controller button's label, at the end of a line from the button: its tag, the PS2
@@ -826,15 +860,13 @@ fn diagram(
 ) -> AnyElement {
     let photo_h = PHOTO_W * PHOTO.1 / PHOTO.0;
     let selected = this.controls.selected;
-    let mut lines: Vec<AnyElement> = Vec::new();
+    let mut paths: Vec<Vec<(f32, f32)>> = Vec::new();
     let mut dots: Vec<AnyElement> = Vec::new();
     let mut labels: Vec<AnyElement> = Vec::new();
     for input in XBOX_ONE.iter() {
         let callout = callout(input);
         let chosen = selected == Some(input.sdl);
-        for pair in callout.path.windows(2) {
-            lines.push(segment(p.muted, pair[0], pair[1]));
-        }
+        paths.push(callout.path.clone());
         // A white ring keeps the dot visible on the black controller.
         dots.push(any(div()
             .absolute()
@@ -862,7 +894,7 @@ fn diagram(
                     .h(px(photo_h))
                     .object_fit(ObjectFit::Contain),
             )
-            .children(lines)
+            .child(lines(p.muted, paths))
             .children(dots)
             .children(labels),
     ))
