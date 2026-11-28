@@ -661,7 +661,7 @@ fn value_element(p: &Palette, button: Option<&str>) -> AnyElement {
         Some(Value::Icon(icon)) => any(img(crate::art::icon(icon, Shade::Ink)).size(px(16.))),
         Some(Value::Text(text)) => any(div()
             .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::NORMAL)
             .text_color(p.text)
             .child(text)),
     }
@@ -684,6 +684,28 @@ fn ps2_row(p: &Palette, button: Option<&str>) -> Div {
         .child(name)
 }
 
+/// A row's tag: the D-pad's directions as the arrow icons the PS2 side uses, the rest as text.
+fn tag(p: &Palette, input: &Input) -> AnyElement {
+    let arrow = match input.sdl {
+        "dpup" => Some(Icon::ArrowUp),
+        "dpdown" => Some(Icon::ArrowDown),
+        "dpleft" => Some(Icon::ArrowLeft),
+        "dpright" => Some(Icon::ArrowRight),
+        _ => None,
+    };
+    if let Some(icon) = arrow {
+        return any(img(crate::art::icon(icon, Shade::Muted)).size(px(14.)));
+    }
+    let colour: gpui::Hsla = input.tint.map_or(p.muted, |hex| gpui::rgb(hex).into());
+    any(div()
+        .text_size(px(12.))
+        .when(input.tint.is_some(), |tag| {
+            tag.font_weight(FontWeight::BOLD)
+        })
+        .text_color(colour)
+        .child(input.tag))
+}
+
 /// One controller button's row: its tag, the PS2 button it presses, and a menu to pick another.
 fn row(
     p: &Palette,
@@ -698,7 +720,6 @@ fn row(
     let target = current.map_or(t("nenhum", "none"), ps2_label);
     let entity = cx.entity();
     let palette = *p;
-    let tag_colour: gpui::Hsla = input.tint.map_or(p.muted, |hex| gpui::rgb(hex).into());
     let button = Button::new(SharedString::from(format!("pad-{}", input.sdl)))
         .accessibility_label(tr!("{name}: {target}", "{name}: {target}"))
         .rounded(px(8.))
@@ -713,15 +734,7 @@ fn row(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .when(input.tint.is_some(), |tag| {
-                            tag.font_weight(FontWeight::BOLD)
-                        })
-                        .text_color(tag_colour)
-                        .child(input.tag),
-                )
+                .child(tag(p, input))
                 .child(value_element(p, current)),
         )
         .tooltip(tr!("{name} → {target}", "{name} → {target}"))
