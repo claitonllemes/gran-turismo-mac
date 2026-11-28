@@ -50,7 +50,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers how to report a problem, how to build, what a good change looks like and the one rule that never bends, no game data in the repository.
+Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers how to report a problem, how to build, what a good change looks like and the one rule that never bends, no game data in the repository. Everyone taking part follows the [Code of conduct](CODE_OF_CONDUCT.md).
 
 ## Credits
 

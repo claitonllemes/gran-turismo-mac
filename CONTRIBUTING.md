@@ -98,7 +98,7 @@ A maintainer reads it, may ask for changes, and merges it when it is ready. Smal
 
 ## Conduct
 
-Be kind and be specific. Disagree about the code, not the person. Harassment and discrimination are not tolerated, and a maintainer may remove comments or block accounts that cross the line. Piracy is not discussed here: no links to game images, no help to get one.
+Everyone taking part follows the [Code of conduct](CODE_OF_CONDUCT.md): be kind, be specific, say what you did and did not check, and keep piracy out of the project.
 
 ## License
 
