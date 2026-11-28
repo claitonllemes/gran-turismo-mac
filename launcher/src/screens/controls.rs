@@ -132,6 +132,9 @@ struct Group {
     columns: usize,
     side: Side,
     target: (f32, f32),
+    /// The line leaves the target down and to the right for this many points before it runs
+    /// sideways (zero: it runs sideways from the target). For a target the other buttons close in.
+    diagonal: f32,
 }
 
 /// The groups of [`XBOX_ONE`], in the order of the diagram. The tests keep the cards apart and
@@ -143,45 +146,53 @@ static GROUPS: [Group; 7] = [
         columns: 1,
         side: Side::Left(Some(-45.)),
         target: (320., 97.),
+        diagonal: 0.,
     },
     Group {
         rows: &["leftstick"],
         columns: 1,
         side: Side::Left(None),
-        target: (370., 292.),
+        target: (364., 288.),
+        diagonal: 0.,
     },
-    // The D-pad's four directions; the line ends on its lower arm.
+    // The D-pad's four directions; the line ends on its centre.
     Group {
         rows: &["dpup", "dpdown", "dpleft", "dpright"],
         columns: 1,
         side: Side::Left(Some(190.)),
-        target: (552., 600.),
+        target: (553., 536.),
+        diagonal: 0.,
     },
     // View, Xbox, Menu and Share, over the Xbox button.
     Group {
         rows: &["back", "guide", "start", "misc1"],
         columns: 2,
         side: Side::Top,
-        target: (748., 118.),
+        target: (750., 137.),
+        diagonal: 0.,
     },
     Group {
         rows: &["righttrigger", "rightshoulder"],
         columns: 1,
         side: Side::Right(Some(-45.)),
         target: (1190., 88.),
+        diagonal: 0.,
     },
-    // The face buttons: the line ends just outside B, since the diamond closes in the middle.
+    // The face buttons: the line ends on the middle of the diamond, which closes in on every
+    // side but the gap between B and A, so it comes in diagonally through that gap.
     Group {
         rows: &["y", "x", "b", "a"],
         columns: 1,
         side: Side::Right(None),
-        target: (1315., 298.),
+        target: (1139., 294.),
+        diagonal: 45.,
     },
     Group {
         rows: &["rightstick"],
         columns: 1,
-        side: Side::Right(Some(190.)),
-        target: (945., 512.),
+        side: Side::Right(Some(232.)),
+        target: (950., 516.),
+        diagonal: 0.,
     },
 ];
 
@@ -603,8 +614,13 @@ fn place(group: &Group) -> Placed {
         + (group.columns as f32 - 1.) * ROW_GAP;
     let height = 2. * CARD_PAD + rows * ROW_H + (rows - 1.) * ROW_GAP;
     let sideways = |edge: f32, left: f32, cy: Option<f32>| {
-        let y = cy.unwrap_or(ty);
-        let mut path = vec![(edge, y), (tx, y)];
+        let y = cy.unwrap_or(ty + group.diagonal);
+        let mut path = vec![(edge, y)];
+        if group.diagonal > 0. {
+            path.push((tx + group.diagonal, y));
+        } else {
+            path.push((tx, y));
+        }
         if (y - ty).abs() > 0.5 {
             path.push((tx, ty));
         }
@@ -772,7 +788,7 @@ fn lines(colour: gpui::Hsla, paths: Vec<Vec<(f32, f32)>>) -> AnyElement {
             for path in &paths {
                 for pair in path.windows(2) {
                     let (from, to) = (pair[0], pair[1]);
-                    let length = (to.0 - from.0).abs() + (to.1 - from.1).abs();
+                    let length = (to.0 - from.0).hypot(to.1 - from.1);
                     let steps = (length / DASH).round().max(1.) as u32;
                     for step in 0..=steps {
                         let k = step as f32 / steps as f32;
@@ -1091,22 +1107,22 @@ mod tests {
     const BUTTONS_ON_PHOTO: [(&str, f32, f32, f32); 18] = [
         ("lefttrigger", 400., 8., 6.),
         ("leftshoulder", 320., 97., 30.),
-        ("leftstick", 370., 292., 105.),
-        ("dpup", 552., 470., 38.),
-        ("dpdown", 552., 600., 38.),
-        ("dpleft", 487., 535., 38.),
-        ("dpright", 617., 535., 38.),
-        ("back", 640., 288., 28.),
-        ("guide", 748., 118., 45.),
-        ("start", 860., 288., 28.),
-        ("misc1", 748., 372., 28.),
+        ("leftstick", 364., 288., 105.),
+        ("dpup", 553., 462., 38.),
+        ("dpdown", 553., 608., 38.),
+        ("dpleft", 478., 537., 38.),
+        ("dpright", 626., 537., 38.),
+        ("back", 641., 285., 28.),
+        ("guide", 750., 137., 45.),
+        ("start", 858., 287., 28.),
+        ("misc1", 750., 369., 28.),
         ("righttrigger", 1110., 12., 6.),
         ("rightshoulder", 1190., 88., 30.),
-        ("y", 1140., 187., 52.),
-        ("x", 1034., 288., 52.),
-        ("b", 1243., 298., 52.),
-        ("a", 1140., 392., 52.),
-        ("rightstick", 945., 512., 105.),
+        ("y", 1139., 199., 55.),
+        ("x", 1035., 290., 55.),
+        ("b", 1241., 297., 55.),
+        ("a", 1140., 389., 55.),
+        ("rightstick", 950., 516., 105.),
     ];
 
     /// The thin rectangle a straight piece of a line covers, grown by `grow` all round.
@@ -1117,6 +1133,19 @@ mod tests {
             from.0.max(to.0) + LINE_W / 2. + grow,
             from.1.max(to.1) + LINE_W / 2. + grow,
         )
+    }
+
+    /// How far a point is from a straight piece of a line, of any slope.
+    fn distance_to_segment(point: (f32, f32), from: (f32, f32), to: (f32, f32)) -> f32 {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length2 = dx * dx + dy * dy;
+        let k = if length2 == 0. {
+            0.
+        } else {
+            (((point.0 - from.0) * dx + (point.1 - from.1) * dy) / length2).clamp(0., 1.)
+        };
+        let (nx, ny) = (from.0 + k * dx, from.1 + k * dy);
+        ((point.0 - nx).powi(2) + (point.1 - ny).powi(2)).sqrt()
     }
 
     fn overlap(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
@@ -1186,11 +1215,7 @@ mod tests {
                         continue;
                     }
                     let (cx, cy) = (x * scale, y * scale);
-                    let nearest = (
-                        cx.clamp(pair[0].0.min(pair[1].0), pair[0].0.max(pair[1].0)),
-                        cy.clamp(pair[0].1.min(pair[1].1), pair[0].1.max(pair[1].1)),
-                    );
-                    let distance = ((nearest.0 - cx).powi(2) + (nearest.1 - cy).powi(2)).sqrt();
+                    let distance = distance_to_segment((cx, cy), pair[0], pair[1]);
                     assert!(distance >= r * scale + 2., "line {i} runs over {sdl}");
                 }
             }
