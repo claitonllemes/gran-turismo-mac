@@ -205,18 +205,17 @@ pub fn lifebuoy() -> Arc<Image> {
     .clone()
 }
 
-/// The picture in the Video section's main panel (`assets/resolution-split.webp`): the rear
-/// wheel of the launcher's own photos, pixelated on one side of a slanted white line and sharp on
-/// the other. 480 x 640 pixels for 108 x 144 points (3:4, the memory card's body), sharp up to 4x. Built by
-/// `tools/resolution-split/make.swift`.
-pub fn resolution_split() -> Arc<Image> {
-    static SPLIT: OnceLock<Arc<Image>> = OnceLock::new();
-    SPLIT
-        .get_or_init(|| {
-            Arc::new(Image::from_bytes(
-                ImageFormat::Webp,
-                include_bytes!("../assets/resolution-split.webp").to_vec(),
-            ))
-        })
-        .clone()
+/// The drawing in the Video section's main panel (`assets/resolution-line.svg`, an original
+/// drawing made by `tools/resolution-line/make_line.py`): a racing line that starts as coarse
+/// blocks and sharpens into a vector stroke ending in a red apex. Its SVG is 240 x 320, so GPUI's
+/// 2x raster stays sharp at 120 x 160 points.
+pub fn resolution_line() -> Arc<Image> {
+    static LINE: OnceLock<Arc<Image>> = OnceLock::new();
+    LINE.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            include_bytes!("../assets/resolution-line.svg").to_vec(),
+        ))
+    })
+    .clone()
 }

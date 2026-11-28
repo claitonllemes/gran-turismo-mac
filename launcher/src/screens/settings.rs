@@ -740,47 +740,13 @@ fn video_hero(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> A
         .rounded(px(14.))
         .px(px(30.))
         .py(px(26.))
-        .child(resolution_split(resolution))
+        .child(ui::hero_art(
+            img(crate::art::resolution_line())
+                .flex_none()
+                .w(px(120.))
+                .h(px(160.)),
+        ))
         .child(div().flex().flex_col().flex_1().min_w_0().child(top)))
-}
-
-/// Video's picture: a wheel pixelated on the left and sharp on the right, under two small tags,
-/// the PS2's own picture and the chosen resolution.
-fn resolution_split(resolution: Resolution) -> gpui::Div {
-    let tag = |text: &'static str, left: bool| {
-        div()
-            .absolute()
-            .bottom(px(8.))
-            .when(left, |d| d.left(px(8.)))
-            .when(!left, |d| d.right(px(8.)))
-            .px(px(7.))
-            .py(px(2.))
-            .rounded(px(999.))
-            .bg(gpui::black().opacity(0.6))
-            .text_size(px(10.))
-            .line_height(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(gpui::white())
-            .child(text)
-    };
-    ui::hero_art(
-        div()
-            .relative()
-            .flex_none()
-            .w(px(108.))
-            .h(px(144.))
-            .rounded(px(14.))
-            .shadow_md()
-            .child(
-                div()
-                    .size_full()
-                    .rounded(px(14.))
-                    .overflow_hidden()
-                    .child(img(crate::art::resolution_split()).size_full()),
-            )
-            .child(tag("PS2", true))
-            .child(tag(resolution.label(), false)),
-    )
 }
 
 /// The line under the resolution, for the chosen one.
