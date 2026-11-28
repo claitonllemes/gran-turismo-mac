@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/claitonllemes/gran-turismo-mac/blob/main/CONTRIBUTING.md
+    about: How to build, what a good change looks like, and the no-game-data rule

@@ -1,0 +1,41 @@
+name: Feature request
+description: An option, a fix or an improvement you would like to see
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach game data (ISO, memory card, save state, generated C++ or captures). See [CONTRIBUTING](https://github.com/claitonllemes/gran-turismo-mac/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to be able to do?
+      description: The problem or the wish first, the solution second.
+    validations:
+      required: true
+  - type: textarea
+    id: game
+    attributes:
+      label: Does the game already do it?
+      description: An option, a hidden code, another version or another platform that has it. Addresses or findings are welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Launcher
+        - Preparation
+        - Graphics
+        - Sound
+        - Controls
+        - Gameplay option
+        - Packaging
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I would like to work on this myself

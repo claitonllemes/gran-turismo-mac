@@ -1,0 +1,21 @@
+# Preparing the game from the command line
+
+```bash
+cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
+```
+
+`prep` reads the disc, decompresses `CORE.GT4`, translates the code to C++, runs the game without a window to find functions and VU1 microprograms that static translation missed, and compiles `gt4-run`. Everything lives in `~/Library/Application Support/GT4/` (`--out` changes the folder). At the end it prints the command to play. `--json` replaces the text with one JSON event per line (step, build progress, exploration rounds, done or error).
+
+## The kit
+
+The engine comes from a **kit**: `eerecomp`, `vurecomp`, `ninja`, the static libraries of the runtime, the runner, the GT4 hooks and SDL2, the runtime headers and the hook lists. From the repository, `prep` builds the kit with CMake in `engine/` and installs it in `kit/` in the output folder; `--kit <folder>` uses a ready-made kit, such as the app's. The game is compiled by a `build.ninja` that `prep` writes in `build/`. `prep kit <folder>` only builds the kit, in `<folder>/kit`.
+
+## Exploration
+
+The exploration presses start and then X every 300 frames. With a memory card that has a GT4 save, this script reaches a race at the Nürburgring. `prep` looks for the save in `--memcard`, then in `~/Library/Application Support/GT4/memcard.ps2`, and then in the `save.ps2` it generated earlier. With none, the first round starts from an empty card, formats it, types the name and writes the save, and keeps that card as `save.ps2` for the following rounds and preparations. `prep` only uses copies and never changes your `memcard.ps2`.
+
+The exploration does not go through every track and car. When playing through the launcher, `gt4-run` records what was missing: EE functions in `misses.txt` (`--misses`) and VU1 microprograms in `vu1/` (`PS2_VU_RECORD`), one file per new microprogram (about 0.1 ms, once each). The Home screen shows how many were recorded since the preparation and the **Prepare quickly** button, which is `prep gt4 --quick`: it skips the exploration, adds the functions to `entries.txt`, translates again, runs `vurecomp` and rebuilds only what changed. The full preparation also adds `misses.txt`.
+
+## Measuring speed
+
+To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.
