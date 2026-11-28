@@ -205,15 +205,17 @@ pub fn lifebuoy() -> Arc<Image> {
     .clone()
 }
 
-/// The resolution plate drawn for the Video section (`assets/resolution-badge.svg`, an original
-/// drawing). Its SVG is 240 x 320, so GPUI's 2x raster stays sharp at 120 x 160 points.
-pub fn resolution_badge() -> Arc<Image> {
-    static BADGE: OnceLock<Arc<Image>> = OnceLock::new();
-    BADGE
+/// The picture in the Video section's main panel (`assets/resolution-split.webp`): the rear
+/// wheel of the launcher's own photos, pixelated on one side of a slanted white line and sharp on
+/// the other. 480 x 640 pixels for 108 x 144 points (3:4, the memory card's body), sharp up to 4x. Built by
+/// `tools/resolution-split/make.swift`.
+pub fn resolution_split() -> Arc<Image> {
+    static SPLIT: OnceLock<Arc<Image>> = OnceLock::new();
+    SPLIT
         .get_or_init(|| {
             Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                include_bytes!("../assets/resolution-badge.svg").to_vec(),
+                ImageFormat::Webp,
+                include_bytes!("../assets/resolution-split.webp").to_vec(),
             ))
         })
         .clone()
