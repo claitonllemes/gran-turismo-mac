@@ -846,15 +846,48 @@ fn select_pad(this: &mut Launcher, pad: Pad, cx: &mut Context<Launcher>) {
     this.attempt(result, cx);
 }
 
-/// One of the controller choices at the top of the panel: the shown one is the dark button.
+/// One of the controller choices in the panel's header: the shown one is the dark button.
 fn pad_button(pad: Pad, label: &'static str, shown: Pad, cx: &mut Context<Launcher>) -> AnyElement {
-    let button = ui::button(SharedString::from(format!("pad-choice-{label}")), label)
+    let button = Button::new(SharedString::from(format!("pad-choice-{label}")))
+        .accessibility_label(label)
+        .rounded(px(999.))
+        .h(px(28.))
+        .px(px(14.))
+        .child(div().text_size(px(13.)).child(label))
         .on_click(cx.listener(move |this, _, _, cx| select_pad(this, pad, cx)));
     any(if pad == shown {
         button.primary()
     } else {
         button
     })
+}
+
+/// The white panel with its small title on the left and the controller choice on the right.
+fn panel(p: &Palette, title: &str, choice: AnyElement, children: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .bg(p.panel)
+        .rounded(px(14.))
+        .px(px(22.))
+        .py(px(18.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .mb(px(10.))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(title.to_uppercase()),
+                )
+                .child(choice),
+        )
+        .children(children)
 }
 
 fn reset(this: &mut Launcher, cx: &mut Context<Launcher>) {
@@ -1301,13 +1334,7 @@ pub fn render(
     let controls = this.backend.settings.controls.clone();
 
     let pad = this.backend.settings.controller;
-    let mut items: Vec<AnyElement> = vec![any(div()
-        .flex()
-        .flex_row()
-        .gap(px(8.))
-        .mb(px(6.))
-        .child(pad_button(Pad::XboxOne, "Xbox One", pad, cx))
-        .child(pad_button(Pad::Ps5, "PS5", pad, cx)))];
+    let mut items: Vec<AnyElement> = Vec::new();
     if let Some(note) = this.controls.note.clone() {
         items.push(any(ui::note(p, Tone::Info, note)));
     }
@@ -1369,12 +1396,22 @@ pub fn render(
     let keys_set = controls.keys.values().filter(|key| !key.is_empty()).count();
     let keyboard = keyboard_rows(this, p, &controls, cx);
     vec![
-        any(ui::card(p, t("Controle", "Controller"), items)
-            .track_focus(&focus)
-            .on_key_down(cx.listener(|this, event, _, cx| on_key_down(this, event, cx)))
-            .on_modifiers_changed(
-                cx.listener(|this, event, _, cx| on_modifiers_changed(this, event, cx)),
-            )),
+        any(panel(
+            p,
+            t("Controle", "Controller"),
+            any(div()
+                .flex()
+                .flex_row()
+                .gap(px(6.))
+                .child(pad_button(Pad::XboxOne, "Xbox One", pad, cx))
+                .child(pad_button(Pad::Ps5, "PS5", pad, cx))),
+            items,
+        )
+        .track_focus(&focus)
+        .on_key_down(cx.listener(|this, event, _, cx| on_key_down(this, event, cx)))
+        .on_modifiers_changed(
+            cx.listener(|this, event, _, cx| on_modifiers_changed(this, event, cx)),
+        )),
         super::settings::fold(
             p,
             "controls-keyboard",
