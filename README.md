@@ -62,6 +62,8 @@ The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://g
 
 The app includes [SDL2](https://www.libsdl.org) (zlib) and [Ninja](https://ninja-build.org) (Apache 2.0); the licenses go in `Contents/Resources/kit/licenses`.
 
+The white Ford GT40 behind the launcher's Home and Settings is a render by the London studio [INK](https://www.classicdriver.com/en/article/art/virginal-ford-gt40-low-down-not-yet-dirty), first shown by Classic Driver in 2016. It is used here with credit but without a licence from INK; if you are the author and want it removed, open an issue and it will be taken out. The Gran Turismo logo comes from Wikimedia Commons and remains a trademark of Polyphony Digital and Sony Interactive Entertainment. The launcher icons are [Lucide](https://lucide.dev) (ISC) and the font is Outfit (OFL).
+
 Gran Turismo and PlayStation are trademarks of Sony Interactive Entertainment. This project is not affiliated with or endorsed by Sony or Polyphony Digital.
 
 ## License
