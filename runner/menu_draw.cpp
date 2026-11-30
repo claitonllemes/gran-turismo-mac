@@ -351,6 +351,27 @@ void panel(CGContextRef ctx, const View &view, double width, double height, doub
     else keys(ctx, u, footer_centre, footer_middle, view.keys);
 }
 
+
+// The wait card (#225): the launcher's white card with its thin edge on black, the game's name, the title, a paragraph, the time spent and a banner.
+void notice_card(CGContextRef ctx, const View &view, double width, double height, double u) {
+    const double cw = std::min(600 * u, width - 40 * u), ch = std::min(290 * u, height - 24 * u);
+    const double cx = (width - cw) / 2, cy = (height - ch) / 2, pad = 34 * u;
+    round_rect(ctx, cx, cy, cw, ch, 22 * u, kPanel);
+    round_frame(ctx, cx, cy, cw, ch, 22 * u, std::max(1.0, u), kLine);
+    if (!view.brand.empty()) Text(view.brand, kSemiBold, 10.5 * u, kMuted, 1.1 * u).draw(ctx, cx + pad, cy + 42 * u);
+    Text(view.title, kSemiBold, 26 * u, kInk).draw(ctx, cx + pad, cy + 80 * u);
+    const std::vector<CTLineRef> lines = wrap(view.body, kRegular, 15 * u, kInk, cw - 2 * pad, 5);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        CGContextSetTextPosition(ctx, cx + pad, cy + 118 * u + static_cast<double>(i) * 22 * u);
+        CTLineDraw(lines[i], ctx);
+        CFRelease(lines[i]);
+    }
+    if (!view.detail.empty()) Text(view.detail, kMedium, 13 * u, kMuted).draw(ctx, cx + pad, cy + ch - 84 * u);
+    fill(ctx, kLine);
+    CGContextFillRect(ctx, CGRectMake(cx + pad, cy + ch - 66 * u, cw - 2 * pad, std::max(1.0, u)));
+    if (!view.toast.empty()) note(ctx, u, cx + cw / 2, cy + ch - 52 * u, 28 * u, view.toast, view.tone, 13 * u);
+}
+
 }
 
 void render(const View &view, int width, int height, std::uint32_t *rgba) {
@@ -369,7 +390,12 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     CGContextSetShouldSmoothFonts(ctx, false);
 
     const double u = height / 600.0;
-    if (view.panel) panel(ctx, view, width, height, u);
+    if (view.notice) {
+        // Opaque black behind the card, so the picture is the same wherever it is drawn.
+        fill(ctx, hex(0x000000));
+        CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
+        notice_card(ctx, view, width, height, u);
+    } else if (view.panel) panel(ctx, view, width, height, u);
     else if (!view.toast.empty()) {
         const double h = 40 * u;
         CGContextSaveGState(ctx);

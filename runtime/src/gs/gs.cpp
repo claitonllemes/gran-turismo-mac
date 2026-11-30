@@ -1399,6 +1399,12 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     if (hwmetal::active()) hwmetal::set_overlay(rgba, width, height);
 }
 
+bool graphics_cached() { return cpu_only() || hwdraw::pipelines_cached(); }
+
+void start_graphics() {
+    if (hwmetal::active()) start_hw_draws();
+}
+
 bool present(const DisplayRegs &r) {
     if (hwmetal::active()) {
         // From the hardware renderer's targets (#87); the CPU rasteriser's picture is not used.

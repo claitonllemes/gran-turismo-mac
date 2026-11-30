@@ -153,6 +153,9 @@ int finish();
 // finish() and when a game run ends; the archive is also written after the ubershaders are built. The archive is what spares the next launch the compile, whatever
 // the process's Metal shader cache holds (#120).
 void save_archive();
+// Whether the pipelines' binary archive for this build of the shaders is on disk (#225). Without it the first start compiles every ubershader, which takes minutes.
+// True with PS2_HW_NO_ARCHIVE=1 (nothing is kept then, so nothing to warn about). Callable before start().
+bool pipelines_cached();
 // Waits for the keys recorded by earlier runs to be built (Options::keys) and reports them. prep's shader warm-up does it (PS2_HW_PREBUILD_WAIT=1)
 // before the archive is written for the last time, so the player's first race finds every recorded pipeline in it.
 void wait_prebuild();

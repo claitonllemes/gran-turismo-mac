@@ -715,6 +715,38 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     return true;
 }
 
+// #225: on a cold pipeline archive the renderer's start compiles every ubershader, which takes minutes. It runs on a thread of its own while this one keeps the window
+// answering and draws a card saying why it waits and that closing the window throws the work away. Before this, the start ran inside the first primitive on the render thread,
+// which left the window black and frozen. With a warm archive it takes about 2 s and stays where it was.
+void start_graphics_waiting() {
+    std::fprintf(stderr, "[window] the pipeline archive is not on disk: building the renderer's shaders, the first start takes minutes\n");
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        ps2::start_graphics();
+        done.store(true);
+    });
+    const Uint32 began = SDL_GetTicks();
+    int shown = -1;
+    while (!done.load()) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type != SDL_QUIT) continue;
+            std::fprintf(stderr, "[window] closed while the renderer's shaders were building at %u ms: that work is lost\n", SDL_GetTicks() - began);
+            std::fflush(nullptr);
+            std::_Exit(0);
+        }
+        const int seconds = static_cast<int>((SDL_GetTicks() - began) / 1000);
+        if (seconds != shown) {
+            shown = seconds;
+            menu::show_wait_notice(seconds);
+        }
+        SDL_Delay(50);
+    }
+    worker.join();
+    menu::hide_wait_notice();
+    std::fprintf(stderr, "[window] renderer shaders built in %.1f s\n", (SDL_GetTicks() - began) / 1000.0);
+}
+
 int run_window(const std::function<int()> &emulate) {
     ps2::init_graphics();
     if (!attach_gpu()) {
@@ -724,6 +756,7 @@ int run_window(const std::function<int()> &emulate) {
     std::fprintf(stderr, "[window] presenting through Metal\n");
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     g_threaded = threads;
+    if (threads && !ps2::graphics_cached()) start_graphics_waiting();
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
         return emulate();

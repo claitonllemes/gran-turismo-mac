@@ -54,5 +54,9 @@ void tick();
 void resized();
 // The window got the focus back, for instance from System Settings: reads the Home button setting again.
 void refocus();
+// #225: a card over black while the renderer builds its GPU shaders on the first start (minutes, once). Called about once a second with the seconds spent so far
+// from the thread that polls the window; hide_wait_notice takes it off before the game's first picture.
+void show_wait_notice(int elapsed_seconds);
+void hide_wait_notice();
 
 }

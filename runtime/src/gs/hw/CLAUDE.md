@@ -41,6 +41,9 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   (every draw twice, one wait each): about 20 minutes for the six captures.
   A game run takes the same choice from `PS2_HW_PIPELINES=async|sync|uber` (#142). Async runs are not reproducible: the ubershader and a specialised pipeline differ
   by a few bits on some pixels, and which one draws depends on timing; frame dumps meant for `cmp` or the frame gate use `sync`.
+- Cold archive (#225): `hwdraw::pipelines_cached()` says whether `hw-draw-<hash>.archive` exists. When it does not, `run_window` starts the renderer (`ps2::start_graphics`, the ubershader compile,
+  minutes) on its own thread before the emulation starts, keeps the window answering and shows a card through the overlay (`menu::show_wait_notice`; `display_tick` draws the overlay over black
+  while no picture is published). A warm start (about 2 s) still happens inside the first primitive. Closing the window early loses the compile.
 - Recorded keys (#62): a game run (`Options::keys`) writes every specialised key it asked for to `Caches/GT4/hw-keys-v<kKeyLayout>.txt` (with the archive: at start and at the
   end of the run) and, at start, builds the keys earlier runs recorded on the worker threads, a third of the cores at a time, before any draw needs them. That file outlives a
   shader change, which starts a new, empty archive: the next run (or prep's warm-up, which waits for them with `PS2_HW_PREBUILD_WAIT=1`) fills it again. Bump `kKeyLayout`

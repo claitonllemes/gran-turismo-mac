@@ -99,6 +99,10 @@ struct DisplaySource {
 bool display_source(const DisplayRegs &regs, DisplaySource &out);
 // The runner's in-game menu, drawn over the picture (RGBA, straight alpha); null or a zero size removes it.
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
+// #225: whether the draw path's pipelines are in the binary archive on disk, and the draw path's start, which the first primitive otherwise does on the render
+// thread. Compiling every ubershader takes minutes on a cold archive, so the runner starts it on a thread of its own and keeps the window alive meanwhile.
+bool graphics_cached();
+void start_graphics();
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);

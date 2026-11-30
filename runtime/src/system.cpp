@@ -642,6 +642,8 @@ void resize_window(std::uint32_t width, std::uint32_t height) {
 }
 bool present_frame() { return gs::present(); }
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) { gs::set_overlay(rgba, width, height); }
+bool graphics_cached() { return gs::graphics_cached(); }
+void start_graphics() { gs::start_graphics(); }
 void init_graphics() { gs::init(); }
 void start_render_thread() { gs::start_thread(); }
 void start_vu_thread() { gs::queue::vu().start(32u << 20); }

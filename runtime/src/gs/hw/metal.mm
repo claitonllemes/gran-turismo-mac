@@ -247,6 +247,8 @@ struct Backend {
     std::vector<std::uint32_t> overlay_px;
     std::uint32_t overlay_w = 0, overlay_h = 0;
     std::uint64_t overlay_gen = 1;
+    // A black pixel the overlay is drawn over while no game picture was published yet (#225: the renderer's first start, with the window showing why it waits).
+    id<MTLTexture> blank = nil;
 
     std::mutex mutex;
     std::atomic<double> gpu_ms{0.0};
@@ -821,9 +823,29 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         id<MTLCommandBuffer> cb = [b->queue commandBuffer];
         cb.label = @"Window";
         if (!f.texture || !b->built) {
-            id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(drawable.texture, MTLLoadActionClear)];
-            enc.label = @"Clear";
-            [enc endEncoding];
+            // No picture yet: black, with the runner's overlay on it when it set one (#225).
+            std::uint32_t osize[2] = {0, 0};
+            id<MTLTexture> overlay = nil;
+            DispSlot &slot = b->dslots[b->next_dslot];
+            if (b->built && !f.texture) overlay = overlay_for(slot, osize);
+            if (overlay) {
+                b->next_dslot = (b->next_dslot + 1) % kFramesInFlight;
+                if (!b->blank) {
+                    b->blank = texture(MTLPixelFormatBGRA8Unorm, 1, 1, MTLTextureUsageShaderRead, MTLStorageModeShared);
+                    const std::uint32_t black = 0xFF000000u;
+                    [b->blank replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&black bytesPerRow:4];
+                }
+                const std::uint32_t sw = static_cast<std::uint32_t>(drawable.texture.width), sh = static_cast<std::uint32_t>(drawable.texture.height);
+                const float aspect = static_cast<float>(osize[0]) / static_cast<float>(osize[1]);
+                const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(sw), static_cast<float>(sh) * aspect)));
+                const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
+                const MTLViewport view{static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
+                draw_picture(cb, b->fit_bgra, b->blank, overlay, drawable.texture, MTLLoadActionClear, view, osize, sizeof osize, @"Notice");
+            } else {
+                id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(drawable.texture, MTLLoadActionClear)];
+                enc.label = @"Clear";
+                [enc endEncoding];
+            }
         } else {
             const std::uint32_t sw = static_cast<std::uint32_t>(drawable.texture.width), sh = static_cast<std::uint32_t>(drawable.texture.height);
             const float aspect = f.aspect;

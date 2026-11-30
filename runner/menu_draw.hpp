@@ -41,6 +41,10 @@ struct View {
     std::vector<std::pair<std::string, std::string>> keys;
     std::string toast;
     Tone tone = Tone::info;
+    // A card in the middle of the picture, over black, for a wait that has nothing to draw yet (#225): `title`, a paragraph, a muted line under it (the time
+    // spent) and the toast as a banner at the bottom of the card. Takes the place of the panel.
+    bool notice = false;
+    std::string body, detail;
 };
 
 // Draws `view` over a transparent `width` x `height` picture into `rgba` (straight alpha, R in the low byte, what ps2::set_overlay

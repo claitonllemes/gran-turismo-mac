@@ -4602,6 +4602,25 @@ void pipeline_report() {
                  static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
 }
 
+// Where the pipelines' binary archive lives (Caches/GT4/hw-draw-<hash of the MSL source>.archive), or nil without a caches folder.
+NSURL *archive_file_url(bool create_dir) {
+    std::uint64_t h = 0xCBF29CE484222325ull;
+    for (const char *c = kSource.UTF8String; *c; ++c) h = (h ^ static_cast<unsigned char>(*c)) * 0x100000001B3ull;
+    NSArray<NSURL *> *dirs = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask];
+    if (!dirs.count) return nil;
+    NSURL *dir = [dirs.firstObject URLByAppendingPathComponent:@"GT4" isDirectory:true];
+    if (create_dir) [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:true attributes:nil error:nil];
+    return [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"hw-draw-%016llx.archive", static_cast<unsigned long long>(h)]];
+}
+
+bool pipelines_cached() {
+    if (std::getenv("PS2_HW_NO_ARCHIVE")) return true;  // nothing is kept, so nothing to warn about
+    @autoreleasepool {
+        NSURL *url = archive_file_url(false);
+        return !url || [[NSFileManager defaultManager] fileExistsAtPath:url.path];
+    }
+}
+
 bool start(const Options &o) {
     if (g) return true;
     if (!hwmetal::active()) return false;
@@ -4664,13 +4683,8 @@ bool start(const Options &o) {
         d->build_queue = dispatch_queue_create("ps2.gs.pipelines", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0));
         if (!std::getenv("PS2_HW_NO_ARCHIVE")) {
             // The pipelines' binary archive, named by a hash of the MSL source: a changed shader never meets an archive built from the old one (metal.mm does the same).
-            std::uint64_t h = 0xCBF29CE484222325ull;
-            for (const char *c = kSource.UTF8String; *c; ++c) h = (h ^ static_cast<unsigned char>(*c)) * 0x100000001B3ull;
-            NSArray<NSURL *> *dirs = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask];
-            if (dirs.count) {
-                NSURL *dir = [dirs.firstObject URLByAppendingPathComponent:@"GT4" isDirectory:true];
-                [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:true attributes:nil error:nil];
-                d->archive_url = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"hw-draw-%016llx.archive", static_cast<unsigned long long>(h)]];
+            d->archive_url = archive_file_url(true);
+            if (d->archive_url) {
                 const bool existed = [[NSFileManager defaultManager] fileExistsAtPath:d->archive_url.path];
                 MTLBinaryArchiveDescriptor *ad = [[MTLBinaryArchiveDescriptor alloc] init];
                 if (existed) ad.url = d->archive_url;

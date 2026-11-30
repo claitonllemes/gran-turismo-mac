@@ -425,6 +425,28 @@ void refocus() {
     render();
 }
 
+void show_wait_notice(int elapsed_seconds) {
+    int width = 0, height = 0;
+    if (g_actions.drawable_size) g_actions.drawable_size(width, height);
+    if (width <= 0 || height <= 0) width = 1920, height = 1080;
+    draw::View view;
+    view.notice = true;
+    view.brand = "GRAN TURISMO 4";
+    view.title = t("Preparando os gráficos", "Preparing the graphics");
+    view.body = t("Este é o primeiro início com estes shaders, e o Mac está compilando os da GPU. Leva alguns minutos e só acontece desta vez: os próximos inícios abrem em segundos.",
+                  "This is the first start with these shaders, and the Mac is compiling the GPU's. It takes a few minutes and happens only this once: later starts open in seconds.");
+    char spent[64];
+    std::snprintf(spent, sizeof spent, "%s %d:%02d", t("Tempo decorrido", "Time so far"), elapsed_seconds / 60, elapsed_seconds % 60);
+    view.detail = spent;
+    view.toast = t("Fechar a janela agora descarta o trabalho feito", "Closing the window now throws the work away");
+    view.tone = draw::Tone::warn;
+    g_pixels.resize(static_cast<std::size_t>(width) * height);
+    draw::render(view, width, height, g_pixels.data());
+    ps2::set_overlay(g_pixels.data(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+}
+
+void hide_wait_notice() { ps2::set_overlay(nullptr, 0, 0); }
+
 void resized() {
     if (g_open.load() || !g_toast.empty()) render();
 }
