@@ -1,14 +1,15 @@
 // License demo guard (#141). The license tests load a demo of the test (the recorded inputs of the example run) from
 // `replay/license/*`, encrypted with a float cipher whose key stream is a chain of `mul.s` / `div.s` results
-// (0x00579E00, #68). Our FPU is not bit-exact with the R5900 (#78), so about half of the demos decrypt in the wrong
-// key-stream phase: the record count at body + 0x1AA4 reads 0x7F7F7F7F and `AutomobileControlRecord::Manager::load`
-// copies 64 KiB slots across all of RAM, which crashes the game (#68).
+// (0x00579E00, #68). Before the EE FPU was bit-exact (#226), about half of the demos decrypted in the wrong key-stream
+// phase: the record count at body + 0x1AA4 read 0x7F7F7F7F and `AutomobileControlRecord::Manager::load` copied 64 KiB
+// slots across all of RAM, which crashed the game (#68). With the exact FPU all 592 US demos pass the game's CRC, so the
+// guard only stands between a damaged file (a replay on a bad memory card) and that crash.
 //
 // Both loaders (0x001100D0 and 0x00110230) decrypt the file in place and then call the demo-input virtual with the body
 // (a1 = s0 = buffer + header offset); neither checks the cipher's CRC. The hook runs right before that call: when the
 // body fails the game's own CRC and is not the single-recorder layout of a sane decrypt, it sets the record count to
 // 0xFFFFFFFF. Manager::load then takes its own `n < 0` path and copies nothing: the test plays without its demo
-// instead of crashing. Bodies that pass either check are left alone, so an exact FPU later makes the guard a no-op.
+// instead of crashing. Bodies that pass either check are left alone.
 //
 // Rule, offsets and the CRC formula adapted from GT4Recomp (https://github.com/moesuito/gt4-staticrecomp,
 // `native/license_guard.*`, TASK-017), under its MIT license:

@@ -58,13 +58,13 @@ inline void fpu_compare(Cpu &c, bool condition) {
 }
 
 inline void fpu_div(Cpu &c, unsigned fd, std::uint32_t a, std::uint32_t b) {
-    const fp::Result r = fp::div_nearest(a, b);
+    const fp::Result r = fp::ee_div(a, b);
     c.f[fd] = r.value;
     if (r.invalid) c.fcr31 |= 0x30000u;
 }
 
 inline void fpu_rsqrt(Cpu &c, unsigned fd, std::uint32_t a, std::uint32_t b) {
-    const fp::Result r = fp::rsqrt(a, b);
+    const fp::Result r = fp::ee_rsqrt(a, b);
     c.f[fd] = r.value;
     if (r.invalid) c.fcr31 |= 0x30000u;
 }
