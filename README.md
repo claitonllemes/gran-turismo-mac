@@ -3,7 +3,9 @@
 Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game's code is translated to C++ and compiled on your Mac, and the rest of the PS2 is reimplemented by a C++ runtime that draws with Metal.
 
 <p align="center">
-  <img src="docs/images/launcher.webp" alt="The launcher: Ready to race, with the Play button" width="900">
+  <img src="docs/images/launcher.webp" alt="The launcher: Ready to race, with the Play button" width="100%">
+  <img src="docs/images/controls.webp" alt="Launcher settings, Controls: the Xbox controller's buttons mapped to PS2 buttons" width="100%">
+  <img src="docs/images/game.webp" alt="Launcher settings, Game: the installed disc, build and storage in use" width="100%">
 </p>
 
 > **Work in progress.** What is open and what is done lives in the [issues](https://github.com/claitonllemes/gran-turismo-mac/issues). The original plan is [epic #1](https://github.com/claitonllemes/gran-turismo-mac/issues/1) and the gameplay options are [epic #132](https://github.com/claitonllemes/gran-turismo-mac/issues/132), both closed.
