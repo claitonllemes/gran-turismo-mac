@@ -9,8 +9,8 @@
 //!
 //! Controls draws the controller as a cut-out photo, `assets/xbox-one.webp` (1500 x 1048, WebP
 //! quality 90 with an alpha channel, #218): the photo is shown at 640 points wide, which is
-//! 2.3x, and its backdrop is transparent, so it sits on the white panel. `tools/controller-cutout/`
-//! makes it from a photo on white.
+//! 2.3x, and its backdrop is transparent, so it sits on the white panel. The backdrop was removed
+//! by a flood fill from the photo's border (the one-off tool is in the history of #218).
 //!
 //! Both photos are upscales of the originals (front 5600 x 3004, rear 4705 x 2553) brought down
 //! to 3200 px wide, WebP quality 85 (#176): a photo covers Home's window, so at Retina 2x it
