@@ -195,6 +195,18 @@ impl Gt4Save {
         String::from_utf8_lossy(&field[..end]).into_owned()
     }
 
+    /// Renames the player, as the game's name page allows: 1 to [`NAME_LETTERS`] ASCII letters
+    /// and digits. Another name is refused and nothing changes.
+    pub fn set_name(&mut self, name: &str) -> bool {
+        if !valid_name(name) || name.is_empty() {
+            return false;
+        }
+        let field = &mut self.payload[NAME..NAME + 0x20];
+        field.fill(0);
+        field[..name.len()].copy_from_slice(name.as_bytes());
+        true
+    }
+
     pub fn credits(&self) -> u64 {
         (get32(&self.header, 0) as u64) << 32 | get32(&self.header, 4) as u64
     }
@@ -405,6 +417,15 @@ impl Gt4Save {
     }
 }
 
+/// The most letters the game's name page takes.
+pub const NAME_LETTERS: usize = 10;
+
+/// A name, or a name being typed, the game takes: ASCII letters and digits, at most
+/// [`NAME_LETTERS`].
+pub fn valid_name(name: &str) -> bool {
+    name.len() <= NAME_LETTERS && name.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 /// A program day number as a date: the proleptic Gregorian ordinal + 1,721,424 (0x5797A8), the
 /// ordinal 1 being 0001-01-01.
 pub fn civil(day: u32) -> (i32, u32, u32) {
@@ -537,6 +558,23 @@ mod tests {
         assert_eq!(files[0].1[0x40..], file(&dir, GARAGE).unwrap()[0x40..]);
         let (_, again) = reread(&dir, &save);
         assert_eq!(again.credits(), MAX_CREDITS);
+    }
+
+    #[test]
+    fn names_follow_the_name_page() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        for bad in ["", "Ariel Senna", "Ariel_1", "ÁriEl", "ABCDEFGHIJK"] {
+            assert!(!save.set_name(bad), "{bad}");
+        }
+        assert_eq!(save.name(), "Kaz");
+        assert!(save.set_name("Ayrton1960"));
+        let (_, again) = reread(&dir, &save);
+        assert_eq!(again.name(), "Ayrton1960");
+        let mut again = again;
+        assert!(again.set_name("Ana"));
+        assert_eq!(&again.payload[NAME..NAME + 3], b"Ana");
+        assert!(again.payload[NAME + 3..NAME + 0x20].iter().all(|&b| b == 0));
     }
 
     #[test]

@@ -3,11 +3,12 @@
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
 use gpui::{
-    AnyElement, Context, ParentElement, SharedString, Styled, Window, div, img,
+    AnyElement, AppContext, Context, ParentElement, SharedString, Styled, Window, div, img,
     prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::Button;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 
 use prep::i18n::t;
@@ -18,7 +19,9 @@ use super::{State, run};
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::memcard::SaveDir;
-use crate::memcard::gt4::{Gt4Save, License, LicenseTest, MAX_CREDITS, Medal, clock_date};
+use crate::memcard::gt4::{
+    Gt4Save, License, LicenseTest, MAX_CREDITS, Medal, NAME_LETTERS, clock_date, valid_name,
+};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note};
 
@@ -46,6 +49,51 @@ pub fn update(state: &mut State, read: Result<Option<(SaveDir, Gt4Save)>, String
             _ => Some(Ok(Editor { dir, save })),
         },
     };
+}
+
+/// Makes the name field once, and puts the save's name in it when the save's name changed by
+/// anything but typing (a read, Discard).
+pub fn name_field(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+    let Some(Ok(editor)) = &this.card.gt4 else {
+        return;
+    };
+    let name = editor.save.name();
+    let input = match &this.card.name_input {
+        Some(input) => input.clone(),
+        None => {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(t("Nome", "Name"))
+                    .validate(|text, _| valid_name(text))
+            });
+            let subscription = cx.subscribe_in(
+                &input,
+                window,
+                |this: &mut Launcher, input, event: &InputEvent, _, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let typed = input.read(cx).value().to_string();
+                    if let Some(Ok(editor)) = &mut this.card.gt4
+                        && editor.save.name() != typed
+                        && editor.save.set_name(&typed)
+                    {
+                        this.card.name_shown = typed;
+                        this.card.message = None;
+                        cx.notify();
+                    }
+                },
+            );
+            this.card.name_input = Some(input.clone());
+            this.card.name_subscription = Some(subscription);
+            this.card.name_shown = String::new();
+            input
+        }
+    };
+    if this.card.name_shown != name {
+        this.card.name_shown = name.clone();
+        input.update(cx, |state, cx| state.set_value(name, window, cx));
+    }
 }
 
 fn edit(this: &mut Launcher, cx: &mut Context<Launcher>, change: impl FnOnce(&mut Gt4Save)) {
@@ -300,13 +348,31 @@ pub fn panel(
                 )
                 .my(px(8.))));
             }
+            if let Some(input) = &state.name_input {
+                rows.push(option_row(
+                    p,
+                    "gt4-name",
+                    t("Nome", "Name"),
+                    tr!(
+                        "Até {NAME_LETTERS} letras ou números, sem espaço",
+                        "Up to {NAME_LETTERS} letters or digits, no spaces"
+                    ),
+                    t(
+                        "O nome do jogador, como na tela de nome do jogo (a Home mostra \"Ariel's \
+                         Home\"). Um campo vazio mantém o nome atual.",
+                        "The player's name, as on the game's name page (Home shows \"Ariel's \
+                         Home\"). An empty field keeps the current name.",
+                    ),
+                    any(div().w(px(170.)).child(Input::new(input).disabled(locked))),
+                ));
+            }
             let current = save.credits();
             let menu_launcher = launcher.clone();
             rows.push(option_row(
                 p,
                 "gt4-credits",
                 t("Créditos", "Credits"),
-                tr!("Jogador {}", "Player {}", save.name()),
+                t("Até 999.999.999", "Up to 999,999,999"),
                 t(
                     "Os créditos ficam no cabeçalho do arquivo garage do save. O jogo mostra até \
                      nove dígitos.",
