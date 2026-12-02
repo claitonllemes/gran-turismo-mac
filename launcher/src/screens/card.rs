@@ -5,7 +5,10 @@
 //! the card with a drawing of it, Back Up and Import Save on top; Saves, Backups and Advanced
 //! (replace, export, the file) in foldable panels.
 //!
-//! The screen's state is in [`State`], kept in `Launcher::card`.
+//! The screen's state is in [`State`], kept in `Launcher::card`. The GT4 save editor's panel
+//! (#227) is in [`gt4`].
+
+mod gt4;
 
 use std::path::PathBuf;
 
@@ -46,11 +49,28 @@ pub struct State {
     message: Option<SharedString>,
     /// Reads, backups, imports and exports running: the buttons wait for them.
     working: u32,
-    /// The three panels start folded and at most one is open; they go back to folded when the
+    /// The GT4 save on the card for the editor: `None` without one, `Err` when it cannot be
+    /// edited.
+    gt4: Option<Result<gt4::Editor, String>>,
+    /// The disc's license tests, read once.
+    licenses: Option<Result<Vec<memcard::gt4::License>, String>>,
+    /// The four panels start folded and at most one is open; they go back to folded when the
     /// launcher restarts.
     saves_panel: Fold,
+    gt4_panel: Fold,
     backups_panel: Fold,
     advanced_panel: Fold,
+}
+
+/// The screen's foldable panels, in order: opening one folds the others.
+fn panels(this: &mut Launcher) -> Vec<&mut Fold> {
+    let card = &mut this.card;
+    vec![
+        &mut card.saves_panel,
+        &mut card.gt4_panel,
+        &mut card.backups_panel,
+        &mut card.advanced_panel,
+    ]
 }
 
 impl Default for State {
@@ -60,7 +80,10 @@ impl Default for State {
             backups: Vec::new(),
             message: None,
             working: 0,
+            gt4: None,
+            licenses: None,
             saves_panel: Fold::default(),
+            gt4_panel: Fold::default(),
             backups_panel: Fold::default(),
             advanced_panel: Fold::default(),
         }
@@ -88,16 +111,24 @@ fn run(
 ) {
     this.card.working += 1;
     let files = this.backend.card_files();
+    let need_licenses = !matches!(this.card.licenses, Some(Ok(_)));
     let task = cx.background_executor().spawn(async move {
         let result = job(&files);
-        (result, files.status(), files.backups())
+        let save = files.read_gt4();
+        // The disc is read only for a card with a GT4 save.
+        let licenses = (need_licenses && matches!(save, Ok(Some(_)))).then(|| files.licenses());
+        (result, files.status(), files.backups(), save, licenses)
     });
     cx.spawn(async move |this, cx| {
-        let (result, card, backups) = task.await;
+        let (result, card, backups, save, licenses) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.card.working -= 1;
             this.card.card = Some(card);
             this.card.backups = backups;
+            gt4::update(&mut this.card, save);
+            if licenses.is_some() {
+                this.card.licenses = licenses;
+            }
             match result {
                 None => cx.notify(),
                 Some(result) => {
@@ -504,6 +535,7 @@ pub fn render(
     {
         out.push(saves(state, card, p, cx));
     }
+    out.extend(gt4::panel(state, playing, p, cx));
     out.push(backups(
         state,
         this.backend.settings.card_backups,
@@ -761,13 +793,7 @@ fn saves(state: &State, card: &Card, p: &Palette, cx: &mut Context<Launcher>) ->
             kib(used)
         ),
         &state.saves_panel,
-        |this| {
-            vec![
-                &mut this.card.saves_panel,
-                &mut this.card.backups_panel,
-                &mut this.card.advanced_panel,
-            ]
-        },
+        panels,
         0,
         rows,
         cx,
@@ -891,14 +917,8 @@ fn backups(
         "Backups",
         summary,
         &state.backups_panel,
-        |this| {
-            vec![
-                &mut this.card.saves_panel,
-                &mut this.card.backups_panel,
-                &mut this.card.advanced_panel,
-            ]
-        },
-        1,
+        panels,
+        2,
         rows,
         cx,
     )
@@ -919,6 +939,10 @@ fn kind_label(kind: Option<Kind>) -> &'static str {
         Some(Kind::Restore) => t(
             "Automático, antes de restaurar um backup",
             "Automatic, before restoring a backup",
+        ),
+        Some(Kind::Edit) => t(
+            "Automático, antes de editar o save do GT4",
+            "Automatic, before editing the GT4 save",
         ),
     }
 }
@@ -996,14 +1020,8 @@ fn advanced(state: &State, playing: bool, p: &Palette, cx: &mut Context<Launcher
         t("Avançado", "Advanced"),
         t("Trocar, exportar, arquivo", "Replace, export, file").to_string(),
         &state.advanced_panel,
-        |this| {
-            vec![
-                &mut this.card.saves_panel,
-                &mut this.card.backups_panel,
-                &mut this.card.advanced_panel,
-            ]
-        },
-        2,
+        panels,
+        3,
         rows,
         cx,
     )

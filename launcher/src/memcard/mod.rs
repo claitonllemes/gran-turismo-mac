@@ -4,6 +4,7 @@
 //! directory to a card (#179), and [`savefile`] reads saves exported by PS2
 //! save tools (`.psu`, `.max`, `.cbs`, `.xps`/`.sps`) or another card.
 
+pub mod gt4;
 mod lzari;
 pub mod savefile;
 mod write;
@@ -81,16 +82,19 @@ pub enum Kind {
     Card,
     /// Before a backup was restored over the card.
     Restore,
+    /// Before the save editor changed the GT4 save (#227).
+    Edit,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Save, Kind::Card, Kind::Restore];
+    const ALL: [Kind; 4] = [Kind::Save, Kind::Card, Kind::Restore, Kind::Edit];
 
     fn suffix(self) -> &'static str {
         match self {
             Kind::Save => "save",
             Kind::Card => "card",
             Kind::Restore => "restore",
+            Kind::Edit => "edit",
         }
     }
 
@@ -349,6 +353,79 @@ pub fn import_saves(
         .and_then(|()| fs::rename(&partial, card))
         .map_err(|error| format!("{}: {error}", card.display()))?;
     Ok(saved)
+}
+
+/// The GT4 save on the game's card, read for the save editor (#227), with its folder's files;
+/// `None` when the card has no GT4 save (or no card yet). `Err` says why the save cannot be edited.
+pub fn read_gt4(card: &Path) -> Result<Option<(SaveDir, gt4::Gt4Save)>, String> {
+    if !card.is_file() {
+        return Ok(None);
+    }
+    let data = fs::read(card).map_err(|error| format!("{}: {error}", card.display()))?;
+    if !read(&data)?.formatted {
+        return Ok(None);
+    }
+    let Some(dir) = saves_in(&data)?
+        .into_iter()
+        .find(|dir| dir.name == gt4::FOLDER)
+    else {
+        return Ok(None);
+    };
+    let save = gt4::Gt4Save::read(&dir)?;
+    Ok(Some((dir, save)))
+}
+
+/// Writes the editor's changes into the game's card: the changed files' own pages, in place, with
+/// their ECC; the directory, the FAT and every other save stay as they are. `read` is the folder
+/// as the editor read it: a card that changed since (the game saved) is refused. The card
+/// becomes a backup first. What was written must read back as the edited save.
+pub fn write_gt4(
+    card: &Path,
+    root: &Path,
+    keep: Option<u32>,
+    read: &SaveDir,
+    save: &gt4::Gt4Save,
+) -> Result<Option<PathBuf>, String> {
+    let files = save.files(read)?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut data = fs::read(card).map_err(|error| format!("{}: {error}", card.display()))?;
+    let before = saves_in(&data)?;
+    if before.iter().find(|dir| dir.name == read.name) != Some(read) {
+        return Err(t(
+            "o save mudou no card desde que foi lido: abra o editor de novo",
+            "the save changed on the card since it was read: open the editor again",
+        )
+        .into());
+    }
+    for (name, bytes) in &files {
+        write::overwrite(&mut data, &read.name, name, bytes)?;
+    }
+    // Every other save the same; this one with the new files, and it reads as edited.
+    let after = saves_in(&data)?;
+    let mut expected = before.clone();
+    let dir = expected
+        .iter_mut()
+        .find(|dir| dir.name == read.name)
+        .unwrap();
+    for (name, bytes) in &files {
+        dir.files.iter_mut().find(|f| &f.name == name).unwrap().data = bytes.clone();
+    }
+    let edited = gt4::Gt4Save::read(dir)?;
+    if after != expected || !edited.same_as(save) {
+        return Err(t(
+            "o card escrito não lê de volta igual: nada foi gravado",
+            "the written card does not read back the same: nothing was written",
+        )
+        .into());
+    }
+    let saved = backup(card, root, Some(Kind::Edit), keep)?.path;
+    let partial = card.with_extension("ps2.partial");
+    fs::write(&partial, &data)
+        .and_then(|()| fs::rename(&partial, card))
+        .map_err(|error| format!("{}: {error}", card.display()))?;
+    Ok(Some(saved))
 }
 
 /// The save directories of a card image, with their files.
@@ -610,6 +687,52 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Edits a copy of the player's card when `GT4_CARD` and `GT4_ISO` name them (`cargo test --
+    /// --ignored`): the credits, the day and B-1's medal change, the other saves and every other
+    /// file stay byte for byte, and only the two files' pages change.
+    #[test]
+    #[ignore]
+    fn edits_the_gt4_save_in_place() {
+        let root = scratch("gt4-edit");
+        let card = root.join("memcard.ps2");
+        fs::copy(std::env::var("GT4_CARD").expect("GT4_CARD"), &card).unwrap();
+        let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+        let licenses = gt4::disc::licenses(Path::new(&iso)).unwrap();
+        let before = fs::read(&card).unwrap();
+        let (dir, mut save) = read_gt4(&card).unwrap().unwrap();
+        let b1 = &licenses[0].tests[0];
+        save.set_credits(12_345_678);
+        save.set_days(save.days() + 400);
+        save.set_medal(b1, gt4::Medal::Silver, (2026, 12, 2));
+        let backup = write_gt4(&card, &root, Some(5), &dir, &save)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), before);
+        let after = fs::read(&card).unwrap();
+        let (_, again) = read_gt4(&card).unwrap().unwrap();
+        assert_eq!(again.credits(), 12_345_678);
+        assert_eq!(again.days(), save.days());
+        assert_eq!(again.medal(b1), gt4::Medal::Silver);
+        let (old, new) = (saves_in(&before).unwrap(), saves_in(&after).unwrap());
+        assert_eq!(old.len(), new.len());
+        for (o, n) in old.iter().zip(&new) {
+            for (fo, fnew) in o.files.iter().zip(&n.files) {
+                let edited =
+                    o.name == gt4::FOLDER && (fo.name == gt4::FOLDER || fo.name == gt4::GARAGE);
+                assert!(edited || fo == fnew, "{}/{} changed", o.name, fo.name);
+            }
+            assert_eq!(
+                (&o.name, o.mode, o.created, o.modified),
+                (&n.name, n.mode, n.created, n.modified)
+            );
+        }
+        let pages = (0..PAGES)
+            .filter(|p| before[p * PAGE..(p + 1) * PAGE] != after[p * PAGE..(p + 1) * PAGE])
+            .count();
+        eprintln!("{pages} pages changed, backup {}", backup.display());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

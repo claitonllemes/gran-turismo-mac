@@ -322,6 +322,68 @@ impl Writer {
     }
 }
 
+/// Replaces the data of the file `file` in the root directory `dir` with `bytes` of the same
+/// length, in place: only the pages whose bytes change are written (with their ECC); the entries
+/// and the FAT stay as they are (#227).
+pub fn overwrite(data: &mut [u8], dir: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
+    let corrupt = || -> String {
+        t(
+            "o sistema de arquivos do card está corrompido",
+            "the card's file system is corrupted",
+        )
+        .into()
+    };
+    let fs = Fs { data };
+    let (geometry, root) = fs.geometry().ok_or_else(corrupt)?;
+    // A directory's entry count is its own entry's length (the root's, its "." entry's).
+    let find = |first: u32, count: u32, name: &str, kind: u16| -> Result<Option<Vec<u8>>, String> {
+        for index in 2..count as usize {
+            let entry = fs.entry(&geometry, first, index).ok_or_else(corrupt)?;
+            let mode = u16le(&entry, 0);
+            if mode & EXISTS != 0 && mode & kind != 0 && super::name(&entry) == name {
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    };
+    let missing = || {
+        tr!(
+            "{}/{} não está no card",
+            "{}/{} is not on the card",
+            dir,
+            file
+        )
+    };
+    let dot = fs.entry(&geometry, root, 0).ok_or_else(corrupt)?;
+    let folder = find(root, u32le(&dot, 4), dir, DIRECTORY)?.ok_or_else(missing)?;
+    let entry = find(u32le(&folder, 0x10), u32le(&folder, 4), file, FILE)?.ok_or_else(missing)?;
+    if u32le(&entry, 4) as usize != bytes.len() {
+        return Err(tr!(
+            "{}/{} mudaria de tamanho",
+            "{}/{} would change its size",
+            dir,
+            file
+        ));
+    }
+    let chain = fs
+        .chain(&geometry, u32le(&entry, 0x10))
+        .ok_or_else(corrupt)?;
+    let per = geometry.pages_per_cluster;
+    if chain.len() * per * DATA < bytes.len() {
+        return Err(corrupt());
+    }
+    let offset = geometry.alloc_offset;
+    for (n, chunk) in bytes.chunks(DATA).enumerate() {
+        let page = (offset + chain[n / per]) as usize * per + n % per;
+        let mut new = data[page * PAGE..page * PAGE + DATA].to_vec();
+        new[..chunk.len()].copy_from_slice(chunk);
+        if new[..] != data[page * PAGE..page * PAGE + DATA] {
+            write_page(data, page, &new);
+        }
+    }
+    Ok(())
+}
+
 fn cluster(data: &[u8], geometry: &Geometry, at: u32) -> Option<Vec<u8>> {
     let first = at as usize * geometry.pages_per_cluster;
     if first + geometry.pages_per_cluster > PAGES {

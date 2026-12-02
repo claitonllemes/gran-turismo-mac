@@ -446,6 +446,7 @@ impl Backend {
             root: self.root.clone(),
             card: self.layout().memcard(),
             keep: self.settings.card_backups,
+            iso: self.settings.iso.clone(),
         }
     }
 }
@@ -458,6 +459,8 @@ pub struct CardFiles {
     pub card: PathBuf,
     /// How many automatic backups to keep (`Settings::card_backups`).
     pub keep: Option<u32>,
+    /// The disc, for the license tests the GT4 save editor offers (#227).
+    pub iso: Option<PathBuf>,
 }
 
 impl CardFiles {
@@ -509,6 +512,33 @@ impl CardFiles {
 
     pub fn export(&self, path: &Path) -> Result<(), String> {
         memcard::export(&self.card, path)
+    }
+
+    /// The GT4 save on the card, for the save editor; `None` without one.
+    pub fn read_gt4(&self) -> Result<Option<(memcard::SaveDir, memcard::gt4::Gt4Save)>, String> {
+        memcard::read_gt4(&self.card)
+    }
+
+    /// The license tests of the player's disc.
+    pub fn licenses(&self) -> Result<Vec<memcard::gt4::License>, String> {
+        let iso = self.iso.as_deref().ok_or_else(|| -> String {
+            t(
+                "escolha o disco do jogo primeiro",
+                "choose the game's disc first",
+            )
+            .into()
+        })?;
+        memcard::gt4::disc::licenses(iso)
+    }
+
+    /// Writes the save editor's changes into the card; the card becomes a backup first. The
+    /// caller checks that the game is closed.
+    pub fn write_gt4(
+        &self,
+        read: &memcard::SaveDir,
+        save: &memcard::gt4::Gt4Save,
+    ) -> Result<Option<PathBuf>, String> {
+        memcard::write_gt4(&self.card, &self.root, self.keep, read, save)
     }
 }
 

@@ -1,0 +1,659 @@
+//! GT4's saved game on the card (#227): reads the credits, the game day and the license tests'
+//! medals of `BASCUS-97328GAMEDATA`, and changes them. Only the changed fields change: the game
+//! data's payload keeps every other byte, its two CRCs are made again and it is scrambled as the
+//! program does; the garage file changes only in its 64-byte header (the credits).
+//!
+//! The layout is GT4 Revisited's `docs/formats/save.md` and `docs/SAVE_EDITOR.md` (MIT, see
+//! `codec.rs`), for the US program (SCUS-97328; v2.00 has v1.01's program).
+
+pub mod codec;
+pub mod disc;
+
+use prep::i18n::t;
+use prep::tr;
+
+use codec::Product;
+pub use disc::{License, LicenseTest};
+
+use super::SaveDir;
+
+/// The game's folder on the card and its two files that hold the game.
+pub const FOLDER: &str = "BASCUS-97328GAMEDATA";
+pub const GARAGE: &str = "garage";
+
+/// The game data's payload and the header of its own (0x43AA68).
+const PAYLOAD: usize = 0x3A080;
+const MAGIC: u32 = 0xFF60_BAD3;
+const NAME: usize = 0x10;
+const DIARY_COUNT: usize = 0x230;
+const DIARY: usize = 0x234;
+const DIARY_DAYS: usize = 2922;
+const TODAY: usize = 0xB8D4;
+const GARAGE_KEY: usize = 0x135E4;
+const GARAGE_SERIAL: usize = 0x135F8;
+const RACE_UNITS: usize = 0x13AC0;
+const LICENSE_RECORDS: usize = 0x26BA0;
+const LICENSE_RECORD: usize = 0x1F8;
+const RANK_ENTRY: usize = 0x2C;
+const RANK_ENTRIES: usize = 10;
+/// An empty ranking place's time.
+const NO_TIME: u32 = 359_999_999;
+/// A race record unit never run: no kind, the three results "none", no points.
+const FRESH_UNIT: u32 = 0x0000_FFF0;
+
+/// A new game's first day, 2005-04-02, as the program counts days (0x5797A8).
+pub const FIRST_DAY: u32 = 2_453_462;
+/// The most days the editor moves the game to (GT4 Revisited's limit).
+pub const MAX_DAYS: u32 = 9_999;
+/// The most credits the editor sets (the game shows nine digits).
+pub const MAX_CREDITS: u64 = 999_999_999;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Medal {
+    None,
+    /// Passed without a medal (the result "red").
+    Passed,
+    Bronze,
+    Silver,
+    Gold,
+}
+
+impl Medal {
+    /// The race record's result (9 gold, 10 silver, 11 bronze).
+    fn result(self) -> u32 {
+        match self {
+            Medal::Gold => 9,
+            Medal::Silver => 10,
+            Medal::Bronze => 11,
+            Medal::Passed => 12,
+            Medal::None => 15,
+        }
+    }
+
+    /// The medal's limit in a test's `[gold, silver, bronze]`.
+    fn limit(self, limits: &[u32; 3]) -> u32 {
+        match self {
+            Medal::Gold => limits[0],
+            Medal::Silver => limits[1],
+            Medal::Bronze => limits[2],
+            Medal::Passed | Medal::None => 0,
+        }
+    }
+}
+
+/// A GT4 save read from its folder's files.
+#[derive(Clone)]
+pub struct Gt4Save {
+    payload: Vec<u8>,
+    read_payload: Vec<u8>,
+    /// The game data file's first word and how its products were made, kept for the write.
+    random: u32,
+    data_how: Product,
+    header: [u8; 0x40],
+    read_header: [u8; 0x40],
+    header_how: Product,
+    key: u32,
+}
+
+fn get32(p: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(p[at..at + 4].try_into().unwrap())
+}
+
+fn put32(p: &mut [u8], at: usize, v: u32) {
+    p[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn file<'a>(dir: &'a SaveDir, name: &str) -> Result<&'a [u8], String> {
+    dir.files
+        .iter()
+        .find(|f| f.name == name)
+        .map(|f| f.data.as_slice())
+        .ok_or_else(|| {
+            tr!(
+                "o save não tem o arquivo {}",
+                "the save has no {} file",
+                name
+            )
+        })
+}
+
+impl Gt4Save {
+    /// Reads the game from its folder. `Err` says why it cannot be edited.
+    pub fn read(dir: &SaveDir) -> Result<Self, String> {
+        if dir.name != FOLDER {
+            return Err(tr!(
+                "{} não é o save do GT4 americano ({FOLDER})",
+                "{} is not the US GT4 save ({FOLDER})",
+                dir.name
+            ));
+        }
+        let data = file(dir, FOLDER)?;
+        if data.len() != codec::scrambled_size(PAYLOAD) {
+            return Err(tr!(
+                "o arquivo do jogo tem {} bytes, e não {}",
+                "the game data file has {} bytes instead of {}",
+                data.len(),
+                codec::scrambled_size(PAYLOAD)
+            ));
+        }
+        let (payload, data_how, random) = codec::unscramble(data, 0).ok_or_else(|| {
+            t(
+                "o CRC do arquivo do jogo não confere: o save está danificado",
+                "the game data file's CRC does not match: the save is damaged",
+            )
+            .to_string()
+        })?;
+        if get32(&payload, 0) != MAGIC
+            || get32(&payload, 4) != (PAYLOAD as u32 - 0x10).wrapping_neg()
+            || get32(&payload, 8) != codec::crc32(&payload[0x10..PAYLOAD])
+        {
+            return Err(t(
+                "o conteúdo do arquivo do jogo não confere (cabeçalho ou CRC)",
+                "the game data's contents do not match (header or CRC)",
+            )
+            .into());
+        }
+        let key = get32(&payload, GARAGE_KEY);
+        let garage = file(dir, GARAGE)?;
+        let coded: [u8; 0x40] = garage
+            .get(..0x40)
+            .and_then(|h| h.try_into().ok())
+            .ok_or_else(|| {
+                t(
+                    "o arquivo garage é curto demais",
+                    "the garage file is too short",
+                )
+                .to_string()
+            })?;
+        let other = || -> String {
+            t(
+                "o arquivo garage é de outro jogo (a chave não confere)",
+                "the garage file belongs to another game (its key does not match)",
+            )
+            .into()
+        };
+        let (header, header_how) = codec::decode_header(&coded, key).ok_or_else(other)?;
+        let serial = get32(&payload, GARAGE_SERIAL);
+        if get32(&header, 0x2C) != serial && get32(&header, 0x30) != serial {
+            return Err(other());
+        }
+        Ok(Self {
+            read_payload: payload.clone(),
+            payload,
+            random,
+            data_how,
+            header,
+            read_header: header,
+            header_how,
+            key,
+        })
+    }
+
+    pub fn name(&self) -> String {
+        let field = &self.payload[NAME..NAME + 0x20];
+        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+        String::from_utf8_lossy(&field[..end]).into_owned()
+    }
+
+    pub fn credits(&self) -> u64 {
+        (get32(&self.header, 0) as u64) << 32 | get32(&self.header, 4) as u64
+    }
+
+    pub fn set_credits(&mut self, credits: u64) {
+        let credits = credits.min(MAX_CREDITS);
+        put32(&mut self.header, 0, (credits >> 32) as u32);
+        put32(&mut self.header, 4, credits as u32);
+    }
+
+    /// The game's day as the program counts it.
+    pub fn today(&self) -> u32 {
+        get32(&self.payload, TODAY)
+    }
+
+    /// Days gone by since the first day.
+    pub fn days(&self) -> u32 {
+        self.today().saturating_sub(FIRST_DAY)
+    }
+
+    /// The date of the game's day: (year, month, day).
+    pub fn date(&self) -> (i32, u32, u32) {
+        civil(self.today())
+    }
+
+    /// Moves the game to `days` after the first day as the game passes days: going on adds days
+    /// with nothing in them to the diary (the oldest dropped past 2,922), going back takes the
+    /// latest days out.
+    pub fn set_days(&mut self, days: u32) {
+        let target = FIRST_DAY + days.min(MAX_DAYS);
+        let mut count = (get32(&self.payload, DIARY_COUNT) as usize).min(DIARY_DAYS);
+        let mut today = self.today();
+        while today < target {
+            if count == DIARY_DAYS {
+                self.payload
+                    .copy_within(DIARY + 16..DIARY + 16 * DIARY_DAYS, DIARY);
+                count -= 1;
+            }
+            self.payload[DIARY + 16 * count..DIARY + 16 * (count + 1)].fill(0);
+            count += 1;
+            today += 1;
+        }
+        while today > target {
+            if count > 0 {
+                count -= 1;
+                self.payload[DIARY + 16 * count..DIARY + 16 * (count + 1)].fill(0);
+            }
+            today -= 1;
+        }
+        put32(&mut self.payload, DIARY_COUNT, count as u32);
+        put32(&mut self.payload, TODAY, today);
+    }
+
+    fn unit(&self, test: &LicenseTest) -> u32 {
+        get32(&self.payload, RACE_UNITS + 4 * test.unit)
+    }
+
+    pub fn medal(&self, test: &LicenseTest) -> Medal {
+        let unit = self.unit(test);
+        if unit & 15 == 0 {
+            return Medal::None;
+        }
+        match (unit >> 4) & 15 {
+            9 => Medal::Gold,
+            10 => Medal::Silver,
+            11 => Medal::Bronze,
+            r if r < 13 => Medal::Passed,
+            _ => Medal::None,
+        }
+    }
+
+    /// The test's best time in ms, if it has one.
+    pub fn best_time(&self, test: &LicenseTest) -> Option<u32> {
+        let time = get32(&self.payload, self.ranking(test));
+        (time != NO_TIME).then_some(time)
+    }
+
+    fn ranking(&self, test: &LicenseTest) -> usize {
+        LICENSE_RECORDS + LICENSE_RECORD * test.ranking
+    }
+
+    /// Gives a test a medal as GT4 Revisited's editor does: the record's kind "license" with the
+    /// medal as best and last result; its ranking loses the times that earn more than the medal
+    /// and takes the medal's own limit (dated `today`, the real date) when no time left earns it.
+    /// `Medal::None` clears the test. `Medal::Passed` is not offered: it is left alone.
+    pub fn set_medal(&mut self, test: &LicenseTest, medal: Medal, today: (u16, u8, u8)) {
+        if medal == Medal::Passed {
+            return;
+        }
+        let at = RACE_UNITS + 4 * test.unit;
+        let unit = if medal == Medal::None {
+            FRESH_UNIT
+        } else {
+            let r = medal.result();
+            (self.unit(test) & !0xFFF) | 1 | r << 4 | r << 8
+        };
+        put32(&mut self.payload, at, unit);
+        let base = self.ranking(test);
+        for i in (0..RANK_ENTRIES).rev() {
+            let time = get32(&self.payload, base + i * RANK_ENTRY);
+            if time == NO_TIME {
+                continue;
+            }
+            let better = [Medal::Bronze, Medal::Silver, Medal::Gold]
+                .into_iter()
+                .filter(|&m| m > medal)
+                .any(|m| m.limit(&test.limits) != 0 && time <= m.limit(&test.limits));
+            if medal == Medal::None || better {
+                self.delete_entry(base, i);
+            }
+        }
+        let limit = medal.limit(&test.limits);
+        if medal == Medal::None || limit == 0 {
+            return;
+        }
+        let best = get32(&self.payload, base);
+        if best != NO_TIME && best <= limit {
+            return;
+        }
+        self.insert_entry(base, limit, medal.result() as u8, today);
+    }
+
+    /// 0x4320B8: in order of time, the later places moved down (the last one dropped).
+    fn insert_entry(&mut self, base: usize, time: u32, result: u8, (y, m, d): (u16, u8, u8)) {
+        let entry = |i: usize| base + i * RANK_ENTRY;
+        let mut at = 0;
+        while at < RANK_ENTRIES {
+            let t = get32(&self.payload, entry(at));
+            if t == NO_TIME || t > time {
+                break;
+            }
+            at += 1;
+        }
+        if at >= RANK_ENTRIES {
+            return;
+        }
+        self.payload
+            .copy_within(entry(at)..entry(RANK_ENTRIES - 1), entry(at + 1));
+        let o = entry(at);
+        self.payload[o..o + RANK_ENTRY].fill(0);
+        put32(&mut self.payload, o, time);
+        self.payload[o + 4..o + 6].copy_from_slice(&y.to_le_bytes());
+        self.payload[o + 6] = m;
+        self.payload[o + 7] = d;
+        self.payload[o + 8] = result;
+        self.payload[o + 9..o + 17].copy_from_slice(b"--------");
+    }
+
+    /// The later places move up; the last place becomes empty.
+    fn delete_entry(&mut self, base: usize, i: usize) {
+        let entry = |i: usize| base + i * RANK_ENTRY;
+        self.payload
+            .copy_within(entry(i + 1)..entry(RANK_ENTRIES), entry(i));
+        let o = entry(RANK_ENTRIES - 1);
+        self.payload[o..o + RANK_ENTRY].fill(0);
+        put32(&mut self.payload, o, NO_TIME);
+        self.payload[o + 8] = 15;
+        self.payload[o + 9..o + 17].copy_from_slice(b"--------");
+    }
+
+    pub fn changed(&self) -> bool {
+        self.payload != self.read_payload || self.header != self.read_header
+    }
+
+    /// The same game state (payload and garage header) as `other`.
+    pub fn same_as(&self, other: &Gt4Save) -> bool {
+        // The payload's own CRC is made again at the write; compare past it.
+        self.payload[0x10..] == other.payload[0x10..] && self.header == other.header
+    }
+
+    /// The files to write back, each the same length as before: the game data file when its
+    /// payload changed, the garage file with its new header when the credits changed. Each is
+    /// read back before it is returned.
+    pub fn files(&self, dir: &SaveDir) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let mut out = Vec::new();
+        if self.payload != self.read_payload {
+            let mut payload = self.payload.clone();
+            let crc = codec::crc32(&payload[0x10..PAYLOAD]);
+            put32(&mut payload, 8, crc);
+            let data = codec::scramble(&payload[..PAYLOAD], 0, self.random, self.data_how);
+            match codec::unscramble(&data, 0) {
+                Some((back, _, _)) if back == payload => {}
+                _ => {
+                    return Err(t(
+                        "o arquivo do jogo novo não lê de volta",
+                        "the new game data file does not read back",
+                    )
+                    .into());
+                }
+            }
+            out.push((FOLDER.to_string(), data));
+        }
+        if self.header != self.read_header {
+            let mut garage = file(dir, GARAGE)?.to_vec();
+            let mut coded = self.header;
+            codec::encode_header(&mut coded, self.key, self.header_how);
+            if codec::decode_header(&coded, self.key).map(|h| h.0) != Some(self.header) {
+                return Err(t(
+                    "o cabeçalho novo do garage não lê de volta",
+                    "the new garage header does not read back",
+                )
+                .into());
+            }
+            garage[..0x40].copy_from_slice(&coded);
+            out.push((GARAGE.to_string(), garage));
+        }
+        Ok(out)
+    }
+}
+
+/// A program day number as a date: the proleptic Gregorian ordinal + 1,721,424 (0x5797A8), the
+/// ordinal 1 being 0001-01-01.
+pub fn civil(day: u32) -> (i32, u32, u32) {
+    // Days since 1970-01-01: the ordinal of 1970-01-01 is 719,163.
+    let z = day as i64 - 1_721_424 - 719_163 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400 + if m <= 2 { 1 } else { 0 }) as i32;
+    (y, m, d)
+}
+
+/// Today's date on the Mac's clock, as the game dates a ranking entry.
+pub fn clock_date() -> (u16, u8, u8) {
+    // SAFETY: time and localtime_r only write the values passed.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        (
+            (tm.tm_year + 1900) as u16,
+            (tm.tm_mon + 1) as u8,
+            tm.tm_mday as u8,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memcard::SaveFile;
+
+    #[test]
+    fn first_day_is_the_second_of_april_2005() {
+        assert_eq!(civil(FIRST_DAY), (2005, 4, 2));
+        assert_eq!(civil(FIRST_DAY + 365), (2006, 4, 2));
+    }
+
+    fn save_file(name: &str, data: Vec<u8>) -> SaveFile {
+        SaveFile {
+            name: name.into(),
+            mode: 0x8497,
+            created: [0; 8],
+            modified: [0; 8],
+            data,
+        }
+    }
+
+    /// A made-up game: a payload with the program's header, a garage header of its key.
+    fn made_up() -> SaveDir {
+        let mut payload = vec![0u8; PAYLOAD];
+        put32(&mut payload, 0, MAGIC);
+        put32(&mut payload, 4, (PAYLOAD as u32 - 0x10).wrapping_neg());
+        payload[NAME..NAME + 4].copy_from_slice(b"Kaz\0");
+        put32(&mut payload, TODAY, FIRST_DAY + 10);
+        put32(&mut payload, DIARY_COUNT, 10);
+        put32(&mut payload, GARAGE_KEY, 0x5EED_1234);
+        put32(&mut payload, GARAGE_SERIAL, 1);
+        for unit in 0..768 {
+            put32(&mut payload, RACE_UNITS + 4 * unit, FRESH_UNIT);
+        }
+        for record in 0..125 {
+            for i in 0..RANK_ENTRIES {
+                let o = LICENSE_RECORDS + record * LICENSE_RECORD + i * RANK_ENTRY;
+                put32(&mut payload, o, NO_TIME);
+                payload[o + 8] = 15;
+                payload[o + 9..o + 17].copy_from_slice(b"--------");
+            }
+        }
+        let crc = codec::crc32(&payload[0x10..]);
+        put32(&mut payload, 8, crc);
+        let mut header = [0u8; 0x40];
+        header[4..8].copy_from_slice(&50_000u32.to_le_bytes());
+        put32(&mut header, 0x2C, 0);
+        put32(&mut header, 0x30, 1);
+        put32(&mut header, 0x38, 0x5EED_1234);
+        put32(&mut header, 0x3C, 77);
+        codec::encode_header(&mut header, 0x5EED_1234, Product::Console);
+        let mut garage = vec![0xA5u8; 0x40 + 0x500];
+        garage[..0x40].copy_from_slice(&header);
+        SaveDir {
+            name: FOLDER.into(),
+            mode: 0x8427,
+            created: [0; 8],
+            modified: [0; 8],
+            files: vec![
+                save_file(GARAGE, garage),
+                save_file(FOLDER, codec::scramble(&payload, 0, 99, Product::Console)),
+            ],
+        }
+    }
+
+    fn test(unit: usize, ranking: usize) -> LicenseTest {
+        LicenseTest {
+            label: "l0b0001".into(),
+            unit,
+            ranking,
+            limits: [60_000, 62_000, 65_000],
+        }
+    }
+
+    fn reread(dir: &SaveDir, save: &Gt4Save) -> (SaveDir, Gt4Save) {
+        let mut dir = dir.clone();
+        for (name, data) in save.files(&dir).unwrap() {
+            let file = dir.files.iter_mut().find(|f| f.name == name).unwrap();
+            assert_eq!(file.data.len(), data.len());
+            file.data = data;
+        }
+        let again = Gt4Save::read(&dir).unwrap();
+        (dir, again)
+    }
+
+    #[test]
+    fn credits_change_only_the_garage_header() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        assert_eq!(
+            (save.name().as_str(), save.credits(), save.days()),
+            ("Kaz", 50_000, 10)
+        );
+        assert!(save.files(&dir).unwrap().is_empty());
+        save.set_credits(5_000_000_000);
+        let files = save.files(&dir).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, GARAGE);
+        assert_eq!(files[0].1[0x40..], file(&dir, GARAGE).unwrap()[0x40..]);
+        let (_, again) = reread(&dir, &save);
+        assert_eq!(again.credits(), MAX_CREDITS);
+    }
+
+    #[test]
+    fn days_go_on_and_back_through_the_diary() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        save.set_days(400);
+        assert_eq!((save.days(), get32(&save.payload, DIARY_COUNT)), (400, 400));
+        save.set_days(3);
+        assert_eq!((save.days(), get32(&save.payload, DIARY_COUNT)), (3, 3));
+        save.set_days(4000);
+        assert_eq!(
+            (save.days(), get32(&save.payload, DIARY_COUNT)),
+            (4000, 2922)
+        );
+        let (_, again) = reread(&dir, &save);
+        assert_eq!(again.days(), 4000);
+    }
+
+    #[test]
+    fn medals_set_the_record_and_the_ranking() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let b1 = test(5, 0);
+        assert_eq!((save.medal(&b1), save.best_time(&b1)), (Medal::None, None));
+        save.set_medal(&b1, Medal::Silver, (2026, 12, 2));
+        assert_eq!(
+            (save.medal(&b1), save.best_time(&b1)),
+            (Medal::Silver, Some(62_000))
+        );
+        save.set_medal(&b1, Medal::Gold, (2026, 12, 2));
+        assert_eq!(
+            (save.medal(&b1), save.best_time(&b1)),
+            (Medal::Gold, Some(60_000))
+        );
+        // Down to bronze: the gold and silver times go.
+        save.set_medal(&b1, Medal::Bronze, (2026, 12, 2));
+        assert_eq!(
+            (save.medal(&b1), save.best_time(&b1)),
+            (Medal::Bronze, Some(65_000))
+        );
+        let (dir, again) = reread(&dir, &save);
+        assert_eq!(again.medal(&b1), Medal::Bronze);
+        let mut save = again;
+        save.set_medal(&b1, Medal::None, (2026, 12, 2));
+        assert_eq!((save.medal(&b1), save.best_time(&b1)), (Medal::None, None));
+        // Only the game data changes; the garage file is not written.
+        let files = save.files(&dir).unwrap();
+        assert_eq!(
+            files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+            [FOLDER]
+        );
+    }
+
+    #[test]
+    fn refuses_a_damaged_save_or_another_garage() {
+        let mut dir = made_up();
+        dir.files[1].data[0x2000] ^= 1;
+        assert!(Gt4Save::read(&dir).is_err());
+        // The garage header has no CRC: another game's garage is told by its key.
+        let mut dir = made_up();
+        let mut header = [0u8; 0x40];
+        put32(&mut header, 0x30, 1);
+        put32(&mut header, 0x38, 0x5EED_1235);
+        codec::encode_header(&mut header, 0x5EED_1235, Product::Console);
+        dir.files[0].data[..0x40].copy_from_slice(&header);
+        assert!(Gt4Save::read(&dir).is_err());
+    }
+
+    /// Reads the player's card when `GT4_CARD` names a copy of it (`cargo test -- --ignored`):
+    /// the save reads, and written again unchanged it is the same bytes.
+    #[test]
+    #[ignore]
+    fn reads_a_card_made_by_the_game() {
+        let path = std::env::var("GT4_CARD").expect("GT4_CARD");
+        let card = std::fs::read(path).unwrap();
+        let dirs = crate::memcard::saves_in(&card).unwrap();
+        let dir = dirs.iter().find(|d| d.name == FOLDER).expect("no GT4 save");
+        let save = Gt4Save::read(dir).unwrap();
+        eprintln!(
+            "{} credits {} day {:?} ({} days), products {:?}/{:?}",
+            save.name(),
+            save.credits(),
+            save.date(),
+            save.days(),
+            save.data_how,
+            save.header_how
+        );
+        // Written again as it was read: the same files.
+        let data = file(dir, FOLDER).unwrap();
+        let mut payload = save.payload.clone();
+        let crc = codec::crc32(&payload[0x10..PAYLOAD]);
+        put32(&mut payload, 8, crc);
+        assert_eq!(
+            codec::scramble(&payload[..PAYLOAD], 0, save.random, save.data_how),
+            data
+        );
+        let mut header = save.header;
+        codec::encode_header(&mut header, save.key, save.header_how);
+        assert_eq!(&header[..], &file(dir, GARAGE).unwrap()[..0x40]);
+        if let Ok(iso) = std::env::var("GT4_ISO") {
+            for license in disc::licenses(std::path::Path::new(&iso)).unwrap() {
+                let medals: Vec<String> = license
+                    .tests
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{:?}{}",
+                            save.medal(t),
+                            save.best_time(t)
+                                .map(|ms| format!(" {ms}"))
+                                .unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                eprintln!("{}: {}", license.category, medals.join(", "));
+            }
+        }
+    }
+}
