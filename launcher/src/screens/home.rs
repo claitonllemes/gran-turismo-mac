@@ -303,7 +303,7 @@ fn gear(cx: &mut Context<Launcher>) -> Button {
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
-    banners: Vec<gpui::Div>,
+    banners: Vec<gpui::Stateful<gpui::Div>>,
     cx: &mut Context<Launcher>,
 ) -> gpui::Div {
     let s = this.status.clone();

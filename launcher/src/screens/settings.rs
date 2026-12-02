@@ -449,9 +449,10 @@ fn about(
                             move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 let _ = launcher.update(cx, |this, cx| {
-                                    this.notice =
-                                        Some(t("Versões copiadas.", "Versions copied.").into());
-                                    cx.notify();
+                                    this.show_notice(
+                                        t("Versões copiadas.", "Versions copied."),
+                                        cx,
+                                    );
                                 });
                                 let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
                             },
@@ -684,7 +685,11 @@ fn resolution(
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
     let chosen = settings.resolution;
-    let summary = format!("{} · {}", chosen.label(), chosen.internal_size(settings.widescreen));
+    let summary = format!(
+        "{} · {}",
+        chosen.label(),
+        chosen.internal_size(settings.widescreen)
+    );
     let rows = vec![option_row(
         p,
         "resolution-row",
@@ -763,11 +768,7 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                 .justify_between()
                 .gap(px(10.))
                 .w_full()
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .child(current.label()),
-                )
+                .child(div().text_size(px(14.)).child(current.label()))
                 .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
         )
         .dropdown_menu(move |menu, _, _| {

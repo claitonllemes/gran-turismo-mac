@@ -2,7 +2,7 @@
 //! its photo and a way back to Home. The installation's details open as a modal over either.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, FontWeight, Global, InteractiveElement, IntoElement, MouseButton,
@@ -10,6 +10,7 @@ use gpui::{
     StyledImage, WeakEntity, Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::tooltip::Tooltip;
 
 use prep::i18n::t;
 use prep::tr;
@@ -46,8 +47,14 @@ pub struct Launcher {
     pub status: Status,
     /// The red banner at the top of the screen.
     pub error: Option<SharedString>,
-    /// The green banner at the top of the screen, like "Logs exportados".
+    /// The green banner at the top of the screen, like "Logs exportados". Set it with
+    /// [`Launcher::show_notice`], which takes it away after a while.
     pub notice: Option<SharedString>,
+    /// Counts the notices shown, so a timer only takes away the notice it was started for.
+    notice_seq: u64,
+    /// The pointer is over the notice: its timer waits, so a long text can be read in the
+    /// tooltip.
+    notice_hovered: bool,
     pub last_exit: Option<GameExit>,
     /// Shows the end of the game's log.
     pub show_tail: bool,
@@ -123,6 +130,8 @@ impl Launcher {
             status,
             error: None,
             notice: None,
+            notice_seq: 0,
+            notice_hovered: false,
             last_exit: None,
             show_tail: false,
             prep: Prep::default(),
@@ -200,6 +209,38 @@ impl Launcher {
         cx.notify();
     }
 
+    /// Shows `text` on the green banner for [`NOTICE_TIME`], longer while the pointer is over
+    /// it; a newer notice or the × takes it away sooner.
+    pub fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.notice = Some(text.into());
+        self.notice_seq += 1;
+        self.notice_hovered = false;
+        let seq = self.notice_seq;
+        cx.spawn(async move |this, cx| {
+            let mut wait = NOTICE_TIME;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let done = this.update(cx, |this, cx| {
+                    if this.notice_seq != seq || this.notice.is_none() {
+                        return true;
+                    }
+                    if this.notice_hovered {
+                        return false;
+                    }
+                    this.notice = None;
+                    cx.notify();
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                wait = NOTICE_HOVER_RECHECK;
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Shows an action's result: an error becomes the red banner, success clears it.
     pub fn attempt(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = &result {
@@ -238,11 +279,11 @@ impl Launcher {
             let _ = this.update(cx, |this, cx| {
                 if result.is_ok() {
                     let _ = std::process::Command::new("open").arg("-R").arg(&dest).spawn();
-                    this.notice = Some(
+                    this.show_notice(
                         tr!("Logs exportados para {}. Mande esse arquivo junto com o relato do problema.", "Logs exported to {}. Attach this file to your problem report.",
                             dest.display()
-                        )
-                        .into(),
+                        ),
+                        cx,
                     );
                 }
                 this.attempt(result, cx);
@@ -431,8 +472,7 @@ impl Launcher {
                 .await;
             if size == 0 {
                 let _ = this.update(cx, |this, cx| {
-                    this.notice = Some(what.nothing().into());
-                    cx.notify();
+                    this.show_notice(what.nothing(), cx);
                 });
                 return;
             }
@@ -457,7 +497,7 @@ impl Launcher {
                     Err(error) => log::warn!("{what:?} not fully removed: {error}"),
                 }
                 if result.is_ok() {
-                    this.notice = Some(what.done(&freed).into());
+                    this.show_notice(what.done(&freed), cx);
                     if what != Removal::Logs {
                         this.prep = Prep::default();
                     }
@@ -566,16 +606,31 @@ impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
         let error = self.error.clone().map(|error| {
-            banner(&p, Tone::Error, "dismiss-error", error, cx, |this| {
-                this.error = None
-            })
+            banner(
+                &p,
+                Tone::Error,
+                "error",
+                error,
+                cx,
+                |this| this.error = None,
+                None,
+            )
         });
         let notice = self.notice.clone().map(|notice| {
-            banner(&p, Tone::Ok, "dismiss-notice", notice, cx, |this| {
-                this.notice = None
-            })
+            banner(
+                &p,
+                Tone::Ok,
+                "notice",
+                notice,
+                cx,
+                |this| {
+                    this.notice = None;
+                    this.notice_hovered = false;
+                },
+                Some(|this: &mut Launcher, hovered| this.notice_hovered = hovered),
+            )
         });
-        let banners: Vec<gpui::Div> = error.into_iter().chain(notice).collect();
+        let banners: Vec<gpui::Stateful<gpui::Div>> = error.into_iter().chain(notice).collect();
         // The overlay's window draws only the installation's modal, over the blur.
         if self.overlay.is(window) {
             let dialog = screens::prepare::render(self, &p, window, cx);
@@ -680,7 +735,13 @@ pub fn content_column() -> gpui::Div {
         .px(px(28.))
 }
 
-/// A banner with a × that closes it.
+/// How long a notice stays, and how often its timer looks again while the pointer is over it.
+const NOTICE_TIME: Duration = Duration::from_secs(6);
+const NOTICE_HOVER_RECHECK: Duration = Duration::from_secs(1);
+
+/// A one-line banner with a × that closes it. A text longer than the line is cut in the
+/// middle (a message usually ends in a file name) and shows whole in a tooltip. `hover` hears
+/// the pointer entering and leaving.
 fn banner(
     p: &Palette,
     tone: Tone,
@@ -688,16 +749,47 @@ fn banner(
     text: SharedString,
     cx: &mut Context<Launcher>,
     close: fn(&mut Launcher),
-) -> gpui::Div {
+    hover: Option<fn(&mut Launcher, bool)>,
+) -> gpui::Stateful<gpui::Div> {
+    let tip = text.clone();
+    let tip_color = p.text;
+    let entity = cx.entity().downgrade();
     ui::note_box(p, tone)
         .my(px(0.))
+        .py(px(6.))
         .flex()
         .flex_row()
-        .items_start()
+        .items_center()
         .gap(px(10.))
-        .child(div().flex_1().min_w_0().pt(px(2.)).child(text))
+        .id(SharedString::from(format!("banner-{id}")))
+        .on_hover(move |hovered, _, cx| {
+            if let Some(hover) = hover {
+                let _ = entity.update(cx, |this, _| hover(this, *hovered));
+            }
+        })
         .child(
-            Button::new(id)
+            div()
+                .id(SharedString::from(format!("banner-{id}-text")))
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .child(text)
+                .tooltip(move |window, cx| {
+                    let tip = tip.clone();
+                    Tooltip::element(move |_, _| {
+                        div()
+                            .max_w(px(560.))
+                            .text_size(px(12.))
+                            .text_color(tip_color)
+                            .child(tip.clone())
+                    })
+                    .build(window, cx)
+                }),
+        )
+        .child(
+            Button::new(SharedString::from(format!("dismiss-{id}")))
                 .ghost()
                 .compact()
                 .accessibility_label(t("Fechar", "Dismiss"))

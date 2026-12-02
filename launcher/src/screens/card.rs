@@ -13,8 +13,8 @@ mod gt4;
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, ParentElement, SharedString, Styled, Window, div,
-    img, prelude::FluentBuilder, px, relative,
+    AnyElement, Context, ElementId, FontWeight, ParentElement, Styled, Window, div, img,
+    prelude::FluentBuilder, px, relative,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
@@ -45,8 +45,6 @@ pub struct State {
     /// the last one on screen until they finish.
     card: Option<CardState>,
     backups: Vec<Backup>,
-    /// The result of the last action that succeeded.
-    message: Option<SharedString>,
     /// Reads, backups, imports and exports running: the buttons wait for them.
     working: u32,
     /// The GT4 save on the card for the editor: `None` without one, `Err` when it cannot be
@@ -83,7 +81,6 @@ impl Default for State {
         State {
             card: None,
             backups: Vec::new(),
-            message: None,
             working: 0,
             gt4: None,
             licenses: None,
@@ -140,8 +137,8 @@ fn run(
             match result {
                 None => cx.notify(),
                 Some(result) => {
-                    this.card.message = None;
-                    let result = result.map(|message| this.card.message = Some(message.into()));
+                    this.notice = None;
+                    let result = result.map(|message| this.show_notice(message, cx));
                     this.attempt(result, cx);
                 }
             }
@@ -521,9 +518,6 @@ pub fn render(
     let playing = this.backend.busy == Busy::Playing;
     let state = &this.card;
     let mut out: Vec<AnyElement> = Vec::new();
-    if let Some(message) = &state.message {
-        out.push(any(note(p, Tone::Ok, message.clone()).my(px(0.))));
-    }
     if playing {
         out.push(any(note(
             p,

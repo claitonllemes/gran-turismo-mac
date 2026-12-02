@@ -79,7 +79,7 @@ pub fn name_field(this: &mut Launcher, window: &mut Window, cx: &mut Context<Lau
                         && editor.save.set_name(&typed)
                     {
                         this.card.name_shown = typed;
-                        this.card.message = None;
+                        this.notice = None;
                         cx.notify();
                     }
                 },
@@ -99,7 +99,7 @@ pub fn name_field(this: &mut Launcher, window: &mut Window, cx: &mut Context<Lau
 fn edit(this: &mut Launcher, cx: &mut Context<Launcher>, change: impl FnOnce(&mut Gt4Save)) {
     if let Some(Ok(editor)) = &mut this.card.gt4 {
         change(&mut editor.save);
-        this.card.message = None;
+        this.notice = None;
         cx.notify();
     }
 }
