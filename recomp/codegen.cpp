@@ -43,7 +43,6 @@ public:
     }
 
     std::uint32_t size() const { return 1u << bits_; }
-    std::uint32_t origin() const { return origin_; }
     std::uint32_t count() const { return count_; }
     std::uint32_t unit_of(std::uint32_t a) const { return (a - origin_) >> bits_; }
     std::uint32_t base_of(std::uint32_t u) const { return origin_ + (u << bits_); }

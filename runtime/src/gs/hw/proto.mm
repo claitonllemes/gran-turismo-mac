@@ -34,11 +34,6 @@ namespace {
 struct Pages {
     std::uint64_t w[8] = {};
     void set(std::uint32_t p) { w[(p >> 6) & 7] |= 1ull << (p & 63); }
-    bool any() const {
-        for (auto x : w)
-            if (x) return true;
-        return false;
-    }
     Pages &operator|=(const Pages &o) {
         for (int i = 0; i < 8; ++i) w[i] |= o.w[i];
         return *this;

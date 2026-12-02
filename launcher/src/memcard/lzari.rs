@@ -215,7 +215,7 @@ pub fn encode_literals(src: &[u8]) -> Vec<u8> {
     let mut model = Model::new();
     let (mut low, mut high, mut shifts) = (0i64, Q4, 0u32);
     let mut bits: Vec<bool> = Vec::new();
-    let mut output = |bits: &mut Vec<bool>, bit: bool, shifts: &mut u32| {
+    let output = |bits: &mut Vec<bool>, bit: bool, shifts: &mut u32| {
         bits.push(bit);
         while *shifts > 0 {
             bits.push(!bit);

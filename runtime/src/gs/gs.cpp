@@ -249,18 +249,6 @@ void forget(const DownloadKey &key) {
     }
 }
 
-// #114: the bits of GS memory a host upload writes, for hwdraw's merge of the upload into the target that owns a page. The same addresses as write_px, a mask instead of the value.
-std::uint8_t *g_wmask = nullptr;
-std::uint32_t g_wmask_lo = ~0u, g_wmask_hi = 0;
-
-void mark_bits(std::uint32_t a, std::uint32_t bytes, std::uint32_t bits) {
-    for (std::uint32_t i = 0; i < bytes; ++i) {
-        const std::uint32_t at = wrap(a + i);
-        g_wmask[at] |= static_cast<std::uint8_t>(bits >> (8 * i));
-        g_wmask_lo = std::min(g_wmask_lo, at), g_wmask_hi = std::max(g_wmask_hi, at + 1);
-    }
-}
-
 // The bytes and bits of GS memory that pixel (x, y) of a buffer in `psm` occupies: `bytes` bytes from `a` (not wrapped), `bits` the mask over them (byte i in bits 8i..8i+7).
 void px_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits) {
     bytes = 4, bits = 0xFFFFFFFFu;
@@ -285,12 +273,6 @@ void px_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_
     }
 }
 
-[[gnu::noinline]] void mask_px(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
-    std::uint32_t a, bytes, bits;
-    px_bits(psm, bp, bw, x, y, a, bytes, bits);
-    mark_bits(a, bytes, bits);
-}
-
 void transfer_pixel(std::uint32_t value) {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
     const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu;
@@ -302,7 +284,6 @@ void transfer_pixel(std::uint32_t value) {
     const std::uint32_t rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     if (!g_transfer.active || !rrw) return;
     write_pixel(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, value);
-    if (g_wmask) [[unlikely]] mask_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu);
     if (++g_transfer.x >= rrw) {
         g_transfer.x = 0;
         if (++g_transfer.y >= rrh) g_transfer.active = false;
@@ -331,7 +312,6 @@ void feed_run(const std::uint8_t *data, std::size_t bytes) {
         } else if constexpr (Bits == 8) v = data[i];
         else v = (data[i / 2] >> ((i & 1u) * 4)) & 15u;
         write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, v);
-        if (g_wmask) [[unlikely]] mask_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu);
         if (++x >= rrw) {
             x = 0;
             if (++y >= rrh) active = false;
@@ -364,7 +344,6 @@ void feed_pixels(const std::uint8_t *data, std::size_t bytes, std::uint32_t psm)
             std::uint32_t v;
             std::memcpy(&v, data + i * 4, 4);
             write_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, v);
-            if (g_wmask) [[unlikely]] mask_px(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu);
             if (++g_transfer.x >= rrw) {
                 g_transfer.x = 0;
                 if (++g_transfer.y >= rrh) g_transfer.active = false;
@@ -520,16 +499,8 @@ std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std
     return wrap(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63]);
 }
 
-void set_write_mask(std::uint8_t *mask) {
-    g_wmask = mask;
-    if (mask) g_wmask_lo = ~0u, g_wmask_hi = 0;  // the range stays readable after the mask is taken away
-}
-
-void write_mask_range(std::uint32_t &lo, std::uint32_t &hi) { lo = g_wmask_lo, hi = g_wmask_hi; }
-
 void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits) { px_bits(psm, bp, bw, x, y, a, bytes, bits); }
 
-bool upload_active() { return g_transfer.active && (g_state.trxdir & 3u) == 0; }
 
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
     switch (psm) {

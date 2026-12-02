@@ -42,11 +42,6 @@ struct Pages {
             if (x) return true;
         return false;
     }
-    Pages operator&(const Pages &o) const {
-        Pages r;
-        for (int i = 0; i < 8; ++i) r.w[i] = w[i] & o.w[i];
-        return r;
-    }
     Pages &operator|=(const Pages &o) {
         for (int i = 0; i < 8; ++i) w[i] |= o.w[i];
         return *this;
@@ -60,11 +55,6 @@ struct Pages {
     void each(F f) const {
         for (int i = 0; i < 8; ++i)
             for (std::uint64_t x = w[i]; x; x &= x - 1) f(static_cast<std::uint32_t>(i * 64 + __builtin_ctzll(x)));
-    }
-    int count() const {
-        int n = 0;
-        for (auto x : w) n += __builtin_popcountll(x);
-        return n;
     }
 };
 

@@ -34,7 +34,6 @@ constexpr std::uint64_t kHleReplyUsec = 50;
 
 struct Header {
     std::uint32_t size_word, dest, cid, opt;
-    std::uint32_t packet_size() const { return size_word & 0xFFu; }
 };
 
 struct Call {

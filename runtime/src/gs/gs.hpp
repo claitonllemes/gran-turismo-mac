@@ -75,12 +75,6 @@ void vblank(bool start);
 bool interlaced_odd_field();
 
 std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
-// Host uploads merged into the target that owns a page (#114): while a mask is set, every pixel a host upload writes into GS memory also sets, in `mask` (GS memory's size and
-// layout), the bits it wrote. write_mask_range gives the bytes marked since the mask was set, [lo, hi) (nothing when lo >= hi).
-void set_write_mask(std::uint8_t *mask);
-void write_mask_range(std::uint32_t &lo, std::uint32_t &hi);
-// True while a host upload still waits for pixels (GT4 sends PATH3 images in pieces between other GIF packets).
-bool upload_active();
 // The bytes of GS memory pixel (x, y) of a buffer in `psm` occupies: `bytes` bytes from `a` (wrap it to the memory's size), `bits` the bits it uses in them (byte i in bits 8i..8i+7).
 void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits);
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);

@@ -833,14 +833,6 @@ inline uint load_at(LoadOut in, constant Load &l, device const uint *buf) {
 }
 fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return unpack_unorm4x8_to_float(load_at(in, l, buf)); }
 fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
-// A host upload merged into the colour target that owns the page (#114): per GS pixel the word GS memory now has (x) and the bits the upload wrote in it (y), staged like a load;
-// every target pixel of the GS pixel keeps its other bits (framebuffer fetch), so the target keeps the detail of its scale where the upload did not write.
-fragment float4 fs_merge_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint2 *buf [[buffer(1)]], float4 old [[color(0)]]) {
-    const uint2 p = uint2(floor(in.position.xy / l.scale)) - l.origin;
-    const uint2 vm = buf[p.y * l.stride + p.x];
-    if (vm.y == 0u) discard_fragment();
-    return unpack_unorm4x8_to_float((pack_float_to_unorm4x8(old) & ~vm.y) | (vm.x & vm.y));
-}
 // GT4's colour-tile loop as one pass (#128): every target pixel of the tiles takes each colour channel through the loop's 256-entry palette (a GS word per entry), as the loop's
 // scratch sprites and strips do per GS pixel; the pipeline's write mask keeps the alpha. A triangle over the target, cut to the tiles by the scissor.
 fragment float4 fs_tone(LoadOut in [[stage_in]], constant uint *pal [[buffer(1)]], float4 old [[color(0)]]) {
@@ -1317,7 +1309,6 @@ struct Totals {
     // CPU renderer's memory (colour pixels exact / within after()'s tolerance / beyond, the worst channel; the same for Z).
     std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0, b_reads = 0, b_read_pages = 0, stale_reads = 0;
     std::uint64_t b_drained = 0, b_own_queue = 0, b_waited_writer = 0, b_writer_ns = 0, b_own_ns = 0, b_copies = 0, b_copy_bytes = 0, b_from_copy = 0, b_copy_waited = 0, b_dl_deferred = 0, b_dl_waited = 0;  // write-backs that waited for all recorded work, that read on their own queue, and of those that waited for the writer (#105)
-    std::uint64_t m_merges = 0, m_pages = 0, m_pieces = 0, m_fresh_cluts = 0, m_fresh_tex = 0, m_back_tex = 0;  // host uploads merged into the owner (#114): merges, pages, merges of an upload still waiting for pixels
     std::uint64_t b_px = 0, b_exact = 0, b_near = 0, b_far = 0, b_z_px = 0, b_z_exact = 0, b_z_near = 0, b_z_far = 0;
     int b_worst = 0;
     // --hw-check-targets: GS memory compared page by page with a shadow copy at every event (draw, transfer, vblank). Pages the reference changed, the ones no event marked
@@ -1416,27 +1407,6 @@ struct Draws {
     ClutSlot clut_slots[17];
     // Loading pages of GS memory into a target (#80): pipelines by attachment (colour, the integer Z of Z32, Depth32Float), the 1x staging texture of each, the staging buffer.
     id<MTLRenderPipelineState> load_pso[3] = {nil, nil, nil};
-    // Host uploads over part of a page a colour target owns (#114): merged into the target (fs_merge_color) instead of the page written back first. `merge` is the transfer
-    // waiting for its pixels (pages to merge, the transfer's pages for clearing the mask); `wmask` the bits written, GS memory's size, set in gs.cpp while one waits.
-    id<MTLRenderPipelineState> merge_pso = nil;
-    struct Merge {
-        bool on = false;
-        PageSet pages;
-        std::uint32_t dbp = 0, dpsm = 0, w = 0, h = 0;  // the upload, for PS2_HW_STALE's log
-    } merge;
-    std::vector<std::uint8_t> wmask;
-    // The bits of a merged page that GS memory has as current as its owner: what uploads wrote there since the owner last drew it (`fresh_serial` is the page's serial then;
-    // a draw bumps it). A CLUT entry made only of such bits is read from GS memory, as before #114, not from the target (which would make the target a CLUT source, #90).
-    std::vector<std::uint8_t> fresh;
-    std::uint64_t fresh_serial[kPages] = {};
-    // fresh_texture's answers by texture (TEX0's base, width, format and the extent), valid while the newest serial of its pages is `seen`: fresh bits change only with a
-    // serial (a merge bumps its pages, a draw ends them), so the texel walk runs once per upload, not per draw.
-    struct FreshMemo {
-        std::uint64_t key = 0, seen = 0;
-        int kind = 0;
-        PageSet merged;
-    };
-    FreshMemo fresh_memo[64];
     id<MTLBuffer> load_buf = nil;
     // --hw-check-targets: GS memory as of the last check, the pages marked since, which of them by a GPU draw and into which target.
     std::vector<std::uint8_t> shadow;
@@ -2526,7 +2496,6 @@ void convert_pages(Target &t, const PageSet &pages);
 // Read (#97) gives GS memory the pages a Z24 target owns before something reads them there (the target does not keep the byte above its 24 bits).
 enum class Back { Download, State, Compare, Read };
 std::uint32_t write_back(const PageSet &want, Back why);
-void merge_now(bool last = false);
 
 // A Z24 target does not keep GS memory's byte above its 24 bits (Depth32Float), which GT4 reads back through other formats (the Z buffer at page 0 as Z32, CT32 and CT16 in the
 // race: 0x80 and 0x84 there). Its pages are read from GS memory as before #81 (current while the CPU renderer draws too), not from the target; counted.
@@ -2837,7 +2806,6 @@ std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
 // scale; #81/#83 read them there) and they become `synced`: the next download of them reads GS memory with no GPU wait until a draw writes them again. Compare writes nothing and
 // counts how the pixels differ from GS memory (in gs-replay the CPU renderer keeps it current). Returns the pages read back.
 std::uint32_t write_back(const PageSet &want, Back why) {
-    if (g->merge.on) merge_now();  // a host upload waiting to be merged into a page's owner goes first (#114)
     Draws &D = *g;
     Totals &T = D.totals;
     settle("write back");
@@ -2888,11 +2856,10 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         std::uint64_t need = 0;
         for (const Piece &c : pieces)
             if (const auto it = D.wrote_at.find((__bridge const void *)c.t->tex); it != D.wrote_at.end()) need = std::max(need, it->second);
-        static const bool drain = std::getenv("PS2_HW_DRAIN_WB") != nullptr;  // the old way, for comparisons
         const bool open = D.rec_cb && need == D.cb_seq;
         // Every target read has an eager copy made after its last write: wait for the newest of those copies (if not done) and read them, no GPU work.
         std::uint64_t copied = 0;
-        bool from_copies = !drain && !open;
+        bool from_copies = !open;
         for (Piece &c : pieces) {
             if (!from_copies) break;
             const auto it = D.wrote_at.find((__bridge const void *)c.t->tex);
@@ -2935,7 +2902,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
                 add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
                 ++g_wait_frame_n;
             }
-        } else if (drain || open) {
+        } else if (open) {
             id<MTLCommandBuffer> cb = [D.queue commandBuffer];
             record(cb);
             wait(cb);
@@ -3786,49 +3753,6 @@ bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, s
     return true;
 }
 
-// A texture whose owned pages are all pages host uploads were merged into (#114) and not drawn since: 1 when its texels there are all bits those uploads wrote, so GS memory has
-// every texel as current as the owner; 2 when it reads bits the owner drew too; 0 otherwise. For 1 and 2 the texture is decoded from GS memory, as it was before the merge
-// (the upload took the pages from the owner then), after a write-back of those pages for 2 (the wait the upload had then). Without this a glyph or index strip uploaded next to
-// a label target's pixels is read through the target, and one whose other pages no target covers is left to the CPU renderer, whose palette (loaded from GS memory at TEX0) is
-// wrong when the GPU drew it: the grid's scene buffer went to garbage that way; the race's road texture (T4 512x256 over the page of a 64x64 target an upload half covers)
-// went to the CPU renderer. Up to 64K texels are checked for 1, base level only. `merged` gets those pages.
-int fresh_texture(const Cfg &c, std::uint32_t tw, std::uint32_t th, const PageSet &tp, PageSet &merged) {
-    Draws &D = *g;
-    if (D.fresh.empty()) return 0;
-    std::uint64_t newest = 0;
-    tp.each([&](std::uint32_t p) { newest = std::max(newest, D.serial[p]); });
-    const std::uint64_t key = mix(c.tbp | (static_cast<std::uint64_t>(c.tbw) << 16) | (static_cast<std::uint64_t>(c.tpsm) << 24) | (static_cast<std::uint64_t>(c.mxl) << 32),
-                                  tw | (static_cast<std::uint64_t>(th) << 16)) | 1u;
-    Draws::FreshMemo &m = D.fresh_memo[(key >> 7) & 63u];
-    if (m.key == key && m.seen == newest) {
-        merged = m.merged;
-        return m.kind;
-    }
-    m.key = key, m.seen = newest, m.kind = 0, m.merged = PageSet{};
-    bool ok = true;
-    tp.each([&](std::uint32_t p) {
-        const Target *o = D.owner[p];
-        if (!o || keeps_no_high_byte(o)) return;  // GS memory's (Z24 pages are written back for a decode)
-        if (D.serial[p] == D.fresh_serial[p]) merged.set(p);
-        else ok = false;
-    });
-    if (!ok || !merged.any()) return 0;
-    m.merged = merged;
-    m.kind = 1;
-    if (c.mxl || static_cast<std::uint64_t>(tw) * th > (1u << 16)) m.kind = 2;
-    for (std::uint32_t y = 0; y < th && m.kind == 1; ++y)
-        for (std::uint32_t x = 0; x < tw && m.kind == 1; ++x) {
-            std::uint32_t a, bytes, bits;
-            gs::pixel_bits(c.tpsm, c.tbp, c.tbw, x, y, a, bytes, bits);
-            if (!merged.test((a & (kMemorySize - 1)) >> 13)) continue;
-            for (std::uint32_t i = 0; i < bytes; ++i) {
-                const std::uint8_t want = static_cast<std::uint8_t>(bits >> (8 * i));
-                if ((D.fresh[(a + i) & (kMemorySize - 1)] & want) != want) m.kind = 2;
-            }
-        }
-    return m.kind;
-}
-
 // The source of each page of a textured draw's texture, and how the shader reads it. False leaves the draw to the CPU renderer (counted).
 bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan &pl, const Vertex *v, int nverts) {
     Draws &D = *g;
@@ -3850,24 +3774,13 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         }
         if (o && std::find(owners.begin(), owners.end(), o) == owners.end()) owners.push_back(o);
     });
-    PageSet merged;
-    if (const int fk = owners.empty() ? 0 : fresh_texture(c, tw, th, tp, merged)) {
-        if (fk == 2) {
-            const bool own = !*D.why_read;
-            if (own) D.why_read = "texture over merged pages";
-            write_back(merged, Back::Read);  // nothing to wait for once they are synced
-            if (own) D.why_read = "";
-        }
-        owners.clear();
-        ++(fk == 1 ? T.m_fresh_tex : T.m_back_tex);
-    }
     if (z24) {
         ++T.x_z24_tex;
         // With nothing else owning a page of it the texture is decoded whole from GS memory, so every page it has there must be current. Otherwise its Z24 pages are loaded into a
         // source target below, which converts them on the GPU (#101): no write-back.
-        if (owners.empty()) z24_to_memory(tp.without(merged), true);
+        if (owners.empty()) z24_to_memory(tp, true);
     }
-    if (owners.empty()) check_stale(tp.without(merged), "texture decode");
+    if (owners.empty()) check_stale(tp, "texture decode");
     const bool idx = indexed(c.tpsm);
     if (idx && checked) {
         // The hardware path's CLUT values against the CPU renderer's (they are loaded side by side): a difference is a load the mirror missed.
@@ -4161,7 +4074,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     std::uint32_t cur_p = ~0u;
     Target *o = nullptr;
     std::uint32_t kind = 0, slot_lo = 0;
-    bool atlas_owner = false, z24 = false, fresh = false;
+    bool atlas_owner = false, z24 = false;
     Target *page_o = nullptr;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::uint32_t a = P.a[i], p = (a >> 13) % kPages;
@@ -4171,7 +4084,6 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
             page_o = o = D.owner[p];
             z24 = keeps_no_high_byte(o);
             if (z24) o = nullptr;
-            fresh = o && !D.fresh.empty() && D.serial[p] == D.fresh_serial[p];
             if (o) {
                 kind = src_kind(*o);
                 slot_lo = o->bp * 256u;  // the scratch's own 64 x 32 pixels: the first logical page
@@ -4180,14 +4092,6 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
         }
         T.x_z24_clut += z24;
         o = page_o && !z24 ? page_o : nullptr;
-        if (o && fresh) {
-            // Bits an upload merged into the owner (#114) that GS memory has too: the entry is GS memory's value.
-            const std::uint8_t *f = D.fresh.data() + a;
-            const std::uint32_t bytes = half ? 2u : rgb ? 3u : 4u;  // what the entry's value is read from (below)
-            bool all = true;
-            for (std::uint32_t b = 0; b < bytes; ++b) all = all && f[b] == 0xFFu;
-            if (all) o = nullptr, ++T.m_fresh_cluts;
-        }
         if (!o) {
             // The value GS memory has, as read_pixel reads it at this address (16 bits for CT16 / CT16S, 24 for CT24, else 32).
             std::uint32_t v;
@@ -4727,15 +4631,6 @@ bool start(const Options &o) {
                     delete d;
                     return false;
                 }
-            }
-            {
-                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
-                pd.vertexFunction = vs;
-                pd.fragmentFunction = [d->lib newFunctionWithName:@"fs_merge_color"];
-                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-                pd.label = @"fs_merge_color";
-                d->merge_pso = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
-                if (!d->merge_pso) std::fprintf(stderr, "[hw] upload merge pipeline: %s (partial uploads write the page back)\n", error ? error.localizedDescription.UTF8String : "no function");
             }
             {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
@@ -6215,7 +6110,6 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
 
 bool before(const State &st, const Vertex *v, int count) {
     if (!g) return false;
-    if (g->merge.on) merge_now();
     checkpoint();
     if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
     g->drew = false;
@@ -6657,134 +6551,9 @@ void after() {
     }
 }
 
-namespace {
-
-// The host upload noted by transfer() merged into the targets that own its partly written pages (#114), once its pixels are in GS memory: the next hwdraw event does it
-// (or a write-back), so a transfer the GIF leaves short merges what it wrote. Per page of the owner, the words the upload wrote into (gs.cpp's mask) are staged with
-// GS memory's value and the bits written, the rest of the page with a zero mask, and one pass with fs_merge_color writes those bits into every target pixel of the GS pixel;
-// the owner keeps the page.
-void merge_now(bool last) {
-    Draws &D = *g;
-    if (!D.merge.on) return;
-    std::uint32_t lo, hi;
-    write_mask_range(lo, hi);
-    // An upload that still waits for pixels (a PATH3 image in pieces, draws in between) merges what it wrote so far and keeps its mask for the rest; a new TRXDIR ends it.
-    const bool more = !last && upload_active();
-    if (more) {
-        if (lo >= hi) return;  // nothing written since the last merge
-        set_write_mask(D.wmask.data());  // restarts the range
-        ++D.totals.m_pieces;
-    } else {
-        D.merge.on = false;
-        set_write_mask(nullptr);
-    }
-    ++D.epoch;
-    const std::uint8_t *mk = D.wmask.data();
-    const PageSet pages = D.merge.pages;
-    std::vector<Target *> owners;
-    pages.each([&](std::uint32_t p) {
-        Target *t = D.owner[p];
-        if (t && std::find(owners.begin(), owners.end(), t) == owners.end()) owners.push_back(t);
-    });
-    const double sx = D.options.scale_x, sy = D.options.scale_y;
-    for (Target *tp : owners) {
-        Target &t = *tp;
-        PageSet mine;
-        pages.each([&](std::uint32_t p) { if (D.owner[p] == &t) mine.set(p); });
-        // Pages the upload wrote nothing into (transfer_pages counts the page after an unaligned base) need no pass.
-        PageSet blank;
-        mine.each([&](std::uint32_t p) {
-            const std::uint32_t a0 = std::max(lo, p * 8192u), a1 = std::min(hi, p * 8192u + 8192u);
-            bool any = false;
-            for (std::uint32_t a = a0 & ~7u; a < a1 && !any; a += 8) {
-                std::uint64_t w;
-                std::memcpy(&w, mk + a, 8);
-                any = w != 0;
-            }
-            if (!any) blank.set(p);
-        });
-        mine.remove(blank);
-        if (!mine.any()) continue;
-        struct R { std::uint32_t p, x0, y0, x1, y1; };
-        std::vector<R> rects;
-        std::uint32_t bx0 = ~0u, by0 = ~0u, bx1 = 0, by1 = 0;
-        std::uint32_t pw, ph;
-        page_dims(t.psm, pw, ph);
-        const std::uint32_t pr = hwpages::per_row(t.bw, pw);
-        hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
-            if (!mine.test(p)) return;
-            const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph;
-            const R r{p, x0, y0, std::min(x0 + pw, t.w1) - 1, std::min(y0 + ph, t.h1) - 1};
-            rects.push_back(r);
-            bx0 = std::min(bx0, r.x0), by0 = std::min(by0, r.y0), bx1 = std::max(bx1, r.x1), by1 = std::max(by1, r.y1);
-        });
-        if (rects.empty()) continue;
-        if (!D.deferred.empty() || D.atlas.dirty.any()) {
-            if (pages_hit(D.def_w, mine) || pages_hit(D.def_r, mine) || pages_hit(D.def_cw, mine) || mine.intersects(D.atlas.dirty)) settle("merge");
-        }
-        before_write(t, mine);  // CLUT entries that live in these pages are copied out first
-        const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
-        const Staged st = stage_alloc(static_cast<std::size_t>(bw) * bh * 8);
-        std::uint32_t *dst = reinterpret_cast<std::uint32_t *>(st.ptr);
-        std::memset(dst, 0, static_cast<std::size_t>(bw) * bh * 8);  // a zero mask: the shader leaves the pixel
-        // Only the marked words are staged, found by walking the page's bytes: a word's place in the page comes from the inverse of the CT32 swizzle. CT32 and CT24 targets hold
-        // GS memory's word as it is (a CT24 target keeps the byte above as its alpha), so the mask is the word's.
-        static const auto inv = [] {
-            std::array<std::uint16_t, 2048> t{};
-            for (std::uint32_t y = 0; y < 32; ++y)
-                for (std::uint32_t x = 0; x < 64; ++x) t[address32(0, 1, x, y) / 4] = static_cast<std::uint16_t>(x | (y << 8));
-            return t;
-        }();
-        const std::uint8_t *mem = memory();
-        for (const R &r : rects) {
-            const std::uint32_t base = r.p * 8192u, a0 = std::max(lo, base) & ~3u, a1 = std::min(hi, base + 8192u);
-            for (std::uint32_t a = a0; a < a1; a += 4) {
-                std::uint32_t m;
-                std::memcpy(&m, mk + a, 4);
-                if (!m) continue;
-                const std::uint32_t xy = inv[(a - base) / 4], x = r.x0 + (xy & 0xFFu), y = r.y0 + (xy >> 8);
-                if (x > r.x1 || y > r.y1) continue;  // past the target's edge
-                std::uint32_t *o = dst + (static_cast<std::size_t>(y - by0) * bw + (x - bx0)) * 2;
-                std::memcpy(o, mem + a, 4);
-                o[1] = m;
-            }
-        }
-        id<MTLRenderCommandEncoder> enc = draw_enc(t.tex, nil);
-        [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
-        [enc setRenderPipelineState:D.merge_pso];
-        [enc setFragmentBuffer:st.buf offset:st.off atIndex:1];
-        const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), bx0, by0, bw, 0};
-        [enc setFragmentBytes:&args length:sizeof args atIndex:0];
-        for (const R &r : rects) {
-            // Target pixel X belongs to GS pixel floor((X + 0.5) / scale), as in load_pages.
-            const auto lo_px = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
-            const std::uint32_t X0 = lo_px(r.x0, sx), Y0 = lo_px(r.y0, sy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo_px(r.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo_px(r.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
-            if (X1 <= X0 || Y1 <= Y0) continue;
-            [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        }
-        ++D.totals.m_merges, D.totals.m_pages += mine.count();
-        static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
-        if (log) {
-            std::string list;
-            mine.each([&](std::uint32_t p) { if (list.size() < 60) list += " " + std::to_string(p); });
-            std::fprintf(stderr, "[hw] upload merged (dbp %X psm %02X %ux%u), frame %llu: target bp %X bw %u psm %02X %ux%u (texture %lux%lu), pages%s, mask bytes %u-%u\n", D.merge.dbp, D.merge.dpsm, D.merge.w, D.merge.h, static_cast<unsigned long long>(D.frame), t.bp, t.bw,
-                         t.psm, t.w1, t.h1, static_cast<unsigned long>(t.tex.width), static_cast<unsigned long>(t.tex.height), list.c_str(), lo, hi);
-        }
-    }
-    if (lo < hi) {
-        for (std::uint32_t i = lo; i < hi; ++i) D.fresh[i] |= D.wmask[i];
-        std::memset(D.wmask.data() + lo, 0, hi - lo);
-    }
-}
-
-}  // namespace
-
 void flush() {
     if (!g) return;
     tone_end();
-    merge_now();
     ++g->epoch;
     settle("present");
     submit(false);
@@ -6809,7 +6578,6 @@ double field_scale(bool field) {
 void rescale(double sy, bool field) {
     Draws &D = *g;
     tone_end();
-    merge_now();
     ++D.epoch;
     settle("rescale");
     if (D.options.cpu_off) {
@@ -6848,7 +6616,6 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if (color32()) note_shown(regs);
     display_mode((regs.smode2 & 3u) == 3u);
     tone_end();
-    merge_now();
     ++g->epoch;
     Totals &T = g->totals;
     settle("vblank");
@@ -6889,7 +6656,6 @@ bool field_rows() { return g && g->field_rows; }
 bool page_target(std::uint32_t page, PageTarget &out) {
     if (!g) return false;
     tone_end();
-    merge_now();
     ++g->epoch;
     settle("present");
     const Target *t = g->owner[page % kPages];
@@ -6901,7 +6667,6 @@ bool page_target(std::uint32_t page, PageTarget &out) {
 void transfer(const State &s, std::uint64_t dir) {
     if (!g) return;
     tone_end();
-    merge_now(true);
     ++g->epoch;
     Draws &D = *g;
     Totals &T = D.totals;
@@ -6933,7 +6698,6 @@ void transfer(const State &s, std::uint64_t dir) {
     }
     if (dir == 0 || dir == 2) {
         const PageSet dst = hwpages::transfer_pages(dpsm, dbp, dbw, dsax, dsay, rrw, rrh);
-        PageSet merge;
         // What the transfer leaves of a page a target owns is GS memory's from here on: the target's pixels go back first (#97).
         if (D.options.cpu_off) {
             // Pages the rectangle covers whole need nothing back; the rest of a page it only partly writes is GS memory's from here on, so the target's pixels go back first.
@@ -6942,17 +6706,6 @@ void transfer(const State &s, std::uint64_t dir) {
             page_dims(dpsm, pw, ph);
             const std::uint32_t X0 = (dsax + pw - 1) / pw * pw, Y0 = (dsay + ph - 1) / ph * ph, X1 = (dsax + rrw) / pw * pw, Y1 = (dsay + rrh) / ph * ph;
             if (dsax + rrw <= dbw * 64u && X1 > X0 && Y1 > Y0) partial = dst.without(hwpages::pages_of(dpsm, dbp, dbw, X0, Y0, X1 - 1, Y1 - 1));
-            // A host upload over part of a page a colour target (CT32, CT24) owns is merged into that target once its pixels are in (#114): no write-back, so no wait for the GPU.
-            // GT4's grid writes glyphs and 16-colour palettes this way into the small targets it draws its labels in, about ten pages a frame. Z and 16-bit owners, pages GS
-            // memory has too (synced) and pages whose newest contents are in the atlas are written back as before.
-            // Opt-in (PS2_HW_MERGE=1): headless it saves the waits but not render-thread time and costs the GPU ~0.25 ms per frame in the grid; a windowed run decides (#114).
-            static const bool merge_on = std::getenv("PS2_HW_MERGE") != nullptr;
-            if (dir == 0 && D.merge_pso && merge_on)
-                partial.each([&](std::uint32_t p) {
-                    const Target *t = D.owner[p];
-                    if (t && t->tex && !t->depth && (t->psm == PSMCT32 || t->psm == PSMCT24) && !D.synced.test(p) && !D.atlas.dirty.test(p)) merge.set(p);
-                });
-            partial.remove(merge);
             D.why_read = "transfer destination";
             static const bool dbg = std::getenv("PS2_HW_STALE") != nullptr;
             if (dbg) {
@@ -6970,37 +6723,7 @@ void transfer(const State &s, std::uint64_t dir) {
             }
             write_back(partial, Back::Read);
         }
-        bool over;
-        if (merge.any()) {
-            // The owner keeps the pages it merges into; every other target loses them, GS memory no longer has all of them (synced), and their version changes.
-            over = memory_write(dst.without(merge)) != 0;
-            each_target([&](Target &u) {
-                for (std::uint32_t i = 0; i < kPages / 64; ++i) {
-                    std::uint64_t mine = 0;
-                    for (std::uint64_t x = u.valid.w[i] & merge.w[i]; x; x &= x - 1) {
-                        const std::uint32_t p = i * 64 + static_cast<std::uint32_t>(std::countr_zero(x));
-                        if (D.owner[p] == &u) mine |= 1ull << (p & 63);
-                    }
-                    const std::uint64_t lose = u.valid.w[i] & merge.w[i] & ~mine;
-                    D.totals.t_invalidated += static_cast<std::uint64_t>(std::popcount(lose));
-                    u.valid.w[i] &= ~lose;
-                }
-            });
-            D.synced.remove(merge);
-            if (D.fresh.empty()) D.fresh.assign(kMemorySize, 0);
-            merge.each([&](std::uint32_t p) {
-                if (D.serial[p] != D.fresh_serial[p]) std::memset(D.fresh.data() + static_cast<std::size_t>(p) * 8192, 0, 8192);
-            });
-            bump(merge);
-            merge.each([&](std::uint32_t p) { D.fresh_serial[p] = D.serial[p]; });
-            if (D.wmask.empty()) D.wmask.assign(kMemorySize, 0);
-            D.merge.on = true;
-            D.merge.pages = merge;
-            D.merge.dbp = dbp, D.merge.dpsm = dpsm, D.merge.w = rrw, D.merge.h = rrh;
-            gs::set_write_mask(D.wmask.data());
-        } else {
-            over = memory_write(dst) != 0;
-        }
+        const bool over = memory_write(dst) != 0;
         if (dir == 0) ++T.t_uploads, T.t_upload_pages += dst.count(), T.t_uploads_over += over;
         else T.t_copy_pages += dst.count(), T.t_copies_over += over;
     }
@@ -7008,7 +6731,6 @@ void transfer(const State &s, std::uint64_t dir) {
 
 void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     if (!g) return;
-    merge_now();
     if (tone_take(nullptr, nullptr, 0, tex0, texclut)) return;
     ++g->epoch, clut_load_impl(tex0, texclut);
 }
@@ -7018,14 +6740,6 @@ void memory_loaded() {
     tone_end(true);  // GS memory was replaced: the tiles taken belong to the frame that was
     ++g->epoch;
     Draws &D = *g;
-    if (D.merge.on) {
-        // GS memory was replaced: the upload waiting to be merged is gone with it.
-        D.merge.on = false;
-        set_write_mask(nullptr);
-        std::uint32_t lo, hi;
-        write_mask_range(lo, hi);
-        if (lo < hi) std::memset(D.wmask.data() + lo, 0, hi - lo);
-    }
     settle("memory");
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
     D.dl_src = PageSet{}, D.dl_pieces.clear();
@@ -7053,7 +6767,6 @@ bool download_defer() {
     if (!g || !g->dl_src.any()) return false;
     Draws &D = *g;
     tone_end();
-    merge_now();
     const PageSet want = D.dl_src;
     D.dl_src = PageSet{};
     ++D.epoch;
@@ -7264,8 +6977,6 @@ void waits_report() {
                      static_cast<unsigned long long>(g->totals.b_from_copy), static_cast<unsigned long long>(g->totals.b_copy_waited), static_cast<unsigned long long>(g->totals.b_copies),
                      g->totals.b_copy_bytes / 1048576.0 / std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size())),
                      static_cast<unsigned long long>(g->totals.b_dl_deferred), static_cast<unsigned long long>(g->totals.b_dl_waited));
-    std::fprintf(stderr, "[waits] host uploads merged into the owner of a partly written page instead of a write-back (#114): %llu merges, %llu pages, %llu of the merges before the upload's last pixel; %llu CLUT entries and %llu textured draws read from GS memory in merged pages (%llu more after a write-back of them)\n",
-                 static_cast<unsigned long long>(g->totals.m_merges), static_cast<unsigned long long>(g->totals.m_pages), static_cast<unsigned long long>(g->totals.m_pieces), static_cast<unsigned long long>(g->totals.m_fresh_cluts), static_cast<unsigned long long>(g->totals.m_fresh_tex), static_cast<unsigned long long>(g->totals.m_back_tex));
     if (g_trace_waits) {
         const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
         std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());
