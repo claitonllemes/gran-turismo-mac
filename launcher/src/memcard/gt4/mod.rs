@@ -1,5 +1,6 @@
 //! GT4's saved game on the card (#227): reads the credits, the game day and the license tests'
-//! medals of `BASCUS-97328GAMEDATA`, and changes them. Only the changed fields change: the game
+//! medals and which license prize cars the game already gave, of `BASCUS-97328GAMEDATA`, and
+//! changes them. Only the changed fields change: the game
 //! data's payload keeps every other byte, its two CRCs are made again and it is scrambled as the
 //! program does; the garage file changes only in its 64-byte header (the credits).
 //!
@@ -40,6 +41,13 @@ const RANK_ENTRIES: usize = 10;
 const NO_TIME: u32 = 359_999_999;
 /// A race record unit never run: no kind, the three results "none", no points.
 const FRESH_UNIT: u32 = 0x0000_FFF0;
+/// The presents given: a bit a race (0 .. 867), then a bit a time present.
+const PRESENTS: usize = 0x387F0;
+/// The licenses' presents among them: 20 bits from 111, five a kind (B, A, IB, IA, S) in the
+/// order Gran Turismo mode's present page gives them: the certificates, then the cars of the
+/// license got, of silver in all its tests, of gold in all its tests (#248, found by clearing
+/// bits on a copy of a card and watching the page).
+const LICENSE_PRESENTS: usize = 111;
 
 /// A new game's first day, 2005-04-02, as the program counts days (0x5797A8).
 pub const FIRST_DAY: u32 = 2_453_462;
@@ -80,6 +88,63 @@ impl Medal {
         }
     }
 }
+
+/// What earns a license's prize car.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Earned {
+    /// Every test passed: the license got.
+    License,
+    Silver,
+    Gold,
+}
+
+/// A license prize car, as the US disc names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prize {
+    pub car: &'static str,
+    /// 0 .. 4: B, A, IB, IA, S (the order of `disc::CATEGORIES`).
+    pub license: usize,
+    pub earned: Earned,
+}
+
+impl Prize {
+    /// Its bit among the presents given.
+    fn bit(self) -> usize {
+        let kind = match self.earned {
+            Earned::License => 1,
+            Earned::Silver => 2,
+            Earned::Gold => 3,
+        };
+        LICENSE_PRESENTS + 5 * kind + self.license
+    }
+}
+
+const fn prize(car: &'static str, license: usize, earned: Earned) -> Prize {
+    Prize {
+        car,
+        license,
+        earned,
+    }
+}
+
+/// The 15 license prize cars, in the order the present page gives them.
+pub const PRIZES: [Prize; 15] = [
+    prize("Volkswagen Lupo 1.4 '02", 0, Earned::License),
+    prize("Pontiac Sunfire GXP Concept '02", 1, Earned::License),
+    prize("NIKE One 2022", 2, Earned::License),
+    prize("NISMO 270R '94", 3, Earned::License),
+    prize("Mercury Cougar XR-7 '67", 4, Earned::License),
+    prize("Mazda KUSABI '03", 0, Earned::Silver),
+    prize("Acura DN-X '02", 1, Earned::Silver),
+    prize("Mazda RX-8 Concept (Type-II) '01", 2, Earned::Silver),
+    prize("Nissan GT-R Concept (TokyoShow) '01", 3, Earned::Silver),
+    prize("Pontiac Solstice Coupe Concept '02", 4, Earned::Silver),
+    prize("Honda S500 '63", 0, Earned::Gold),
+    prize("Nissan GRAN TURISMO SKYLINE GT-R '01", 1, Earned::Gold),
+    prize("Jensen Interceptor MkIII '74", 2, Earned::Gold),
+    prize("DOME ZERO '78", 3, Earned::Gold),
+    prize("Ford Model T Tourer '15", 4, Earned::Gold),
+];
 
 /// A GT4 save read from its folder's files.
 #[derive(Clone)]
@@ -368,6 +433,24 @@ impl Gt4Save {
         self.payload[o + 9..o + 17].copy_from_slice(b"--------");
     }
 
+    /// Whether the game already gave `prize` (or will not give it again).
+    pub fn prize_given(&self, prize: Prize) -> bool {
+        let bit = prize.bit();
+        self.payload[PRESENTS + bit / 8] & (1 << (bit % 8)) != 0
+    }
+
+    /// Marks `prize` given or not. Not given, Gran Turismo mode's present page gives the car (again)
+    /// the next time the mode opens, when the medals earn it; given, it never gives it.
+    pub fn set_prize_given(&mut self, prize: Prize, given: bool) {
+        let bit = prize.bit();
+        let byte = &mut self.payload[PRESENTS + bit / 8];
+        if given {
+            *byte |= 1 << (bit % 8);
+        } else {
+            *byte &= !(1 << (bit % 8));
+        }
+    }
+
     pub fn changed(&self) -> bool {
         self.payload != self.read_payload || self.header != self.read_header
     }
@@ -593,6 +676,41 @@ mod tests {
         );
         let (_, again) = reread(&dir, &save);
         assert_eq!(again.days(), 4000);
+    }
+
+    #[test]
+    fn prizes_are_the_bits_the_present_page_reads() {
+        // Found on the disc: 116 the Lupo (B got), 117 the Sunfire (A got), 128 the Jensen (IB
+        // gold), 130 the Model T (S gold).
+        let bits: Vec<usize> = PRIZES.iter().map(|p| p.bit()).collect();
+        assert_eq!(bits, (116..=130).collect::<Vec<_>>());
+        assert_eq!(PRIZES[1].car, "Pontiac Sunfire GXP Concept '02");
+        assert_eq!(PRIZES[12].car, "Jensen Interceptor MkIII '74");
+    }
+
+    #[test]
+    fn a_prize_changes_only_its_bit() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        assert!(PRIZES.iter().all(|&p| !save.prize_given(p)));
+        for &p in &PRIZES {
+            save.set_prize_given(p, true);
+        }
+        let jensen = PRIZES[12];
+        save.set_prize_given(jensen, false);
+        let (_, again) = reread(&dir, &save);
+        assert!(!again.prize_given(jensen));
+        assert!(PRIZES.iter().filter(|&&p| p != jensen).all(|&p| again.prize_given(p)));
+        // 116 .. 130 but 128: bytes 0x0E .. 0x10 of the block; the body has nothing else new
+        // (its CRC at 8 is made again).
+        let read = Gt4Save::read(&dir).unwrap();
+        let differ: Vec<usize> = (0x10..PAYLOAD)
+            .filter(|&i| again.payload[i] != read.payload[i])
+            .collect();
+        assert_eq!(differ, vec![PRESENTS + 14, PRESENTS + 15, PRESENTS + 16]);
+        assert_eq!(again.payload[PRESENTS + 14], 0xF0);
+        assert_eq!(again.payload[PRESENTS + 15], 0xFF);
+        assert_eq!(again.payload[PRESENTS + 16], 0x06);
     }
 
     #[test]
