@@ -734,27 +734,28 @@ fn colour(
         )
         .into(),
     };
-    let rows = vec![
-        option_row(
-            p,
-            "lut",
-            "LUT",
-            hint,
-            t(
-                "Arquivos .cube 3D (17, 33 ou 65 pontos) feitos para imagens Rec.709. LUTs de \
+    let mut rows = vec![option_row(
+        p,
+        "lut",
+        "LUT",
+        hint,
+        t(
+            "Arquivos .cube 3D (17, 33 ou 65 pontos) feitos para imagens Rec.709. LUTs de \
                  conversão de câmera (S-Log, V-Log, LogC para Rec.709) esperam uma imagem log e \
                  deixam o jogo lavado. Vídeos e corridas mudam; o menu do jogo não. No menu do \
                  jogo (Esc), em Tela, dá para trocar a LUT e a intensidade jogando; a escolha \
                  guardada é a daqui.",
-                "3D .cube files (17, 33 or 65 points) made for Rec.709 pictures. Camera \
+            "3D .cube files (17, 33 or 65 points) made for Rec.709 pictures. Camera \
                  conversion LUTs (S-Log, V-Log, LogC to Rec.709) expect a log picture and wash \
                  the game out. Movies and races change; the game's menu does not. The game's \
                  menu (Esc) has the LUT and the intensity under Display, to switch them while \
                  playing; the choice kept is the one here.",
-            ),
-            lut_menu(p, &this.luts, chosen, cx),
         ),
-        option_row(
+        lut_menu(p, &this.luts, chosen, cx),
+    )];
+    // The intensity adjusts the LUT, so it shows under it, set in, only while one is chosen.
+    if chosen.is_some() {
+        rows.push(any(div().pl(px(20.)).child(option_row(
             p,
             "lut-amount",
             t("Intensidade", "Intensity"),
@@ -766,8 +767,10 @@ fn colour(
                 "Em 100% a imagem é a da LUT; abaixo disso, uma mistura com a original.",
                 "At 100% the picture is the LUT's; below that, a mix with the original.",
             ),
-            amount_menu(p, settings, chosen.is_none(), cx),
-        ),
+            amount_menu(p, settings, cx),
+        ))));
+    }
+    rows.extend([
         option_row(
             p,
             "saturation",
@@ -810,7 +813,7 @@ fn colour(
                 ),
             ),
         ),
-    ];
+    ]);
     let mut summary = match chosen {
         Some(file) => format!("{} · {}%", crate::luts::name(file), settings.lut_amount()),
         None => t("Desligada", "Off").to_string(),
@@ -937,13 +940,8 @@ fn lut_menu(
     }))
 }
 
-/// The intensity's menu, 100% down to 10% in steps of 10; disabled with no LUT.
-fn amount_menu(
-    p: &Palette,
-    settings: &Settings,
-    disabled: bool,
-    cx: &mut Context<Launcher>,
-) -> AnyElement {
+/// The intensity's menu, 100% down to 10% in steps of 10.
+fn amount_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
     let muted = p.muted;
     let current = settings.lut_amount();
     let launcher = cx.entity();
@@ -951,7 +949,7 @@ fn amount_menu(
         "lut-amount-menu",
         format!("{current}%"),
         tr!("Mudar a intensidade: {}%", "Change intensity: {}%", current),
-        disabled,
+        false,
     )
     .dropdown_menu(move |menu, _, _| {
         let mut menu = menu.min_w(px(140.));
