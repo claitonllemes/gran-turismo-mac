@@ -112,7 +112,7 @@ target_link_libraries(gt4hooks PRIVATE ps2runtime)
 add_executable(gs-replay runtime/tools/gs_replay.cpp)
 target_link_libraries(gs-replay PRIVATE ps2runtime)
 
-# lut-check: the window pass's colour LUT (#246) on dumped frames, and the generated test LUTs
+# lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)
 

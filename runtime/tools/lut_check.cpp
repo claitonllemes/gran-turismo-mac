@@ -1,11 +1,14 @@
-// lut-check: the colour LUT of the window pass (#246) on dumped frames, without a window.
+// lut-check: the colour grade and effects of the window pass (#246, #253, #252) on dumped frames, without a window.
 //
 //   lut-check --write-test-luts <dir>
 //       writes identity-33.cube, warm-33.cube and mono-33.cube (generated test LUTs, never committed)
-//   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent] [--out dir]
+//   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]
+//             [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--lines n] [--time passes] [--out dir]
 //       runs each frame (a --frames-dir dump) through the window pass at WxH (default 1920x1080, a scaled fit like the window's),
-//       once without grading and once through the LUT (none with `off`) and the saturation (50-150, #253), and prints how many
-//       pixels differ and by how much at most; --out keeps the graded pictures as PPM.
+//       once plain and once through the LUT (none with `off`), the saturation (50-150, #253) and the effects (0-100, #252; --lines
+//       is the display's height in GS lines for the CRT's scanlines, default 448), and prints how many pixels differ and by how
+//       much at most; --out keeps the graded pictures as PPM. --time runs each pass that many times, back to back into a private
+//       target, and prints the GPU time of one plain pass and of one graded pass.
 //
 // It uses the pipelines the display link draws with (ps2::window_pass), so an identity LUT at 100% must differ on no pixel.
 
@@ -25,7 +28,8 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: lut-check --write-test-luts <dir>\n"
-                 "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent] [--out dir]\n");
+                 "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]\n"
+                 "                 [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--lines n] [--time passes] [--out dir]\n");
     return 2;
 }
 
@@ -97,6 +101,9 @@ int main(int argc, char **argv) {
     std::vector<std::string> frames;
     std::uint32_t ow = 1920, oh = 1080;
     float amount = 1.0f, saturation = 1.0f;
+    ps2::DisplayEffects fx;
+    std::uint32_t lines = 448;
+    int passes = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--size" && i + 1 < argc) {
@@ -105,6 +112,13 @@ int main(int argc, char **argv) {
             amount = std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0);
         } else if (a == "--saturation" && i + 1 < argc) {
             saturation = std::clamp(std::atof(argv[++i]) / 100.0, 0.5, 1.5);
+        } else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt") && i + 1 < argc) {
+            const float v = static_cast<float>(std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0));
+            (a == "--sharpen" ? fx.sharpen : a == "--vignette" ? fx.vignette : a == "--grain" ? fx.grain : fx.crt) = v;
+        } else if (a == "--lines" && i + 1 < argc) {
+            lines = static_cast<std::uint32_t>(std::max(1, std::atoi(argv[++i])));
+        } else if (a == "--time" && i + 1 < argc) {
+            passes = std::max(1, std::atoi(argv[++i]));
         } else if (a == "--out" && i + 1 < argc) {
             out_dir = argv[++i];
         } else if (a.rfind("--", 0) == 0) {
@@ -125,6 +139,7 @@ int main(int argc, char **argv) {
     ps2::set_color_lut(cube != "off" ? &lut : nullptr);
     ps2::set_color_lut_amount(amount);
     ps2::set_color_saturation(saturation);
+    ps2::set_display_effects(fx);
     if (!out_dir.empty()) std::filesystem::create_directories(out_dir);
 
     int failed = 0;
@@ -137,9 +152,20 @@ int main(int argc, char **argv) {
             ++failed;
             continue;
         }
-        if (!ps2::window_pass(rgba.data(), w, h, ow, oh, false, plain) || !ps2::window_pass(rgba.data(), w, h, ow, oh, true, graded)) {
+        if (!ps2::window_pass(rgba.data(), w, h, ow, oh, false, plain, lines) || !ps2::window_pass(rgba.data(), w, h, ow, oh, true, graded, lines)) {
             std::fprintf(stderr, "%s: the window pass failed (no Metal device?)\n", frame.c_str());
             return 1;
+        }
+        if (passes) {
+            std::vector<std::uint32_t> scratch;
+            double plain_ms = 0.0, graded_ms = 0.0;
+            if (!ps2::window_pass(rgba.data(), w, h, ow, oh, false, scratch, lines, 0, passes, &plain_ms) ||
+                !ps2::window_pass(rgba.data(), w, h, ow, oh, true, scratch, lines, 0, passes, &graded_ms)) {
+                std::fprintf(stderr, "%s: the timed passes failed\n", frame.c_str());
+                return 1;
+            }
+            std::printf("%s %ux%u: GPU per pass, over %d passes: plain %.3f ms, graded %.3f ms (+%.3f)\n", frame.c_str(), ow, oh, passes, plain_ms,
+                        graded_ms, graded_ms - plain_ms);
         }
         std::uint64_t differ = 0;
         int worst = 0;

@@ -45,7 +45,7 @@ constexpr int kFramesInFlight = 3;
 // The presentation pipelines (#87). `readout` is the PCRTC: every picture pixel reads one texel of a target (at the scale) or of the GS memory
 // staging texture (1x), floor(origin + position * k); `scene` is the interlace weave (the previous read-out blended in, as the CPU path's
 // copy_frame does: the per-channel average rounded down) and the MetalFX input; `fit` samples with a linear filter to fill the fitted rectangle
-// of the window, with the menu overlay over it; `fit_lut` also shows the picture through the player's 3D LUT first (#246).
+// of the window, with the menu overlay over it; `fit_fx` also runs the player's colour grade and effects first (#246, #253, #252).
 NSString *const kSource = @R"MSL(
 #include <metal_stdlib>
 using namespace metal;
@@ -146,21 +146,53 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
     return float4(clamp(c, 0.0, 1.0), 1.0);
 }
 
-// Colour grading (#246): the picture's colour through a 3D LUT (RGBA16Float, red along x), mixed with the colour by `amount`, before
-// the overlay, which keeps its own colours. The eight lattice points around the colour are read and blended in fp32 rather than
-// sampled with the texture filter, whose fixed-point weights could move pixels by a step: an identity LUT then gives the picture back exactly (its
-// points are k / (N - 1), exact in half, and every step below is exact for them), as the check of the issue asks.
-// Saturation (#253) follows the LUT, around the colour's Rec.709 luma: below 1 plain, above 1 as vibrance, raised less where the colour
-// is already saturated (by 1 - (max - min)), so that red bodywork and the HUD's pure colours do not clip. The pass runs without a LUT
-// (`has_lut` 0, the lattice not read) when only the saturation is set; at 1 the colour is not touched.
-struct Grade { float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut; };
+// The window pass with anything on (#246, #253, #252): one pipeline for every combination, with uniform branches on each setting, so the binary
+// archive holds one pipeline and not one per combination. In order:
+// - Sharpen (#252): contrast-adaptive on the picture as it is sampled, from the four neighbours one picture texel away. The method is AMD
+//   FidelityFX CAS's (no code taken): the weight of the neighbours shrinks with the room the local minimum and maximum leave before
+//   black and white, relative to the maximum, so a hard edge (minimum near 0 or maximum near 1) and a flat area are pushed less than
+//   texture detail, and the result never leaves the local range by much. At 100 % the neighbours weigh -0.2 each, CAS's strongest.
+// - Colour grade (#246): the colour through a 3D LUT (RGBA16Float, red along x), mixed with the colour by `amount`. The eight lattice points
+//   around the colour are read and blended in fp32 rather than sampled with the texture filter, whose fixed-point weights could move pixels
+//   by a step: an identity LUT then gives the picture back exactly (its points are k / (N - 1), exact in half, and every step below is exact
+//   for them), as the check of the issue asks. `has_lut` 0 (a 1x1x1 texture bound) when only something else is on.
+// - Saturation (#253), around the colour's Rec.709 luma: below 1 plain, above 1 as vibrance, raised less where the colour is already
+//   saturated (by 1 - (max - min)), so that red bodywork and the HUD's pure colours do not clip; at 1 the colour is not touched.
+// - Vignette (#252): darkens towards the corners of the picture, round on the screen (aspect-correct), 65 % darker in the corners at 100 %.
+// - Film grain (#252): luminance noise from a hash of the window pixel and the frame counter (no texture), triangular between -1 and 1,
+//   +-0.09 at 100 % and weaker in highlights.
+// - CRT (#252): scanlines that follow the game's output lines (`lines`, 448 or 224), the beam's profile (bright at a line's centre, dark
+//   between lines) averaged over the window pixel's height; then an aperture grille, each window column favouring red, green or blue.
+//   Three quarters of the light both take is given back. Below 3 window pixels per game line the scanlines fade out, gone at 2.5, and the
+//   mask stays: at 1080p (448 lines, 2.4 pixels each) the lines beat with the pixel grid every ~5 lines however they are filtered
+//   (measured on a flat grey frame: line peaks 122-145, troughs 81-105; at 1440p 135-149 and 77-92, at 4K 145-153 and 73-81).
+// The menu overlay comes last and keeps its own colours.
+struct Fx {
+    float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut;
+    float sharpen; float vignette; float grain; float crt; float2 view; float lines; uint frame;
+};
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
 
-fragment float4 fit_lut_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]],
-                           texture3d<float, access::read> lut [[texture(2)]], constant uint2 &osize [[buffer(0)]], constant Grade &k [[buffer(1)]]) {
+static uint pcg(uint v) {
+    const uint s = v * 747796405u + 2891336453u;
+    const uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]],
+                          texture3d<float, access::read> lut [[texture(2)]], constant uint2 &osize [[buffer(0)]], constant Fx &k [[buffer(1)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = t.sample(s, in.uv).rgb;
+    if (k.sharpen > 0.0) {
+        const float2 d = 1.0 / float2(t.get_width(), t.get_height());
+        const float3 up = t.sample(s, in.uv - float2(0.0, d.y)).rgb, down = t.sample(s, in.uv + float2(0.0, d.y)).rgb;
+        const float3 left = t.sample(s, in.uv - float2(d.x, 0.0)).rgb, right = t.sample(s, in.uv + float2(d.x, 0.0)).rgb;
+        const float3 mn = min(c, min(min(up, down), min(left, right))), mx = max(c, max(max(up, down), max(left, right)));
+        const float3 room = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, float3(1.0 / 1024.0))));
+        const float3 w = room * (-0.2 * k.sharpen);
+        c = (c + w * (up + down + left + right)) / (1.0 + 4.0 * w);
+    }
     if (k.has_lut != 0) {
         const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
         const float3 base = min(floor(p), k.last - 1.0), f = p - base;
@@ -179,6 +211,30 @@ fragment float4 fit_lut_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)
         const float spread = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
         const float sat = k.saturation < 1.0 ? k.saturation : 1.0 + (k.saturation - 1.0) * saturate(1.0 - spread);
         c = l + (c - l) * sat;
+    }
+    if (k.vignette > 0.0) {
+        const float2 shape = float2(k.view.x / k.view.y, 1.0);
+        const float r = length((in.uv - 0.5) * shape) / length(0.5 * shape);  // 1 in the corners
+        const float f = smoothstep(0.3, 1.0, r);
+        c *= 1.0 - 0.65 * k.vignette * f * f;
+    }
+    if (k.grain > 0.0) {
+        const uint2 p = uint2(in.position.xy);
+        const uint h = pcg(p.x + pcg(p.y + pcg(k.frame)));
+        const float n = float((h >> 16) + (h & 0xFFFFu)) / 65535.0 - 1.0;
+        const float l = saturate(dot(c, float3(0.2126, 0.7152, 0.0722)));
+        c += n * (0.09 * k.grain * (1.0 - 0.7 * l));
+    }
+    if (k.crt > 0.0) {
+        // The profile 0.5 - 0.5 cos(2 pi y) (1 at a line's centre, 0 between lines), averaged over the window pixel's span [a, b] of game lines.
+        const float fp = k.lines / k.view.y, y = in.uv.y * k.lines;
+        const float a = y - 0.5 * fp, b = y + 0.5 * fp;
+        const float beam = 0.5 - (sin(2.0 * M_PI_F * b) - sin(2.0 * M_PI_F * a)) / (4.0 * M_PI_F * fp);
+        const float depth = 0.55 * k.crt * smoothstep(2.5, 3.0, 1.0 / fp), m = 0.25 * k.crt;
+        float3 mask = float3(1.0 - m);
+        mask[uint(in.position.x) % 3u] = 1.0;
+        const float kept = (1.0 - 0.5 * depth) * (1.0 - 2.0 * m / 3.0);  // the mean light left
+        c *= (1.0 - depth * (1.0 - beam)) * mask / (0.25 + 0.75 * kept);
     }
     if (osize.x != 0) {
         const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
@@ -204,11 +260,12 @@ struct DispSlot {
 };
 
 // What the render thread hands to the display link: the picture of a frame (read-out, weave and MetalFX done), with the aspect it is shown at
-// (width over height: 4:3, 16:9, or a race at the screen's shape, #136).
+// (width over height: 4:3, 16:9, or a race at the screen's shape, #136) and the display's height in GS lines (the CRT effect's scanlines, #252).
 struct Shown {
     id<MTLTexture> texture = nil;
     float aspect = 4.0f / 3.0f;
     std::uint64_t seq = 0;
+    std::uint32_t lines = 448;
 };
 
 constexpr int kPacingBuckets = 64;
@@ -226,7 +283,7 @@ struct Backend {
     id<MTLRenderPipelineState> readout_rgba = nil;  // -> the read-out
     id<MTLRenderPipelineState> scene_rgba = nil;    // -> the woven picture, MetalFX's input
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
-    id<MTLRenderPipelineState> fit_lut_bgra = nil;  // -> the drawable, through the colour LUT (#246)
+    id<MTLRenderPipelineState> fit_fx_bgra = nil;   // -> the drawable, through the colour grade and effects (#246, #252)
     id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
     bool ok = false;
@@ -311,16 +368,23 @@ struct GradeState {
     float domain_min[3] = {0.0f, 0.0f, 0.0f}, domain_scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<float> amount{1.0f};
     std::atomic<float> saturation{1.0f};  // #253
-    id<MTLTexture> none = nil;            // bound at the LUT's slot when only the saturation is set (never read)
+    // The effects (#252), 0 to 1 each; 0 is off.
+    std::atomic<float> sharpen{0.0f}, vignette{0.0f}, grain{0.0f}, crt{0.0f};
+    id<MTLTexture> none = nil;  // bound at the LUT's slot when no LUT is on (never read)
 };
 GradeState grade;
 
-// The fragment bytes of `fit_lut_fs` (MSL `Grade`).
-struct GradeArgs {
+// The fragment bytes of `fit_fx_fs` (MSL `Fx`).
+struct FxArgs {
     float domain_min[4], domain_scale[4];
     float last, amount, saturation;
     std::uint32_t has_lut;
+    float sharpen, vignette, grain, crt;
+    float view[2];
+    float lines;
+    std::uint32_t frame;
 };
+static_assert(sizeof(FxArgs) == 80, "FxArgs must match the MSL Fx");
 
 id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t> &half, std::uint32_t n) {
     MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
@@ -393,10 +457,10 @@ void build_pipelines() {
         g->readout_rgba = make_pipeline(lib, @"readout_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->scene_rgba = make_pipeline(lib, @"scene_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
-        g->fit_lut_bgra = make_pipeline(lib, @"fit_lut_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
+        g->fit_fx_bgra = make_pipeline(lib, @"fit_fx_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
-        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_lut_bgra && g->movie_deint && g->movie_scale;
+        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -440,36 +504,46 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
     [enc endEncoding];
 }
 
-// The window pass: `picture` fitted into `view` of `to` with the overlay over it, through the colour LUT when `graded` and one is set
-// with an amount above 0 (#246), and with the saturation when it is not 100 % (#253). Without either it is the plain `fit_fs` pass, bound
-// as before the LUT existed.
+// The window pass: `picture` fitted into `view` of `to` with the overlay over it. When `graded`, through the colour LUT when one is set with an
+// amount above 0 (#246), the saturation when it is not 100 % (#253) and the effects above 0 (#252), with `lines` the display's height in GS
+// lines and `frame` the grain's seed; with none of them on it is the plain `fit_fs` pass, bound as before any of them existed.
 void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view,
-              NSString *label, bool graded) {
+              NSString *label, bool graded, std::uint32_t lines, std::uint32_t frame) {
     id<MTLTexture> lut = nil;
-    GradeArgs args{};
+    FxArgs args{};
+    bool on = false;
     if (graded) {
         std::lock_guard<std::mutex> lock(grade.mutex);
         const float amount = grade.amount.load(std::memory_order_relaxed);
         args.saturation = grade.saturation.load(std::memory_order_relaxed);
+        args.sharpen = grade.sharpen.load(std::memory_order_relaxed);
+        args.vignette = grade.vignette.load(std::memory_order_relaxed);
+        args.grain = grade.grain.load(std::memory_order_relaxed);
+        args.crt = grade.crt.load(std::memory_order_relaxed);
         if (grade.texture && amount > 0.0f) {
             lut = grade.texture;
             args.has_lut = 1;
             for (int c = 0; c < 3; ++c) args.domain_min[c] = grade.domain_min[c], args.domain_scale[c] = grade.domain_scale[c];
             args.last = static_cast<float>(grade.texture.width - 1);
             args.amount = amount;
-        } else if (args.saturation != 1.0f) {
+        }
+        on = args.has_lut || args.saturation != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f;
+        if (on && !lut) {
             if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
             lut = grade.none;
         }
     }
-    if (!lut) {
+    if (!on) {
         draw_picture(cb, g->fit_bgra, picture, overlay, to, MTLLoadActionClear, view, osize, sizeof(std::uint32_t) * 2, label);
         return;
     }
+    args.view[0] = static_cast<float>(view.width), args.view[1] = static_cast<float>(view.height);
+    args.lines = static_cast<float>(std::max(1u, lines));
+    args.frame = frame;
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(to, MTLLoadActionClear)];
     enc.label = label;
     [enc setViewport:view];
-    [enc setRenderPipelineState:g->fit_lut_bgra];
+    [enc setRenderPipelineState:g->fit_fx_bgra];
     [enc setFragmentTexture:picture atIndex:0];
     [enc setFragmentTexture:overlay ? overlay : picture atIndex:1];
     [enc setFragmentTexture:lut atIndex:2];
@@ -910,7 +984,7 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
             --g->mail_n;
             g->dropped.fetch_add(1);
         }
-        g->mail[g->mail_n++] = Shown{shown, aspect, ++g->mail_seq};
+        g->mail[g->mail_n++] = Shown{shown, aspect, ++g->mail_seq, src.height};
     }
     return true;
 }
@@ -983,7 +1057,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             b->next_dslot = (b->next_dslot + 1) % kFramesInFlight;
             std::uint32_t osize[2] = {0, 0};
             id<MTLTexture> overlay = overlay_for(slot, osize);
-            fit_pass(cb, f.texture, overlay, osize, drawable.texture, view, @"Fit", true);
+            fit_pass(cb, f.texture, overlay, osize, drawable.texture, view, @"Fit", true, f.lines, static_cast<std::uint32_t>(b->ticks.load(std::memory_order_relaxed)));
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] window pass: %s\n", done.error.localizedDescription.UTF8String);
@@ -1128,19 +1202,28 @@ void set_color_lut_amount(float amount) { grade.amount.store(std::clamp(amount, 
 
 void set_color_saturation(float saturation) { grade.saturation.store(std::clamp(saturation, 0.5f, 1.5f), std::memory_order_relaxed); }
 
+void set_display_effects(float sharpen, float vignette, float grain, float crt) {
+    grade.sharpen.store(std::clamp(sharpen, 0.0f, 1.0f), std::memory_order_relaxed);
+    grade.vignette.store(std::clamp(vignette, 0.0f, 1.0f), std::memory_order_relaxed);
+    grade.grain.store(std::clamp(grain, 0.0f, 1.0f), std::memory_order_relaxed);
+    grade.crt.store(std::clamp(crt, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
-                 std::vector<std::uint32_t> &out) {
+                 std::uint32_t lines, std::uint32_t frame, std::vector<std::uint32_t> &out, int passes, double *gpu_ms) {
     if (!g || !rgba || !width || !height || !out_w || !out_h) return false;
     if (!pipelines_ready(true)) return false;
+    passes = std::max(1, passes);
     bool done = false;
     @autoreleasepool {
         id<MTLTexture> picture = texture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead, MTLStorageModeShared);
         [picture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:static_cast<NSUInteger>(width) * 4];
         id<MTLTexture> to = texture(MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget, MTLStorageModeShared);
+        const std::uint32_t osize[2] = {0, 0};
+        const MTLViewport view{0.0, 0.0, double(out_w), double(out_h), 0.0, 1.0};
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         cb.label = @"Window pass check";
-        const std::uint32_t osize[2] = {0, 0};
-        fit_pass(cb, picture, nil, osize, to, MTLViewport{0.0, 0.0, double(out_w), double(out_h), 0.0, 1.0}, @"Fit check", graded);
+        fit_pass(cb, picture, nil, osize, to, view, @"Fit check", graded, lines, frame);
         [cb commit];
         [cb waitUntilCompleted];
         if (cb.status == MTLCommandBufferStatusCompleted) {
@@ -1148,6 +1231,33 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
             [to getBytes:out.data() bytesPerRow:static_cast<NSUInteger>(out_w) * 4 fromRegion:MTLRegionMake2D(0, 0, out_w, out_h) mipmapLevel:0];
             for (std::uint32_t &px : out) px = (px & 0xFF00FF00u) | ((px >> 16) & 0xFFu) | ((px & 0xFFu) << 16);  // BGRA -> RGBA
             done = true;
+        }
+        // Timing: into a private target like the drawable, the passes in groups of ten per command buffer, committed back to back so the
+        // GPU stays busy (and its clock up); a pass's time is the span from the first group's start to the last one's end over the passes.
+        // Command buffers queued together overlap on the GPU, so their own start and end times would count the waits too.
+        if (done && gpu_ms && passes > 1) {
+            // The picture and the target private, as the game's read-out and the drawable are (a shared texture is laid out linearly).
+            id<MTLTexture> target = texture(MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+            id<MTLTexture> source = texture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead, MTLStorageModePrivate);
+            id<MTLCommandBuffer> copy = [g->queue commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [copy blitCommandEncoder];
+            [blit copyFromTexture:picture toTexture:source];
+            [blit endEncoding];
+            [copy commit];
+            constexpr int kGroup = 10;
+            const int groups = (passes + kGroup - 1) / kGroup;
+            id<MTLCommandBuffer> first = nil, last = nil;
+            for (int i = 0; i < groups; ++i) {
+                id<MTLCommandBuffer> t = [g->queue commandBuffer];
+                t.label = @"Window pass timing";
+                for (int j = 0; j < kGroup; ++j) fit_pass(t, source, nil, osize, target, view, @"Fit timing", graded, lines, frame + static_cast<std::uint32_t>(j));
+                [t commit];
+                if (!first) first = t;
+                last = t;
+            }
+            [last waitUntilCompleted];
+            [first waitUntilCompleted];
+            *gpu_ms = (last.GPUEndTime - first.GPUStartTime) * 1000.0 / (groups * kGroup);
         }
     }
     return done;

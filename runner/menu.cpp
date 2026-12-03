@@ -52,6 +52,8 @@ std::vector<std::string> g_luts;
 std::string g_lut;
 int g_lut_amount = 100;
 int g_saturation = 100;  // #253, 50-150
+// The window pass's effects (#252), 0-100 each, 0 off.
+int g_sharpen = 0, g_vignette = 0, g_grain = 0, g_crt = 0;
 
 // Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
 // preferred languages, English when neither is there.
@@ -252,6 +254,16 @@ bool no_states() { return !states_enabled(); }
 
 std::string percent(int value) { return std::to_string(value) + "%"; }
 
+// An effect's intensity (#252): Off at 0, else the percent.
+std::string effect_value(int value) { return value ? percent(value) : std::string(t("Desligado", "Off")); }
+
+// One step of an effect's intensity, applied to the window pass at once with the other three.
+void step_effect(int &value, int step) {
+    value = std::clamp(value + step * 10, 0, 100);
+    ps2::set_display_effects({static_cast<float>(g_sharpen) / 100.0f, static_cast<float>(g_vignette) / 100.0f, static_cast<float>(g_grain) / 100.0f,
+                              static_cast<float>(g_crt) / 100.0f});
+}
+
 const Option kOptions[] = {
     // Home: what a pause is usually for.
     {.section = kHome, .label_pt = "Continuar", .label_en = "Resume", .hint_pt = "Volta ao jogo de onde parou.",
@@ -328,6 +340,35 @@ const Option kOptions[] = {
          g_saturation = std::clamp(g_saturation + step * 10, 50, 150);
          ps2::set_color_saturation(static_cast<float>(g_saturation) / 100.0f);
      }},
+    // The effects (#252), after the colours, in the order the window pass runs them.
+    {.section = kDisplay, .label_pt = "Nitidez", .label_en = "Sharpen",
+     .hint_pt = "Realça os detalhes, mais nas texturas que nas bordas. Com MetalFX, que já realça, comece baixo. "
+                "Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "Brings out detail, more in textures than on edges. MetalFX already sharpens: with it, start low. "
+                "It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_sharpen); },
+     .change = [](int step) { step_effect(g_sharpen, step); }},
+    {.section = kDisplay, .label_pt = "Vinheta", .label_en = "Vignette",
+     .hint_pt = "Escurece os cantos da imagem. Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "Darkens the corners of the picture. It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_vignette); },
+     .change = [](int step) { step_effect(g_vignette, step); }},
+    {.section = kDisplay, .label_pt = "Granulação", .label_en = "Film grain",
+     .hint_pt = "Grão de filme que muda a cada quadro, mais fraco no claro. Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "Film grain that changes every frame, weaker in bright parts. It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_grain); },
+     .change = [](int step) { step_effect(g_grain, step); }},
+    {.section = kDisplay, .label_pt = "CRT", .label_en = "CRT",
+     .hint_pt = "Linhas de varredura e a máscara de uma TV de tubo; o HUD do jogo também as ganha, este menu não. "
+                "Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "Scanlines and a tube TV's mask; the game's HUD gets them too, this menu does not. "
+                "It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_crt); },
+     .change = [](int step) { step_effect(g_crt, step); }},
 
     // Sound.
     {.section = kSound, .label_pt = "Volume", .label_en = "Volume", .hint_pt = "O volume do jogo, de 0 a 100%.",
@@ -520,6 +561,10 @@ void init(const Config &config, Actions actions) {
     g_lut = config.lut;
     g_lut_amount = std::clamp(config.lut_amount, 0, 100);
     g_saturation = std::clamp(config.saturation, 50, 150);
+    g_sharpen = std::clamp(config.sharpen, 0, 100);
+    g_vignette = std::clamp(config.vignette, 0, 100);
+    g_grain = std::clamp(config.grain, 0, 100);
+    g_crt = std::clamp(config.crt, 0, 100);
     g_pt = detect_portuguese();
 }
 

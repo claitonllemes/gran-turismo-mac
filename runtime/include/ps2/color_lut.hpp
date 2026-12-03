@@ -34,10 +34,21 @@ void set_color_lut_amount(float amount);
 // no LUT either the window pass is the plain one). Above 1 it works as vibrance: colours that are already saturated rise less.
 void set_color_saturation(float saturation);
 
-// The window pass on a picture, for checks (tools/lut-check, #246): `rgba` (width x height) fitted to out_w x out_h with the
-// pipelines the display link draws with, through the LUT and saturation set above when `graded`, read back as RGBA. No overlay.
-// Needs PS2_GS_RENDERER=hw; waits for the pipelines and the GPU.
-bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
-                 std::vector<std::uint32_t> &out);
+// Post-processing effects of the window pass (#252), after the colour grade and before the menu overlay, display-only like the LUT:
+// each 0 to 1, 0 off; with all at 0, no LUT and the saturation at 1 the window pass is the plain one. Any thread.
+struct DisplayEffects {
+    float sharpen = 0.0f;   // contrast-adaptive sharpening of the picture
+    float vignette = 0.0f;  // darker corners
+    float grain = 0.0f;     // film grain, new at every display tick
+    float crt = 0.0f;       // scanlines on the game's output lines and an aperture-grille mask
+};
+void set_display_effects(const DisplayEffects &effects);
 
+// The window pass on a picture, for checks (tools/lut-check, #246, #252): `rgba` (width x height) fitted to out_w x out_h with the
+// pipelines the display link draws with, through the LUT, saturation and effects set above when `graded`, read back as RGBA. No
+// overlay. `lines` is the display's height in GS lines (the CRT's scanlines) and `frame` the grain's seed. With `passes` above 1 the
+// pass runs that many times and `gpu_ms`, when given, gets the GPU time of one (their span over their number). Needs PS2_GS_RENDERER=hw; waits for the
+// pipelines and the GPU.
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
+                 std::vector<std::uint32_t> &out, std::uint32_t lines = 448, std::uint32_t frame = 0, int passes = 1, double *gpu_ms = nullptr);
 }
