@@ -1,8 +1,8 @@
 [package]
 name = "gt4-launcher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Launcher do Gran Turismo 4 para macOS, em GPUI"
+description = "Gran Turismo 4 launcher for macOS, in GPUI"
 license = "MIT"
 publish = false
 
