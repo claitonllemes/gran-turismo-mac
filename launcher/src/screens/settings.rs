@@ -27,7 +27,7 @@ use prep::tr;
 
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
-use crate::settings::{Resolution, Settings};
+use crate::settings::{NEW_PROGRESS_EDITOR, Resolution, Settings};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note, small};
@@ -200,6 +200,7 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
         Icon::Back,
         t("Início", "Home"),
         false,
+        false,
         k,
         inner,
     )
@@ -211,6 +212,7 @@ pub fn sidebar(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> gpui
             tab.icon(),
             tab.label(),
             tab == current,
+            tab == Tab::Card && this.backend.settings.is_new(NEW_PROGRESS_EDITOR),
             k,
             inner,
         )
@@ -495,6 +497,7 @@ fn item(
     icon: Icon,
     label: &'static str,
     active: bool,
+    new: bool,
     k: f32,
     inner: f32,
 ) -> gpui::Stateful<gpui::Div> {
@@ -508,6 +511,7 @@ fn item(
         .flex()
         .flex_row()
         .flex_none()
+        .relative()
         .items_center()
         .gap(px(12.))
         .h(px(ITEM))
@@ -532,6 +536,15 @@ fn item(
             }
         })
         .child(img(crate::art::icon(icon, shade)).flex_none().size(px(18.)))
+        // On the icon's top right corner, so it shows collapsed too.
+        .when(new, |row| {
+            row.child(
+                new_dot(p)
+                    .absolute()
+                    .left(px((ITEM - 18.) / 2. + 15.))
+                    .top(px((ITEM - 18.) / 2. - 2.)),
+            )
+        })
         .when(k > 0., |row| {
             row.child(
                 div()
@@ -542,6 +555,11 @@ fn item(
                     .child(label),
             )
         })
+}
+
+/// The dot that marks something new: a sidebar section or a panel title.
+pub(crate) fn new_dot(p: &Palette) -> gpui::Div {
+    div().flex_none().size(px(6.)).rounded_full().bg(p.accent)
 }
 
 /// A sidebar row's height, and its side collapsed.
@@ -926,6 +944,8 @@ fn advanced(
 /// on each frame they are drawn.
 pub struct Fold {
     pub open: bool,
+    /// A dot after the title: the panel holds a feature the player has not looked at yet.
+    pub new: bool,
     changed: Option<Instant>,
     /// Grows with each change, so each animation is a new element and starts from its beginning.
     turn: u32,
@@ -943,6 +963,7 @@ impl Fold {
     pub fn new(open: bool) -> Fold {
         Fold {
             open,
+            new: false,
             changed: None,
             turn: 0,
             height: Rc::new(Cell::new(0.)),
@@ -1017,10 +1038,15 @@ pub(crate) fn fold(
         .child(
             div()
                 .flex_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
                 .text_size(px(11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
-                .child(title.to_uppercase()),
+                .child(title.to_uppercase())
+                .when(state.new, |title| title.child(new_dot(p))),
         )
         .when(!open, |row| row.child(small(p, summary)))
         .child(

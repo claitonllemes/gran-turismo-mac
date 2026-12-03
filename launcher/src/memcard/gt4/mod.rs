@@ -278,7 +278,8 @@ impl Gt4Save {
         }
     }
 
-    /// The test's best time in ms, if it has one.
+    /// The test's best time in ms, if it has one (the tests check the records medals write).
+    #[cfg(test)]
     pub fn best_time(&self, test: &LicenseTest) -> Option<u32> {
         let time = get32(&self.payload, self.ranking(test));
         (time != NO_TIME).then_some(time)

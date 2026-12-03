@@ -52,11 +52,9 @@ pub struct State {
     gt4: Option<Result<gt4::Editor, String>>,
     /// The disc's license tests, read once.
     licenses: Option<Result<Vec<memcard::gt4::License>, String>>,
-    /// The player's name field, made at the first render with a window, and the name last put
-    /// in it from the save (typing does not put it back).
-    name_input: Option<gpui::Entity<gpui_component::input::InputState>>,
-    name_subscription: Option<gpui::Subscription>,
-    name_shown: String,
+    /// The GT4 save's name and game day fields.
+    name: Option<gt4::Field>,
+    day: Option<gt4::Field>,
     /// The four panels start folded and at most one is open; they go back to folded when the
     /// launcher restarts.
     saves_panel: Fold,
@@ -84,9 +82,8 @@ impl Default for State {
             working: 0,
             gt4: None,
             licenses: None,
-            name_input: None,
-            name_subscription: None,
-            name_shown: String::new(),
+            name: None,
+            day: None,
             saves_panel: Fold::default(),
             gt4_panel: Fold::default(),
             backups_panel: Fold::default(),
@@ -514,7 +511,8 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<Launcher>,
 ) -> Vec<AnyElement> {
-    gt4::name_field(this, window, cx);
+    gt4::fields(this, window, cx);
+    gt4::new_dot(this);
     let playing = this.backend.busy == Busy::Playing;
     let state = &this.card;
     let mut out: Vec<AnyElement> = Vec::new();

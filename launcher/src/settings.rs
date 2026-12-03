@@ -48,7 +48,12 @@ pub struct Settings {
     /// How many of the memory card backups the launcher makes by itself (before an import or a
     /// restore) it keeps; `None` keeps them all. The player's own backups never count (#181).
     pub card_backups: Option<u32>,
+    /// The new features the player has already looked at: a dot marks the others (`NEW_*`).
+    pub seen: Vec<String>,
 }
+
+/// The GT4 save editor's panel on the Memory card screen (#227).
+pub const NEW_PROGRESS_EDITOR: &str = "progress-editor";
 
 /// The choices for [`Settings::card_backups`]; 10 by default, about 85 MB of 8 MiB cards.
 pub const CARD_BACKUPS: [Option<u32>; 4] = [Some(5), Some(10), Some(20), None];
@@ -70,6 +75,7 @@ impl Default for Settings {
             controller: Pad::default(),
             sidebar_collapsed: false,
             card_backups: Some(10),
+            seen: Vec::new(),
         }
     }
 }
@@ -306,6 +312,11 @@ impl Settings {
         let partial = root.join(format!("{FILE}.partial"));
         fs::write(&partial, serde_json::to_string_pretty(self)?)?;
         fs::rename(partial, root.join(FILE))
+    }
+
+    /// The player has not looked at `feature` yet.
+    pub fn is_new(&self, feature: &str) -> bool {
+        !self.seen.iter().any(|seen| seen == feature)
     }
 
     /// Whether `gt4-run` gets `--upscale metalfx`: the setting, or a resolution that needs it (4K).

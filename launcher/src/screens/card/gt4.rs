@@ -3,8 +3,8 @@
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
 use gpui::{
-    AnyElement, AppContext, Context, ParentElement, SharedString, Styled, Window, div, img,
-    prelude::FluentBuilder, px,
+    AnyElement, AppContext, Context, Entity, ParentElement, SharedString, Styled, Subscription,
+    Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::Button;
@@ -20,8 +20,9 @@ use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::memcard::SaveDir;
 use crate::memcard::gt4::{
-    Gt4Save, License, LicenseTest, MAX_CREDITS, Medal, NAME_LETTERS, clock_date, valid_name,
+    Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, clock_date, valid_name,
 };
+use crate::settings::NEW_PROGRESS_EDITOR;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note};
 
@@ -32,11 +33,7 @@ pub struct Editor {
 }
 
 /// The credits the menu offers.
-const CREDITS: [u64; 5] = [1_000_000, 10_000_000, 50_000_000, 100_000_000, MAX_CREDITS];
-/// The days the menu moves the game by.
-const DAYS: [i64; 6] = [7, 30, 100, 365, -7, -30];
-/// The hidden codes need a year of game days (#168).
-const CODES_DAY: u32 = 365;
+const CREDITS: [u64; 4] = [1_000_000, 10_000_000, 50_000_000, 100_000_000];
 
 /// After a read: keeps the editor's changes while the card holds the same save, else takes the
 /// save as read.
@@ -51,48 +48,157 @@ pub fn update(state: &mut State, read: Result<Option<(SaveDir, Gt4Save)>, String
     };
 }
 
-/// Makes the name field once, and puts the save's name in it when the save's name changed by
-/// anything but typing (a read, Discard).
-pub fn name_field(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+/// A text field of the panel, made at the first render with a window, and the value last put in
+/// it from the save (typing does not put it back).
+pub struct Field {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+    shown: String,
+}
+
+impl Field {
+    fn new(
+        placeholder: &'static str,
+        valid: fn(&str) -> bool,
+        on_event: fn(
+            &mut Launcher,
+            &Entity<InputState>,
+            &InputEvent,
+            &mut Window,
+            &mut Context<Launcher>,
+        ),
+        window: &mut Window,
+        cx: &mut Context<Launcher>,
+    ) -> Field {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .validate(move |text, _| valid(text))
+        });
+        let subscription = cx.subscribe_in(&input, window, on_event);
+        Field {
+            input,
+            _subscription: subscription,
+            shown: String::new(),
+        }
+    }
+
+    /// Puts `value` in the field when the save's value changed by anything but typing.
+    fn show(&mut self, value: String, window: &mut Window, cx: &mut Context<Launcher>) {
+        if self.shown != value {
+            self.shown = value.clone();
+            self.input
+                .update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+    }
+
+    /// The field drawn like the menu buttons (`menu_button`).
+    fn element(&self, locked: bool, p: &Palette) -> AnyElement {
+        any(div().w(px(150.)).child(
+            gpui::Styled::h(Input::new(&self.input).disabled(locked), px(34.))
+                .bg(p.panel)
+                .rounded(px(9.))
+                .pl(px(14.))
+                .pr(px(10.))
+                .text_size(px(14.)),
+        ))
+    }
+}
+
+/// A game day as typed: up to four digits (the editor keeps at most 9,999 days).
+fn valid_day(text: &str) -> bool {
+    text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The panel's dot (and the sidebar's) until the player opens the panel, or until the card turns
+/// out to hold no GT4 save.
+pub fn new_dot(this: &mut Launcher) {
+    let settings = &this.backend.settings;
+    let new = settings.is_new(NEW_PROGRESS_EDITOR);
+    let state = &this.card;
+    if new && (state.gt4_panel.open || (state.card.is_some() && state.gt4.is_none())) {
+        let mut next = settings.clone();
+        next.seen.push(NEW_PROGRESS_EDITOR.into());
+        if let Err(error) = this.backend.save_settings(next.clone()) {
+            // Kept for this run all the same, so the dot does not try again at every frame.
+            log::warn!("could not save the seen features: {error}");
+            this.backend.settings.seen = next.seen;
+        }
+    }
+    this.card.gt4_panel.new = this.backend.settings.is_new(NEW_PROGRESS_EDITOR);
+}
+
+/// Sets the game day typed in the day field; an empty field gets the save's day back.
+fn apply_day(this: &mut Launcher, typed: &str) {
+    let Some(Ok(editor)) = &mut this.card.gt4 else {
+        return;
+    };
+    match typed.parse::<u32>() {
+        Ok(days) if days != editor.save.days() => {
+            editor.save.set_days(days);
+            this.notice = None;
+        }
+        _ => {
+            if let Some(field) = &mut this.card.day {
+                field.shown.clear();
+            }
+        }
+    }
+}
+
+/// Makes the name and day fields once, and puts the save's values in them.
+pub fn fields(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
     let Some(Ok(editor)) = &this.card.gt4 else {
         return;
     };
-    let name = editor.save.name();
-    let input = match &this.card.name_input {
-        Some(input) => input.clone(),
-        None => {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(t("Nome", "Name"))
-                    .validate(|text, _| valid_name(text))
-            });
-            let subscription = cx.subscribe_in(
-                &input,
-                window,
-                |this: &mut Launcher, input, event: &InputEvent, _, cx| {
-                    if !matches!(event, InputEvent::Change) {
-                        return;
+    let (name, days) = (editor.save.name(), editor.save.days().to_string());
+    if this.card.name.is_none() {
+        this.card.name = Some(Field::new(
+            t("Nome", "Name"),
+            valid_name,
+            |this, input, event, _, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let typed = input.read(cx).value().to_string();
+                if let Some(Ok(editor)) = &mut this.card.gt4
+                    && editor.save.name() != typed
+                    && editor.save.set_name(&typed)
+                {
+                    if let Some(field) = &mut this.card.name {
+                        field.shown = typed;
                     }
-                    let typed = input.read(cx).value().to_string();
-                    if let Some(Ok(editor)) = &mut this.card.gt4
-                        && editor.save.name() != typed
-                        && editor.save.set_name(&typed)
-                    {
-                        this.card.name_shown = typed;
-                        this.notice = None;
-                        cx.notify();
-                    }
-                },
-            );
-            this.card.name_input = Some(input.clone());
-            this.card.name_subscription = Some(subscription);
-            this.card.name_shown = String::new();
-            input
-        }
-    };
-    if this.card.name_shown != name {
-        this.card.name_shown = name.clone();
-        input.update(cx, |state, cx| state.set_value(name, window, cx));
+                    this.notice = None;
+                    cx.notify();
+                }
+            },
+            window,
+            cx,
+        ));
+    }
+    if this.card.day.is_none() {
+        this.card.day = Some(Field::new(
+            t("Dia", "Day"),
+            valid_day,
+            // The day is set on Enter or when the field loses focus, not per digit: going back
+            // takes diary days out, so typing 3 on the way to 365 would empty the diary.
+            |this, input, event, _, cx| {
+                if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    return;
+                }
+                let typed = input.read(cx).value().to_string();
+                apply_day(this, &typed);
+                cx.notify();
+            },
+            window,
+            cx,
+        ));
+    }
+    if let Some(field) = &mut this.card.name {
+        field.show(name, window, cx);
+    }
+    if let Some(field) = &mut this.card.day {
+        field.show(days, window, cx);
     }
 }
 
@@ -119,6 +225,11 @@ fn set_medals(
 }
 
 fn write(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    // A day typed without Enter still counts.
+    if let Some(field) = &this.card.day {
+        let typed = field.input.read(cx).value().to_string();
+        apply_day(this, &typed);
+    }
     if this.backend.busy == crate::state::Busy::Playing {
         this.attempt(
             Err(t(
@@ -167,13 +278,12 @@ fn credits(value: u64) -> String {
     format!("{out} Cr")
 }
 
-/// The game's date and how many days have gone by.
+/// The game's calendar date (the day count is in the field).
 fn day(save: &Gt4Save) -> String {
     let (year, month, day) = save.date();
-    let days = save.days();
     tr!(
-        "{day:02}/{month:02}/{year} · dia {days}",
-        "{year}-{month:02}-{day:02} · day {days}"
+        "Data no jogo: {day:02}/{month:02}/{year}",
+        "Date in the game: {year}-{month:02}-{day:02}"
     )
 }
 
@@ -209,12 +319,6 @@ fn medal_name(medal: Medal) -> &'static str {
         Medal::Passed => t("Passou", "Passed"),
         Medal::None => t("Sem medalha", "No medal"),
     }
-}
-
-/// `1:02.345`.
-fn time(ms: u32) -> String {
-    let (minutes, seconds, ms) = (ms / 60_000, ms / 1000 % 60, ms % 1000);
-    format!("{minutes}:{seconds:02}.{ms:03}")
 }
 
 /// How many tests have each medal: `16 ouro`, `10 ouro · 6 sem medalha`.
@@ -348,7 +452,7 @@ pub fn panel(
                 )
                 .my(px(8.))));
             }
-            if let Some(input) = &state.name_input {
+            if let Some(field) = &state.name {
                 rows.push(option_row(
                     p,
                     "gt4-name",
@@ -363,7 +467,7 @@ pub fn panel(
                         "The player's name, as on the game's name page (Home shows \"Ariel's \
                          Home\"). An empty field keeps the current name.",
                     ),
-                    any(div().w(px(170.)).child(Input::new(input).disabled(locked))),
+                    field.element(locked, p),
                 ));
             }
             let current = save.credits();
@@ -372,7 +476,7 @@ pub fn panel(
                 p,
                 "gt4-credits",
                 t("Créditos", "Credits"),
-                t("Até 999.999.999", "Up to 999,999,999"),
+                t("Até 100.000.000", "Up to 100,000,000"),
                 t(
                     "Os créditos ficam no cabeçalho do arquivo garage do save. O jogo mostra até \
                      nove dígitos.",
@@ -397,62 +501,23 @@ pub fn panel(
                     },
                 ),
             ));
-            let days = save.days();
-            let menu_launcher = launcher.clone();
-            rows.push(option_row(
-                p,
-                "gt4-day",
-                t("Dia do jogo", "Game day"),
-                day(save),
-                t(
-                    "Avançar põe dias vazios no diário do jogo; voltar tira os dias mais \
-                     recentes do diário. Os códigos ocultos do GT4 pedem 365 dias.",
-                    "Going on puts empty days in the game's diary; going back takes the latest \
-                     days out of it. GT4's hidden codes need 365 days.",
-                ),
-                menu_button(
+            if let Some(field) = &state.day {
+                rows.push(option_row(
+                    p,
                     "gt4-day",
-                    tr!("Dia {}", "Day {}", days),
-                    locked,
-                    move |menu, _, _| {
-                        let mut menu = menu.min_w(px(190.));
-                        if days < CODES_DAY {
-                            menu = menu
-                                .item(choice(
-                                    t("Dia 365 (libera os códigos)", "Day 365 (opens the codes)"),
-                                    false,
-                                    menu_launcher.clone(),
-                                    |this, cx| edit(this, cx, |save| save.set_days(CODES_DAY)),
-                                ))
-                                .separator();
-                        }
-                        for step in DAYS {
-                            if step < 0 && days < step.unsigned_abs() as u32 {
-                                continue;
-                            }
-                            let label = if step > 0 {
-                                tr!("Avançar {} dias", "Forward {} days", step)
-                            } else {
-                                tr!("Voltar {} dias", "Back {} days", -step)
-                            };
-                            if step == -7 {
-                                menu = menu.separator();
-                            }
-                            menu = menu.item(choice(
-                                label,
-                                false,
-                                menu_launcher.clone(),
-                                move |this, cx| {
-                                    edit(this, cx, |save| {
-                                        save.set_days((save.days() as i64 + step).max(0) as u32)
-                                    })
-                                },
-                            ));
-                        }
-                        menu
-                    },
-                ),
-            ));
+                    t("Dia do jogo", "Game day"),
+                    day(save),
+                    t(
+                        "Digite os dias passados no jogo (0 a 9999) e aperte Enter. Avançar põe \
+                         dias vazios no diário do jogo; voltar tira os dias mais recentes do \
+                         diário.",
+                        "Type the days gone by in the game (0 to 9999) and press Enter. Going on \
+                         puts empty days in the game's diary; going back takes the latest days \
+                         out of it.",
+                    ),
+                    field.element(locked, p),
+                ));
+            }
             licenses(state, save, locked, p, &launcher, &mut rows);
             let changed = save.changed();
             rows.push(any(div()
@@ -492,7 +557,7 @@ pub fn panel(
         p,
         "card-gt4",
         Icon::Game,
-        t("Save do GT4", "GT4 save"),
+        t("Editar progresso", "Edit Progress"),
         summary_line,
         &state.gt4_panel,
         super::panels,
@@ -596,10 +661,7 @@ fn license_row(
     let tests = license.tests.clone();
     let current = common(save, &tests);
     // What each test has now, for its submenu's label.
-    let states: Vec<(Medal, Option<u32>)> = tests
-        .iter()
-        .map(|t| (save.medal(t), save.best_time(t)))
-        .collect();
+    let medals: Vec<Medal> = tests.iter().map(|t| save.medal(t)).collect();
     let menu_launcher = launcher.clone();
     option_row(
         p,
@@ -619,16 +681,8 @@ fn license_row(
             move |menu, window, cx| {
                 let mut menu =
                     medal_items(menu.min_w(px(190.)), &tests, current, &menu_launcher).separator();
-                for (test, (medal, best)) in tests.iter().zip(&states) {
-                    let label = match best {
-                        Some(ms) => format!(
-                            "{} · {} · {}",
-                            test_name(test),
-                            medal_name(*medal),
-                            time(*ms)
-                        ),
-                        None => format!("{} · {}", test_name(test), medal_name(*medal)),
-                    };
+                for (test, medal) in tests.iter().zip(&medals) {
+                    let label = format!("{} · {}", test_name(test), medal_name(*medal));
                     let (one, medal, launcher) =
                         (vec![test.clone()], *medal, menu_launcher.clone());
                     menu = menu.submenu(label, window, cx, move |menu, _, _| {
@@ -646,9 +700,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn credits_and_times_read_as_the_game_shows_them() {
-        assert_eq!(time(62_345), "1:02.345");
-        assert_eq!(time(10_148), "0:10.148");
+    fn days_take_up_to_four_digits() {
+        assert!(valid_day("") && valid_day("365") && valid_day("9999"));
+        assert!(!valid_day("10000") && !valid_day("-1") && !valid_day("3 6"));
+    }
+
+    #[test]
+    fn credits_read_as_the_game_shows_them() {
         let text = credits(71_845);
         assert!(text == "71.845 Cr" || text == "71,845 Cr");
         assert!(credits(999).starts_with("999 "));
