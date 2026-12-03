@@ -835,9 +835,16 @@ fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer
 fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
 // GT4's colour-tile loop as one pass (#128): every target pixel of the tiles takes each colour channel through the loop's 256-entry palette (a GS word per entry), as the loop's
 // scratch sprites and strips do per GS pixel; the pipeline's write mask keeps the alpha. A triangle over the target, cut to the tiles by the scissor.
-fragment float4 fs_tone(LoadOut in [[stage_in]], constant uint *pal [[buffer(1)]], float4 old [[color(0)]]) {
+// Channel k = sum over the pixel's bytes j of min(255, pal[byte j].k * W[j].k >> 7) (the scratch sprites' modulate), clamped or wrapped as their Cs + Cd blend (Draws::Tone).
+fragment float4 fs_tone(LoadOut in [[stage_in]], constant uint *pal [[buffer(1)]], constant uint4 &mix [[buffer(2)]], float4 old [[color(0)]]) {
     const uint3 c = uint3(old.rgb * 255.0 + 0.5);
-    return float4(float(pal[c.r] & 255u), float((pal[c.g] >> 8) & 255u), float((pal[c.b] >> 16) & 255u), 255.0) / 255.0;
+    uint3 sum = uint3(0u);
+    for (uint j = 0; j < 3; ++j) {
+        const uint p = pal[c[j]], w = mix[j];
+        sum += min((uint3(p & 255u, (p >> 8) & 255u, (p >> 16) & 255u) * uint3(w & 255u, (w >> 8) & 255u, (w >> 16) & 255u)) >> 7, uint3(255u));
+    }
+    sum = mix.w != 0u ? sum & 255u : min(sum, uint3(255u));
+    return float4(float3(sum), 255.0) / 255.0;
 }
 // The integer Z of Z32 (R32Uint) takes its pages with a compute dispatch (#92): a render pass would load and store the whole 2048-row target for a page. Thread (x, y) of the dispatch
 // writes target pixel `rect.xy + (x, y)`, which reads the same GS pixel as fs_load_uint.
@@ -1623,10 +1630,12 @@ struct Draws {
         std::map<std::string, std::uint64_t> why;                  // settles by reason
     } atlas;
     // GT4's colour-tile loop as one pass at the scale (#128, the code before before()). The first tile of a run is drawn as usual and recorded; tone_prove() then checks, pixel
-    // by pixel with the CPU renderer's sprite rules, that every scene pixel of that tile ends up with each colour channel through the loop's palette (R' = pal[R].r, G' =
-    // pal[G].g, B' = pal[B].b). The tiles after it are only compared with it, event by event (the texture base one page on, the strips moved by that page), and are not
-    // drawn: when the run ends, fs_tone does the lookup on every target pixel of their pages, and the last tile's palette scratch and CLUT loads are drawn again so that the
-    // scratch and the CLUT are left as the loop leaves them. PS2_HW_NO_TONE=1 draws the loop tile by tile.
+    // by pixel with the CPU renderer's sprite rules, that every scene pixel of that tile ends up with each colour channel k = sum over its bytes j of
+    // min(255, pal[byte j].k * W[j].k >> 7), clamped (or wrapped) as the scratch sprites' blend does: W[j] is the vertex colour of the scratch sprites that read byte j. The
+    // race's loop has W = 0x80 on the diagonal (R' = pal[R].r, G' = pal[G].g, B' = pal[B].b); the License tests mix the three bytes (#247; the result screen's grey replay
+    // has the luma weights 0x26, 0x4B, 0x0E in every channel). The tiles after it are only compared with it, event by event (the texture base one page on, the strips moved
+    // by that page), and are not drawn: when the run ends, fs_tone does the mix on every target pixel of their pages, and the last tile's palette scratch and CLUT loads are
+    // drawn again so that the scratch and the CLUT are left as the loop leaves them. PS2_HW_NO_TONE=1 draws the loop tile by tile.
     struct Tone {
         bool on = false;
         enum class Phase { Idle, Record, Run } phase = Phase::Idle;
@@ -1646,6 +1655,7 @@ struct Draws {
         bool strip_seen = false;
         PageSet scratch_pages;                // what the scratch sprites of the first tile write
         std::uint32_t pal[256] = {};          // the palette the scratch sprites read (CT32 values)
+        std::uint32_t mix[4] = {};            // fs_tone's weights: W[j] (r | g << 8 | b << 16) of the scratch sprites that read scene byte j; mix[3] = 1: the sums wrap (COLCLAMP 0)
         bool pal_known = false;               // a palette load was seen and checked: later ones with its key load the same values
         std::uint64_t pal_key = 0, pal_tex0 = 0, pal_texclut = 0;
         std::uint32_t s_fbp = 0, s_fbw = 0, t_fbp = 0, t_fbw = 0, tbp0 = 0;  // scratch, scene, the first tile's texture base
@@ -5934,8 +5944,17 @@ bool tone_prove() {
         if (log) std::fprintf(stderr, "[hw] colour-tile loop not taken, frame %llu: %s (%zu events)\n", static_cast<unsigned long long>(D.frame), why, K.items.size());
         return false;
     };
-    // Per scratch pixel (by its GS address) and channel: -3 not written, -2 unknown, -1 zero, else the GS byte address of the texel it holds.
-    std::unordered_map<std::uint32_t, std::array<std::int64_t, 3>> scratch;
+    // Per scratch pixel (by its GS address): the texels summed into it, each a GS byte address with the vertex colour that modulated it (r | g << 8 | b << 16). `n` < 0: unknown
+    // (summed onto a pixel no sprite of the tile wrote, or more than three terms).
+    struct Sum {
+        int n = -1;
+        std::int64_t a[3] = {};
+        std::uint32_t w[3] = {};
+    };
+    std::unordered_map<std::uint32_t, Sum> scratch;
+    int wrap = -1;                 // the scratch sprites' COLCLAMP, inverted (-1: no blended sprite yet)
+    std::uint32_t mix[3] = {};     // W[j] by scene byte j, from the first strip pixel
+    bool mixed = false;
     std::int64_t entry[256];
     std::fill(std::begin(entry), std::end(entry), -1);
     bool loaded = false, strips = false;
@@ -5963,25 +5982,21 @@ bool tone_prove() {
             if (first) K.s_fbp = c.fbp, K.s_fbw = c.fbw, K.tbp0 = c.tbp, first = false;
             if (c.fbp != K.s_fbp || c.fbw != K.s_fbw || c.fpsm != PSMCT32 || c.fbmsk != 0xFF000000u) return fail("a scratch sprite into another target");
             if (c.tbp != K.tbp0 || c.tfx != 0) return fail("a scratch sprite over another texture or not modulated");
-            const std::uint32_t col[3] = {it.v[1].r, it.v[1].g, it.v[1].b};
-            int k = -1;
-            for (int i = 0; i < 3; ++i) {
-                if (col[i] == 0x80u && k < 0) k = i;
-                else if (col[i] != 0) return fail("a scratch sprite whose colour is not one channel at 0x80");
-            }
-            if (k < 0) return fail("a scratch sprite whose colour is not one channel at 0x80");
+            // Flat colour (a sprite takes its second vertex's), so one weight per channel for the whole sprite.
+            const std::uint32_t col = it.v[1].r | (it.v[1].g << 8) | (it.v[1].b << 16);
             if (c.abe && (c.pabe || c.a != 0 || c.b != 2 || c.c != 2 || c.d != 1 || c.fix != 0x80u)) return fail("a scratch sprite blended other than Cs + Cd");
+            if (c.abe) {
+                if (wrap >= 0 && wrap != (c.colclamp ? 0 : 1)) return fail("scratch sprites with different COLCLAMP");
+                wrap = c.colclamp ? 0 : 1;
+            }
             tone_sprite(c, it.v, [&](int x, int y, std::uint32_t u, std::uint32_t w) {
                 std::uint32_t a, bytes, bits;
                 gs::pixel_bits(PSMT8, c.tbp, c.tbw, u, w, a, bytes, bits);
-                auto ins = scratch.try_emplace(pixel_address(PSMCT32, K.s_fbp, K.s_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)), std::array<std::int64_t, 3>{-3, -3, -3});
-                std::array<std::int64_t, 3> &e = ins.first->second;
-                if (!c.abe) {
-                    e = {-1, -1, -1};
-                    e[k] = a;
-                } else {
-                    e[k] = e[k] == -1 ? static_cast<std::int64_t>(a) : -2;
-                }
+                auto ins = scratch.try_emplace(pixel_address(PSMCT32, K.s_fbp, K.s_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)));
+                Sum &e = ins.first->second;
+                if (!c.abe) e.n = 1, e.a[0] = a, e.w[0] = col;
+                else if (ins.second || e.n < 0 || e.n == 3) e.n = -1;
+                else e.a[e.n] = a, e.w[e.n] = col, ++e.n;
             });
             continue;
         }
@@ -6009,8 +6024,21 @@ bool tone_prove() {
             }
             const auto e = scratch.find(static_cast<std::uint32_t>(entry[raw]));
             const std::uint32_t at = pixel_address(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-            for (int k = 0; k < 3 && !bad; ++k)
-                if (e == scratch.end() || e->second[k] != static_cast<std::int64_t>(at) + k) bad = true, why = "a scene byte that does not come back to its own pixel and channel";
+            // The entry must sum the pixel's own three colour bytes, each once, with the weights every other pixel of the tile has.
+            std::uint32_t wt[3] = {};
+            bool seen[3] = {};
+            if (e == scratch.end() || e->second.n != 3) bad = true;
+            for (int i = 0; i < 3 && !bad; ++i) {
+                const std::int64_t j = e->second.a[i] - static_cast<std::int64_t>(at);
+                if (j < 0 || j > 2 || seen[j]) bad = true;
+                else seen[j] = true, wt[j] = e->second.w[i];
+            }
+            if (bad) {
+                why = "a scene pixel that is not a sum of its own three colour bytes";
+                return;
+            }
+            if (!mixed) std::copy(wt, wt + 3, mix), mixed = true;
+            else if (!std::equal(wt, wt + 3, mix)) bad = true, why = "scene pixels mixed with different weights";
             if (++written[static_cast<std::uint32_t>(x) | (static_cast<std::uint32_t>(y) << 16)] > 1) bad = true, why = "a scene pixel written twice";
             bx0 = std::min(bx0, x), by0 = std::min(by0, y), bx1 = std::max(bx1, x), by1 = std::max(by1, y);
         });
@@ -6021,7 +6049,9 @@ bool tone_prove() {
     if (K.t_fbw == 0) return fail("a scene of width 0");
     const PageSet tile = hwpages::pages_of(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(bx0), static_cast<std::uint32_t>(by0), static_cast<std::uint32_t>(bx1), static_cast<std::uint32_t>(by1));
     if (tile.intersects(K.scratch_pages)) return fail("the scratch in the scene's pages");
+    if (wrap < 0) return fail("no blended scratch sprite");
     K.tx0 = bx0, K.ty0 = by0;
+    std::copy(mix, mix + 3, K.mix), K.mix[3] = static_cast<std::uint32_t>(wrap);
     return true;
 }
 
@@ -6139,6 +6169,7 @@ void tone_emit() {
     [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
     [enc setRenderPipelineState:K.pso];
     [enc setFragmentBytes:K.pal length:sizeof K.pal atIndex:1];
+    [enc setFragmentBytes:K.mix length:sizeof K.mix atIndex:2];
     for (const Box &b : boxes) {
         // Target pixel X belongs to GS pixel floor((X + 0.5) / scale), as in load_pages.
         const auto lo_px = [](int v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
