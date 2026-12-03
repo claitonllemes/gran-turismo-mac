@@ -28,6 +28,8 @@ grid-5360|states/grid-5360.state|5300:cross:2200
 laguna-4400|states/laguna-4400.state|4400:cross:2200
 tsukuba-4100|states/tsukuba-4100.state|4100:cross:2200
 route5-5300|states/route5-5300.state|5300:cross:2200
+newyork-12700|states/newyork-12700.state|12700:cross:2200
+tokyo-12800|states/tokyo-12800.state|12800:cross:2200
 car-select|frame-gate/car-select.state|
 tsukuba-lap|states/tsukuba-4100.state||states/tsukuba-lap.input|6300|30"
 # Capture runs: every frame of each capture, gs-replay --renderer hw --hw-game at each scale.
