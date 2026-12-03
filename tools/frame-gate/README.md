@@ -39,8 +39,18 @@ three different ways in eight replays. Synchronous runs are reproducible.
 By default the game is the installed one (`~/Library/Application Support/GT4/build`) relinked against this
 checkout's `build/libgt4runner.a`, `libgt4hooks.a` and `libps2runtime.a`, after a `cmake --build build`; the
 replays use `build/gs-replay`. So the gate checks the working tree: runtime, renderer and hook code. Changes to the
-recompiler or to `gt4/hooks/*.txt` need a `prep` run first; the gate refuses to relink when `runtime/include` no
-longer matches the installed kit's headers.
+recompiler or to `gt4/hooks/*.txt` need a `prep` run first. The gate refuses to relink when a header the game
+objects were compiled with (`kit/include/ps2/*`, read per object from the install's ninja deps log,
+`ninja -t deps`) differs from `runtime/include/ps2`; headers no game object includes (such as `color_lut.hpp`, used
+only by the runner and runtime) may differ, and are listed as ignored. When the deps log does not cover every object
+on the link line, all of `kit/include/ps2` must match, as before.
+
+## Missing inputs
+
+A run whose input is missing (a state, the lap recording, a capture, or the gate's copy of `slot1.state`) is listed
+as skipped, not failed, and counts in the summary's `N skipped`. On `--update`, skipped runs keep their references
+in the manifest, so an input that comes back is compared against them again. Since 2026-12-02 only the
+`newyork-12700` and `tokyo-12800` states exist (#229); everything else is skipped until it is recreated.
 
 - `--installed` runs the installed `gt4-run` as it is (before #142 it ignores `PS2_HW_PIPELINES`);
   `--runner <path>` and `--gs-replay <path>` take other binaries.
@@ -55,8 +65,9 @@ Everything lives next to the installed game, never in the repository (the frames
   SHA-256 of each state and capture used. A state or capture that changed since the manifest makes the gate stop with
   exit 2 ("inputs changed"): `--update` those runs.
 - `memcard.ps2` and `car-select.state`: copies made by the first `--update` of the current memory card and of
-  `states/slot1.state` (the user's quick-save slot, which playing may overwrite). Every run gets a scratch copy of the
-  card. Delete them and `--update` to take new ones.
+  `states/slot1.state` (the user's quick-save slot, which playing may overwrite), each only when a run that uses it
+  is selected (the card for any state run, `slot1.state` for `car-select` and only if it exists). Every run gets a
+  scratch copy of the card. Delete them and `--update` to take new ones.
 
 Frames of runs that changed, and the logs, stay in the work directory the summary prints (under `$TMPDIR`); runs
 that did not change are deleted as they finish.
@@ -74,4 +85,5 @@ frames the manifest does not have, or fewer. A run that exits non-zero or dumps 
 status: 0 nothing changed, 1 a frame changed or a run failed, 2 the gate could not run or an input changed.
 
 The gate takes `run.lock` (`~/Library/Application Support/GT4/run.lock` with its PID, as the project CLAUDE.md
-asks) and stops if another live process holds it; a lock whose PID is dead is removed.
+asks) and stops if another live process holds it; a lock whose PID is dead is removed. So call it without holding
+the lock yourself: a caller that took `run.lock` first makes the gate exit with "run.lock is held".

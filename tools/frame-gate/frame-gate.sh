@@ -50,6 +50,11 @@ usage: tools/frame-gate/frame-gate.sh [--update] [--only <regex>] [--installed |
   --no-build    do not run `cmake --build build` first
   --keep        keep every dumped frame (by default only the frames of runs that changed are kept)
   --list        print the run ids and exit
+
+A run whose input (state, recording, capture) is missing is reported as skipped, not failed; its references stay in
+the manifest. The relink needs the kit headers the installed game objects were compiled with (from the install's ninja
+deps log) to match runtime/include/ps2; other runtime headers may differ. The gate takes run.lock itself: do not hold
+it while calling the gate, or it stops with "run.lock is held".
 EOF
 }
 
@@ -126,15 +131,34 @@ elif [ "$installed" = 1 ]; then
     runner="$B/GT4.app/Contents/MacOS/gt4-run"
     how="installed gt4-run"
 else
-    diff -rq "$B/kit/include/ps2" "$REPO/runtime/include/ps2" > /dev/null \
-        || die "runtime/include differs from the installed kit's headers: run prep first, or use --installed"
-    link="$WORK/link"
-    mkdir -p "$link"
-    for l in gt4runner gt4hooks ps2runtime; do cp "$REPO/build/lib$l.a" "$link/" || die "no build/lib$l.a (build first)"; done
     objs=$(sed -n 's/^build GT4\.app\/Contents\/MacOS\/gt4-run: link \(.*\) | .*/\1/p' "$B/build.ninja")
     ldflags=$(sed -n 's/^ldflags = //p' "$B/build.ninja")
     libs=$(sed -n 's/^libs = //p' "$B/build.ninja")
     [ -n "$objs" ] && [ -n "$libs" ] || die "cannot read the link line of $B/build.ninja"
+    # Only the kit headers the game objects were compiled with must match: ninja's deps log lists them per object.
+    # When the log does not cover every object on the link line (no ninja, no log, a stale entry), all of
+    # kit/include/ps2 must match, as before.
+    hdrs=""
+    if command -v ninja > /dev/null && deps=$(cd "$B" && ninja -f build.ninja -t deps 2> /dev/null); then
+        covered=$(echo "$deps" | sed -n 's/^\([^ ][^:]*\): #deps [0-9]*, deps mtime [0-9]* (VALID)$/\1/p' | sort -u)
+        missing=$(echo "$objs" | tr ' ' '\n' | grep -v '^$' | sort -u | comm -23 - <(echo "$covered"))
+        [ -n "$missing" ] || hdrs=$(echo "$deps" | sed -n 's|^ .*kit/include/ps2/||p' | sort -u)
+    fi
+    if [ -n "$hdrs" ]; then
+        bad="" ignored="" hdrs1=" $(echo "$hdrs" | tr '\n' ' ') "
+        for h in $hdrs; do cmp -s "$B/kit/include/ps2/$h" "$REPO/runtime/include/ps2/$h" || bad="$bad $h"; done
+        [ -z "$bad" ] || die "runtime/include/ps2 differs from the installed kit in headers the game includes:$bad (run prep first, or use --installed)"
+        for f in $(cd "$REPO/runtime/include/ps2" && find . -type f | sed 's|^\./||' | sort); do
+            case "$hdrs1" in *" $f "*) ;; *) cmp -s "$B/kit/include/ps2/$f" "$REPO/runtime/include/ps2/$f" || ignored="$ignored $f" ;; esac
+        done
+        [ -z "$ignored" ] || echo "frame-gate: runtime headers that differ from the kit but no game object includes (ignored):$ignored"
+    else
+        diff -rq "$B/kit/include/ps2" "$REPO/runtime/include/ps2" > /dev/null \
+            || die "runtime/include differs from the installed kit's headers and the install's ninja deps log cannot tell which ones the game includes: run prep first, or use --installed"
+    fi
+    link="$WORK/link"
+    mkdir -p "$link"
+    for l in gt4runner gt4hooks ps2runtime; do cp "$REPO/build/lib$l.a" "$link/" || die "no build/lib$l.a (build first)"; done
     for l in gt4runner gt4hooks ps2runtime; do libs=${libs//kit\/lib\/lib$l.a/$link\/lib$l.a}; done
     # shellcheck disable=SC2086 # word splitting is intended: relative object paths and flags, no spaces
     (cd "$B" && clang++ $ldflags -o "$link/gt4-run" $objs $libs) > "$WORK/logs/link.log" 2>&1 \
@@ -146,10 +170,14 @@ fi
 
 # Inputs the gate owns, frozen at the first --update: a memory card (each run gets a scratch copy, the game writes it
 # at exit) and the car-select state (slot1, the user's quick-save slot, which the user may overwrite).
-if [ ! -f "$GATE/memcard.ps2" ] || [ ! -f "$GATE/car-select.state" ]; then
-    [ "$update" = 1 ] || die "missing $GATE/memcard.ps2 or car-select.state: run with --update"
-    [ -f "$GATE/memcard.ps2" ] || cp "$GT4/memcard.ps2" "$GATE/memcard.ps2" || die "cannot copy memcard.ps2"
-    [ -f "$GATE/car-select.state" ] || cp "$GT4/states/slot1.state" "$GATE/car-select.state" || die "cannot copy slot1.state"
+# Each is needed only when a run that uses it is selected; a missing car-select state skips that run.
+if echo "$RUNS" | grep -q '^state|' && [ ! -f "$GATE/memcard.ps2" ]; then
+    [ "$update" = 1 ] || die "missing $GATE/memcard.ps2: run with --update"
+    cp "$GT4/memcard.ps2" "$GATE/memcard.ps2" || die "cannot copy memcard.ps2"
+fi
+if echo "$RUNS" | grep -q '^state|state/car-select|' && [ ! -f "$GATE/car-select.state" ] && [ "$update" = 1 ] \
+    && [ -f "$GT4/states/slot1.state" ]; then
+    cp "$GT4/states/slot1.state" "$GATE/car-select.state" || die "cannot copy slot1.state"
 fi
 
 commit=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)
@@ -188,20 +216,32 @@ compare() { # id file-with-current-lines -> frames changed extra missing first r
               printf "%d %d %d %d %s %d\n", n, changed, extra, missing, (first == "" ? "-" : first), nref }' "$MANIFEST" "$2"
 }
 
+# A run whose input is missing is skipped, not failed: inputs are made by hand and some are gone (#229). Skipped runs
+# keep their references in the manifest on --update; RAN lists the ids that ran.
 skipped=0
+RAN="$WORK/ran"
+: > "$RAN"
+skip_run() { # id reason
+    printf '  %-28s skipped: %s\n' "$1" "$2"
+    printf '%s\tskipped (%s)\n' "$1" "$2" >> "$SUMMARY"
+    skipped=$((skipped + 1))
+}
 while IFS='|' read -r kind id a b input frames every; do
     safe=$(echo "$id" | tr '/@' '__')
     dir="$WORK/frames/$safe"
     log="$WORK/logs/$safe.log"
-    mkdir -p "$dir"
     t0=$(date +%s)
     if [ "$kind" = state ]; then
-        [ -f "$GT4/$a" ] || { echo "frame-gate: $id: no $GT4/$a" >&2; failed=$((failed + 1)); printf '%s\tmissing input\n' "$id" >> "$SUMMARY"; continue; }
-        if [ -n "$input" ] && [ ! -f "$GT4/$input" ]; then
-            echo "  $(printf '%-28s' "$id") skipped: no recording at $GT4/$input"
-            printf '%s\tskipped (no recording)\n' "$id" >> "$SUMMARY"
-            skipped=$((skipped + 1)); rm -rf "$dir"; continue
+        if [ ! -f "$GT4/$a" ]; then
+            case "$a" in
+                frame-gate/car-select.state) skip_run "$id" "no gate copy of states/slot1.state (--update takes one when slot1 exists)" ;;
+                *) skip_run "$id" "no $a" ;;
+            esac
+            continue
         fi
+        if [ -n "$input" ] && [ ! -f "$GT4/$input" ]; then skip_run "$id" "no recording $input"; continue; fi
+        mkdir -p "$dir"
+        echo "$id" >> "$RAN"
         input_hash "$a"
         cp "$GATE/memcard.ps2" "$WORK/card.ps2"
         set -- --load-state "$GT4/$a" --run "$frames" --frame-every "$every" --frames-dir "$dir"
@@ -212,7 +252,9 @@ while IFS='|' read -r kind id a b input frames every; do
         status=$?
     else
         rel="captures/$a.gsr"
-        [ -f "$GT4/$rel" ] || { echo "frame-gate: $id: no $GT4/$rel" >&2; failed=$((failed + 1)); printf '%s\tmissing input\n' "$id" >> "$SUMMARY"; continue; }
+        [ -f "$GT4/$rel" ] || { skip_run "$id" "no $rel"; continue; }
+        mkdir -p "$dir"
+        echo "$id" >> "$RAN"
         case " $(cut -f2 "$INPUTS" | tr '\n' ' ') " in *" $rel "*) ;; *) input_hash "$rel" ;; esac
         "$gsreplay" "$GT4/$rel" --renderer hw --hw-game --hw-pipelines sync --hw-scale "$b" --frames-dir "$dir" < /dev/null > "$log" 2>&1
         status=$?
@@ -271,7 +313,7 @@ echo "frame-gate: $total_frames frames compared, $total_changed changed in $chan
 
 if [ "$update" = 1 ]; then
     [ "$failed" = 0 ] || { echo "frame-gate: not updating the manifest: $failed runs failed (logs in $WORK/logs)" >&2; KEEP_WORK=1; exit 1; }
-    echo "$RUNS" | cut -d'|' -f2 > "$WORK/ids"
+    cp "$RAN" "$WORK/ids"
     cut -f2 "$INPUTS" > "$WORK/inputs"
     new="$GATE/manifest.tsv.new"
     {
