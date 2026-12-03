@@ -47,6 +47,12 @@ pub struct Settings {
     /// Saturation after the LUT, with or without one (#253): percent, 50 to 150, 100 leaves the
     /// colours (`gt4-run --saturation`).
     pub saturation: u32,
+    /// The window pass's effects (#252): percent, 0 (off, the default) to 100 each
+    /// (`gt4-run --sharpen`, `--vignette`, `--grain`, `--crt`).
+    pub sharpen: u32,
+    pub vignette: u32,
+    pub grain: u32,
+    pub crt: u32,
     pub controls: Controls,
     /// Which controller Controls shows.
     pub controller: Pad,
@@ -81,6 +87,10 @@ impl Default for Settings {
             lut: None,
             lut_amount: 100,
             saturation: 100,
+            sharpen: 0,
+            vignette: 0,
+            grain: 0,
+            crt: 0,
             controls: Controls::default(),
             controller: Pad::default(),
             sidebar_collapsed: false,
@@ -343,6 +353,21 @@ impl Settings {
         self.saturation.clamp(50, 150)
     }
 
+    /// The effects that are on (#252), in the window pass's order: `gt4-run`'s flag without the
+    /// dashes and the intensity in percent.
+    pub fn effects(&self) -> Vec<(&'static str, u32)> {
+        [
+            ("sharpen", self.sharpen),
+            ("vignette", self.vignette),
+            ("grain", self.grain),
+            ("crt", self.crt),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name, value.min(100)))
+        .filter(|&(_, value)| value > 0)
+        .collect()
+    }
+
     /// Whether `gt4-run` gets `--aspect auto`: the setting, which needs the game's 16:9 picture.
     pub fn fills_screen(&self) -> bool {
         self.fill_screen && self.widescreen
@@ -377,6 +402,9 @@ impl Settings {
         }
         if self.saturation() != 100 {
             parts.push(format!("saturation {}%", self.saturation()));
+        }
+        for (name, value) in self.effects() {
+            parts.push(format!("{name} {value}%"));
         }
         parts.push(
             if self.fullscreen {
@@ -496,6 +524,19 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"saturation": 400}"#).unwrap();
         assert_eq!(settings.saturation(), 150);
         assert!(settings.describe().contains("saturation 150%"));
+    }
+
+    #[test]
+    fn effects_default_off_and_clamp() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.effects().is_empty());
+        let settings: Settings =
+            serde_json::from_str(r#"{"sharpen": 30, "crt": 400, "grain": 0}"#).unwrap();
+        assert_eq!(settings.effects(), [("sharpen", 30), ("crt", 100)]);
+        assert!(settings.describe().contains("crt 100%"));
+        let saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(saved.effects(), settings.effects());
     }
 
     #[test]

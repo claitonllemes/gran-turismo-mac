@@ -147,6 +147,8 @@ pub enum Icon {
     ArrowRight,
     /// A controller button with no PS2 button.
     Minus,
+    /// Video's Effects panel (#252).
+    Sparkles,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -161,7 +163,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 28] = [
+const ICONS: [&str; 29] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -190,6 +192,7 @@ const ICONS: [&str; 28] = [
     include_str!("../assets/icons/arrow-left.svg"),
     include_str!("../assets/icons/arrow-right.svg"),
     include_str!("../assets/icons/minus.svg"),
+    include_str!("../assets/icons/sparkles.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.

@@ -387,6 +387,9 @@ impl Backend {
         if settings.saturation() != 100 {
             command.args(["--saturation", &settings.saturation().to_string()]);
         }
+        for (name, value) in settings.effects() {
+            command.args([format!("--{name}"), value.to_string()]);
+        }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
         match command.spawn() {

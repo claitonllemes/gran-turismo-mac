@@ -686,6 +686,7 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         cx,
     ));
     out.push(colour(this, p, &settings, cx));
+    out.push(effects(this, p, &settings, cx));
     out.push(advanced(this, p, &settings, cx));
     out
 }
@@ -696,6 +697,7 @@ fn video_folds(this: &mut Launcher) -> Vec<&mut Fold> {
         &mut this.video_resolution,
         &mut this.video_display,
         &mut this.video_color,
+        &mut this.video_effects,
         &mut this.video_advanced,
     ]
 }
@@ -837,6 +839,177 @@ fn colour(
         rows,
         cx,
     )
+}
+
+/// The window pass's effects (#252): sharpen, vignette, film grain and CRT, each from Off to 100%,
+/// in the order the game applies them, after the colours. Off by default; the game's menu (Esc)
+/// has the same four rows to compare while driving, without keeping them.
+fn effects(
+    this: &Launcher,
+    p: &Palette,
+    settings: &Settings,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let rows = vec![
+        option_row(
+            p,
+            "sharpen",
+            t("Nitidez", "Sharpen"),
+            t(
+                "Realça os detalhes da imagem.",
+                "Brings out the picture's detail.",
+            ),
+            t(
+                "Adaptativa: puxa mais as texturas que as bordas fortes e as áreas lisas, para \
+                 não criar halos. O MetalFX (em Avançado) já deixa a imagem mais nítida; com \
+                 ele ligado, comece baixo.",
+                "Adaptive: it pushes textures more than hard edges and flat areas, so it does \
+                 not draw halos. MetalFX (under Advanced) already sharpens; with it on, start \
+                 low.",
+            ),
+            effect_menu(
+                p,
+                "sharpen-menu",
+                t("nitidez", "sharpen"),
+                settings.sharpen,
+                |s, v| s.sharpen = v,
+                cx,
+            ),
+        ),
+        option_row(
+            p,
+            "vignette",
+            t("Vinheta", "Vignette"),
+            t(
+                "Escurece os cantos da imagem.",
+                "Darkens the corners of the picture.",
+            ),
+            t(
+                "Redonda na tela, em qualquer proporção. O HUD nos cantos também escurece.",
+                "Round on the screen, at any shape. The HUD in the corners darkens too.",
+            ),
+            effect_menu(
+                p,
+                "vignette-menu",
+                t("vinheta", "vignette"),
+                settings.vignette,
+                |s, v| s.vignette = v,
+                cx,
+            ),
+        ),
+        option_row(
+            p,
+            "grain",
+            t("Granulação", "Film grain"),
+            t(
+                "Um grão de filme que muda a cada quadro.",
+                "Film grain that changes every frame.",
+            ),
+            t(
+                "Ruído de brilho, mais fraco nas partes claras. Cobre a imagem toda, HUD \
+                 incluído.",
+                "Brightness noise, weaker in the bright parts. It covers the whole picture, \
+                 the HUD included.",
+            ),
+            effect_menu(
+                p,
+                "grain-menu",
+                t("granulação", "film grain"),
+                settings.grain,
+                |s, v| s.grain = v,
+                cx,
+            ),
+        ),
+        option_row(
+            p,
+            "crt",
+            "CRT",
+            t(
+                "Linhas de varredura e a máscara de uma TV de tubo.",
+                "Scanlines and a tube TV's mask.",
+            ),
+            t(
+                "As linhas seguem as linhas do jogo. Com menos de 3 pixels da tela por linha do \
+                 jogo, como em 1080p, elas não ficam regulares e somem; a máscara fica. Em 1440p \
+                 e 4K aparecem as duas.",
+                "The lines follow the game's lines. With fewer than 3 screen pixels per game \
+                 line, as at 1080p, they cannot be even and fade out; the mask stays. At 1440p \
+                 and 4K both show.",
+            ),
+            effect_menu(p, "crt-menu", "CRT", settings.crt, |s, v| s.crt = v, cx),
+        ),
+    ];
+    let on = settings.effects();
+    let summary = if on.is_empty() {
+        t("Desligados", "Off").to_string()
+    } else {
+        on.iter()
+            .map(|&(name, value)| {
+                let label = match name {
+                    "sharpen" => t("Nitidez", "Sharpen"),
+                    "vignette" => t("Vinheta", "Vignette"),
+                    "grain" => t("Granulação", "Grain"),
+                    _ => "CRT",
+                };
+                format!("{label} {value}%")
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    fold(
+        p,
+        "video-effects",
+        Icon::Sparkles,
+        t("Efeitos", "Effects"),
+        summary,
+        &this.video_effects,
+        video_folds,
+        3,
+        rows,
+        cx,
+    )
+}
+
+/// An effect's menu: Off, then 10% to 100% in steps of 10.
+fn effect_menu(
+    p: &Palette,
+    id: &'static str,
+    name: &'static str,
+    current: u32,
+    set: fn(&mut Settings, u32),
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let muted = p.muted;
+    let current = current.min(100);
+    let launcher = cx.entity();
+    let label = |value: u32| {
+        if value == 0 {
+            t("Desligado", "Off").to_string()
+        } else {
+            format!("{value}%")
+        }
+    };
+    any(menu_button(
+        id,
+        label(current),
+        tr!("Mudar {}: {}", "Change {}: {}", name, label(current)),
+        false,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(140.)).max_h(px(360.)).scrollable(true);
+        for value in (0..=10).map(|step| step * 10) {
+            let launcher = launcher.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(value == current, label(value), None, muted)
+                })
+                .on_click(move |_, _, cx| {
+                    launcher.update(cx, |this, cx| change(this, cx, |s| set(s, value)));
+                }),
+            );
+        }
+        menu
+    }))
 }
 
 /// A button with the current choice and the launcher's caret, for a dropdown menu.
@@ -1225,7 +1398,7 @@ fn advanced(
         summary,
         &this.video_advanced,
         video_folds,
-        3,
+        4,
         options,
         cx,
     )

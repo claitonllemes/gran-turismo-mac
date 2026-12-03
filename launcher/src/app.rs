@@ -81,6 +81,8 @@ pub struct Launcher {
     /// Video opens and when the window comes back to the front.
     pub video_color: screens::settings::Fold,
     pub luts: Vec<crate::luts::Lut>,
+    /// Video's Effects panel (#252), folded at start.
+    pub video_effects: screens::settings::Fold,
     /// Game's Gameplay and Advanced panels (folded at start), the Every course in Arcade line of
     /// `options.txt` (read when the section opens) and the space its storage bar shows, `None`
     /// until the first measure.
@@ -160,6 +162,7 @@ impl Launcher {
             video_display: screens::settings::Fold::new(false),
             video_advanced: screens::settings::Fold::new(false),
             video_color: screens::settings::Fold::new(false),
+            video_effects: screens::settings::Fold::new(false),
             luts: Vec::new(),
             game_gameplay: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
