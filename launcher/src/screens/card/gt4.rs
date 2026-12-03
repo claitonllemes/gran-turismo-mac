@@ -2,11 +2,14 @@
 //! license tests' medals of the GT4 save on the card. Changes wait in the panel until Save to
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, AppContext, Context, Entity, ParentElement, SharedString, Styled, Subscription,
     Window, div, img, prelude::FluentBuilder, px,
 };
-use gpui_component::Disableable;
+use gpui_component::{Disableable, FocusableExt};
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -53,6 +56,9 @@ pub fn update(state: &mut State, read: Result<Option<(SaveDir, Gt4Save)>, String
 pub struct Field {
     input: Entity<InputState>,
     _subscription: Subscription,
+    _focus: Subscription,
+    /// Whether the field has the keyboard, for its border (`element` has no window to ask).
+    focused: Rc<Cell<bool>>,
     shown: String,
 }
 
@@ -76,9 +82,22 @@ impl Field {
                 .validate(move |text, _| valid(text))
         });
         let subscription = cx.subscribe_in(&input, window, on_event);
+        let focused = Rc::new(Cell::new(false));
+        let flag = focused.clone();
+        let focus = cx.subscribe_in(&input, window, move |_, _, event, _, cx| {
+            let on = match event {
+                InputEvent::Focus => true,
+                InputEvent::Blur => false,
+                _ => return,
+            };
+            flag.set(on);
+            cx.notify();
+        });
         Field {
             input,
             _subscription: subscription,
+            _focus: focus,
+            focused,
             shown: String::new(),
         }
     }
@@ -92,10 +111,13 @@ impl Field {
         }
     }
 
-    /// The field drawn like the menu buttons (`menu_button`).
+    /// The field drawn like the menu buttons (`menu_button`). No focus ring: the field with the
+    /// keyboard only gets a slightly darker 1 px border.
     fn element(&self, locked: bool, p: &Palette) -> AnyElement {
+        let input = Input::new(&self.input).disabled(locked).focus_ring(false);
         any(div().w(px(150.)).child(
-            gpui::Styled::h(Input::new(&self.input).disabled(locked), px(34.))
+            gpui::Styled::h(input, px(34.))
+                .when(self.focused.get(), |this| this.border_color(p.muted.opacity(0.5)))
                 .bg(p.panel)
                 .rounded(px(9.))
                 .pl(px(14.))
