@@ -361,6 +361,20 @@ impl Backend {
         if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
         }
+        // Colour grading (#246): the folder the game's menu lists, and the chosen LUT while its file is there.
+        let luts = crate::luts::dir(&self.root);
+        command.arg("--luts").arg(&luts);
+        if let Some(file) = settings.lut.as_deref() {
+            let path = luts.join(file);
+            if path.is_file() {
+                command
+                    .arg("--lut")
+                    .arg(path)
+                    .args(["--lut-amount", &settings.lut_amount().to_string()]);
+            } else {
+                log::warn!("the chosen LUT {file} is not in {}", luts.display());
+            }
+        }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
         match command.spawn() {

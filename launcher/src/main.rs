@@ -5,6 +5,7 @@ mod app;
 mod art;
 mod data;
 mod logs;
+mod luts;
 mod memcard;
 mod options;
 mod overlay;

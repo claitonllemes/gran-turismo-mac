@@ -94,6 +94,7 @@ fn leave(this: &mut Launcher, tab: Tab) {
 
 fn enter(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
     match tab {
+        Tab::Video => this.luts = crate::luts::list(&this.backend.root),
         Tab::Controls => super::controls::on_enter(this, cx),
         Tab::Card => super::card::on_enter(this, cx),
         Tab::Game => super::game::on_enter(this, cx),
@@ -679,19 +680,268 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
         t("Tela", "Display"),
         shown.join(" · "),
         &this.video_display,
-        |this| {
-            vec![
-                &mut this.video_resolution,
-                &mut this.video_display,
-                &mut this.video_advanced,
-            ]
-        },
+        video_folds,
         1,
         display,
         cx,
     ));
+    out.push(colour(this, p, &settings, cx));
     out.push(advanced(this, p, &settings, cx));
     out
+}
+
+/// Video's panels, in order: one open folds the others.
+fn video_folds(this: &mut Launcher) -> Vec<&mut Fold> {
+    vec![
+        &mut this.video_resolution,
+        &mut this.video_display,
+        &mut this.video_color,
+        &mut this.video_advanced,
+    ]
+}
+
+/// Colour grading (#246): the LUT the game's picture is shown through, from the player's `.cube`
+/// files in `luts/`, its intensity, and the folder. Off by default; the game's menu (Esc) has the
+/// same two rows to compare while driving, without keeping them.
+fn colour(
+    this: &Launcher,
+    p: &Palette,
+    settings: &Settings,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let chosen = settings.lut.as_deref();
+    let found = chosen.and_then(|file| this.luts.iter().find(|lut| lut.file == file));
+    let hint: String = match (chosen, found) {
+        (Some(file), None) => tr!(
+            "{} não está na pasta luts: o jogo abre sem LUT.",
+            "{} is not in the luts folder: the game opens without a LUT.",
+            file
+        ),
+        (Some(_), Some(lut)) if lut.problem.is_some() => tr!(
+            "Este arquivo não serve ({}): o jogo abre sem LUT.",
+            "This file does not work ({}): the game opens without a LUT.",
+            lut.problem.as_deref().unwrap_or("")
+        ),
+        (None, _) if this.luts.is_empty() => t(
+            "Ponha arquivos .cube na pasta luts para escolher um aqui.",
+            "Put .cube files in the luts folder to choose one here.",
+        )
+        .into(),
+        _ => t(
+            "Muda as cores da imagem do jogo, como um filtro de cor.",
+            "Changes the colours of the game's picture, like a colour filter.",
+        )
+        .into(),
+    };
+    let rows = vec![
+        option_row(
+            p,
+            "lut",
+            "LUT",
+            hint,
+            t(
+                "Arquivos .cube 3D (17, 33 ou 65 pontos) feitos para imagens Rec.709. LUTs de \
+                 conversão de câmera (S-Log, V-Log, LogC para Rec.709) esperam uma imagem log e \
+                 deixam o jogo lavado. Vídeos e corridas mudam; o menu do jogo não. No menu do \
+                 jogo (Esc), em Tela, dá para trocar a LUT e a intensidade jogando; a escolha \
+                 guardada é a daqui.",
+                "3D .cube files (17, 33 or 65 points) made for Rec.709 pictures. Camera \
+                 conversion LUTs (S-Log, V-Log, LogC to Rec.709) expect a log picture and wash \
+                 the game out. Movies and races change; the game's menu does not. The game's \
+                 menu (Esc) has the LUT and the intensity under Display, to switch them while \
+                 playing; the choice kept is the one here.",
+            ),
+            lut_menu(p, &this.luts, chosen, cx),
+        ),
+        option_row(
+            p,
+            "lut-amount",
+            t("Intensidade", "Intensity"),
+            t(
+                "Quanto da LUT aparece sobre a imagem original.",
+                "How much of the LUT shows over the original picture.",
+            ),
+            t(
+                "Em 100% a imagem é a da LUT; abaixo disso, uma mistura com a original.",
+                "At 100% the picture is the LUT's; below that, a mix with the original.",
+            ),
+            amount_menu(p, settings, chosen.is_none(), cx),
+        ),
+        option_row(
+            p,
+            "lut-folder",
+            t("Pasta das LUTs", "LUT folder"),
+            t(
+                "Os arquivos .cube ficam na pasta de dados do jogo.",
+                "The .cube files live in the game's data folder.",
+            ),
+            t(
+                "A pasta luts dentro da pasta de dados do GT4. A lista aqui se atualiza quando \
+                 o launcher volta para a frente.",
+                "The luts folder inside GT4's data folder. The list here updates when the \
+                 launcher comes back to the front.",
+            ),
+            any(
+                ui::button("lut-folder-open", t("Abrir pasta", "Open folder")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let result = crate::luts::open_folder(&this.backend.root);
+                        this.luts = crate::luts::list(&this.backend.root);
+                        this.attempt(result, cx);
+                    }),
+                ),
+            ),
+        ),
+    ];
+    let summary = match chosen {
+        Some(file) => format!("{} · {}%", crate::luts::name(file), settings.lut_amount()),
+        None => t("Desligada", "Off").to_string(),
+    };
+    fold(
+        p,
+        "video-colour",
+        Icon::Sliders,
+        t("Cor", "Colour"),
+        summary,
+        &this.video_color,
+        video_folds,
+        2,
+        rows,
+        cx,
+    )
+}
+
+/// A button with the current choice and the launcher's caret, for a dropdown menu.
+fn menu_button(id: &'static str, label: String, accessibility: String, disabled: bool) -> Button {
+    Button::new(id)
+        .accessibility_label(accessibility)
+        .disabled(disabled)
+        .rounded(px(9.))
+        .h(px(34.))
+        .pl(px(14.))
+        .pr(px(10.))
+        .min_w(px(112.))
+        .max_w(px(240.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .w_full()
+                .min_w_0()
+                .child(div().text_size(px(14.)).truncate().child(label))
+                .child(
+                    img(crate::art::icon(Icon::Open, Shade::Muted))
+                        .flex_none()
+                        .size(px(15.)),
+                ),
+        )
+}
+
+/// A menu line: the check on the chosen one, the text, and a muted detail on the right.
+fn menu_line(chosen: bool, text: String, detail: Option<String>, muted: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.))
+        .w_full()
+        .child(div().flex_none().size(px(15.)).when(chosen, |slot| {
+            slot.child(img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)))
+        }))
+        .child(div().flex_1().child(text))
+        .when_some(detail, |line, detail| {
+            line.child(div().text_size(px(12.)).text_color(muted).child(detail))
+        })
+}
+
+/// The LUT's menu: Off, then every `.cube` of the folder; a file whose header the game would not
+/// take is listed, greyed, with the reason.
+fn lut_menu(
+    p: &Palette,
+    luts: &[crate::luts::Lut],
+    chosen: Option<&str>,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let muted = p.muted;
+    let launcher = cx.entity();
+    let label = chosen
+        .map(|file| crate::luts::name(file).to_string())
+        .unwrap_or_else(|| t("Desligada", "Off").to_string());
+    let chosen = chosen.map(str::to_string);
+    let luts = luts.to_vec();
+    any(menu_button(
+        "lut-menu",
+        label.clone(),
+        tr!("Mudar a LUT: {}", "Change LUT: {}", label),
+        false,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(260.)).max_h(px(360.)).scrollable(true);
+        let off = launcher.clone();
+        let none = chosen.is_none();
+        menu = menu.item(
+            PopupMenuItem::element(move |_, _| {
+                menu_line(none, t("Desligada", "Off").to_string(), None, muted)
+            })
+            .on_click(move |_, _, cx| {
+                off.update(cx, |this, cx| change(this, cx, |s| s.lut = None));
+            }),
+        );
+        for lut in &luts {
+            let launcher = launcher.clone();
+            let file = lut.file.clone();
+            let name = lut.name().to_string();
+            let problem = lut.problem.clone();
+            let on = chosen.as_deref() == Some(file.as_str());
+            let unusable = problem.is_some();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(on, name.clone(), problem.clone(), muted)
+                })
+                .disabled(unusable)
+                .on_click(move |_, _, cx| {
+                    let file = file.clone();
+                    launcher.update(cx, |this, cx| change(this, cx, |s| s.lut = Some(file)));
+                }),
+            );
+        }
+        menu
+    }))
+}
+
+/// The intensity's menu, 100% down to 10% in steps of 10; disabled with no LUT.
+fn amount_menu(
+    p: &Palette,
+    settings: &Settings,
+    disabled: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let muted = p.muted;
+    let current = settings.lut_amount();
+    let launcher = cx.entity();
+    any(menu_button(
+        "lut-amount-menu",
+        format!("{current}%"),
+        tr!("Mudar a intensidade: {}%", "Change intensity: {}%", current),
+        disabled,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(140.));
+        for amount in (1..=10).rev().map(|step| step * 10) {
+            let launcher = launcher.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(amount == current, format!("{amount}%"), None, muted)
+                })
+                .on_click(move |_, _, cx| {
+                    launcher.update(cx, |this, cx| change(this, cx, |s| s.lut_amount = amount));
+                }),
+            );
+        }
+        menu
+    }))
 }
 
 /// The first panel: the resolution, with the size the game draws at in its header and one line
@@ -728,13 +978,7 @@ fn resolution(
         t("Resolução", "Resolution"),
         summary,
         &this.video_resolution,
-        |this| {
-            vec![
-                &mut this.video_resolution,
-                &mut this.video_display,
-                &mut this.video_advanced,
-            ]
-        },
+        video_folds,
         0,
         rows,
         cx,
@@ -926,14 +1170,8 @@ fn advanced(
         t("Avançado", "Advanced"),
         summary,
         &this.video_advanced,
-        |this| {
-            vec![
-                &mut this.video_resolution,
-                &mut this.video_display,
-                &mut this.video_advanced,
-            ]
-        },
-        2,
+        video_folds,
+        3,
         options,
         cx,
     )

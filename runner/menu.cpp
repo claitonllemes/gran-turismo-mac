@@ -2,6 +2,7 @@
 
 #include "menu_draw.hpp"
 
+#include "ps2/color_lut.hpp"
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +46,11 @@ std::string g_toast;
 draw::Tone g_tone = draw::Tone::info;
 Uint32 g_toast_until = 0;
 std::vector<std::uint32_t> g_pixels;  // the last drawing, kept so a redraw of the same size does not allocate
+// Colour grading (#246): the .cube files of Config::luts_dir (listed when the menu opens), the one on now (a file name, empty when
+// off) and its intensity. Live only: the launcher's choice is the one a next start takes.
+std::vector<std::string> g_luts;
+std::string g_lut;
+int g_lut_amount = 100;
 
 // Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
 // preferred languages, English when neither is there.
@@ -125,6 +132,54 @@ void say(const std::string &text, draw::Tone tone = draw::Tone::info) {
 
 void render();
 
+void list_luts() {
+    g_luts.clear();
+    std::error_code error;
+    if (g_config.luts_dir.empty()) return;
+    for (fs::directory_iterator it(g_config.luts_dir, error), end; !error && it != end; it.increment(error)) {
+        std::string ext = it->path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".cube" && it->is_regular_file(error)) g_luts.push_back(it->path().filename().string());
+    }
+    std::sort(g_luts.begin(), g_luts.end());
+}
+
+// The LUT's name as the row shows it: without ".cube", cut to fit the row.
+std::string lut_name(const std::string &file) {
+    std::string name = fs::path(file).stem().string();
+    if (name.size() > 24) {
+        std::size_t cut = 24;
+        while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;  // not inside a UTF-8 character
+        name.resize(cut);
+    }
+    return name;
+}
+
+// Left / right on the LUT row: off, then each file in order, round. A file that does not read is said and skipped.
+void step_lut(int step) {
+    const int count = static_cast<int>(g_luts.size()) + 1;
+    const auto found = std::find(g_luts.begin(), g_luts.end(), g_lut);
+    int at = g_lut.empty() || found == g_luts.end() ? 0 : static_cast<int>(found - g_luts.begin()) + 1;
+    for (int tries = 0; tries < count; ++tries) {
+        at = (at + step + count) % count;
+        if (at == 0) {
+            g_lut.clear();
+            ps2::set_color_lut(nullptr);
+            return;
+        }
+        const std::string &file = g_luts[static_cast<std::size_t>(at - 1)];
+        ps2::ColorLut lut;
+        std::string error;
+        if (ps2::load_cube((fs::path(g_config.luts_dir) / file).string(), lut, error)) {
+            g_lut = file;
+            ps2::set_color_lut(&lut);
+            return;
+        }
+        std::fprintf(stderr, "[grade] %s skipped: %s\n", file.c_str(), error.c_str());
+        say(lut_name(file) + t(": não deu para ler", ": could not be read"), draw::Tone::warn);
+    }
+}
+
 void close() {
     g_open.store(false);
     render();
@@ -135,6 +190,7 @@ void open() {
     g_row = 0;  // Resume
     g_toast.clear();
     g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
+    list_luts();
     g_open.store(true);
     render();
 }
@@ -235,6 +291,31 @@ const Option kOptions[] = {
      .control = draw::Control::toggle,
      .on = [] { return g_actions.fullscreen && g_actions.fullscreen(); },
      .change = [](int) { if (g_actions.toggle_fullscreen) g_actions.toggle_fullscreen(); }},
+    {.section = kDisplay, .label_pt = "Cores (LUT)", .label_en = "Colour LUT", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = [] { return g_lut.empty() ? std::string(t("Desligada", "Off")) : lut_name(g_lut); },
+     .change = step_lut,
+     .disabled = [] { return g_config.luts_dir.empty(); },
+     .hint = [] {
+         if (g_config.luts_dir.empty()) return std::string(t("O jogo foi aberto sem a pasta de LUTs.", "The game was opened without a LUT folder."));
+         if (g_luts.empty())
+             return std::string(t("Nenhum arquivo .cube na pasta luts. O launcher abre a pasta, em Vídeo.",
+                                  "No .cube file in the luts folder. The launcher opens the folder, under Video."));
+         return std::string(t("Gradua as cores com um .cube da pasta luts. LUTs de câmera (S-Log, V-Log, LogC) deixam a imagem lavada. "
+                              "Vale até fechar o jogo; o launcher guarda a escolha.",
+                              "Grades the colours with a .cube from the luts folder. Camera LUTs (S-Log, V-Log, LogC) wash the picture out. "
+                              "It lasts until the game closes; the launcher keeps the choice."));
+     }},
+    {.section = kDisplay, .label_pt = "Intensidade da LUT", .label_en = "LUT intensity",
+     .hint_pt = "Quanto da LUT aparece: 0% é a imagem original, 100% é a LUT inteira.",
+     .hint_en = "How much of the LUT shows: 0% is the original picture, 100% the whole LUT.",
+     .control = draw::Control::stepper,
+     .value = [] { return percent(g_lut_amount); },
+     .change = [](int step) {
+         g_lut_amount = std::clamp(g_lut_amount + step * 10, 0, 100);
+         ps2::set_color_lut_amount(static_cast<float>(g_lut_amount) / 100.0f);
+     },
+     .disabled = [] { return g_lut.empty(); }},
 
     // Sound.
     {.section = kSound, .label_pt = "Volume", .label_en = "Volume", .hint_pt = "O volume do jogo, de 0 a 100%.",
@@ -424,6 +505,8 @@ void init(const Config &config, Actions actions) {
     g_actions = std::move(actions);
     g_volume = std::clamp(config.volume, 0, 100);
     g_steering = std::clamp(config.steering, 0, 2);
+    g_lut = config.lut;
+    g_lut_amount = std::clamp(config.lut_amount, 0, 100);
     g_pt = detect_portuguese();
 }
 

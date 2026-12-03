@@ -40,6 +40,10 @@ pub struct Settings {
     /// Off by default, like the other gameplay options (epic #132).
     pub fill_screen: bool,
     pub fullscreen: bool,
+    /// Colour grading (#246): the `.cube` file in `luts/` the window shows the picture through, `None` for
+    /// none (the default), and how much of it in percent, 10 to 100 (`gt4-run --lut`, `--lut-amount`).
+    pub lut: Option<String>,
+    pub lut_amount: u32,
     pub controls: Controls,
     /// Which controller Controls shows.
     pub controller: Pad,
@@ -71,6 +75,8 @@ impl Default for Settings {
             color32: true,
             fill_screen: false,
             fullscreen: false,
+            lut: None,
+            lut_amount: 100,
             controls: Controls::default(),
             controller: Pad::default(),
             sidebar_collapsed: false,
@@ -324,6 +330,11 @@ impl Settings {
         self.metalfx || self.resolution.metalfx()
     }
 
+    /// The LUT's intensity as `gt4-run` takes it: 10 to 100 percent.
+    pub fn lut_amount(&self) -> u32 {
+        self.lut_amount.clamp(10, 100)
+    }
+
     /// Whether `gt4-run` gets `--aspect auto`: the setting, which needs the game's 16:9 picture.
     pub fn fills_screen(&self) -> bool {
         self.fill_screen && self.widescreen
@@ -352,6 +363,9 @@ impl Settings {
         }
         if self.fills_screen() {
             parts.push("races fill the screen".into());
+        }
+        if let Some(lut) = &self.lut {
+            parts.push(format!("LUT {lut} at {}%", self.lut_amount()));
         }
         parts.push(
             if self.fullscreen {

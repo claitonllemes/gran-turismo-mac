@@ -45,7 +45,7 @@ constexpr int kFramesInFlight = 3;
 // The presentation pipelines (#87). `readout` is the PCRTC: every picture pixel reads one texel of a target (at the scale) or of the GS memory
 // staging texture (1x), floor(origin + position * k); `scene` is the interlace weave (the previous read-out blended in, as the CPU path's
 // copy_frame does: the per-channel average rounded down) and the MetalFX input; `fit` samples with a linear filter to fill the fitted rectangle
-// of the window, with the menu overlay over it.
+// of the window, with the menu overlay over it; `fit_lut` also shows the picture through the player's 3D LUT first (#246).
 NSString *const kSource = @R"MSL(
 #include <metal_stdlib>
 using namespace metal;
@@ -145,6 +145,36 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
     }
     return float4(clamp(c, 0.0, 1.0), 1.0);
 }
+
+// Colour grading (#246): the picture's colour through a 3D LUT (RGBA16Float, red along x), mixed with the colour by `amount`, before
+// the overlay, which keeps its own colours. The eight lattice points around the colour are read and blended in fp32 rather than
+// sampled with the texture filter, whose fixed-point weights could move pixels by a step: an identity LUT then gives the picture back exactly (its
+// points are k / (N - 1), exact in half, and every step below is exact for them), as the check of the issue asks.
+struct Grade { float4 domain_min; float4 domain_scale; float last; float amount; };
+
+static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
+
+fragment float4 fit_lut_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]],
+                           texture3d<float, access::read> lut [[texture(2)]], constant uint2 &osize [[buffer(0)]], constant Grade &k [[buffer(1)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float3 c = t.sample(s, in.uv).rgb;
+    const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
+    const float3 base = min(floor(p), k.last - 1.0), f = p - base;
+    const uint3 i = uint3(base);
+    const float3 c000 = lut.read(i).rgb, c100 = lut.read(i + uint3(1, 0, 0)).rgb;
+    const float3 c010 = lut.read(i + uint3(0, 1, 0)).rgb, c110 = lut.read(i + uint3(1, 1, 0)).rgb;
+    const float3 c001 = lut.read(i + uint3(0, 0, 1)).rgb, c101 = lut.read(i + uint3(1, 0, 1)).rgb;
+    const float3 c011 = lut.read(i + uint3(0, 1, 1)).rgb, c111 = lut.read(i + uint3(1, 1, 1)).rgb;
+    const float3 y0 = lerp_exact(lerp_exact(c000, c100, f.x), lerp_exact(c010, c110, f.x), f.y);
+    const float3 y1 = lerp_exact(lerp_exact(c001, c101, f.x), lerp_exact(c011, c111, f.x), f.y);
+    const float3 graded = lerp_exact(y0, y1, f.z);
+    c = k.amount >= 1.0 ? graded : lerp_exact(c, graded, k.amount);
+    if (osize.x != 0) {
+        const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
+        c = mix(c, o.rgb, o.a);
+    }
+    return float4(clamp(c, 0.0, 1.0), 1.0);
+}
 )MSL";
 
 // One frame in flight: its read-out, the GS memory staging texture behind it, the woven picture (window without MetalFX) and MetalFX's output.
@@ -185,6 +215,7 @@ struct Backend {
     id<MTLRenderPipelineState> readout_rgba = nil;  // -> the read-out
     id<MTLRenderPipelineState> scene_rgba = nil;    // -> the woven picture, MetalFX's input
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
+    id<MTLRenderPipelineState> fit_lut_bgra = nil;  // -> the drawable, through the colour LUT (#246)
     id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
     bool ok = false;
@@ -258,6 +289,40 @@ struct Backend {
 
 Backend *g = nullptr;
 
+// The colour LUT (#246), apart from the Backend so that a LUT set before init() waits for it. `texture` is made and filled on the
+// thread that sets the LUT (never in the window pass); the pass takes a reference under the mutex, and a command buffer keeps the
+// texture it used alive, so a change never waits for the GPU. `pending` holds the lattice (RGBA half floats) until there is a device.
+struct GradeState {
+    std::mutex mutex;
+    id<MTLTexture> texture = nil;
+    std::vector<std::uint16_t> pending;
+    std::uint32_t size = 0;
+    float domain_min[3] = {0.0f, 0.0f, 0.0f}, domain_scale[3] = {1.0f, 1.0f, 1.0f};
+    std::atomic<float> amount{1.0f};
+};
+GradeState grade;
+
+// The fragment bytes of `fit_lut_fs` (MSL `Grade`).
+struct GradeArgs {
+    float domain_min[4], domain_scale[4];
+    float last, amount, pad[2];
+};
+
+id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t> &half, std::uint32_t n) {
+    MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
+    d.textureType = MTLTextureType3D;
+    d.pixelFormat = MTLPixelFormatRGBA16Float;
+    d.width = d.height = d.depth = n;
+    d.usage = MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> t = [device newTextureWithDescriptor:d];
+    if (!t) return nil;
+    t.label = @"Colour LUT";
+    [t replaceRegion:MTLRegionMake3D(0, 0, 0, n, n, n) mipmapLevel:0 slice:0 withBytes:half.data() bytesPerRow:static_cast<NSUInteger>(n) * 8
+       bytesPerImage:static_cast<NSUInteger>(n) * n * 8];
+    return t;
+}
+
 bool wanted() {
     const char *r = std::getenv("PS2_GS_RENDERER");
     return r && std::strcmp(r, "hw") == 0;
@@ -314,9 +379,10 @@ void build_pipelines() {
         g->readout_rgba = make_pipeline(lib, @"readout_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->scene_rgba = make_pipeline(lib, @"scene_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
+        g->fit_lut_bgra = make_pipeline(lib, @"fit_lut_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
-        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->movie_deint && g->movie_scale;
+        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_lut_bgra && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -356,6 +422,39 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
     [enc setFragmentTexture:a atIndex:0];
     [enc setFragmentTexture:b ? b : a atIndex:1];
     [enc setFragmentBytes:bytes length:length atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+}
+
+// The window pass: `picture` fitted into `view` of `to` with the overlay over it, through the colour LUT when `graded` and one is set
+// with an amount above 0 (#246). Without one it is the plain `fit_fs` pass, bound as before the LUT existed.
+void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view,
+              NSString *label, bool graded) {
+    id<MTLTexture> lut = nil;
+    GradeArgs args{};
+    if (graded) {
+        std::lock_guard<std::mutex> lock(grade.mutex);
+        const float amount = grade.amount.load(std::memory_order_relaxed);
+        if (grade.texture && amount > 0.0f) {
+            lut = grade.texture;
+            for (int c = 0; c < 3; ++c) args.domain_min[c] = grade.domain_min[c], args.domain_scale[c] = grade.domain_scale[c];
+            args.last = static_cast<float>(grade.texture.width - 1);
+            args.amount = amount;
+        }
+    }
+    if (!lut) {
+        draw_picture(cb, g->fit_bgra, picture, overlay, to, MTLLoadActionClear, view, osize, sizeof(std::uint32_t) * 2, label);
+        return;
+    }
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(to, MTLLoadActionClear)];
+    enc.label = label;
+    [enc setViewport:view];
+    [enc setRenderPipelineState:g->fit_lut_bgra];
+    [enc setFragmentTexture:picture atIndex:0];
+    [enc setFragmentTexture:overlay ? overlay : picture atIndex:1];
+    [enc setFragmentTexture:lut atIndex:2];
+    [enc setFragmentBytes:osize length:sizeof(std::uint32_t) * 2 atIndex:0];
+    [enc setFragmentBytes:&args length:sizeof args atIndex:1];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
 }
@@ -668,6 +767,14 @@ bool init() {
         if (const char *q = std::getenv("PS2_PRESENT_QUEUE")) b->mail_depth = std::clamp(std::atoi(q), 1, 2);
         b->ready = dispatch_group_create();
         g = b;
+        {
+            std::lock_guard<std::mutex> lock(grade.mutex);
+            if (!grade.pending.empty()) {
+                grade.texture = lut_texture(device, grade.pending, grade.size);
+                grade.pending.clear();
+                grade.pending.shrink_to_fit();
+            }
+        }
         dispatch_group_async(b->ready, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ build_pipelines(); });
         std::fprintf(stderr, "[hw] Metal renderer on %s\n", device.name.UTF8String);
     }
@@ -856,7 +963,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             b->next_dslot = (b->next_dslot + 1) % kFramesInFlight;
             std::uint32_t osize[2] = {0, 0};
             id<MTLTexture> overlay = overlay_for(slot, osize);
-            draw_picture(cb, b->fit_bgra, f.texture, overlay, drawable.texture, MTLLoadActionClear, view, osize, sizeof osize, @"Fit");
+            fit_pass(cb, f.texture, overlay, osize, drawable.texture, view, @"Fit", true);
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] window pass: %s\n", done.error.localizedDescription.UTF8String);
@@ -963,6 +1070,65 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
         g->overlay_h = height;
     }
     ++g->overlay_gen;
+}
+
+void set_color_lut(const ColorLut *lut) {
+    // The lattice as RGBA half floats, built before any lock: a 65-point LUT is 2.2 MB.
+    std::vector<std::uint16_t> half;
+    std::uint32_t n = 0;
+    float dmin[3] = {0.0f, 0.0f, 0.0f}, dscale[3] = {1.0f, 1.0f, 1.0f};
+    if (lut && lut->size >= 2 && lut->rgb.size() == static_cast<std::size_t>(lut->size) * lut->size * lut->size * 3) {
+        n = lut->size;
+        const std::size_t points = static_cast<std::size_t>(n) * n * n;
+        half.resize(points * 4);
+        for (std::size_t i = 0; i < points; ++i) {
+            for (int c = 0; c < 4; ++c) {
+                const _Float16 h = static_cast<_Float16>(c == 3 ? 1.0f : std::clamp(lut->rgb[i * 3 + c], -65504.0f, 65504.0f));
+                std::memcpy(&half[i * 4 + c], &h, sizeof h);
+            }
+        }
+        for (int c = 0; c < 3; ++c) {
+            dmin[c] = lut->domain_min[c];
+            dscale[c] = static_cast<float>(n - 1) / (lut->domain_max[c] - lut->domain_min[c]);
+        }
+    }
+    Backend *b = g;
+    id<MTLTexture> t = n && b ? lut_texture(b->device, half, n) : nil;
+    std::lock_guard<std::mutex> lock(grade.mutex);
+    // init() may have run since `b` was read: then it found nothing pending, and the texture is made here.
+    if (n && !t && g) t = lut_texture(g->device, half, n);
+    grade.texture = t;
+    grade.pending = t ? std::vector<std::uint16_t>{} : std::move(half);
+    grade.size = n;
+    std::copy(dmin, dmin + 3, grade.domain_min);
+    std::copy(dscale, dscale + 3, grade.domain_scale);
+}
+
+void set_color_lut_amount(float amount) { grade.amount.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed); }
+
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
+                 std::vector<std::uint32_t> &out) {
+    if (!g || !rgba || !width || !height || !out_w || !out_h) return false;
+    if (!pipelines_ready(true)) return false;
+    bool done = false;
+    @autoreleasepool {
+        id<MTLTexture> picture = texture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead, MTLStorageModeShared);
+        [picture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:static_cast<NSUInteger>(width) * 4];
+        id<MTLTexture> to = texture(MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget, MTLStorageModeShared);
+        id<MTLCommandBuffer> cb = [g->queue commandBuffer];
+        cb.label = @"Window pass check";
+        const std::uint32_t osize[2] = {0, 0};
+        fit_pass(cb, picture, nil, osize, to, MTLViewport{0.0, 0.0, double(out_w), double(out_h), 0.0, 1.0}, @"Fit check", graded);
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status == MTLCommandBufferStatusCompleted) {
+            out.resize(static_cast<std::size_t>(out_w) * out_h);
+            [to getBytes:out.data() bytesPerRow:static_cast<NSUInteger>(out_w) * 4 fromRegion:MTLRegionMake2D(0, 0, out_w, out_h) mipmapLevel:0];
+            for (std::uint32_t &px : out) px = (px & 0xFF00FF00u) | ((px >> 16) & 0xFFu) | ((px & 0xFFu) << 16);  // BGRA -> RGBA
+            done = true;
+        }
+    }
+    return done;
 }
 
 ReadoutStats readout_stats() { return g ? g->readouts : ReadoutStats{}; }

@@ -1,0 +1,40 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Colour grading (#246): a 3D LUT the window pass shows the picture through, before the menu overlay. Display-only: frame dumps
+// (--frames-dir), the frame gate and save states never see it, and with no LUT set the window pass is the one it was before.
+namespace ps2 {
+
+struct ColorLut {
+    // Lattice points per axis (the .cube's LUT_3D_SIZE): 17, 33 and 65 are the usual ones.
+    std::uint32_t size = 0;
+    // The input range the lattice spans (DOMAIN_MIN / DOMAIN_MAX, or LUT_3D_INPUT_RANGE); a colour outside it is clamped to it.
+    float domain_min[3] = {0.0f, 0.0f, 0.0f}, domain_max[3] = {1.0f, 1.0f, 1.0f};
+    // size^3 RGB triples, red changing fastest, then green, then blue: the order of a .cube's table.
+    std::vector<float> rgb;
+};
+
+// The lattice sizes a .cube may have here: past 129 points the table would take more memory than it can add.
+constexpr std::uint32_t kColorLutMinSize = 2, kColorLutMaxSize = 129;
+
+// Reads an Adobe/Resolve .cube 3D LUT. False, with a reason in `error`, for anything else: a 1D LUT, a missing or out-of-range
+// LUT_3D_SIZE, a table of the wrong length, a value that does not read, an empty domain.
+bool parse_cube(const std::string &text, ColorLut &out, std::string &error);
+bool load_cube(const std::string &path, ColorLut &out, std::string &error);
+
+// The LUT the window shows the picture through; null removes it. The lattice is uploaded to the GPU here, on the caller's thread,
+// never in the window pass. Any thread; before the renderer is up the LUT waits for it.
+void set_color_lut(const ColorLut *lut);
+// How much of the LUT's colour is shown, 0 to 1: a mix between the picture and the LUT's output. 0 shows the picture as it is.
+void set_color_lut_amount(float amount);
+
+// The window pass on a picture, for checks (tools/lut-check, #246): `rgba` (width x height) fitted to out_w x out_h with the
+// pipelines the display link draws with, through the LUT set above when `graded` and one is set, read back as RGBA. No overlay.
+// Needs PS2_GS_RENDERER=hw; waits for the pipelines and the GPU.
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
+                 std::vector<std::uint32_t> &out);
+
+}

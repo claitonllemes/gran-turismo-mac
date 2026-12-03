@@ -1,3 +1,4 @@
+#include "ps2/color_lut.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 #include "options.hpp"
@@ -7,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -43,7 +45,8 @@ int usage() {
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
                  "              [--patches file] [--record-input file] [--play-input file]\n"
-                 "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n");
+                 "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
+                 "              [--luts dir] [--lut file.cube] [--lut-amount percent]\n");
     return 2;
 }
 
@@ -53,7 +56,8 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     bool window = false, fullscreen = false;
-    std::string load_path, record_path, play_path, controls, states_dir, stamp_file, options_path;
+    std::string load_path, record_path, play_path, controls, states_dir, stamp_file, options_path, lut_path;
+    ColorGrade grade;
     std::uint64_t run_frames = 0;
     // The Metal backend draws and presents in every run (#62); --renderer cpu (PS2_GS=cpu) leaves the drawing to the CPU rasteriser at 1x.
     setenv("PS2_GS_RENDERER", "hw", 1);
@@ -112,6 +116,15 @@ int main(int argc, char **argv) {
         else if (a == "--states" && i + 1 < argc) states_dir = argv[++i];
         else if (a == "--stamp" && i + 1 < argc) stamp_file = argv[++i];
         else if (a == "--options" && i + 1 < argc) options_path = argv[++i];
+        // Colour grading (#246): the folder the menu lists, the LUT to start with and how much of it.
+        else if (a == "--luts" && i + 1 < argc) grade.luts_dir = argv[++i];
+        else if (a == "--lut" && i + 1 < argc) lut_path = argv[++i];
+        else if (a == "--lut-amount" && i + 1 < argc) {
+            char *end = nullptr;
+            const long percent = std::strtol(argv[++i], &end, 10);
+            if (*end != '\0' || percent < 0 || percent > 100) return usage();
+            grade.amount = static_cast<int>(percent);
+        }
         else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -132,7 +145,20 @@ int main(int argc, char **argv) {
     ps2::g_gameplay.camera_360.store(options.camera_360);
     ps2::g_gameplay.wind_volume.store(options.wind);
     ps2::g_gameplay.arcade_courses.store(options.arcade_courses);
-    if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options)) return 1;
+    // A LUT that does not read is reported and left off; the game starts anyway.
+    if (!lut_path.empty()) {
+        ps2::ColorLut lut;
+        std::string error;
+        if (ps2::load_cube(lut_path, lut, error)) {
+            ps2::set_color_lut(&lut);
+            grade.lut = std::filesystem::path(lut_path).filename().string();
+            std::fprintf(stderr, "[grade] %s, %u points, %d%%\n", lut_path.c_str(), lut.size, grade.amount);
+        } else {
+            std::fprintf(stderr, "[grade] %s left off: %s\n", lut_path.c_str(), error.c_str());
+        }
+    }
+    ps2::set_color_lut_amount(static_cast<float>(grade.amount) / 100.0f);
+    if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options, grade)) return 1;
     register_generated_code();
     register_generated_vu();
     const auto emulate = [&]() -> int {

@@ -641,7 +641,7 @@ void keep_awake() {
 }
 
 bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file,
-                 const std::string &options_path, const runner::Options &options) {
+                 const std::string &options_path, const runner::Options &options, const ColorGrade &grade) {
     g_options_path = options_path;
     g_player_options = options;
     g_volume.store(options.volume);
@@ -677,6 +677,9 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
     config.volume = options.volume;
     config.steering = options.steering;
+    config.luts_dir = grade.luts_dir;
+    config.lut = grade.lut;
+    config.lut_amount = grade.amount;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };

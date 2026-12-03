@@ -77,6 +77,10 @@ pub struct Launcher {
     pub video_resolution: screens::settings::Fold,
     pub video_display: screens::settings::Fold,
     pub video_advanced: screens::settings::Fold,
+    /// Video's Colour panel (#246), folded at start, and the `.cube` files of `luts/`, read when
+    /// Video opens and when the window comes back to the front.
+    pub video_color: screens::settings::Fold,
+    pub luts: Vec<crate::luts::Lut>,
     /// Game's Gameplay and Advanced panels (folded at start), the Every course in Arcade line of
     /// `options.txt` (read when the section opens) and the space its storage bar shows, `None`
     /// until the first measure.
@@ -114,6 +118,12 @@ impl Launcher {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh(cx);
+                // The player may have put LUTs in the folder in the Finder meanwhile.
+                if this.screen == Screen::Settings
+                    && this.settings_tab == screens::settings::Tab::Video
+                {
+                    this.luts = crate::luts::list(&this.backend.root);
+                }
             }
         })
         .detach();
@@ -149,6 +159,8 @@ impl Launcher {
             video_resolution: screens::settings::Fold::new(false),
             video_display: screens::settings::Fold::new(false),
             video_advanced: screens::settings::Fold::new(false),
+            video_color: screens::settings::Fold::new(false),
+            luts: Vec::new(),
             game_gameplay: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
             arcade_courses: false,

@@ -35,6 +35,7 @@ add_library(ps2runtime STATIC
     runtime/src/memory.cpp
     runtime/src/dispatch.cpp
     runtime/src/system.cpp
+    runtime/src/color_lut.cpp
     runtime/src/kernel.cpp
     runtime/src/hw.cpp
     runtime/src/cop.cpp
@@ -110,6 +111,10 @@ target_link_libraries(gt4hooks PRIVATE ps2runtime)
 # gs-replay: runs a GS capture (PS2_GS_RECORD, #66) without the game
 add_executable(gs-replay runtime/tools/gs_replay.cpp)
 target_link_libraries(gs-replay PRIVATE ps2runtime)
+
+# lut-check: the window pass's colour LUT (#246) on dumped frames, and the generated test LUTs
+add_executable(lut-check runtime/tools/lut_check.cpp)
+target_link_libraries(lut-check PRIVATE ps2runtime)
 
 # Engine kit: what prep uses to translate and build the game, without
 # CMake or Homebrew. `cmake --install <build> --component kit --prefix <kit>`

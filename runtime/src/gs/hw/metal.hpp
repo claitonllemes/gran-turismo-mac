@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../gs.hpp"
+#include "ps2/color_lut.hpp"
 
 #ifdef __OBJC__
 #import <Metal/Metal.h>
@@ -50,6 +51,14 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
 
 // The menu overlay (straight-alpha RGBA, stretched over the picture area); null or a zero size removes it. Any thread.
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
+
+// Colour grading (#246, ps2/color_lut.hpp): the 3D LUT the window pass shows the picture through before the overlay, and how much
+// of it. The lattice becomes a 3D texture on the caller's thread (or in init() when the LUT comes first); null removes it. Any thread.
+void set_color_lut(const ColorLut *lut);
+void set_color_lut_amount(float amount);
+// The window pass on a picture into an offscreen out_w x out_h target, read back as RGBA (ps2::window_pass). Waits for the GPU.
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
+                 std::vector<std::uint32_t> &out);
 
 // Where the pages of the read-outs since start came from: owned by a target and read from it, from GS memory, and owned by a target whose
 // layout the read-out cannot use (shown from GS memory, which a game run keeps current while the CPU rasteriser runs).
