@@ -77,9 +77,12 @@ pub struct Launcher {
     pub video_resolution: screens::settings::Fold,
     pub video_display: screens::settings::Fold,
     pub video_advanced: screens::settings::Fold,
-    /// Game's Advanced panel (folded at start) and the space its storage bar shows, `None`
+    /// Game's Gameplay and Advanced panels (folded at start), the Every course in Arcade line of
+    /// `options.txt` (read when the section opens) and the space its storage bar shows, `None`
     /// until the first measure.
+    pub game_gameplay: screens::settings::Fold,
     pub game_advanced: screens::settings::Fold,
+    pub arcade_courses: bool,
     pub game_usage: Option<crate::data::Usage>,
     /// Support's Logs, Tools (shown open on its own when a tool is missing) and Advanced panels,
     /// all folded at start.
@@ -146,7 +149,9 @@ impl Launcher {
             video_resolution: screens::settings::Fold::new(false),
             video_display: screens::settings::Fold::new(false),
             video_advanced: screens::settings::Fold::new(false),
+            game_gameplay: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
+            arcade_courses: false,
             game_usage: None,
             support_logs: screens::settings::Fold::new(false),
             support_tools: screens::settings::Fold::new(false),

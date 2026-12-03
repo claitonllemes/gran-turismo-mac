@@ -21,6 +21,7 @@ Options load_options(const std::string &path) {
         else if (name == "fov") options.fov_steps = std::clamp(static_cast<int>(std::lround((std::atof(value.c_str()) - 1.0) * 128.0)), -64, 128);
         else if (name == "camera360") options.camera_360 = std::atoi(value.c_str()) != 0;
         else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
+        else if (name == "arcadecourses") options.arcade_courses = std::atoi(value.c_str()) != 0;
         else if (name == "steering") options.steering = value == "1.5" ? 1 : value == "2" ? 2 : 0;
         else std::fprintf(stderr, "[options] %s: unknown option \"%s\" left out\n", path.c_str(), name.c_str());
     }
@@ -41,6 +42,7 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.camera_360) out << "camera360 1\n";
         if (options.wind != 100) out << "wind " << options.wind << "\n";
         if (options.steering != 0) out << "steering " << (options.steering == 1 ? "1.5" : "2") << "\n";
+        if (options.arcade_courses) out << "arcadecourses 1\n";
         if (!out) {
             std::fprintf(stderr, "[options] cannot write %s\n", partial.c_str());
             return false;

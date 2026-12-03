@@ -285,6 +285,16 @@ const Option kOptions[] = {
          ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
          if (g_actions.camera_changed) g_actions.camera_changed();
      }},
+    {.section = kDriving, .label_pt = "Todos os circuitos no Arcade", .label_en = "Every course in Arcade",
+     .hint_pt = "O Arcade oferece todos os circuitos, mesmo os que o save não liberou. O save não muda.",
+     .hint_en = "Arcade offers every course, even those the save has not unlocked. The save does not change.",
+     .control = draw::Control::toggle,
+     .on = [] { return ps2::g_gameplay.arcade_courses.load(); },
+     .change = [](int) {
+         // Read when Arcade builds a course list, so the change shows the next time one opens.
+         ps2::g_gameplay.arcade_courses.store(!ps2::g_gameplay.arcade_courses.load());
+         if (g_actions.courses_changed) g_actions.courses_changed();
+     }},
 
     // Controller.
     {.section = kController, .label_pt = "Direção", .label_en = "Steering",

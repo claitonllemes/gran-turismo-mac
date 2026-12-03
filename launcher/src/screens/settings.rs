@@ -96,7 +96,7 @@ fn enter(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
     match tab {
         Tab::Controls => super::controls::on_enter(this, cx),
         Tab::Card => super::card::on_enter(this, cx),
-        Tab::Game => super::game::measure(this, cx),
+        Tab::Game => super::game::on_enter(this, cx),
         _ => {}
     }
 }

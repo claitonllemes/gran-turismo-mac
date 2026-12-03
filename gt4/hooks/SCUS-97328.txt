@@ -48,3 +48,7 @@
 # The per-car sound update 0x003B5E80 stores their volumes in the mixer's parameter block (a1 = sp for 0x00392640).
 003B649C E7B40080 wind_volume   # swc1 f20, 128(sp): in-car wind, f20 = 0x003F3A68(car, 7) x 0x0034FBC0(...)
 003B64DC E7B40058 wind_volume   # swc1 f20, 88(sp): air-flow wind (all views, cut in a slipstream), f20 = 0x003F3A68(car, 8) x 0x0034FA90(...)
+
+# Every course in Arcade (courses.cpp): with the ARCADE COURSES setting the course-available check answers yes for the
+# isCourseAvailable script method 0x00166670, so Arcade lists every course; the save's lists are not touched (#231).
+0042EAE8 27BDFFF0 arcade_courses   # addiu sp, sp, -16: entry of the course-available check, for ra 0x00166758

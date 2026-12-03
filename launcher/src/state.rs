@@ -329,7 +329,7 @@ impl Backend {
             .arg(self.root.join(stamp::FILE))
             // The options the in-game menu changes and keeps: volume and the gameplay options (epic #132).
             .arg("--options")
-            .arg(self.root.join("options.txt"))
+            .arg(self.root.join(crate::options::FILE))
             // What is missing when playing is recorded for the quick preparation.
             .arg("--misses")
             .arg(layout.misses())

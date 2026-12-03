@@ -1,0 +1,112 @@
+//! The game's own options file, `options.txt` in the GT4 folder: one `name value` per line, written by `gt4-run`'s
+//! in-game menu (`--options`). The launcher sets the lines that must be chosen before the game starts, such as
+//! `arcadecourses 1` (#231), and keeps every other line as it is. While the game runs the file is the game's: it
+//! writes the whole file on each change in its menu, so the launcher does not write it then.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+pub const FILE: &str = "options.txt";
+
+/// Every course in Arcade (#231): `arcadecourses 1`, off when the line is missing.
+const ARCADE_COURSES: &str = "arcadecourses";
+
+/// Whether the file in `root` has Every course in Arcade on; a missing file has it off.
+pub fn arcade_courses(root: &Path) -> bool {
+    flag(
+        &fs::read_to_string(root.join(FILE)).unwrap_or_default(),
+        ARCADE_COURSES,
+    )
+}
+
+/// Turns Every course in Arcade on or off in the file in `root`, written beside it and renamed.
+pub fn set_arcade_courses(root: &Path, on: bool) -> io::Result<()> {
+    let path = root.join(FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    fs::create_dir_all(root)?;
+    let partial = root.join(format!("{FILE}.partial"));
+    fs::write(&partial, with_flag(&text, ARCADE_COURSES, on))?;
+    fs::rename(partial, path)
+}
+
+/// The value of `name` read as the game reads it: the text before a `#`, a name and a value, and a number other than 0
+/// is on. The last line with the name wins.
+fn flag(text: &str, name: &str) -> bool {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split('#').next().unwrap_or("").split_whitespace();
+            (fields.next() == Some(name))
+                .then(|| fields.next())
+                .flatten()
+        })
+        .next_back()
+        .is_some_and(|value| value.parse::<i64>().is_ok_and(|n| n != 0))
+}
+
+/// `text` without its `name` lines, and with `name 1` at the end when `on`.
+fn with_flag(text: &str, name: &str, on: bool) -> String {
+    let mut out: String = text
+        .lines()
+        .filter(|line| {
+            line.split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .next()
+                != Some(name)
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    if on {
+        out.push_str(name);
+        out.push_str(" 1\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAME: &str = "# Written by gt4-run's in-game menu\nvolume 80\nwind 50\n";
+
+    #[test]
+    fn reads_the_flag_as_the_game_does() {
+        assert!(!flag("", ARCADE_COURSES));
+        assert!(!flag(GAME, ARCADE_COURSES));
+        assert!(flag("volume 80\narcadecourses 1\n", ARCADE_COURSES));
+        assert!(!flag("arcadecourses 0\n", ARCADE_COURSES));
+        assert!(!flag("# arcadecourses 1\n", ARCADE_COURSES));
+        assert!(!flag("arcadecourses\n", ARCADE_COURSES));
+        assert!(flag("arcadecourses 0\narcadecourses 1\n", ARCADE_COURSES));
+    }
+
+    #[test]
+    fn setting_keeps_the_other_lines() {
+        let on = with_flag(GAME, ARCADE_COURSES, true);
+        assert_eq!(on, format!("{GAME}arcadecourses 1\n"));
+        assert!(flag(&on, ARCADE_COURSES));
+        assert_eq!(with_flag(&on, ARCADE_COURSES, true), on);
+        assert_eq!(with_flag(&on, ARCADE_COURSES, false), GAME);
+        assert_eq!(with_flag("", ARCADE_COURSES, true), "arcadecourses 1\n");
+        assert_eq!(with_flag("", ARCADE_COURSES, false), "");
+    }
+
+    #[test]
+    fn writes_the_file() {
+        let root = std::env::temp_dir().join(format!("gt4-options-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        assert!(!arcade_courses(&root));
+        set_arcade_courses(&root, true).unwrap();
+        assert!(arcade_courses(&root));
+        fs::write(root.join(FILE), format!("{GAME}arcadecourses 1\n")).unwrap();
+        set_arcade_courses(&root, false).unwrap();
+        assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), GAME);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

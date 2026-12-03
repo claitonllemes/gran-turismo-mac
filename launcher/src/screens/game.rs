@@ -1,15 +1,17 @@
 //! The Game section of Settings, laid out by importance like Video and Memory card (#202): one
 //! panel with the game's state and the one action that matters on top and, under a divider, the
-//! space the launcher's files take in a segmented bar; then the ISO and Uninstall in a folded
-//! Advanced panel. The versions are in the sidebar's About popover.
+//! space the launcher's files take in a segmented bar; then the gameplay options kept in the
+//! game's `options.txt` (#231) and the ISO and Uninstall, each in a folded panel. The versions
+//! are in the sidebar's About popover.
 
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative, rgb,
 };
-use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
+use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::{Disableable, FocusableExt};
 
 use prep::i18n::t;
 use prep::tr;
@@ -21,6 +23,13 @@ use crate::data::{Part, Usage, bytes};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note, small};
+
+/// Called when the section opens: reads the gameplay options from `options.txt`, which the game's
+/// own menu may have changed, and measures the storage.
+pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    this.arcade_courses = crate::options::arcade_courses(&this.backend.root);
+    measure(this, cx);
+}
 
 /// Measures the space the launcher's files take, on the background executor, and redraws.
 /// Called when the section opens and after each status check while it is on screen.
@@ -62,7 +71,72 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
                 .pb(px(28.))
                 .child(storage(this.game_usage.as_ref(), p)),
         );
-    vec![any(panel), advanced(this, p, cx)]
+    vec![any(panel), gameplay(this, p, cx), advanced(this, p, cx)]
+}
+
+/// Options the game has no setting for, kept in `options.txt` with the in-game menu's own (epic
+/// #132): Every course in Arcade (#231). The game writes that file while it runs, so the switch
+/// waits for it to close; its menu has the same row.
+fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let on = this.arcade_courses;
+    let playing = this.backend.busy == Busy::Playing;
+    let label = t("Todos os circuitos no Arcade", "Every course in Arcade");
+    let switch = Switch::new("arcade-courses")
+        .checked(on)
+        .color(p.ink)
+        .disabled(playing)
+        .focus_ring(false)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result = crate::options::set_arcade_courses(&this.backend.root, on)
+                .map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.arcade_courses = on;
+            }
+            this.attempt(result, cx);
+        }));
+    let row = option_row(
+        p,
+        "arcade-courses",
+        label,
+        if playing {
+            t(
+                "O jogo está aberto: mude no menu do jogo (Esc), em Corrida.",
+                "The game is open: change it in the game's menu (Esc), under Driving.",
+            )
+        } else {
+            t(
+                "O Arcade oferece todos os circuitos, mesmo os que o save não liberou.",
+                "Arcade offers every course, even those the save has not unlocked.",
+            )
+        },
+        t(
+            "O save não muda: desligado, o Arcade volta a mostrar só os circuitos liberados. O \
+             GT Mode e as licenças não mudam. O menu do jogo (Esc) tem a mesma opção, em Corrida.",
+            "The save does not change: off, Arcade shows only the unlocked courses again. GT \
+             Mode and the licences do not change. The game's menu (Esc) has the same option, \
+             under Driving.",
+        ),
+        any(switch),
+    );
+    let summary = if on {
+        t("Todos os circuitos no Arcade", "Every course in Arcade")
+    } else {
+        t("Como no PS2", "As on a PS2")
+    };
+    fold(
+        p,
+        "game-gameplay",
+        Icon::Game,
+        t("Jogabilidade", "Gameplay"),
+        summary.to_string(),
+        &this.game_gameplay,
+        |this| vec![&mut this.game_gameplay, &mut this.game_advanced],
+        0,
+        vec![row],
+        cx,
+    )
 }
 
 /// The game's state: the disc's serial and region, the state in a headline with one line under
@@ -465,8 +539,8 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         summary.to_string(),
         &this.game_advanced,
-        |this| vec![&mut this.game_advanced],
-        0,
+        |this| vec![&mut this.game_gameplay, &mut this.game_advanced],
+        1,
         rows,
         cx,
     )

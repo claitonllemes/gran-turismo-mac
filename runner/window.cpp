@@ -702,6 +702,10 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.wind = ps2::g_gameplay.wind_volume.load();
         keep_options();
     };
+    actions.courses_changed = [] {
+        g_player_options.arcade_courses = ps2::g_gameplay.arcade_courses.load();
+        keep_options();
+    };
 
     actions.quit = [] {
         std::fprintf(stderr, "[window] Quit chosen in the in-game menu\n");

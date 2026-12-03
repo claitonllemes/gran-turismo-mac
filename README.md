@@ -15,7 +15,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - A launcher that picks your ISO, prepares the game and plays it, with no command line.
 - A hardware renderer on Metal: 1080p, 1440p or 4K, with optional MetalFX.
 - Widescreen, 480p races, and races that fill a 16:10 screen.
-- Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera and wind volume.
+- Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume and every course in Arcade.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
 
 ## You need your own game
@@ -49,7 +49,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 | [Building and testing](docs/building.md) | Requirements, build, tests, the app and DMG, the repository layout |
 | [Launcher](docs/launcher.md) | The player-facing app: Home, Prepare, Settings, Controls, Memory card |
 | [Preparing the game](docs/prep.md) | `prep` from the command line, the kit, the exploration, quick preparation |
-| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, wind, and more) |
+| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, wind, Arcade courses, and more) |
 | [GS renderer and MetalFX](docs/gs-renderer.md) | The Metal hardware renderer, the CPU reference and `gs-replay` |
 | [In-game menu and controls](docs/in-game-menu.md) | The Esc menu, controller mapping and stick curves |
 | [Tools](tools/README.md) | The frame gate and other helpers |

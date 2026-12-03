@@ -77,6 +77,9 @@ struct Gameplay {
     std::atomic<float> race_aspect{0.0f};
     // Wind (#164): the percent of the game's two wind volumes for the player's car, 100 (the game's own), 50 or 0.
     std::atomic<int> wind_volume{100};
+    // Every course in Arcade (#231): the course-available check answers yes for Arcade's lists, without writing the save.
+    // Read when a course list is built, so a change applies the next time one opens. Off by default.
+    std::atomic<bool> arcade_courses{false};
 };
 
 extern Gameplay g_gameplay;
