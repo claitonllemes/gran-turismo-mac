@@ -142,20 +142,60 @@ const fn prize(car: &'static str, label: &'static str, license: usize, earned: E
 /// The 15 license prize cars, in the order the present page gives them.
 pub const PRIZES: [Prize; 15] = [
     prize("Volkswagen Lupo 1.4 '02", "lupo_14_02", 0, Earned::License),
-    prize("Pontiac Sunfire GXP Concept '02", "sunfire_gxp_02", 1, Earned::License),
+    prize(
+        "Pontiac Sunfire GXP Concept '02",
+        "sunfire_gxp_02",
+        1,
+        Earned::License,
+    ),
     prize("NIKE One 2022", "nike_one_04", 2, Earned::License),
     prize("NISMO 270R '94", "nismo270r_94", 3, Earned::License),
-    prize("Mercury Cougar XR-7 '67", "cougar_xr7_67", 4, Earned::License),
+    prize(
+        "Mercury Cougar XR-7 '67",
+        "cougar_xr7_67",
+        4,
+        Earned::License,
+    ),
     prize("Mazda KUSABI '03", "kusabi_concept_03", 0, Earned::Silver),
     prize("Acura DN-X '02", "acura_dnx_02", 1, Earned::Silver),
-    prize("Mazda RX-8 Concept (Type-II) '01", "rx8_tmv_01", 2, Earned::Silver),
-    prize("Nissan GT-R Concept (TokyoShow) '01", "gtr_concept_tmv_01", 3, Earned::Silver),
-    prize("Pontiac Solstice Coupe Concept '02", "solstice_dmv_02", 4, Earned::Silver),
+    prize(
+        "Mazda RX-8 Concept (Type-II) '01",
+        "rx8_tmv_01",
+        2,
+        Earned::Silver,
+    ),
+    prize(
+        "Nissan GT-R Concept (TokyoShow) '01",
+        "gtr_concept_tmv_01",
+        3,
+        Earned::Silver,
+    ),
+    prize(
+        "Pontiac Solstice Coupe Concept '02",
+        "solstice_dmv_02",
+        4,
+        Earned::Silver,
+    ),
     prize("Honda S500 '63", "s500_63", 0, Earned::Gold),
-    prize("Nissan GRAN TURISMO SKYLINE GT-R '01", "r34_gtr_v_gtcolor_01", 1, Earned::Gold),
-    prize("Jensen Interceptor MkIII '74", "interceptor_mk3_74", 2, Earned::Gold),
+    prize(
+        "Nissan GRAN TURISMO SKYLINE GT-R '01",
+        "r34_gtr_v_gtcolor_01",
+        1,
+        Earned::Gold,
+    ),
+    prize(
+        "Jensen Interceptor MkIII '74",
+        "interceptor_mk3_74",
+        2,
+        Earned::Gold,
+    ),
     prize("DOME ZERO '78", "dome_zero_78", 3, Earned::Gold),
-    prize("Ford Model T Tourer '15", "model_t_tourer_15", 4, Earned::Gold),
+    prize(
+        "Ford Model T Tourer '15",
+        "model_t_tourer_15",
+        4,
+        Earned::Gold,
+    ),
 ];
 
 fn license_of(prize: Prize, licenses: &[License]) -> Option<&License> {
@@ -758,7 +798,8 @@ mod tests {
 
     fn put_car(save: &mut Gt4Save, place: usize, id: u32, in_use: bool) {
         let at = GARAGE_LIST + GARAGE_PLACE * place;
-        save.payload[at..at + 8].copy_from_slice(&(0x0000_0007_0000_0000u64 | id as u64).to_le_bytes());
+        save.payload[at..at + 8]
+            .copy_from_slice(&(0x0000_0007_0000_0000u64 | id as u64).to_le_bytes());
         save.payload[at + 8] = if in_use { 0x0B } else { 0x0A };
     }
 

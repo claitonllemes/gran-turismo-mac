@@ -10,10 +10,10 @@ use gpui::{
     AnyElement, AppContext, Context, Entity, ParentElement, SharedString, Styled, Subscription,
     Window, div, img, prelude::FluentBuilder, px,
 };
-use gpui_component::{Disableable, FocusableExt};
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::{Disableable, FocusableExt};
 
 use prep::i18n::t;
 use prep::tr;
@@ -118,7 +118,9 @@ impl Field {
         let input = Input::new(&self.input).disabled(locked).focus_ring(false);
         any(div().w(px(150.)).child(
             gpui::Styled::h(input, px(34.))
-                .when(self.focused.get(), |this| this.border_color(p.muted.opacity(0.5)))
+                .when(self.focused.get(), |this| {
+                    this.border_color(p.muted.opacity(0.5))
+                })
                 .bg(p.panel)
                 .rounded(px(9.))
                 .pl(px(14.))
@@ -768,14 +770,16 @@ fn prizes(
              day a car. A car sold does not come back. The button has the game give again the \
              cars earned that are no longer in the garage; the others stay as they are.",
         ),
-        any(ui::button("gt4-prizes", t("Receber os que faltam", "Receive Missing"))
-            .disabled(missing == 0 || locked)
-            .on_click(cx.listener(|this, _, _, cx| {
-                let Some(Ok(licenses)) = this.card.licenses.clone() else {
-                    return;
-                };
-                edit(this, cx, |save| save.receive_missing(&licenses));
-            }))),
+        any(
+            ui::button("gt4-prizes", t("Receber os que faltam", "Receive Missing"))
+                .disabled(missing == 0 || locked)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let Some(Ok(licenses)) = this.card.licenses.clone() else {
+                        return;
+                    };
+                    edit(this, cx, |save| save.receive_missing(&licenses));
+                })),
+        ),
     ))
 }
 

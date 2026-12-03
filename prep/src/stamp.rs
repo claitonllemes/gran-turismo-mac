@@ -27,13 +27,7 @@ use crate::version::Build;
 pub const FORMAT: u32 = 2;
 
 /// What goes into `gt4-run`, relative to the repository root.
-pub const SOURCES: [&str; 5] = [
-    "CMakeLists.txt",
-    "recomp",
-    "runtime",
-    "runner",
-    "gt4",
-];
+pub const SOURCES: [&str; 5] = ["CMakeLists.txt", "recomp", "runtime", "runner", "gt4"];
 
 pub const FILE: &str = "prep.stamp";
 

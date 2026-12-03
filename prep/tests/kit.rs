@@ -71,7 +71,9 @@ fn build_ninja_compiles_every_unit_and_links() {
     let text = kit::build_ninja(&units);
     assert!(text.contains("build obj/table.o: cxx ../generated/table.cpp\n"));
     assert!(text.contains("build obj/unit_0000.o: cxx ../generated/unit_0000.cpp\n"));
-    assert!(text.contains("build GT4.app/Contents/MacOS/gt4-run: link obj/table.o obj/unit_0000.o | kit/lib/"));
+    assert!(text.contains(
+        "build GT4.app/Contents/MacOS/gt4-run: link obj/table.o obj/unit_0000.o | kit/lib/"
+    ));
     assert!(text.contains("-Wl,-force_load,kit/lib/libgt4runner.a"));
     assert!(text.contains("-Ikit/include"));
     assert!(text.contains("default GT4.app/Contents/MacOS/gt4-run\n"));

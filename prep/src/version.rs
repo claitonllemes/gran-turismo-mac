@@ -77,7 +77,6 @@ impl Build {
             format!("build {} ({})", self.number, self.commit)
         }
     }
-
 }
 
 /// `build 161 (a26871a)` or "unknown build".

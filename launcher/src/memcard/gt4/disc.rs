@@ -75,7 +75,8 @@ pub fn licenses(iso: &Path) -> Result<Vec<License>, String> {
     let table = volume.read(find("/RACE.dbt")?).map_err(fail)?;
     let labels = volume.read(find("/RACE.idi")?).map_err(fail)?;
     let mut licenses = from_tables(&table, &labels, "us").map_err(fail)?;
-    let cars = parse_labels(&volume.read(find("/GENERIC_CAR.idi")?).map_err(fail)?).map_err(fail)?;
+    let cars =
+        parse_labels(&volume.read(find("/GENERIC_CAR.idi")?).map_err(fail)?).map_err(fail)?;
     prize_ids(&mut licenses, &cars);
     Ok(licenses)
 }
@@ -495,7 +496,11 @@ mod tests {
         }
         assert_eq!(licenses.len(), 6);
         // Every prize car is in the car table.
-        assert!(licenses[..5].iter().all(|l| l.prizes.iter().all(Option::is_some)));
+        assert!(
+            licenses[..5]
+                .iter()
+                .all(|l| l.prizes.iter().all(Option::is_some))
+        );
         assert!(
             licenses
                 .iter()
