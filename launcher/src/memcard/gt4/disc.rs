@@ -1,6 +1,6 @@
 //! The license tests as the player's disc defines them (#227): each test's place among the save's
 //! race record units and its gold, silver and bronze times, read from the `RACE` table of the car
-//! database in `GT4.VOL`. Nothing of the disc is kept in this repository: the launcher reads it
+//! database in `GT4.VOL`; and the ids of the license prize cars in its car table (#249). Nothing of the disc is kept in this repository: the launcher reads it
 //! from the player's ISO when the save editor opens.
 //!
 //! The volume's file index and the `GTDB` / `GTID` layouts follow GT4 Revisited's
@@ -46,6 +46,10 @@ pub struct License {
     /// `l0b`.
     pub category: &'static str,
     pub tests: Vec<LicenseTest>,
+    /// The prize cars' ids in the disc's car table (the low word of a car's code in the save),
+    /// for the license got, silver and gold in all its tests; `None` for a coffee break or a car
+    /// the table does not name.
+    pub prizes: [Option<u32>; 3],
 }
 
 /// The license tests of the disc at `iso`, by category.
@@ -70,7 +74,24 @@ pub fn licenses(iso: &Path) -> Result<Vec<License>, String> {
     };
     let table = volume.read(find("/RACE.dbt")?).map_err(fail)?;
     let labels = volume.read(find("/RACE.idi")?).map_err(fail)?;
-    from_tables(&table, &labels, "us").map_err(fail)
+    let mut licenses = from_tables(&table, &labels, "us").map_err(fail)?;
+    let cars = parse_labels(&volume.read(find("/GENERIC_CAR.idi")?).map_err(fail)?).map_err(fail)?;
+    prize_ids(&mut licenses, &cars);
+    Ok(licenses)
+}
+
+/// Fills each license's prize car ids from the car table's labels.
+fn prize_ids(licenses: &mut [License], cars: &[(String, u32)]) {
+    for prize in super::PRIZES {
+        let category = CATEGORIES[prize.license].0;
+        let Some(license) = licenses.iter_mut().find(|l| l.category == category) else {
+            continue;
+        };
+        license.prizes[prize.earned as usize] = cars
+            .iter()
+            .find(|(label, _)| label == prize.label)
+            .map(|&(_, id)| id);
+    }
 }
 
 /// The license tests from the `RACE` table and its labels; `region` is the program's ("us").
@@ -111,7 +132,11 @@ pub fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Vec<Lice
             });
         }
         if !tests.is_empty() {
-            out.push(License { category, tests });
+            out.push(License {
+                category,
+                tests,
+                prizes: [None; 3],
+            });
         }
     }
     if out.is_empty() {
@@ -430,7 +455,7 @@ impl<'a> Table<'a> {
 /// then the labels, each `u16 length` and its bytes (the terminator counted).
 fn parse_labels(d: &[u8]) -> Result<Vec<(String, u32)>, String> {
     if !d.starts_with(b"GTID") {
-        return Err("RACE.idi: not a GTID label list".into());
+        return Err("not a GTID label list".into());
     }
     let n = le32(d, 4)? as usize;
     let base = 0x10 + 8 * n;
@@ -440,7 +465,7 @@ fn parse_labels(d: &[u8]) -> Result<Vec<(String, u32)>, String> {
             let len = le16(d, at)? as usize;
             let bytes = d
                 .get(at + 2..at + 2 + len)
-                .ok_or("RACE.idi: label out of range")?;
+                .ok_or("GTID label out of range")?;
             let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
             Ok((
                 String::from_utf8_lossy(&bytes[..end]).into_owned(),
@@ -469,6 +494,8 @@ mod tests {
             }
         }
         assert_eq!(licenses.len(), 6);
+        // Every prize car is in the car table.
+        assert!(licenses[..5].iter().all(|l| l.prizes.iter().all(Option::is_some)));
         assert!(
             licenses
                 .iter()

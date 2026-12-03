@@ -1,6 +1,5 @@
 //! GT4's saved game on the card (#227): reads the credits, the game day and the license tests'
-//! medals and which license prize cars the game already gave, of `BASCUS-97328GAMEDATA`, and
-//! changes them. Only the changed fields change: the game
+//! medals and the license prize cars it misses, of `BASCUS-97328GAMEDATA`, and changes them. Only the changed fields change: the game
 //! data's payload keeps every other byte, its two CRCs are made again and it is scrambled as the
 //! program does; the garage file changes only in its 64-byte header (the credits).
 //!
@@ -48,6 +47,11 @@ const PRESENTS: usize = 0x387F0;
 /// license got, of silver in all its tests, of gold in all its tests (#248, found by clearing
 /// bits on a copy of a card and watching the page).
 const LICENSE_PRESENTS: usize = 111;
+/// The garage's list: 1,000 places of 0x20, the car's code first (-1 a place never used), then a
+/// word whose bit 0 says the place holds a car (a car sold keeps its place, the bit cleared).
+const GARAGE_LIST: usize = 0xB8E0;
+const GARAGE_PLACES: usize = 1000;
+const GARAGE_PLACE: usize = 0x20;
 
 /// A new game's first day, 2005-04-02, as the program counts days (0x5797A8).
 pub const FIRST_DAY: u32 = 2_453_462;
@@ -93,15 +97,27 @@ impl Medal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Earned {
     /// Every test passed: the license got.
-    License,
-    Silver,
-    Gold,
+    License = 0,
+    Silver = 1,
+    Gold = 2,
 }
 
-/// A license prize car, as the US disc names it.
+impl Earned {
+    /// The least medal every test of the license needs.
+    fn medal(self) -> Medal {
+        match self {
+            Earned::License => Medal::Bronze,
+            Earned::Silver => Medal::Silver,
+            Earned::Gold => Medal::Gold,
+        }
+    }
+}
+
+/// A license prize car: its name as the US disc shows it and its label in the disc's car table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prize {
     pub car: &'static str,
+    pub label: &'static str,
     /// 0 .. 4: B, A, IB, IA, S (the order of `disc::CATEGORIES`).
     pub license: usize,
     pub earned: Earned,
@@ -110,18 +126,14 @@ pub struct Prize {
 impl Prize {
     /// Its bit among the presents given.
     fn bit(self) -> usize {
-        let kind = match self.earned {
-            Earned::License => 1,
-            Earned::Silver => 2,
-            Earned::Gold => 3,
-        };
-        LICENSE_PRESENTS + 5 * kind + self.license
+        LICENSE_PRESENTS + 5 * (self.earned as usize + 1) + self.license
     }
 }
 
-const fn prize(car: &'static str, license: usize, earned: Earned) -> Prize {
+const fn prize(car: &'static str, label: &'static str, license: usize, earned: Earned) -> Prize {
     Prize {
         car,
+        label,
         license,
         earned,
     }
@@ -129,22 +141,27 @@ const fn prize(car: &'static str, license: usize, earned: Earned) -> Prize {
 
 /// The 15 license prize cars, in the order the present page gives them.
 pub const PRIZES: [Prize; 15] = [
-    prize("Volkswagen Lupo 1.4 '02", 0, Earned::License),
-    prize("Pontiac Sunfire GXP Concept '02", 1, Earned::License),
-    prize("NIKE One 2022", 2, Earned::License),
-    prize("NISMO 270R '94", 3, Earned::License),
-    prize("Mercury Cougar XR-7 '67", 4, Earned::License),
-    prize("Mazda KUSABI '03", 0, Earned::Silver),
-    prize("Acura DN-X '02", 1, Earned::Silver),
-    prize("Mazda RX-8 Concept (Type-II) '01", 2, Earned::Silver),
-    prize("Nissan GT-R Concept (TokyoShow) '01", 3, Earned::Silver),
-    prize("Pontiac Solstice Coupe Concept '02", 4, Earned::Silver),
-    prize("Honda S500 '63", 0, Earned::Gold),
-    prize("Nissan GRAN TURISMO SKYLINE GT-R '01", 1, Earned::Gold),
-    prize("Jensen Interceptor MkIII '74", 2, Earned::Gold),
-    prize("DOME ZERO '78", 3, Earned::Gold),
-    prize("Ford Model T Tourer '15", 4, Earned::Gold),
+    prize("Volkswagen Lupo 1.4 '02", "lupo_14_02", 0, Earned::License),
+    prize("Pontiac Sunfire GXP Concept '02", "sunfire_gxp_02", 1, Earned::License),
+    prize("NIKE One 2022", "nike_one_04", 2, Earned::License),
+    prize("NISMO 270R '94", "nismo270r_94", 3, Earned::License),
+    prize("Mercury Cougar XR-7 '67", "cougar_xr7_67", 4, Earned::License),
+    prize("Mazda KUSABI '03", "kusabi_concept_03", 0, Earned::Silver),
+    prize("Acura DN-X '02", "acura_dnx_02", 1, Earned::Silver),
+    prize("Mazda RX-8 Concept (Type-II) '01", "rx8_tmv_01", 2, Earned::Silver),
+    prize("Nissan GT-R Concept (TokyoShow) '01", "gtr_concept_tmv_01", 3, Earned::Silver),
+    prize("Pontiac Solstice Coupe Concept '02", "solstice_dmv_02", 4, Earned::Silver),
+    prize("Honda S500 '63", "s500_63", 0, Earned::Gold),
+    prize("Nissan GRAN TURISMO SKYLINE GT-R '01", "r34_gtr_v_gtcolor_01", 1, Earned::Gold),
+    prize("Jensen Interceptor MkIII '74", "interceptor_mk3_74", 2, Earned::Gold),
+    prize("DOME ZERO '78", "dome_zero_78", 3, Earned::Gold),
+    prize("Ford Model T Tourer '15", "model_t_tourer_15", 4, Earned::Gold),
 ];
+
+fn license_of(prize: Prize, licenses: &[License]) -> Option<&License> {
+    let category = disc::CATEGORIES[prize.license].0;
+    licenses.iter().find(|license| license.category == category)
+}
 
 /// A GT4 save read from its folder's files.
 #[derive(Clone)]
@@ -433,21 +450,61 @@ impl Gt4Save {
         self.payload[o + 9..o + 17].copy_from_slice(b"--------");
     }
 
-    /// Whether the game already gave `prize` (or will not give it again).
+    /// Whether the game already gave `prize`: its present page gives a car the medals earn once,
+    /// when Gran Turismo mode opens.
     pub fn prize_given(&self, prize: Prize) -> bool {
         let bit = prize.bit();
         self.payload[PRESENTS + bit / 8] & (1 << (bit % 8)) != 0
     }
 
-    /// Marks `prize` given or not. Not given, Gran Turismo mode's present page gives the car (again)
-    /// the next time the mode opens, when the medals earn it; given, it never gives it.
-    pub fn set_prize_given(&mut self, prize: Prize, given: bool) {
-        let bit = prize.bit();
-        let byte = &mut self.payload[PRESENTS + bit / 8];
-        if given {
-            *byte |= 1 << (bit % 8);
-        } else {
-            *byte &= !(1 << (bit % 8));
+    /// Whether the medals of `licenses` earn `prize`.
+    pub fn prize_earned(&self, prize: Prize, licenses: &[License]) -> bool {
+        license_of(prize, licenses).is_some_and(|license| {
+            !license.tests.is_empty()
+                && license
+                    .tests
+                    .iter()
+                    .all(|test| self.medal(test) >= prize.earned.medal())
+        })
+    }
+
+    /// Whether a place of the garage holds the car of id `id` (the low word of its code).
+    fn in_garage(&self, id: u32) -> bool {
+        (0..GARAGE_PLACES).any(|i| {
+            let at = GARAGE_LIST + GARAGE_PLACE * i;
+            let code = u64::from_le_bytes(self.payload[at..at + 8].try_into().unwrap());
+            code != u64::MAX && code as u32 == id && self.payload[at + 8] & 1 != 0
+        })
+    }
+
+    /// The prize cars the medals earn and the game already gave that the garage does not hold
+    /// (sold). A prize whose car the disc's table does not name is never counted.
+    pub fn missing_prizes(&self, licenses: &[License]) -> Vec<Prize> {
+        PRIZES
+            .into_iter()
+            .filter(|&prize| self.prize_earned(prize, licenses) && self.prize_given(prize))
+            .filter(|&prize| {
+                license_of(prize, licenses)
+                    .and_then(|license| license.prizes[prize.earned as usize])
+                    .is_some_and(|id| !self.in_garage(id))
+            })
+            .collect()
+    }
+
+    /// The prize cars the medals earn that the game gives when Gran Turismo mode next opens.
+    pub fn waiting_prizes(&self, licenses: &[License]) -> usize {
+        PRIZES
+            .into_iter()
+            .filter(|&prize| self.prize_earned(prize, licenses) && !self.prize_given(prize))
+            .count()
+    }
+
+    /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens:
+    /// clears their bits only. No bit is ever set, so no prize can be kept from the player.
+    pub fn receive_missing(&mut self, licenses: &[License]) {
+        for prize in self.missing_prizes(licenses) {
+            let bit = prize.bit();
+            self.payload[PRESENTS + bit / 8] &= !(1 << (bit % 8));
         }
     }
 
@@ -688,29 +745,78 @@ mod tests {
         assert_eq!(PRIZES[12].car, "Jensen Interceptor MkIII '74");
     }
 
+    /// License B with two tests and ids 10, 11, 12 for its three cars.
+    fn license_b() -> License {
+        let mut tests = vec![test(590, 0), test(591, 1)];
+        tests[1].label = "l0b0002".into();
+        License {
+            category: "l0b",
+            tests,
+            prizes: [Some(10), Some(11), Some(12)],
+        }
+    }
+
+    fn put_car(save: &mut Gt4Save, place: usize, id: u32, in_use: bool) {
+        let at = GARAGE_LIST + GARAGE_PLACE * place;
+        save.payload[at..at + 8].copy_from_slice(&(0x0000_0007_0000_0000u64 | id as u64).to_le_bytes());
+        save.payload[at + 8] = if in_use { 0x0B } else { 0x0A };
+    }
+
     #[test]
-    fn a_prize_changes_only_its_bit() {
+    fn missing_prizes_are_given_earned_and_not_in_the_garage() {
         let dir = made_up();
         let mut save = Gt4Save::read(&dir).unwrap();
-        assert!(PRIZES.iter().all(|&p| !save.prize_given(p)));
-        for &p in &PRIZES {
-            save.set_prize_given(p, true);
+        let licenses = [license_b()];
+        let (lupo, kusabi, s500) = (PRIZES[0], PRIZES[5], PRIZES[10]);
+        for test in &licenses[0].tests {
+            save.set_medal(test, Medal::Gold, (2026, 12, 3));
         }
-        let jensen = PRIZES[12];
-        save.set_prize_given(jensen, false);
+        // A new save: nothing given yet, the game gives the three cars itself.
+        assert!(save.missing_prizes(&licenses).is_empty());
+        assert_eq!(save.waiting_prizes(&licenses), 3);
+        for &p in &[lupo, kusabi, s500] {
+            let bit = p.bit();
+            save.payload[PRESENTS + bit / 8] |= 1 << (bit % 8);
+        }
+        // Given; the Kusabi kept, the Lupo sold (its place kept), the S500 gone.
+        put_car(&mut save, 0, 11, true);
+        put_car(&mut save, 1, 10, false);
+        assert_eq!(save.missing_prizes(&licenses), vec![lupo, s500]);
+        assert_eq!(save.waiting_prizes(&licenses), 0);
+        save.receive_missing(&licenses);
+        assert!(save.missing_prizes(&licenses).is_empty());
+        assert!(!save.prize_given(lupo) && save.prize_given(kusabi) && !save.prize_given(s500));
+        assert_eq!(save.waiting_prizes(&licenses), 2);
+        // Only bits 116 and 126 changed in the presents block.
         let (_, again) = reread(&dir, &save);
-        assert!(!again.prize_given(jensen));
-        assert!(PRIZES.iter().filter(|&&p| p != jensen).all(|&p| again.prize_given(p)));
-        // 116 .. 130 but 128: bytes 0x0E .. 0x10 of the block; the body has nothing else new
-        // (its CRC at 8 is made again).
-        let read = Gt4Save::read(&dir).unwrap();
-        let differ: Vec<usize> = (0x10..PAYLOAD)
-            .filter(|&i| again.payload[i] != read.payload[i])
+        let given: Vec<usize> = (0..0x74 * 8)
+            .filter(|b| again.payload[PRESENTS + b / 8] & (1 << (b % 8)) != 0)
             .collect();
-        assert_eq!(differ, vec![PRESENTS + 14, PRESENTS + 15, PRESENTS + 16]);
-        assert_eq!(again.payload[PRESENTS + 14], 0xF0);
-        assert_eq!(again.payload[PRESENTS + 15], 0xFF);
-        assert_eq!(again.payload[PRESENTS + 16], 0x06);
+        assert_eq!(given, vec![kusabi.bit()]);
+    }
+
+    #[test]
+    fn bronze_earns_only_the_license_car() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let licenses = [license_b()];
+        for test in &licenses[0].tests {
+            save.set_medal(test, Medal::Bronze, (2026, 12, 3));
+        }
+        // Every bit set (a save whose cars were all sold): only the Lupo is earned, so only it
+        // is missing; silver and gold stay as they are until the medals earn them.
+        for p in PRIZES {
+            let bit = p.bit();
+            save.payload[PRESENTS + bit / 8] |= 1 << (bit % 8);
+        }
+        assert_eq!(save.missing_prizes(&licenses), vec![PRIZES[0]]);
+        save.receive_missing(&licenses);
+        assert!(!save.prize_given(PRIZES[0]));
+        assert!(PRIZES[1..].iter().all(|&p| save.prize_given(p)));
+        // One test without a medal: the license is not got, nothing is earned.
+        save.set_medal(&licenses[0].tests[1], Medal::None, (2026, 12, 3));
+        assert!(!save.prize_earned(PRIZES[0], &licenses));
+        assert_eq!(save.waiting_prizes(&licenses), 0);
     }
 
     #[test]

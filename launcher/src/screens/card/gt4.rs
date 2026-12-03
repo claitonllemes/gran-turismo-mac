@@ -1,6 +1,6 @@
 //! The GT4 save editor's panel on the Memory card screen (#227): the credits, the game day, the
-//! license tests' medals and the license prize cars still to give (#248) of the GT4 save on the
-//! card. Changes wait in the panel until Save to
+//! license tests' medals and the license prize cars missing from the garage (#248, #249) of the
+//! GT4 save on the card. Changes wait in the panel until Save to
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
 use std::cell::Cell;
@@ -24,8 +24,7 @@ use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::memcard::SaveDir;
 use crate::memcard::gt4::{
-    Earned, Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, PRIZES, Prize, clock_date,
-    valid_name,
+    Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, clock_date, valid_name,
 };
 use crate::settings::NEW_PROGRESS_EDITOR;
 use crate::theme::{Palette, Tone};
@@ -543,7 +542,9 @@ pub fn panel(
                 ));
             }
             licenses(state, save, locked, p, &launcher, &mut rows);
-            rows.push(prizes(save, locked, p, &launcher));
+            if let Some(row) = prizes(state, save, locked, p, cx) {
+                rows.push(row);
+            }
             let changed = save.changed();
             rows.push(any(div()
                 .flex()
@@ -720,81 +721,62 @@ fn license_row(
     )
 }
 
-/// `Honda S500 '63 · B, ouro`.
-fn prize_name(prize: Prize) -> String {
-    let license = ["B", "A", "IB", "IA", "S"][prize.license];
-    let earned = match prize.earned {
-        Earned::License => t("licença obtida", "license got"),
-        Earned::Silver => t("prata", "silver"),
-        Earned::Gold => t("ouro", "gold"),
-    };
-    format!("{} · {license}, {earned}", prize.car)
-}
-
-/// The license prize cars: which the game already gave, and a menu to have it give them again
-/// (or never).
+/// The license prize cars the garage misses (sold), and a button to have the game give them
+/// again. Shown once the disc's licenses are read.
 fn prizes(
+    state: &State,
     save: &Gt4Save,
     locked: bool,
     p: &Palette,
-    launcher: &gpui::Entity<Launcher>,
-) -> AnyElement {
-    let waiting = PRIZES.iter().filter(|&&prize| !save.prize_given(prize)).count();
-    let given: Vec<bool> = PRIZES.iter().map(|&prize| save.prize_given(prize)).collect();
-    let menu_launcher = launcher.clone();
-    option_row(
+    cx: &mut Context<Launcher>,
+) -> Option<AnyElement> {
+    let Some(Ok(licenses)) = &state.licenses else {
+        return None;
+    };
+    let missing = save.missing_prizes(licenses).len();
+    let waiting = save.waiting_prizes(licenses);
+    let hint = match (missing, waiting) {
+        (0, 0) => t(
+            "Os carros que as medalhas dão estão na garagem",
+            "The cars the medals earn are in the garage",
+        )
+        .to_string(),
+        (0, w) => tr!(
+            "{} a receber ao abrir o GT Mode",
+            "{} to receive when GT Mode opens",
+            w
+        ),
+        (m, 0) => tr!("{} fora da garagem", "{} not in the garage", m),
+        (m, w) => tr!(
+            "{} fora da garagem · {} a receber ao abrir o GT Mode",
+            "{} not in the garage · {} to receive when GT Mode opens",
+            m,
+            w
+        ),
+    };
+    Some(option_row(
         p,
         "gt4-prizes",
         t("Carros das licenças", "License prize cars"),
-        tr!(
-            "{} de 15 já entregues pelo jogo",
-            "{} of 15 already given by the game",
-            15 - waiting
-        ),
+        hint,
         t(
-            "Ao abrir o GT Mode, o jogo entrega cada carro que as medalhas dão e que ainda não              foi entregue, um dia do jogo por carro. Desmarcar um carro faz o jogo entregá-lo de              novo, mesmo que ele já esteja na garagem; marcar faz o jogo nunca entregá-lo.",
-            "When GT Mode opens, the game gives each car the medals earn that it has not given              yet, one game day a car. Unchecking a car has the game give it again, even if it is              already in the garage; checking it has the game never give it.",
+            "Ao abrir o GT Mode, o jogo entrega uma vez cada carro que as medalhas das licenças \
+             dão, um dia do jogo por carro. Um carro vendido não volta. O botão faz o jogo \
+             entregar de novo os carros ganhos que não estão mais na garagem; os outros ficam \
+             como estão.",
+            "When GT Mode opens, the game gives once each car the license medals earn, one game \
+             day a car. A car sold does not come back. The button has the game give again the \
+             cars earned that are no longer in the garage; the others stay as they are.",
         ),
-        menu_button(
-            "gt4-prizes",
-            if waiting == 0 {
-                t("Todos entregues", "All given").to_string()
-            } else {
-                tr!("{} a receber", "{} to receive", waiting)
-            },
-            locked,
-            move |menu, _, _| {
-                let mut menu = menu.min_w(px(330.));
-                for (label, value) in [
-                    (t("Receber todos de novo", "Receive all again"), false),
-                    (t("Marcar todos como entregues", "Mark all as given"), true),
-                ] {
-                    menu = menu.item(choice(
-                        label,
-                        false,
-                        menu_launcher.clone(),
-                        move |this, cx| {
-                            edit(this, cx, |save| {
-                                for prize in PRIZES {
-                                    save.set_prize_given(prize, value);
-                                }
-                            })
-                        },
-                    ));
-                }
-                menu = menu.separator();
-                for (prize, given) in PRIZES.into_iter().zip(given.iter().copied()) {
-                    menu = menu.item(choice(
-                        prize_name(prize),
-                        given,
-                        menu_launcher.clone(),
-                        move |this, cx| edit(this, cx, |save| save.set_prize_given(prize, !given)),
-                    ));
-                }
-                menu
-            },
-        ),
-    )
+        any(ui::button("gt4-prizes", t("Receber os que faltam", "Receive Missing"))
+            .disabled(missing == 0 || locked)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let Some(Ok(licenses)) = this.card.licenses.clone() else {
+                    return;
+                };
+                edit(this, cx, |save| save.receive_missing(&licenses));
+            }))),
+    ))
 }
 
 #[cfg(test)]
