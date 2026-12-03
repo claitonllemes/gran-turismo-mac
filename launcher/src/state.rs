@@ -384,6 +384,9 @@ impl Backend {
                 log::warn!("the chosen LUT {file} is not in {}", luts.display());
             }
         }
+        if settings.saturation() != 100 {
+            command.args(["--saturation", &settings.saturation().to_string()]);
+        }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
         match command.spawn() {

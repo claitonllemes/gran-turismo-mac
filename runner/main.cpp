@@ -46,7 +46,7 @@ int usage() {
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
                  "              [--patches file] [--record-input file] [--play-input file]\n"
                  "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
-                 "              [--luts dir] [--lut file.cube] [--lut-amount percent]\n");
+                 "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent]\n");
     return 2;
 }
 
@@ -125,6 +125,13 @@ int main(int argc, char **argv) {
             if (*end != '\0' || percent < 0 || percent > 100) return usage();
             grade.amount = static_cast<int>(percent);
         }
+        // Saturation after the LUT (#253), 50 to 150.
+        else if (a == "--saturation" && i + 1 < argc) {
+            char *end = nullptr;
+            const long percent = std::strtol(argv[++i], &end, 10);
+            if (*end != '\0' || percent < 50 || percent > 150) return usage();
+            grade.saturation = static_cast<int>(percent);
+        }
         else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -158,6 +165,8 @@ int main(int argc, char **argv) {
         }
     }
     ps2::set_color_lut_amount(static_cast<float>(grade.amount) / 100.0f);
+    ps2::set_color_saturation(static_cast<float>(grade.saturation) / 100.0f);
+    if (grade.saturation != 100) std::fprintf(stderr, "[grade] saturation %d%%\n", grade.saturation);
     if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options, grade)) return 1;
     register_generated_code();
     register_generated_vu();

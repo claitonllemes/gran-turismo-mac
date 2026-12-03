@@ -51,6 +51,7 @@ std::vector<std::uint32_t> g_pixels;  // the last drawing, kept so a redraw of t
 std::vector<std::string> g_luts;
 std::string g_lut;
 int g_lut_amount = 100;
+int g_saturation = 100;  // #253, 50-150
 
 // Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
 // preferred languages, English when neither is there.
@@ -316,6 +317,17 @@ const Option kOptions[] = {
          ps2::set_color_lut_amount(static_cast<float>(g_lut_amount) / 100.0f);
      },
      .disabled = [] { return g_lut.empty(); }},
+    {.section = kDisplay, .label_pt = "Saturação", .label_en = "Saturation",
+     .hint_pt = "A força das cores, com ou sem LUT: 100% deixa como está. Acima de 100% sobem mais as cores apagadas. "
+                "Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "How strong the colours are, with or without a LUT: 100% leaves them. Above 100% the dull colours rise most. "
+                "It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return percent(g_saturation); },
+     .change = [](int step) {
+         g_saturation = std::clamp(g_saturation + step * 10, 50, 150);
+         ps2::set_color_saturation(static_cast<float>(g_saturation) / 100.0f);
+     }},
 
     // Sound.
     {.section = kSound, .label_pt = "Volume", .label_en = "Volume", .hint_pt = "O volume do jogo, de 0 a 100%.",
@@ -507,6 +519,7 @@ void init(const Config &config, Actions actions) {
     g_steering = std::clamp(config.steering, 0, 2);
     g_lut = config.lut;
     g_lut_amount = std::clamp(config.lut_amount, 0, 100);
+    g_saturation = std::clamp(config.saturation, 50, 150);
     g_pt = detect_portuguese();
 }
 

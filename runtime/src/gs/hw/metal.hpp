@@ -56,6 +56,8 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 // of it. The lattice becomes a 3D texture on the caller's thread (or in init() when the LUT comes first); null removes it. Any thread.
 void set_color_lut(const ColorLut *lut);
 void set_color_lut_amount(float amount);
+// Saturation after the LUT (#253), 0.5 to 1.5; 1 leaves the colour. Any thread.
+void set_color_saturation(float saturation);
 // The window pass on a picture into an offscreen out_w x out_h target, read back as RGBA (ps2::window_pass). Waits for the GPU.
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
                  std::vector<std::uint32_t> &out);

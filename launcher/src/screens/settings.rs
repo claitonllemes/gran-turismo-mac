@@ -701,8 +701,9 @@ fn video_folds(this: &mut Launcher) -> Vec<&mut Fold> {
 }
 
 /// Colour grading (#246): the LUT the game's picture is shown through, from the player's `.cube`
-/// files in `luts/`, its intensity, and the folder. Off by default; the game's menu (Esc) has the
-/// same two rows to compare while driving, without keeping them.
+/// files in `luts/`, its intensity, the saturation (#253, with or without a LUT) and the folder. Off
+/// by default; the game's menu (Esc) has the same three rows to compare while driving, without
+/// keeping them.
 fn colour(
     this: &Launcher,
     p: &Palette,
@@ -769,6 +770,24 @@ fn colour(
         ),
         option_row(
             p,
+            "saturation",
+            t("Saturação", "Saturation"),
+            t(
+                "A força das cores, com ou sem LUT.",
+                "How strong the colours are, with or without a LUT.",
+            ),
+            t(
+                "100% deixa as cores como estão. Acima disso sobem mais as cores apagadas e menos \
+                 as que já são fortes, para não estourar; abaixo, todas perdem cor por igual. \
+                 Vem depois da LUT. O menu do jogo (Esc) também tem, em Tela.",
+                "100% leaves the colours as they are. Above that the dull colours rise most and \
+                 the strong ones least, so they do not clip; below it, all lose colour alike. It \
+                 comes after the LUT. The game's menu (Esc) has it too, under Display.",
+            ),
+            saturation_menu(p, settings, cx),
+        ),
+        option_row(
+            p,
             "lut-folder",
             t("Pasta das LUTs", "LUT folder"),
             t(
@@ -792,10 +811,17 @@ fn colour(
             ),
         ),
     ];
-    let summary = match chosen {
+    let mut summary = match chosen {
         Some(file) => format!("{} · {}%", crate::luts::name(file), settings.lut_amount()),
         None => t("Desligada", "Off").to_string(),
     };
+    if settings.saturation() != 100 {
+        summary += &tr!(
+            " · saturação {}%",
+            " · saturation {}%",
+            settings.saturation()
+        );
+    }
     fold(
         p,
         "video-colour",
@@ -937,6 +963,36 @@ fn amount_menu(
                 })
                 .on_click(move |_, _, cx| {
                     launcher.update(cx, |this, cx| change(this, cx, |s| s.lut_amount = amount));
+                }),
+            );
+        }
+        menu
+    }))
+}
+
+/// The saturation's menu, 150% down to 50% in steps of 10.
+fn saturation_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let muted = p.muted;
+    let current = settings.saturation();
+    let launcher = cx.entity();
+    any(menu_button(
+        "saturation-menu",
+        format!("{current}%"),
+        tr!("Mudar a saturação: {}%", "Change saturation: {}%", current),
+        false,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(140.)).max_h(px(360.)).scrollable(true);
+        for saturation in (5..=15).rev().map(|step| step * 10) {
+            let launcher = launcher.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(saturation == current, format!("{saturation}%"), None, muted)
+                })
+                .on_click(move |_, _, cx| {
+                    launcher.update(cx, |this, cx| {
+                        change(this, cx, |s| s.saturation = saturation)
+                    });
                 }),
             );
         }

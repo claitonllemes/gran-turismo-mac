@@ -30,9 +30,12 @@ bool load_cube(const std::string &path, ColorLut &out, std::string &error);
 void set_color_lut(const ColorLut *lut);
 // How much of the LUT's colour is shown, 0 to 1: a mix between the picture and the LUT's output. 0 shows the picture as it is.
 void set_color_lut_amount(float amount);
+// Saturation (#253), applied after the LUT and before the overlay, with or without a LUT: 0.5 to 1.5, 1 leaves the colour (and with
+// no LUT either the window pass is the plain one). Above 1 it works as vibrance: colours that are already saturated rise less.
+void set_color_saturation(float saturation);
 
 // The window pass on a picture, for checks (tools/lut-check, #246): `rgba` (width x height) fitted to out_w x out_h with the
-// pipelines the display link draws with, through the LUT set above when `graded` and one is set, read back as RGBA. No overlay.
+// pipelines the display link draws with, through the LUT and saturation set above when `graded`, read back as RGBA. No overlay.
 // Needs PS2_GS_RENDERER=hw; waits for the pipelines and the GPU.
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
                  std::vector<std::uint32_t> &out);

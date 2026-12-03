@@ -129,3 +129,5 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). The renderer is hardware
   before. The lattice is an RGBA16Float 3D texture made on the thread that sets it (never in the tick); the shader reads the eight lattice points and blends them in fp32
   with `fma` rather than sampling with the texture filter, whose fixed-point weights could move an identity LUT's pixels by a step (not tried): identity at 100% gives 0 differing pixels
   (`build/lut-check`, 24 dumped frames at 1080p and 4K). Cost: eight texel reads per window pixel, expected well under 0.5 ms at 4K, not measured.
+  Saturation (#253, `ps2::set_color_saturation`, 50-150 %) runs in the same shader after the LUT: plain below 100 %, vibrance-like above (raised by 1 - (max - min));
+  with only the saturation set the shader skips the lattice (`has_lut` 0, a 1x1x1 texture bound), and at 100 % with no LUT the pass stays `fit_fs`.

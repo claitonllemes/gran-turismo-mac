@@ -41,9 +41,11 @@ struct Config {
     std::string stamp;
     int volume = 100;
     int steering = 0;
-    // Colour grading (#246): the folder of .cube LUTs, the file name of the LUT on now (empty: off) and its intensity in percent.
+    // Colour grading (#246): the folder of .cube LUTs, the file name of the LUT on now (empty: off) and its intensity in percent;
+    // the saturation in percent (#253).
     std::string luts_dir, lut;
     int lut_amount = 100;
+    int saturation = 100;
 };
 
 void init(const Config &config, Actions actions);

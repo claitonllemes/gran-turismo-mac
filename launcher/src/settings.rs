@@ -44,6 +44,9 @@ pub struct Settings {
     /// none (the default), and how much of it in percent, 10 to 100 (`gt4-run --lut`, `--lut-amount`).
     pub lut: Option<String>,
     pub lut_amount: u32,
+    /// Saturation after the LUT, with or without one (#253): percent, 50 to 150, 100 leaves the
+    /// colours (`gt4-run --saturation`).
+    pub saturation: u32,
     pub controls: Controls,
     /// Which controller Controls shows.
     pub controller: Pad,
@@ -77,6 +80,7 @@ impl Default for Settings {
             fullscreen: false,
             lut: None,
             lut_amount: 100,
+            saturation: 100,
             controls: Controls::default(),
             controller: Pad::default(),
             sidebar_collapsed: false,
@@ -335,6 +339,10 @@ impl Settings {
         self.lut_amount.clamp(10, 100)
     }
 
+    pub fn saturation(&self) -> u32 {
+        self.saturation.clamp(50, 150)
+    }
+
     /// Whether `gt4-run` gets `--aspect auto`: the setting, which needs the game's 16:9 picture.
     pub fn fills_screen(&self) -> bool {
         self.fill_screen && self.widescreen
@@ -366,6 +374,9 @@ impl Settings {
         }
         if let Some(lut) = &self.lut {
             parts.push(format!("LUT {lut} at {}%", self.lut_amount()));
+        }
+        if self.saturation() != 100 {
+            parts.push(format!("saturation {}%", self.saturation()));
         }
         parts.push(
             if self.fullscreen {
@@ -476,6 +487,15 @@ mod tests {
             .map(|r| r.ps2_scale(true))
             .collect();
         assert_eq!(wide, ["2.5", "3.25", "3.25"]);
+    }
+
+    #[test]
+    fn saturation_defaults_and_clamps() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.saturation(), 100);
+        let settings: Settings = serde_json::from_str(r#"{"saturation": 400}"#).unwrap();
+        assert_eq!(settings.saturation(), 150);
+        assert!(settings.describe().contains("saturation 150%"));
     }
 
     #[test]

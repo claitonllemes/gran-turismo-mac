@@ -150,7 +150,10 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 // the overlay, which keeps its own colours. The eight lattice points around the colour are read and blended in fp32 rather than
 // sampled with the texture filter, whose fixed-point weights could move pixels by a step: an identity LUT then gives the picture back exactly (its
 // points are k / (N - 1), exact in half, and every step below is exact for them), as the check of the issue asks.
-struct Grade { float4 domain_min; float4 domain_scale; float last; float amount; };
+// Saturation (#253) follows the LUT, around the colour's Rec.709 luma: below 1 plain, above 1 as vibrance, raised less where the colour
+// is already saturated (by 1 - (max - min)), so that red bodywork and the HUD's pure colours do not clip. The pass runs without a LUT
+// (`has_lut` 0, the lattice not read) when only the saturation is set; at 1 the colour is not touched.
+struct Grade { float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut; };
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
 
@@ -158,17 +161,25 @@ fragment float4 fit_lut_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)
                            texture3d<float, access::read> lut [[texture(2)]], constant uint2 &osize [[buffer(0)]], constant Grade &k [[buffer(1)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = t.sample(s, in.uv).rgb;
-    const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
-    const float3 base = min(floor(p), k.last - 1.0), f = p - base;
-    const uint3 i = uint3(base);
-    const float3 c000 = lut.read(i).rgb, c100 = lut.read(i + uint3(1, 0, 0)).rgb;
-    const float3 c010 = lut.read(i + uint3(0, 1, 0)).rgb, c110 = lut.read(i + uint3(1, 1, 0)).rgb;
-    const float3 c001 = lut.read(i + uint3(0, 0, 1)).rgb, c101 = lut.read(i + uint3(1, 0, 1)).rgb;
-    const float3 c011 = lut.read(i + uint3(0, 1, 1)).rgb, c111 = lut.read(i + uint3(1, 1, 1)).rgb;
-    const float3 y0 = lerp_exact(lerp_exact(c000, c100, f.x), lerp_exact(c010, c110, f.x), f.y);
-    const float3 y1 = lerp_exact(lerp_exact(c001, c101, f.x), lerp_exact(c011, c111, f.x), f.y);
-    const float3 graded = lerp_exact(y0, y1, f.z);
-    c = k.amount >= 1.0 ? graded : lerp_exact(c, graded, k.amount);
+    if (k.has_lut != 0) {
+        const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
+        const float3 base = min(floor(p), k.last - 1.0), f = p - base;
+        const uint3 i = uint3(base);
+        const float3 c000 = lut.read(i).rgb, c100 = lut.read(i + uint3(1, 0, 0)).rgb;
+        const float3 c010 = lut.read(i + uint3(0, 1, 0)).rgb, c110 = lut.read(i + uint3(1, 1, 0)).rgb;
+        const float3 c001 = lut.read(i + uint3(0, 0, 1)).rgb, c101 = lut.read(i + uint3(1, 0, 1)).rgb;
+        const float3 c011 = lut.read(i + uint3(0, 1, 1)).rgb, c111 = lut.read(i + uint3(1, 1, 1)).rgb;
+        const float3 y0 = lerp_exact(lerp_exact(c000, c100, f.x), lerp_exact(c010, c110, f.x), f.y);
+        const float3 y1 = lerp_exact(lerp_exact(c001, c101, f.x), lerp_exact(c011, c111, f.x), f.y);
+        const float3 graded = lerp_exact(y0, y1, f.z);
+        c = k.amount >= 1.0 ? graded : lerp_exact(c, graded, k.amount);
+    }
+    if (k.saturation != 1.0) {
+        const float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+        const float spread = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        const float sat = k.saturation < 1.0 ? k.saturation : 1.0 + (k.saturation - 1.0) * saturate(1.0 - spread);
+        c = l + (c - l) * sat;
+    }
     if (osize.x != 0) {
         const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
         c = mix(c, o.rgb, o.a);
@@ -299,13 +310,16 @@ struct GradeState {
     std::uint32_t size = 0;
     float domain_min[3] = {0.0f, 0.0f, 0.0f}, domain_scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<float> amount{1.0f};
+    std::atomic<float> saturation{1.0f};  // #253
+    id<MTLTexture> none = nil;            // bound at the LUT's slot when only the saturation is set (never read)
 };
 GradeState grade;
 
 // The fragment bytes of `fit_lut_fs` (MSL `Grade`).
 struct GradeArgs {
     float domain_min[4], domain_scale[4];
-    float last, amount, pad[2];
+    float last, amount, saturation;
+    std::uint32_t has_lut;
 };
 
 id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t> &half, std::uint32_t n) {
@@ -427,7 +441,8 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
 }
 
 // The window pass: `picture` fitted into `view` of `to` with the overlay over it, through the colour LUT when `graded` and one is set
-// with an amount above 0 (#246). Without one it is the plain `fit_fs` pass, bound as before the LUT existed.
+// with an amount above 0 (#246), and with the saturation when it is not 100 % (#253). Without either it is the plain `fit_fs` pass, bound
+// as before the LUT existed.
 void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view,
               NSString *label, bool graded) {
     id<MTLTexture> lut = nil;
@@ -435,11 +450,16 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
     if (graded) {
         std::lock_guard<std::mutex> lock(grade.mutex);
         const float amount = grade.amount.load(std::memory_order_relaxed);
+        args.saturation = grade.saturation.load(std::memory_order_relaxed);
         if (grade.texture && amount > 0.0f) {
             lut = grade.texture;
+            args.has_lut = 1;
             for (int c = 0; c < 3; ++c) args.domain_min[c] = grade.domain_min[c], args.domain_scale[c] = grade.domain_scale[c];
             args.last = static_cast<float>(grade.texture.width - 1);
             args.amount = amount;
+        } else if (args.saturation != 1.0f) {
+            if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
+            lut = grade.none;
         }
     }
     if (!lut) {
@@ -1105,6 +1125,8 @@ void set_color_lut(const ColorLut *lut) {
 }
 
 void set_color_lut_amount(float amount) { grade.amount.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed); }
+
+void set_color_saturation(float saturation) { grade.saturation.store(std::clamp(saturation, 0.5f, 1.5f), std::memory_order_relaxed); }
 
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
                  std::vector<std::uint32_t> &out) {

@@ -2,10 +2,10 @@
 //
 //   lut-check --write-test-luts <dir>
 //       writes identity-33.cube, warm-33.cube and mono-33.cube (generated test LUTs, never committed)
-//   lut-check <file.cube> <frame.ppm>... [--size WxH] [--amount percent] [--out dir]
+//   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent] [--out dir]
 //       runs each frame (a --frames-dir dump) through the window pass at WxH (default 1920x1080, a scaled fit like the window's),
-//       once without the LUT and once through it, and prints how many pixels differ and by how much at most; --out keeps the
-//       graded pictures as PPM.
+//       once without grading and once through the LUT (none with `off`) and the saturation (50-150, #253), and prints how many
+//       pixels differ and by how much at most; --out keeps the graded pictures as PPM.
 //
 // It uses the pipelines the display link draws with (ps2::window_pass), so an identity LUT at 100% must differ on no pixel.
 
@@ -25,7 +25,7 @@ namespace {
 int usage() {
     std::fprintf(stderr,
                  "usage: lut-check --write-test-luts <dir>\n"
-                 "       lut-check <file.cube> <frame.ppm>... [--size WxH] [--amount percent] [--out dir]\n");
+                 "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent] [--out dir]\n");
     return 2;
 }
 
@@ -96,13 +96,15 @@ int main(int argc, char **argv) {
     std::string cube = argv[1], out_dir;
     std::vector<std::string> frames;
     std::uint32_t ow = 1920, oh = 1080;
-    float amount = 1.0f;
+    float amount = 1.0f, saturation = 1.0f;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--size" && i + 1 < argc) {
             if (std::sscanf(argv[++i], "%ux%u", &ow, &oh) != 2 || !ow || !oh) return usage();
         } else if (a == "--amount" && i + 1 < argc) {
             amount = std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0);
+        } else if (a == "--saturation" && i + 1 < argc) {
+            saturation = std::clamp(std::atof(argv[++i]) / 100.0, 0.5, 1.5);
         } else if (a == "--out" && i + 1 < argc) {
             out_dir = argv[++i];
         } else if (a.rfind("--", 0) == 0) {
@@ -115,13 +117,14 @@ int main(int argc, char **argv) {
 
     ps2::ColorLut lut;
     std::string error;
-    if (!ps2::load_cube(cube, lut, error)) {
+    if (cube != "off" && !ps2::load_cube(cube, lut, error)) {
         std::fprintf(stderr, "%s: %s\n", cube.c_str(), error.c_str());
         return 1;
     }
     setenv("PS2_GS_RENDERER", "hw", 1);
-    ps2::set_color_lut(&lut);
+    ps2::set_color_lut(cube != "off" ? &lut : nullptr);
     ps2::set_color_lut_amount(amount);
+    ps2::set_color_saturation(saturation);
     if (!out_dir.empty()) std::filesystem::create_directories(out_dir);
 
     int failed = 0;

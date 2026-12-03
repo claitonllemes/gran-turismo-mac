@@ -131,6 +131,8 @@ void set_color_lut(const ColorLut *lut) { gs::hwmetal::set_color_lut(lut && lut-
 
 void set_color_lut_amount(float amount) { gs::hwmetal::set_color_lut_amount(std::clamp(amount, 0.0f, 1.0f)); }
 
+void set_color_saturation(float saturation) { gs::hwmetal::set_color_saturation(std::clamp(saturation, 0.5f, 1.5f)); }
+
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
                  std::vector<std::uint32_t> &out) {
     if (!gs::hwmetal::init()) return false;
