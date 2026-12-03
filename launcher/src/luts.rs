@@ -1,6 +1,6 @@
-//! The player's colour LUTs (#246): the `.cube` files in `luts/` of the GT4 folder, which the game's
-//! window shows the picture through (`gt4-run --luts`, `--lut`, `--lut-amount`). The files are the
-//! player's: the launcher lists them and never writes one. A file is checked by its header only
+//! The colour LUTs (#246): the `.cube` files in `luts/` of the GT4 folder, which the game's window
+//! shows the picture through (`gt4-run --luts`, `--lut`, `--lut-amount`): the launcher's own looks
+//! (`looks.rs`, #251) and the player's files, which the launcher lists and never writes. A file is checked by its header only
 //! (a 3D LUT with a size the game takes); the game reads the whole table when it opens and leaves a
 //! file that does not read off, saying so in its log.
 

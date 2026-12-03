@@ -121,6 +121,15 @@ impl Backend {
         crate::logs::startup(&root, &format!("{engine:?}"), build.as_ref());
         let (settings, settings_note) = Settings::load(&root);
         log::info!("settings: {}", settings.describe());
+        // The launcher's own colour looks (#251), written when missing or from an older version.
+        match crate::looks::install(&crate::luts::dir(&root)) {
+            Ok(0) => {}
+            Ok(n) => log::info!(
+                "colour looks: wrote {n} into {}",
+                crate::luts::dir(&root).display()
+            ),
+            Err(error) => log::warn!("colour looks not written: {error}"),
+        }
         Backend {
             root,
             engine,
