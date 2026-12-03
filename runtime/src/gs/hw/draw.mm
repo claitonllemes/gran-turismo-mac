@@ -1529,6 +1529,8 @@ struct Draws {
     // Committing at the next pass break instead of in the middle of a pass was tried (#109): passes 97.6 -> 77.6 per frame in the grid, command buffers 31 -> 14, but GPU busy 13.8 -> 14.1 ms
     // (grid) and 12.1 -> 16.2 ms (race), first start to last end 22.7 -> 23.9 and 20.1 -> 26.2 ms: the early, small command buffers are what keeps the GPU fed. Not kept.
     // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
+    // Headless GPU busy falls as commits get more frequent, but through the GPU's clock, not less work (#237, Tokyo R246 at 2.5x with pairs in groups: 40 / 24 / 16 give
+    // 8.7 / 7.6 / 6.5 ms busy in 34 / 54 / 74 command buffers, and the colour-only scene passes, the same work in all three, 2.66 / 2.20 / 1.75 ms of fragment time). Kept 40.
     std::uint64_t since_commit = 0, early_calls = 40;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
     // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
@@ -1670,6 +1672,10 @@ struct Draws {
     bool defer_ctx = false;                                        // preparing a draw whose work will be deferred: conversions into its target are deferred too
     bool to_atlas = false;                                         // preparing a draw that renders into a slot of the atlas: its attachment is the atlas, not its target's texture
     std::uint64_t brk_calls = 0;
+    // PS2_HW_BATCHES=1 (#237): what ended each batch (one draw call), by reason. A primitive whose state differs from the batch counts the first field that differs
+    // ("state: first ..."), "state: only ..." when no other one does, and the whole set; any other event that records GPU work counts its own reason.
+    std::map<std::string, std::uint64_t> flushes;
+    std::vector<std::uint32_t> pair_ends;  // record_batch's groups of a two-variant batch (#237), kept to reuse its storage
     std::mutex rec_mutex;
     std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
     std::unordered_map<std::uint64_t, std::vector<std::pair<double, double>>> gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame; the frame's GPU time is their union
@@ -1685,7 +1691,7 @@ id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
 
 // ---- Frame recording (#86) ----
 constexpr std::size_t kArenaBytes = 48u << 20;
-void flush_batch();
+void flush_batch(const char *why = "other");
 void settle(const char *why);
 
 void end_encoders() {
@@ -1702,6 +1708,8 @@ struct WaitStat {
     double gpu_ms = 0;
 };
 const bool g_trace_waits = std::getenv("PS2_HW_WAITS") != nullptr;
+// PS2_HW_BATCHES=1 (#237): what ends the batches (draw calls) of a game run, printed at exit (Draws::flushes).
+const bool g_batch_census = std::getenv("PS2_HW_BATCHES") != nullptr;
 std::map<std::string, WaitStat> g_wait_stats;
 std::string g_wait_reason;
 double g_wait_frame_ms = 0;
@@ -1768,7 +1776,7 @@ void eager_copies();
 // Commits what is recorded. `wait_done`: the CPU needs the results.
 void submit(bool wait_done) {
     Draws &D = *g;
-    flush_batch();
+    flush_batch("submit");
     D.brk[4] += D.rec_color != nil;
     end_encoders();
     D.since_commit = 0;
@@ -1850,7 +1858,7 @@ struct Staged {
 // CPU-written bytes for a blit or a draw of the frame's command buffer.
 Staged stage_alloc(std::size_t bytes, bool flush = true) {
     Draws &D = *g;
-    if (flush) flush_batch();  // (a full arena submits, which flushes the batch itself)
+    if (flush) flush_batch("staging copy");  // (a full arena submits, which flushes the batch itself)
     cmd();
     bytes = (bytes + 255) & ~static_cast<std::size_t>(255);
     Staged s;
@@ -1873,7 +1881,7 @@ Staged stage_alloc(std::size_t bytes, bool flush = true) {
 
 id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") {
     Draws &D = *g;
-    flush_batch();
+    flush_batch(why);
     if (D.rec_blit) return D.rec_blit;
     D.brk[2] += D.rec_color != nil;
     end_encoders();
@@ -1947,7 +1955,7 @@ void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::
 // A compute encoder (page loads that write a region of a target without a pass over it); a later encoder ends it.
 id<MTLComputeCommandEncoder> comp_enc() {
     Draws &D = *g;
-    flush_batch();
+    flush_batch("compute");
     if (D.rec_comp) return D.rec_comp;
     D.brk[3] += D.rec_color != nil;
     end_encoders();
@@ -1969,7 +1977,7 @@ id<MTLComputeCommandEncoder> comp_enc() {
 // A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
     Draws &D = *g;
-    flush_batch();
+    flush_batch("other pass");
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -2012,7 +2020,7 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
 
 // Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
 id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
-    flush_batch();
+    flush_batch("page load or conversion");
     return draw_enc_raw(color, depth);
 }
 
@@ -3059,15 +3067,118 @@ void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const
     }
 }
 
-// Records a batch (#91): its vertices into the frame's arena, one draw call for all its primitives.
+// ---- Pairs drawn group by group (#237) ----
+//
+// A batch of two-variant primitives (#124) draws the pass variant, then the fail variant, primitive by primitive, because where two primitives cover one sample the writes
+// must come in stream order. Primitives that cover no sample in common need no order between them, and the two variants of one primitive cover disjoint samples (a fragment
+// passes the alpha test or fails it). So consecutive primitives no two of which share a sample are one group: its pass variants in one draw call, then its fail variants in
+// another, with the same picture. Tokyo R246 draws ~1730 such primitives per frame (RGB_ONLY triangle strips), ~3460 draw calls of its ~4290.
+//
+// Whether two primitives share a sample is decided on their GS coordinates (integers, 1/16 of a GS pixel) and conservatively: they are apart only when a line separates them
+// with every vertex not on it at least one GS subpixel from it, and the only vertices on the line are ones both primitives have (a strip's neighbours share an edge or a
+// vertex). The draw maps GS coordinates to the target by one affine transform without snapping (MSL `vs`, triangles), so the margin, far larger than the rasteriser's
+// subpixel precision, keeps the primitives apart in the target, and the rasteriser's tie rule never gives one sample to two primitives that only touch. A triangle with two
+// equal vertices covers nothing; one whose vertices are on a line, or that is thinner than a subpixel, is drawn alone. Sprites are apart when the GS pixel cells they draw
+// are (MSL `vs`: whole cells above 1x, the same cells at 1x); lines and points are drawn one by one, as before.
+struct PairShape {
+    std::int64_t x[3], y[3];
+    std::int64_t x0, y0, x1, y1;  // bounding box (triangles: of the vertices; sprites: of the GS pixel cells, inclusive)
+    bool empty = false;           // covers no sample
+};
+
+inline std::int64_t orient(std::int64_t ax, std::int64_t ay, std::int64_t bx, std::int64_t by, std::int64_t cx, std::int64_t cy) {
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+// Whether the line through edge (i, j) of triangle t, whose third vertex is k, keeps every vertex of u on the other side, by the rules above.
+bool edge_separates(const PairShape &t, int i, int j, int k, const PairShape &u) {
+    const std::int64_t px = t.x[i], py = t.y[i], qx = t.x[j], qy = t.y[j];
+    const std::int64_t dx = qx - px, dy = qy - py;
+    const __int128 len2 = static_cast<__int128>(dx) * dx + static_cast<__int128>(dy) * dy;
+    const std::int64_t side = orient(px, py, qx, qy, t.x[k], t.y[k]);
+    if (static_cast<__int128>(side) * side < len2) return false;  // t is thinner than a subpixel across this edge
+    for (int n = 0; n < 3; ++n) {
+        const std::int64_t o = orient(px, py, qx, qy, u.x[n], u.y[n]);
+        if (o == 0) {
+            if (!((u.x[n] == px && u.y[n] == py) || (u.x[n] == qx && u.y[n] == qy))) return false;
+            continue;
+        }
+        if ((o > 0) == (side > 0) || static_cast<__int128>(o) * o < len2) return false;
+    }
+    return true;
+}
+
+bool pair_apart(const PairShape &a, const PairShape &b, bool sprite) {
+    if (a.empty || b.empty) return true;
+    if (a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0) return true;  // (sprites: cells; triangles: a gap of at least a subpixel)
+    if (sprite) return false;
+    static constexpr int e[3][3] = {{0, 1, 2}, {1, 2, 0}, {2, 0, 1}};
+    for (const auto &k : e)
+        if (edge_separates(a, k[0], k[1], k[2], b) || edge_separates(b, k[0], k[1], k[2], a)) return true;
+    return false;
+}
+
+// The ends (exclusive) of the groups of a two-variant batch's primitives, in order.
+void pair_groups(const Draws::Batch &b, std::vector<std::uint32_t> &ends) {
+    ends.clear();
+    const bool tri = b.v.prim == 2u && b.per == 3, sprite = b.v.prim == 3u && b.per == 2;
+    if (!tri && !sprite) {
+        for (std::uint32_t i = 1; i <= b.prims; ++i) ends.push_back(i);
+        return;
+    }
+    static constexpr std::uint32_t kMax = 64;  // primitives per group: bounds the tests at kMax per primitive
+    PairShape group[kMax];
+    std::uint32_t n = 0;
+    const auto shape = [&](std::uint32_t i, PairShape &s) -> bool {  // false: draw it alone
+        const HwVertex *v = b.verts.data() + static_cast<std::size_t>(i) * b.per;
+        if (sprite) {
+            // The cells [ceil(min), ceil(max) - 1] on each axis, in GS pixels (the offset moves both primitives alike).
+            const auto cell_lo = [](std::int64_t a) { return a >= 0 ? (a + 15) / 16 : -((-a) / 16); };
+            const std::int64_t ax = std::int64_t(v[0].x) - b.v.ofx, bx = std::int64_t(v[1].x) - b.v.ofx, ay = std::int64_t(v[0].y) - b.v.ofy, by = std::int64_t(v[1].y) - b.v.ofy;
+            s.x0 = cell_lo(std::min(ax, bx)), s.x1 = cell_lo(std::max(ax, bx)) - 1;
+            s.y0 = cell_lo(std::min(ay, by)), s.y1 = cell_lo(std::max(ay, by)) - 1;
+            s.empty = s.x1 < s.x0 || s.y1 < s.y0;
+            return true;
+        }
+        for (int k = 0; k < 3; ++k) s.x[k] = v[k].x, s.y[k] = v[k].y;
+        const bool same = (s.x[0] == s.x[1] && s.y[0] == s.y[1]) || (s.x[1] == s.x[2] && s.y[1] == s.y[2]) || (s.x[0] == s.x[2] && s.y[0] == s.y[2]);
+        if (same) {
+            s.empty = true;
+            return true;
+        }
+        s.empty = false;
+        if (orient(s.x[0], s.y[0], s.x[1], s.y[1], s.x[2], s.y[2]) == 0) return false;
+        s.x0 = std::min({s.x[0], s.x[1], s.x[2]}), s.x1 = std::max({s.x[0], s.x[1], s.x[2]});
+        s.y0 = std::min({s.y[0], s.y[1], s.y[2]}), s.y1 = std::max({s.y[0], s.y[1], s.y[2]});
+        return true;
+    };
+    for (std::uint32_t i = 0; i < b.prims; ++i) {
+        PairShape s;
+        const bool ok = shape(i, s);
+        bool fits = ok && n < kMax;
+        for (std::uint32_t m = 0; fits && m < n; ++m) fits = pair_apart(group[m], s, sprite);
+        if (!fits && n) ends.push_back(i), n = 0;
+        if (!ok) {
+            ends.push_back(i + 1);  // alone
+            continue;
+        }
+        group[n++] = s;
+    }
+    if (n) ends.push_back(b.prims);
+}
+
+// Records a batch (#91): its vertices into the frame's arena, one draw call for all its primitives (two-variant batches: two per group, #237).
 void record_batch(Draws::Batch &b) {
     Draws &D = *g;
     const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
     std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);
-    const std::uint32_t calls = b.two ? 2 * b.prims : 1;  // (the early commits of #99 count draw calls)
+    std::vector<std::uint32_t> &ends = D.pair_ends;
+    if (b.two) pair_groups(b, ends);
+    const std::uint32_t calls = b.two ? 2 * static_cast<std::uint32_t>(ends.size()) : 1;  // (the early commits of #99 count draw calls)
     D.cur.calls += calls;
     D.since_commit += calls;
+    if (g_batch_census && b.two) D.flushes["two-variant batches"] += 1, D.flushes["two-variant primitives"] += b.prims, D.flushes["two-variant groups"] += ends.size();
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
     [enc setViewport:MTLViewport{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
@@ -3088,26 +3199,30 @@ void record_batch(Draws::Batch &b) {
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:static_cast<NSUInteger>(b.prims) * b.vcount];
         return;
     }
-    // Pass then fail variant, primitive by primitive (#124).
-    for (std::uint32_t i = 0; i < b.prims; ++i) {
-        if (i) {
+    // Pass then fail variant (#124), group by group (#237).
+    std::uint32_t i0 = 0;
+    for (const std::uint32_t i1 : ends) {
+        if (i0) {
             [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
             [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
             [enc setRenderPipelineState:b.pso];
             if (b.dstate) [enc setDepthStencilState:b.dstate];
         }
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:static_cast<NSUInteger>(i) * b.vcount vertexCount:b.vcount];
+        const NSUInteger start = static_cast<NSUInteger>(i0) * b.vcount, count = static_cast<NSUInteger>(i1 - i0) * b.vcount;
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:count];
         [enc setVertexBytes:&b.v2 length:sizeof b.v2 atIndex:1];
         [enc setFragmentBytes:&b.v2 length:sizeof b.v2 atIndex:1];
         [enc setRenderPipelineState:b.pso2];
         if (b.dstate2) [enc setDepthStencilState:b.dstate2];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:static_cast<NSUInteger>(i) * b.vcount vertexCount:b.vcount];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:count];
+        i0 = i1;
     }
 }
 
 // Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3).
-void flush_batch() {
+void flush_batch(const char *why) {
     if (!g || !g->batch.prims || g->recording) return;  // (record_batch's stage_alloc flushes: the batch being recorded is already out of the way)
+    if (g_batch_census) ++g->flushes[why];
     g->run.live = false;
     Draws::Batch &B = g->batch;
     if (B.defer) {
@@ -3131,7 +3246,7 @@ void flush_batch() {
 void settle(const char *why) {
     Draws &D = *g;
     Draws::Atlas &A = D.atlas;
-    flush_batch();
+    flush_batch("settle");
     if (D.deferred.empty() && !A.dirty.any()) return;
     ++A.settles;
     ++A.why[why];
@@ -5012,6 +5127,64 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
     return rt;
 }
 
+// PS2_HW_BATCHES=1 (#237): why a primitive did not join the pending batch. Counts the first field that differs ("state ...") and, when no other field differs,
+// "only ..."; uniforms by member, so that a census shows what a cheaper batch key would have to leave out.
+void batch_why(const Draws::Batch &B, id<MTLTexture> color, std::int32_t ox, std::int32_t oy, double vw, double vh, bool defer, id<MTLTexture> depth, id<MTLTexture> zsrc,
+               id<MTLTexture> tex, id<MTLRenderPipelineState> pso, id<MTLDepthStencilState> ds, std::uint32_t per, double mgx, double mgy, std::uint32_t sx, std::uint32_t sy,
+               std::uint32_t sw, std::uint32_t sh, const TexPlan &plan, const DrawUniforms &va, bool pair, id<MTLRenderPipelineState> pso2, id<MTLDepthStencilState> ds2,
+               const DrawUniforms &v2) {
+    static const char *const kDraw[37] = {"sx", "sy", "tw", "th", "ofx", "ofy", "zmul", "fogcol", "aref", "fix", "fbmsk", "scanmsk", "zmax", "texw", "texh", "minu",
+                                          "maxu", "minv", "maxv", "mx", "my", "prim", "fpsm", "atst", "abcd", "tfx", "wms", "wmt", "ztst", "flags", "blend", "mip",
+                                          "mipk", "sox", "soy", "dimx_lo", "dimx_hi"};
+    static const char *const kView[13] = {"tbp", "tbw", "tpsm", "cpsm", "csa", "ta0", "ta1", "aem", "tsrc", "clut_addr", "dx", "dy", "?"};
+    std::vector<std::string> d;
+    if (B.color != color || B.ox != ox || B.oy != oy || B.vw != vw || B.vh != vh) d.push_back("colour target");
+    if (B.defer != defer) d.push_back("deferred");
+    if (B.depth != depth || B.zsrc != zsrc) d.push_back("depth target");
+    if (B.tex != tex) d.push_back("texture");
+    if (B.srcs[0] != plan.srcs[0] || B.srcs[1] != plan.srcs[1] || B.srcs[2] != plan.srcs[2]) d.push_back("source textures");
+    if (B.pso != pso) d.push_back("pipeline");
+    if (B.dstate != ds) d.push_back("depth state");
+    if (B.per != per) d.push_back("vertices per primitive");
+    if (B.mgx != mgx || B.mgy != mgy) d.push_back("margin");
+    if (B.sc[0] != sx || B.sc[1] != sy || B.sc[2] != sw || B.sc[3] != sh) d.push_back("scissor");
+    {
+        std::uint32_t a[37], b[37];
+        std::memcpy(a, &B.v, sizeof a), std::memcpy(b, &va, sizeof b);
+        for (int i = 0; i < 37; ++i)
+            if (a[i] != b[i]) {
+                if (i == 29) {  // flags: by bit
+                    const std::uint32_t x = a[i] ^ b[i];
+                    d.push_back("uniform flags bit " + std::to_string(__builtin_ctz(x)));
+                } else {
+                    d.push_back(std::string("uniform ") + kDraw[i]);
+                }
+            }
+    }
+    {
+        std::uint32_t a[55], b[55];
+        std::memcpy(a, &B.view, sizeof a), std::memcpy(b, &plan.view, sizeof b);
+        for (int i = 0; i < 55; ++i)
+            if (a[i] != b[i]) {
+                if (i < 27) d.push_back("view src");
+                else if (i < 43) d.push_back("view pages");
+                else d.push_back(std::string("view ") + kView[i - 43]);
+            }
+    }
+    if (B.has_clut != plan.has_clut || (plan.has_clut && (B.clut_lo != plan.clut_lo || B.clut_n != plan.clut_n ||
+                                                          std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) != 0)))
+        d.push_back("clut");
+    if (B.two != pair || (pair && (B.pso2 != pso2 || B.dstate2 != ds2 || std::memcmp(&B.v2, &v2, sizeof v2) != 0))) d.push_back("fail variant");
+    std::sort(d.begin() + (d.empty() ? 0 : 1), d.end());
+    d.erase(std::unique(d.begin(), d.end()), d.end());
+    if (d.empty()) d.push_back("nothing");
+    ++g->flushes["state: first " + d[0]];
+    if (d.size() == 1) ++g->flushes["state: only " + d[0]];
+    std::string all;
+    for (const std::string &x : d) all += (all.empty() ? "" : " + ") + x;
+    ++g->flushes["state set: " + all];
+}
+
 bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, int count) {
     Draws &D = *g;
     Totals &T = D.totals;
@@ -5439,7 +5612,9 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                                                       std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0)) &&
                                   B.two == pair && (!pair || (B.pso2 == pso && B.dstate2 == ds && std::memcmp(&B.v2, &v, sizeof v) == 0));
                 if (!same) {
-                    flush_batch();
+                    if (g_batch_census && B.prims) batch_why(B, bcolor, rt.ox, rt.oy, vw, vh, defer_this, depth ? zt->tex : nil, zsrc, ttex, pso_a, ds_a, per, mgx, mgy,
+                                                      sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0, plan, va, pair, pso, ds, v);
+                    flush_batch("state");
                     B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso_a, B.dstate = ds_a, B.per = per;
                     B.two = pair, B.pso2 = pair ? pso : nil, B.dstate2 = pair ? ds : nil;
                     if (pair) B.v2 = v;
@@ -5458,8 +5633,11 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 if (pair) ++D.cur.draws, px_note(c, r);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
-                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch();
-                if (D.early_calls && D.since_commit >= D.early_calls) submit(false);
+                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch("checked, unpaired variant, region copy or full");
+                if (D.early_calls && D.since_commit >= D.early_calls) {
+                    if (g_batch_census) ++D.flushes["early commit"];
+                    submit(false);
+                }
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
             return ok;
@@ -5639,7 +5817,7 @@ bool draw_fast(const Vertex *v, int count) {
     if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages);
     if (R.atlas) D.atlas.dirty |= color_pages;
     D.drew = true;
-    if (B.verts.size() >= 65536) flush_batch();
+    if (B.verts.size() >= 65536) flush_batch("full");
     return true;
 }
 
@@ -7031,6 +7209,20 @@ void waits_report() {
         }
         std::fprintf(stderr, "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n", n,
                      g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
+    }
+    if (g_batch_census) {
+        if (!g->et.on) settle("exit"), submit(true);
+        const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
+        std::vector<std::pair<std::string, std::uint64_t>> rows(g->flushes.begin(), g->flushes.end());
+        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        double calls = 0, draws = 0, cbs = 0;
+        for (const Draws::FrameRec &f : g->frame_recs) calls += f.calls, draws += f.draws, cbs += f.cbs;
+        std::fprintf(stderr, "[hw] PS2_HW_BATCHES: draws %.1f, draw calls %.1f, command buffers %.1f per frame (%.0f frames); batches ended by, per frame:\n", draws / n, calls / n, cbs / n, n);
+        std::size_t sets = 0;
+        for (const auto &r : rows) {
+            if (r.first.rfind("state set: ", 0) == 0 && ++sets > 25) continue;
+            std::fprintf(stderr, "[hw]   %8.1f  %s\n", r.second / n, r.first.c_str());
+        }
     }
 }
 
