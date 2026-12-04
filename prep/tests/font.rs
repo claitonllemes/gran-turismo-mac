@@ -1,0 +1,249 @@
+use prep::font;
+use prep::tex1::{PSMCT32, PSMT4, Tex1, Texture};
+
+fn put(data: &mut Vec<u8>, at: usize, bytes: &[u8]) {
+    if data.len() < at + bytes.len() {
+        data.resize(at + bytes.len(), 0);
+    }
+    data[at..at + bytes.len()].copy_from_slice(bytes);
+}
+
+/// TEX0 for a T4 texture of 2^tw x 2^th texels with its CLUT at `cbp`.
+fn tex0(tw: u64, th: u64, cbp: u64) -> u64 {
+    2 << 14 | (PSMT4 as u64) << 20 | tw << 26 | th << 30 | cbp << 37 | 1 << 61
+}
+
+/// A Tex1 set: two T4 textures over one CT32 upload of 16x2 pixels and a CT32 CLUT of 8x2.
+fn tex1() -> Vec<u8> {
+    let mut set = vec![0u8; 0x30];
+    put(&mut set, 0, b"Tex1");
+    put(&mut set, 0x10, &[0, 0, 4, 0]); // base block 0, 4 blocks
+    put(&mut set, 0x14, &[2, 0, 2, 0]); // 2 textures, 2 buffers
+    put(&mut set, 0x18, &0x30u32.to_le_bytes());
+    put(&mut set, 0x1C, &0x80u32.to_le_bytes());
+    // Region clamp 0..127 x 0..40 on both axes.
+    let clamp: u64 = 2 | 2 << 2 | 127 << 14 | 40 << 34;
+    for (i, cbp) in [2u64, 3].into_iter().enumerate() {
+        let at = 0x30 + i * 0x28;
+        put(&mut set, at, &tex0(7, 6, cbp).to_le_bytes());
+        put(&mut set, at + 8, &0x60u64.to_le_bytes());
+        put(&mut set, at + 0x20, &clamp.to_le_bytes());
+    }
+    let pixels: Vec<u8> = (0..16 * 2 * 4).map(|i| i as u8).collect();
+    let clut = vec![0x80u8; 8 * 2 * 4];
+    let first = 0x98;
+    let second = first + pixels.len();
+    for (i, (offset, dbp, w, h)) in [(first, 0u16, 16u16, 2u16), (second, 2, 8, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 0x80 + i * 12;
+        put(&mut set, at, &(offset as u32).to_le_bytes());
+        put(&mut set, at + 4, &dbp.to_le_bytes());
+        put(&mut set, at + 6, &[1, PSMCT32]);
+        put(&mut set, at + 8, &w.to_le_bytes());
+        put(&mut set, at + 10, &h.to_le_bytes());
+    }
+    put(&mut set, first, &pixels);
+    put(&mut set, second, &clut);
+    let size = set.len() as u32;
+    put(&mut set, 0x0C, &size.to_le_bytes());
+    set
+}
+
+/// An FT01 file with one font `xx_10` of codes 0x20..=0x22: a space, a missing
+/// code and a glyph with kerning profiles; the Tex1 set after it.
+fn ft01() -> Vec<u8> {
+    let mut file = vec![0u8; 0x30];
+    put(&mut file, 0, b"FT01");
+    put(&mut file, 0x10, &[1, 0, 1, 0]);
+    put(&mut file, 0x14, &0x30u32.to_le_bytes());
+    put(&mut file, 0x18, &0x34u32.to_le_bytes());
+    let (font, glyphs, name, profiles, set) = (0x40, 0x60, 0x100, 0xC0, 0x120);
+    put(&mut file, 0x30, &(font as u32).to_le_bytes());
+    put(&mut file, 0x34, &(set as u32).to_le_bytes());
+    put(&mut file, font, &(name as u32).to_le_bytes());
+    put(&mut file, font + 4, &(glyphs as u32).to_le_bytes());
+    put(&mut file, font + 8, &[0x20, 0, 0x22, 0]);
+    put(
+        &mut file,
+        font + 0x0C,
+        &[10, 12, 9, 12, 10, 10, 1, (-8i8) as u8, 10, 2],
+    );
+    put(
+        &mut file,
+        font + 0x18,
+        &((glyphs + 3 * 20) as u32).to_le_bytes(),
+    );
+    // The space: no picture, advance 4, the same empty profile on both sides.
+    let space = glyphs;
+    put(&mut file, space, &[1, 1, 0xFF, 0xFF, 4]);
+    put(&mut file, space + 0x0C, &(profiles as u32).to_le_bytes());
+    put(&mut file, space + 0x10, &(profiles as u32).to_le_bytes());
+    // 0x21 stays all zero. 0x22: left -1, top -9, 6x9, advance 5 at (100, 33).
+    let quote = glyphs + 2 * 20;
+    put(&mut file, quote, &[0xFF, (-9i8) as u8, 6, 9, 5]);
+    put(&mut file, quote + 8, &100u16.to_le_bytes());
+    put(&mut file, quote + 10, &33u16.to_le_bytes());
+    put(
+        &mut file,
+        quote + 0x0C,
+        &((profiles + 0x10) as u32).to_le_bytes(),
+    );
+    put(&mut file, quote + 0x10, &0u32.to_le_bytes());
+    let mut rows = [0x55u8; 16];
+    rows[..12].copy_from_slice(&[3, 3, 2, 2, 1, 1, 0, 0, 0xFF, 0xFF, 0x7F, 0x7F]);
+    put(&mut file, profiles, &[0x55; 16]);
+    put(&mut file, profiles + 0x10, &rows);
+    put(&mut file, name, b"xx_10\0");
+    put(&mut file, set, &tex1());
+    file
+}
+
+#[test]
+fn reads_metrics_glyphs_and_profiles() {
+    let fonts = font::parse(&ft01()).unwrap();
+    assert_eq!(fonts.len(), 1);
+    let f = &fonts[0];
+    assert_eq!(f.name, "xx_10");
+    assert_eq!((f.first, f.last), (0x20, 0x22));
+    assert_eq!(
+        (f.size, f.line_height, f.ascent, f.profile_rows),
+        (10, 12, 9, 12)
+    );
+    assert_eq!(
+        (f.kanji_width, f.kanji_height, f.kanji_x, f.kanji_y),
+        (10, 10, 1, -8)
+    );
+    assert_eq!((f.wide_step, f.pair_spacing), (10, 2));
+
+    let space = f.glyph(0x20).unwrap();
+    assert!(!space.has_picture());
+    assert_eq!(space.advance, 4);
+    assert!(f.glyph(0x21).is_none());
+    assert!(f.glyph(0x23).is_none());
+    assert!(f.glyph(0x1F).is_none());
+
+    let quote = f.glyph(0x22).unwrap();
+    assert!(quote.has_picture());
+    assert_eq!((quote.left, quote.top), (-1, -9));
+    assert_eq!((quote.width, quote.height, quote.advance), (6, 9, 5));
+    assert_eq!((quote.x, quote.y), (100, 33));
+    assert_eq!(
+        quote.left_profile.as_deref(),
+        Some(&[3, 3, 2, 2, 1, 1, 0, 0, -1, -1, 127, 127][..])
+    );
+    assert_eq!(quote.right_profile, None);
+    assert_eq!(f.pictures().count(), 1);
+}
+
+#[test]
+fn reads_the_tex1_set() {
+    let fonts = font::parse(&ft01()).unwrap();
+    let set = &fonts[0].texture;
+    assert_eq!((set.base_block, set.blocks), (0, 4));
+    assert_eq!(set.textures.len(), 2);
+    for (texture, cbp) in set.textures.iter().zip([2, 3]) {
+        assert_eq!(texture.psm(), PSMT4);
+        assert_eq!((texture.width(), texture.height()), (128, 64));
+        assert_eq!((texture.tbp(), texture.tbw(), texture.cbp()), (0, 2, cbp));
+        assert_eq!(texture.region(), (0..128, 0..41));
+    }
+    assert_eq!(set.buffers.len(), 2);
+    let pixels = &set.buffers[0];
+    assert_eq!((pixels.dbp, pixels.dbw, pixels.dpsm), (0, 1, PSMCT32));
+    assert_eq!((pixels.width, pixels.height), (16, 2));
+    assert_eq!(set.buffer_data(pixels)[..4], [0, 1, 2, 3]);
+    assert_eq!(set.buffer_data(&set.buffers[1]).len(), 8 * 2 * 4);
+}
+
+#[test]
+fn region_without_clamp_is_the_whole_texture() {
+    let texture = Texture {
+        tex0: tex0(7, 9, 0),
+        tex1: 0,
+        clamp: 0,
+    };
+    assert_eq!(texture.region(), (0..128, 0..512));
+}
+
+#[test]
+fn broken_files_are_errors() {
+    let good = ft01();
+    assert!(font::parse(b"FT02").is_err());
+
+    let mut layout = good.clone();
+    layout[0x12] = 0; // GT3 / Prologue layout
+    assert!(font::parse(&layout).is_err());
+
+    let mut glyphs = good.clone();
+    glyphs[0x40 + 0x18] += 4; // profiles not where the glyph table ends
+    assert!(font::parse(&glyphs).is_err());
+
+    let mut short = good.clone();
+    short.truncate(0x140); // the Tex1 set cut short
+    assert!(font::parse(&short).is_err());
+
+    let mut set = tex1();
+    set[0x80..0x84].copy_from_slice(&0x1000u32.to_le_bytes()); // buffer past the set
+    assert!(Tex1::parse(&set).is_err());
+}
+
+/// Reads the fonts of the player's disc (GT4 US, SCUS-97328) when `GT4_ISO`
+/// names it (`cargo test -- --ignored`).
+#[test]
+#[ignore]
+fn players_disc() {
+    use prep::iso::Image;
+    use prep::vol::Volume;
+
+    let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+    let image = Image::open(iso).unwrap();
+    let volume = Volume::open(&image).unwrap();
+    let mut names = Vec::new();
+    for file in volume.files().iter().filter(|f| f.path.ends_with(".fnt")) {
+        for f in font::parse(&volume.read(file).unwrap()).unwrap() {
+            // Two T4 textures over one atlas, differing only in the CLUT.
+            let textures = &f.texture.textures;
+            assert_eq!(textures.len(), 2, "{}", f.name);
+            assert!(textures.iter().all(|t| t.psm() == PSMT4), "{}", f.name);
+            assert_eq!(textures[0].tbp(), textures[1].tbp(), "{}", f.name);
+            assert_ne!(textures[0].cbp(), textures[1].cbp(), "{}", f.name);
+            assert!(f.texture.buffers.iter().all(|b| b.dpsm == PSMCT32));
+            // Every glyph inside the region the game clamps to.
+            let (u, v) = textures[0].region();
+            for g in f.pictures() {
+                let (x, y) = (g.x as u32, g.y as u32);
+                assert!(
+                    u.contains(&x) && x + g.width as u32 <= u.end,
+                    "{} {:#x}",
+                    f.name,
+                    g.code
+                );
+                assert!(
+                    v.contains(&y) && y + g.height as u32 <= v.end,
+                    "{} {:#x}",
+                    f.name,
+                    g.code
+                );
+            }
+            let rows = f.profile_rows as usize;
+            for g in f.glyphs.iter().flatten() {
+                for profile in [&g.left_profile, &g.right_profile].into_iter().flatten() {
+                    assert_eq!(profile.len(), rows);
+                }
+            }
+            names.push(format!("{}:{}", file.path, f.name));
+        }
+    }
+    assert_eq!(names.len(), 39);
+    for name in [
+        "font/menu.fnt:tr_30",
+        "font/race.fnt:hn_20R",
+        "font/system.fnt:hn_14",
+        "font/system.fnt:hc_20",
+        "font/system.fnt:GT4oddmeter",
+    ] {
+        assert!(names.iter().any(|n| n == name), "{name}");
+    }
+}

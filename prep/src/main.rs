@@ -44,7 +44,9 @@ uso: prep <comando> ...
   core <CORE.GT4 | iso> <core.elf>    descompacta o CORE.GT4 e gera o ELF
   vol <iso>                           GT4.VOL files: page, size, packed size, path
   vol-extract <iso> <folder> <files...>
-                                      unpacks GT4.VOL files (accepts * and ?)";
+                                      unpacks GT4.VOL files (accepts * and ?)
+  font-info <iso>                     the FT01 fonts in GT4.VOL: metrics, glyphs,
+                                      atlas and its textures";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
         ["extract", iso, destination, rest @ ..] => extract(iso, destination, rest),
         ["core", source, output] => core(source, output),
         ["vol", iso] => vol(iso),
+        ["font-info", iso] => font_info(iso),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -200,6 +203,62 @@ fn vol_extract(iso: &str, destination: &str, patterns: &[&str]) -> Result<(), Er
         count += 1;
     }
     println!("{count} files unpacked to {destination}");
+    Ok(())
+}
+
+fn font_info(iso: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    for file in volume.files() {
+        if !pattern::matches("font/*.fnt", &file.path) {
+            continue;
+        }
+        println!("{}", file.path);
+        for font in prep::font::parse(&volume.read(file)?)? {
+            let pictures: Vec<_> = font.pictures().collect();
+            let right = pictures.iter().map(|g| g.x as u32 + g.width as u32).max();
+            let bottom = pictures.iter().map(|g| g.y as u32 + g.height as u32).max();
+            println!(
+                "  {:12} codes {:#x}-{:#x}, {} glyphs ({} drawn), size {}, line {}, ascent {}, \
+                 pair spacing {}, glyphs within {}x{}",
+                font.name,
+                font.first,
+                font.last,
+                font.glyphs.iter().flatten().count(),
+                pictures.len(),
+                font.size,
+                font.line_height,
+                font.ascent,
+                font.pair_spacing,
+                right.unwrap_or(0),
+                bottom.unwrap_or(0),
+            );
+            for texture in &font.texture.textures {
+                let (u, v) = texture.region();
+                println!(
+                    "    texture psm {:#04x} {}x{} tbp {} tbw {}, clut {} psm {:#x}, region {}x{} at {},{}",
+                    texture.psm(),
+                    texture.width(),
+                    texture.height(),
+                    texture.tbp(),
+                    texture.tbw(),
+                    texture.cbp(),
+                    texture.cpsm(),
+                    u.len(),
+                    v.len(),
+                    u.start,
+                    v.start
+                );
+            }
+            let uploads: Vec<String> = font
+                .texture
+                .buffers
+                .iter()
+                .map(|b| format!("{}x{}@{} psm {:#x}", b.width, b.height, b.dbp, b.dpsm))
+                .collect();
+            println!("    uploads {}", uploads.join(", "));
+        }
+    }
     Ok(())
 }
 

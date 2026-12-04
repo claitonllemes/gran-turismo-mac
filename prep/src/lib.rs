@@ -7,6 +7,7 @@ pub mod core_gt4;
 pub mod disc;
 pub mod events;
 pub mod explore;
+pub mod font;
 pub mod i18n;
 pub mod iso;
 pub mod kit;
@@ -14,6 +15,7 @@ pub mod microcode;
 pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
+pub mod tex1;
 pub mod version;
 pub mod vol;
 
