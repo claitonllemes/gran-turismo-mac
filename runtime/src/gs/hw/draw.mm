@@ -1328,7 +1328,7 @@ struct Totals {
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
     // the CPU renderer (mipmaps over drawn pages, more than two targets, pages no target covers). CLUT loads, how many took entries from a target, the snapshots made because the
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
-    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_uv_box = 0, x_uv_merged = 0, x_self = 0;
+    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_cover_back = 0, x_uv_box = 0, x_uv_merged = 0, x_self = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
@@ -3913,15 +3913,16 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
         for (std::uint32_t i = lo; i < lo + n; ++i) T.x_clut_bad += D.clut[i & 511u].src < 0 && D.clut[i & 511u].v != g_state.clut[i & 511u];
     }
-    if (owners.empty()) {
-        // GS memory has every page of the texture: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
+    // GS memory has every page the texture reads: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
+    const auto from_memory = [&] {
         pl.clut_drawn = idx && plan_clut(c, pl, color, zt);
         pl.tsrc = pl.clut_drawn ? 1u : 0u;
         pl.tex = texture_for(c, checked, D.clut_values, pl.clut_drawn);
         T.x_indexed += pl.clut_drawn;
         w.tsrc = pl.tsrc;
         return pl.tex != nullptr;
-    }
+    };
+    if (owners.empty()) return from_memory();
     if (c.mxl) {
         ++T.x_left_mip;
         note_left("mipmapped", c, tp);
@@ -3959,6 +3960,14 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
                 }
             }
             if (!in_box.empty() && in_box.size() <= 2 && (uncovered || in_box.size() < owners.size())) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
+            // The UVs reach no target's page (#256: the License FAIL replay's PSMT4 texture at 0x343F spans five pages, the last owned by a 64 x 192 CT32 target at 0x34A0
+            // that its UVs never reach; with that target alive the draw went to the CPU renderer, at 1x, with a write-back each time): GS memory has every page they read.
+            else if (in_box.empty()) {
+                tp = box, owners.clear(), pl.uv_box = true, ++T.x_uv_box;
+                if (z24) z24_to_memory(tp, true);
+                check_stale(tp, "texture decode");
+                return from_memory();
+            }
         }
     }
     if (owners.size() > 2) {
@@ -3981,9 +3990,19 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         rest.remove(mine);
     }
     if (rest.any()) {
-        ++T.x_left_cover;
-        note_left("pages no target covers", c, tp);
-        return false;
+        // Pages of a target and pages GS memory has that no source covers (#256: the License FAIL replay's PSMT4 texture at 0x343F over a 64 x 192 CT32 target at 0x34A0 and
+        // three pages nobody owns). Left to the CPU renderer, the draw wrote back its frame too and gave the scene's pages to GS memory, which the scene target then reloaded at
+        // 1x: blocks in the picture and a wait per draw. The texture's target pages are written back instead (skipped while synced) and the whole texture is decoded from GS
+        // memory, as when nobody owns it; the draw stays on the GPU at the scale.
+        PageSet held;
+        tp.each([&](std::uint32_t p) {
+            if (D.owner[p] && !keeps_no_high_byte(D.owner[p])) held.set(p);
+        });
+        g->why_read = "texture over target pages and pages no target covers";
+        write_back(held, Back::Read);
+        if (z24) z24_to_memory(tp, true);
+        ++T.x_cover_back;
+        return from_memory();
     }
     Target *s0 = owners[0], *s1 = owners.size() > 1 ? owners[1] : nullptr;
     bool bad = false;
@@ -7296,8 +7315,8 @@ int finish() {
     {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
-                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98) (%llu after a second owner's pages of the same layout were converted into the first, #153); left to the CPU renderer: %llu mipmapped, %llu over more than two targets, %llu with pages no target covers\n",
-                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_uv_merged), u(T.x_left_mip), u(T.x_left_many), u(T.x_left_cover));
+                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98) (%llu after a second owner's pages of the same layout were converted into the first, #153); %llu decoded from GS memory after a write-back of their targets' pages (pages no target covers, #256); left to the CPU renderer: %llu mipmapped, %llu over more than two targets\n",
+                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_uv_merged), u(T.x_cover_back), u(T.x_left_mip), u(T.x_left_many));
         // Printed by name, in name order.
         const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
             std::map<std::string, std::uint64_t> out;
