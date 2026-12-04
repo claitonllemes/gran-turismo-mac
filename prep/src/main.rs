@@ -46,7 +46,10 @@ uso: prep <comando> ...
   vol-extract <iso> <folder> <files...>
                                       unpacks GT4.VOL files (accepts * and ?)
   font-info <iso>                     the FT01 fonts in GT4.VOL: metrics, glyphs,
-                                      atlas and its textures";
+                                      atlas and its textures
+  font-atlas <iso> <folder>           decodes each font's atlas as the GS reads it:
+                                      <file>-<font>.pgm (index x 17 over the region)
+                                      and .clut (each texture's 16 colours)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +68,7 @@ fn main() -> ExitCode {
         ["core", source, output] => core(source, output),
         ["vol", iso] => vol(iso),
         ["font-info", iso] => font_info(iso),
+        ["font-atlas", iso, folder] => font_atlas(iso, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -259,6 +263,42 @@ fn font_info(iso: &str) -> Result<(), Error> {
             println!("    uploads {}", uploads.join(", "));
         }
     }
+    Ok(())
+}
+
+fn font_atlas(iso: &str, folder: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    std::fs::create_dir_all(folder)?;
+    let mut count = 0;
+    for file in volume.files() {
+        if !pattern::matches("font/*.fnt", &file.path) {
+            continue;
+        }
+        let stem = Path::new(&file.path)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        for font in prep::font::parse(&volume.read(file)?)? {
+            let atlas = prep::gsmem::decode_atlas4(&font.texture)?;
+            let name = Path::new(folder).join(format!("{stem}-{}", font.name));
+            let mut pgm = format!("P5\n{} {}\n255\n", atlas.width, atlas.rows).into_bytes();
+            pgm.extend(atlas.indices.iter().map(|i| i * 17));
+            std::fs::write(name.with_extension("pgm"), pgm)?;
+            let cluts: Vec<String> = atlas
+                .cluts
+                .iter()
+                .map(|clut| {
+                    let colours: Vec<String> = clut.iter().map(|c| format!("{c:08X}")).collect();
+                    colours.join(",")
+                })
+                .collect();
+            std::fs::write(name.with_extension("clut"), cluts.join("\n") + "\n")?;
+            count += 1;
+        }
+    }
+    println!("{count} atlases in {folder}");
     Ok(())
 }
 

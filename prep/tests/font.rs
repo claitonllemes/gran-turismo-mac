@@ -247,3 +247,94 @@ fn players_disc() {
         assert!(names.iter().any(|n| n == name), "{name}");
     }
 }
+
+/// Decodes every font atlas of the player's disc (`GT4_ISO`) through the GS
+/// memory model. With `GT4_TEXTURE_DUMP` naming a `PS2_HW_DUMP_TEXTURES`
+/// folder of a game run, also checks that the atlases found there have the
+/// same indices over the region, texel for texel (`cargo test -- --ignored`).
+#[test]
+#[ignore]
+fn players_disc_atlases() {
+    use prep::gsmem::decode_atlas4;
+    use prep::iso::Image;
+    use prep::vol::Volume;
+
+    let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+    let dump = std::env::var("GT4_TEXTURE_DUMP")
+        .ok()
+        .map(|dir| read_dump(&dir));
+    let image = Image::open(iso).unwrap();
+    let volume = Volume::open(&image).unwrap();
+    let mut found = Vec::new();
+    for file in volume
+        .files()
+        .iter()
+        .filter(|f| f.path.starts_with("font/") && f.path.ends_with(".fnt"))
+    {
+        for f in font::parse(&volume.read(file).unwrap()).unwrap() {
+            let atlas = decode_atlas4(&f.texture).unwrap();
+            // Ink in every glyph box. Ink outside them is not an error: some atlases also hold
+            // pictures no glyph points at (hn_14: a box, symbols, small words).
+            for g in f.pictures() {
+                let ink = (g.y as u32..g.y as u32 + g.height as u32).any(|y| {
+                    (g.x as u32..g.x as u32 + g.width as u32)
+                        .any(|x| atlas.indices[(y * atlas.width + x) as usize] != 0)
+                });
+                assert!(ink, "{} {:#x}: an empty glyph", f.name, g.code);
+            }
+            assert!(atlas.cluts.iter().all(|c| c[0] >> 24 == 0), "{}", f.name);
+            if let Some(dump) = &dump {
+                let region = atlas.indices.iter().map(|i| i * 17).collect::<Vec<u8>>();
+                let width = atlas.width as usize;
+                if dump
+                    .iter()
+                    .any(|(w, pixels)| *w == width && pixels.starts_with(&region))
+                {
+                    found.push(format!("{}:{}", file.path, f.name));
+                }
+            }
+        }
+    }
+    if dump.is_some() {
+        eprintln!("atlases found in the dump: {found:?}");
+        assert!(!found.is_empty(), "no atlas of the disc in the dump");
+    }
+}
+
+/// The indexed PNGs of a texture dump: width and grey pixels (index x 17).
+fn read_dump(dir: &str) -> Vec<(usize, Vec<u8>)> {
+    let list = std::fs::read_to_string(format!("{dir}/textures.tsv")).unwrap();
+    let mut out = Vec::new();
+    for line in list.lines().skip(1) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.get(1) != Some(&"indexed") || fields.get(5) != Some(&"14") {
+            continue;
+        }
+        let Ok(png) = std::fs::read(format!("{dir}/{}.png", fields[0])) else {
+            continue;
+        };
+        out.push(grey_png(&png));
+    }
+    out
+}
+
+/// The runtime's PNGs: 8-bit grey, filter 0 on every row.
+fn grey_png(png: &[u8]) -> (usize, Vec<u8>) {
+    let (mut at, mut width, mut idat) = (8, 0, Vec::new());
+    while at + 12 <= png.len() {
+        let size = u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as usize;
+        let body = &png[at + 8..at + 8 + size];
+        match &png[at + 4..at + 8] {
+            b"IHDR" => width = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize,
+            b"IDAT" => idat.extend_from_slice(body),
+            _ => {}
+        }
+        at += 12 + size;
+    }
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).unwrap();
+    let pixels = raw
+        .chunks_exact(width + 1)
+        .flat_map(|row| row[1..].iter().copied())
+        .collect();
+    (width, pixels)
+}

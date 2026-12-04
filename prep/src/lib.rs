@@ -8,6 +8,7 @@ pub mod disc;
 pub mod events;
 pub mod explore;
 pub mod font;
+pub mod gsmem;
 pub mod i18n;
 pub mod iso;
 pub mod kit;
