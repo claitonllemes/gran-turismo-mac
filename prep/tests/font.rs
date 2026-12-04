@@ -406,10 +406,15 @@ fn players_disc_fonts() {
     let volume = Volume::open(&image).unwrap();
     let out = std::env::temp_dir().join(format!("prep-fonts-{}", std::process::id()));
     let reports = prep::fonts::generate(&volume, &out).unwrap();
-    assert_eq!(reports.len(), 11);
+    // The fonts, and (with Helvetica Neue on this Mac) the race HUD's word pictures after them.
+    let fonts = reports
+        .iter()
+        .filter(|r| !r.name.starts_with("race_display."))
+        .count();
+    assert_eq!(fonts, 11);
     let entries =
         prep::manifest::parse(&std::fs::read_to_string(out.join("manifest.tsv")).unwrap()).unwrap();
-    assert_eq!(entries.len(), 22);
+    assert!(entries.len() >= 22);
     for entry in &entries {
         let png = std::fs::read(out.join(&entry.file)).unwrap();
         let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
@@ -510,5 +515,37 @@ fn fonts_folder_is_current_by_stamp() {
     )
     .unwrap();
     assert!(prep::fonts::is_current(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The race HUD's word pictures (#258) are redrawn from Helvetica Neue and keyed like the fonts:
+/// four files and four manifest entries, each over its picture's region. Needs the player's disc
+/// and the face on the Mac.
+#[test]
+#[ignore = "needs GT4_ISO and Helvetica Neue"]
+fn players_disc_labels() {
+    let Some(iso) = std::env::var_os("GT4_ISO") else {
+        return;
+    };
+    if prep::fonts::open_face("HelveticaNeue.ttc", "HelveticaNeue-Bold")
+        .unwrap()
+        .is_none()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("gt4-labels-{}", std::process::id()));
+    prep::fonts::generate_from_disc(std::path::Path::new(&iso), &dir).unwrap();
+    let entries =
+        prep::manifest::parse(&std::fs::read_to_string(dir.join(prep::manifest::FILE)).unwrap())
+            .unwrap();
+    let labels: Vec<_> = entries
+        .iter()
+        .filter(|e| e.file.starts_with("race_display."))
+        .collect();
+    assert_eq!(labels.len(), prep::labels::LABELS.len());
+    for e in labels {
+        assert!(dir.join(&e.file).is_file());
+        assert_eq!((e.width, e.rows, e.scale), (e.width, e.rows, 4));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

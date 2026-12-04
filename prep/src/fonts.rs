@@ -19,7 +19,7 @@ use crate::{Result, invalid};
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit).
-pub const REVISION: u32 = 2;
+pub const REVISION: u32 = 3;
 
 /// Whether `dir` holds fonts made by this revision of the generator.
 pub fn is_current(dir: &Path) -> bool {
@@ -97,21 +97,7 @@ pub fn outline_faces(name: &str) -> Result<Option<(PathBuf, Face, Vec<Face>)>> {
     let Some((_, files)) = OUTLINES.iter().find(|(font, _)| *font == name) else {
         return Ok(None);
     };
-    let open = |(file, post_script): &(&str, &str)| -> Result<Option<(PathBuf, Face)>> {
-        let Some(path) = FONT_DIRS
-            .iter()
-            .map(|dir| Path::new(dir).join(file))
-            .find(|path| path.is_file())
-        else {
-            return Ok(None);
-        };
-        let face = if post_script.is_empty() {
-            Some(Face::open(&path)?)
-        } else {
-            Face::open_named(&path, post_script)?
-        };
-        Ok(face.map(|face| (path, face)))
-    };
+    let open = |(file, post_script): &(&str, &str)| open_face(file, post_script);
     let Some((main, face)) = open(&files[0])? else {
         return Ok(None);
     };
@@ -126,6 +112,30 @@ pub fn outline_faces(name: &str) -> Result<Option<(PathBuf, Face, Vec<Face>)>> {
 pub fn generate_from_disc(iso: &Path, out: &Path) -> Result<Vec<Report>> {
     let image = crate::iso::Image::open(iso)?;
     generate(&Volume::open(&image)?, out)
+}
+
+/// The outline fonts the race HUD's word pictures are set in (#258): Helvetica Neue's Bold and
+/// Medium, the better fit wins per picture.
+pub const LABEL_FACES: &[(&str, &str)] = &[
+    ("HelveticaNeue.ttc", "HelveticaNeue-Bold"),
+    ("HelveticaNeue.ttc", "HelveticaNeue-Medium"),
+];
+
+/// Opens a face of a font file by PostScript name (`""`: the first one) in the system's font folders.
+pub fn open_face(file: &str, post_script: &str) -> Result<Option<(PathBuf, Face)>> {
+    let Some(path) = FONT_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join(file))
+        .find(|path| path.is_file())
+    else {
+        return Ok(None);
+    };
+    let face = if post_script.is_empty() {
+        Some(Face::open(&path)?)
+    } else {
+        Face::open_named(&path, post_script)?
+    };
+    Ok(face.map(|face| (path, face)))
 }
 
 /// Generates every font's atlases into `out` and writes `out/manifest.tsv`.
@@ -146,6 +156,30 @@ pub fn generate(volume: &Volume, out: &Path) -> Result<Vec<Report>> {
             let (report, font_entries) = generate_font(&stem, &font, out)?;
             entries.extend(font_entries);
             reports.push(report);
+        }
+    }
+    // The race HUD's word pictures, set in Helvetica Neue (#258); left as they are without it.
+    let mut faces = Vec::new();
+    for (file, post_script) in LABEL_FACES {
+        faces.extend(open_face(file, post_script)?.map(|(_, face)| face));
+    }
+    if !faces.is_empty() {
+        let (label_entries, label_reports) =
+            crate::labels::generate(volume, &faces.iter().collect::<Vec<_>>(), out)?;
+        entries.extend(label_entries);
+        for r in label_reports {
+            reports.push(Report {
+                name: format!("race_display.{}", r.text),
+                method: if r.file.is_some() {
+                    "B text".into()
+                } else {
+                    "left as is".into()
+                },
+                rim: 0.0,
+                ink: r.score,
+                fit: None,
+                files: r.file.into_iter().collect(),
+            });
         }
     }
     std::fs::write(out.join(manifest::FILE), manifest::write(&entries))?;

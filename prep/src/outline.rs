@@ -136,13 +136,16 @@ impl Outline {
         let mut pen = 0.0;
         for ch in text.chars() {
             let id = face.glyph_index(ch)?;
-            let glyph = Outline::of(face, ch)?;
-            out.contours.extend(
-                glyph
-                    .contours
-                    .into_iter()
-                    .map(|c| c.into_iter().map(|(x, y)| (x + pen, y)).collect()),
-            );
+            // A space has no outline, only its advance.
+            if !ch.is_whitespace() {
+                let glyph = Outline::of(face, ch)?;
+                out.contours.extend(
+                    glyph
+                        .contours
+                        .into_iter()
+                        .map(|c| c.into_iter().map(|(x, y)| (x + pen, y)).collect()),
+                );
+            }
             pen += face.glyph_hor_advance(id)? as f32 * spacing;
         }
         Some(out)

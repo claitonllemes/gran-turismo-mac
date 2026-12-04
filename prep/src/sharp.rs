@@ -837,6 +837,172 @@ fn outline_fit(
     Ok((rebuilt, growth, fit))
 }
 
+/// A baked word picture redrawn from an outline font (#258): `text` set in the best-fitting
+/// face, fitted to the picture's ink by score (size, width, spacing), as 4x RGBA over the
+/// picture's box, and the fit's score. The picture's own palette gives the two colours (the
+/// dark ink and the lighter halo around it) and the halo's falloff with the distance from
+/// the ink, measured on the original, so the redraw keeps the game's look with a crisp edge.
+/// `None` when the picture has no ink or no face has all the characters.
+pub fn rebuild_label(
+    indices: &[u8],
+    width: usize,
+    height: usize,
+    clut: &[u32; 16],
+    text: &str,
+    faces: &[&crate::outline::Face],
+) -> Result<Option<(Vec<u8>, f32)>> {
+    use crate::outline::Outline;
+    let colour = |c: u32| {
+        let (r, g, b) = (
+            (c & 255) as f32,
+            ((c >> 8) & 255) as f32,
+            ((c >> 16) & 255) as f32,
+        );
+        let alpha = (((c >> 24) & 255) as f32 / 128.0).min(1.0);
+        (
+            [r, g, b],
+            alpha,
+            (0.299 * r + 0.587 * g + 0.114 * b) / 255.0,
+        )
+    };
+    let mut used = [0usize; 16];
+    for &i in indices {
+        used[i as usize & 15] += 1;
+    }
+    let entries: Vec<usize> = (0..16).filter(|&i| used[i] > 0).collect();
+    // Ink: the darkest of the nearly opaque entries; halo: the most used light entry.
+    let ink = entries
+        .iter()
+        .copied()
+        .filter(|&i| colour(clut[i]).1 >= 0.9)
+        .min_by(|&a, &b| colour(clut[a]).2.total_cmp(&colour(clut[b]).2));
+    let halo = entries
+        .iter()
+        .copied()
+        .filter(|&i| colour(clut[i]).2 > 0.6 && colour(clut[i]).1 > 0.2)
+        .max_by_key(|&i| used[i]);
+    let (Some(ink), Some(halo)) = (ink, halo) else {
+        return Ok(None);
+    };
+    let (ink_rgb, _, ink_lum) = colour(clut[ink]);
+    let (halo_rgb, _, halo_lum) = colour(clut[halo]);
+    if halo_lum - ink_lum < 0.3 {
+        return Ok(None);
+    }
+    // Ink coverage of each texel: how much of its opacity is ink rather than halo.
+    let cov: Vec<f32> = indices
+        .iter()
+        .map(|&i| {
+            let (_, alpha, lum) = colour(clut[i as usize & 15]);
+            alpha * ((halo_lum - lum) / (halo_lum - ink_lum)).clamp(0.0, 1.0)
+        })
+        .collect();
+    if cov.iter().sum::<f32>() < 1.0 {
+        return Ok(None);
+    }
+    let glyph = Glyph {
+        code: 0,
+        left: 0,
+        top: 0,
+        width: width as u8,
+        height: height as u8,
+        advance: width as u8,
+        x: 0,
+        y: 0,
+        left_profile: None,
+        right_profile: None,
+    };
+    let mut candidates = Vec::new();
+    for face in faces {
+        let parsed = face.parsed()?;
+        for spacing in [0.92, 1.0, 1.08] {
+            candidates.extend(Outline::of_text(&parsed, text, spacing));
+        }
+    }
+    let Some((i, place, score)) = search(&candidates, &glyph, &cov) else {
+        return Ok(None);
+    };
+    let (inside, columns, rows, _) = outline_shape(&candidates[i], &glyph, &cov, place, GRID);
+    let shape = shape_of(inside, columns, rows);
+    // The halo's alpha by distance from the ink (texels, quarter-texel bins), from the texels
+    // that are not ink.
+    const BIN: f32 = 0.25;
+    const BINS: usize = 24;
+    let (mut sum, mut count) = ([0f32; BINS], [0u32; BINS]);
+    let offset = PAD * GRID;
+    for y in 0..height {
+        for x in 0..width {
+            if cov[y * width + x] >= 0.02 {
+                continue;
+            }
+            let cell =
+                (offset + y * GRID + GRID / 2) * shape.columns + offset + x * GRID + GRID / 2;
+            let d = shape.distance[cell].sqrt() / GRID as f32;
+            let bin = ((d / BIN) as usize).min(BINS - 1);
+            sum[bin] += colour(clut[indices[y * width + x] as usize & 15]).1;
+            count[bin] += 1;
+        }
+    }
+    let mut profile = [0f32; BINS];
+    let mut previous = 1.0f32;
+    for k in 0..BINS {
+        // Never rising with the distance, and empty bins carry the last value on.
+        let value = if count[k] > 0 {
+            sum[k] / count[k] as f32
+        } else {
+            previous
+        };
+        profile[k] = value.min(previous);
+        previous = profile[k];
+    }
+    let halo_alpha = |d: f32| -> f32 {
+        let at = (d / BIN - 0.5).max(0.0);
+        let (k, t) = (at as usize, at.fract());
+        if k + 1 >= BINS {
+            profile[BINS - 1]
+        } else {
+            profile[k] * (1.0 - t) + profile[k + 1] * t
+        }
+    };
+    let (ow, oh) = (width * SCALE, height * SCALE);
+    let per = 1.0 / (SS * SS) as f32;
+    let mut out = Vec::with_capacity(ow * oh * 4);
+    for py in 0..oh {
+        for px in 0..ow {
+            let (mut f, mut a) = (0.0f32, 0.0f32);
+            for sy in 0..SS {
+                let row = (offset + py * SS + sy) * shape.columns + offset + px * SS;
+                for sx in 0..SS {
+                    let cell = row + sx;
+                    if shape.inside[cell] {
+                        f += per;
+                        a += per;
+                    } else {
+                        a += per * halo_alpha(shape.distance[cell].sqrt() / GRID as f32);
+                    }
+                }
+            }
+            let rgb: Vec<u8> = (0..3)
+                .map(|c| {
+                    let premultiplied = ink_rgb[c] * f + halo_rgb[c] * (a - f).max(0.0);
+                    if a > 0.0 {
+                        (premultiplied / a).round().clamp(0.0, 255.0) as u8
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            out.extend([
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                (a * 255.0).round().clamp(0.0, 255.0) as u8,
+            ]);
+        }
+    }
+    Ok(Some((out, score)))
+}
+
 /// A font's whole atlas region at [`SCALE`] in one CLUT variant (RGBA,
 /// straight alpha): the original magnified bilinear, as the GS samples it,
 /// with every rebuilt glyph written over its box (atlas x / y times

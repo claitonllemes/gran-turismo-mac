@@ -61,6 +61,10 @@ uso: prep <comando> ...
                                       original at 4x (nearest, bilinear) and the
                                       rebuild (Catmull-Rom, bilinear); plain variant
                                       on top, outlined below
+  tex1-find <iso> <dump> <glob>...    which Tex1 textures in GT4.VOL files a game run
+                                      drew (a texture dump of PS2_HW_DUMP_TEXTURES,
+                                      #241), by comparing texels; finds the sources
+                                      of word pictures (#258)
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
@@ -89,6 +93,7 @@ fn main() -> ExitCode {
         ["font-keys", iso] => font_keys(iso),
         ["font-match", iso, dumps @ ..] if !dumps.is_empty() => font_match(iso, dumps),
         ["font-sheet", iso, font, text, out] => font_sheet(iso, font, text, out),
+        ["tex1-find", iso, dump, patterns @ ..] => tex1_find(iso, dump, patterns),
         ["font-score", iso, font, filter @ ..] => font_score(iso, font, filter),
         ["fonts", iso, folder] => fonts(iso, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
@@ -509,6 +514,95 @@ fn fonts(iso: &str, folder: &str) -> Result<(), Error> {
         reports.len(),
         started.elapsed().as_secs_f32()
     );
+    Ok(())
+}
+
+/// Scratch (#258): which Tex1 textures in GT4.VOL files (and `core.elf` when it is a pattern) a game run drew,
+/// by comparing the texels the GS reads with a texture dump's.
+fn tex1_find(iso: &str, dump: &str, patterns: &[&str]) -> Result<(), Error> {
+    use prep::gsmem::GsMemory;
+    use prep::tex1::{PSMT4, Tex1};
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    let drawn: Vec<prep::texdump::Texture> = prep::texdump::read(Path::new(dump))?
+        .into_iter()
+        .filter(|t| t.psm == PSMT4 && !t.indices.is_empty() && t.screen.is_some())
+        .collect();
+    let mut scanned = 0usize;
+    for file in volume.files() {
+        if !patterns
+            .iter()
+            .any(|p| prep::pattern::matches(p, &file.path))
+        {
+            continue;
+        }
+        let Ok(data) = volume.read(file) else {
+            continue;
+        };
+        scanned += 1;
+        let mut at = 0;
+        while let Some(found) = data[at..].windows(4).position(|w| w == b"Tex1") {
+            let start = at + found;
+            at = start + 4;
+            let Ok(set) = Tex1::parse(&data[start..]) else {
+                continue;
+            };
+            let mut memory = GsMemory::default();
+            let in_memory = memory.load(&set, set.base_block).is_ok();
+            for (n, texture) in set.textures.iter().enumerate() {
+                if texture.psm() != PSMT4 {
+                    continue;
+                }
+                let (u, v) = texture.region();
+                let (w, rows) = (u.end, v.end);
+                // A PSMT4 buffer at the texture's own block is a true-size T4 upload: linear nibbles.
+                let direct = set.buffers.iter().find(|b| {
+                    b.dpsm == PSMT4 && b.dbp == texture.tbp() && b.width >= w && b.height >= rows
+                });
+                let ours: Vec<u8> = if let Some(b) = direct {
+                    let data = set.buffer_data(b);
+                    (0..rows as usize)
+                        .flat_map(|y| (0..w as usize).map(move |x| (y, x)))
+                        .map(|(y, x)| {
+                            let i = y * b.width as usize + x;
+                            if i % 2 == 0 {
+                                data[i / 2] & 15
+                            } else {
+                                data[i / 2] >> 4
+                            }
+                        })
+                        .collect()
+                } else if in_memory {
+                    memory.indices4(texture, set.base_block, w, rows)
+                } else {
+                    continue;
+                };
+                if ours.iter().all(|&i| i == 0) {
+                    continue;
+                }
+                for d in drawn
+                    .iter()
+                    .filter(|d| d.width == texture.width() && d.height == texture.height())
+                {
+                    let same = (0..rows as usize).all(|y| {
+                        ours[y * w as usize..(y + 1) * w as usize]
+                            == d.indices[y * d.width as usize..y * d.width as usize + w as usize]
+                    });
+                    if same {
+                        println!(
+                            "{}@{start:#x} texture {n} {}x{} region {w}x{rows} = dump {} drawn at {:?}",
+                            file.path,
+                            texture.width(),
+                            texture.height(),
+                            d.id,
+                            d.screen
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{scanned} files scanned");
     Ok(())
 }
 
