@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::font::Font;
 use crate::manifest::{self, Entry};
+use crate::outline::Face;
 use crate::sharp::{self, Filter, Levels, SCALE};
 use crate::vol::Volume;
 use crate::{Result, invalid};
@@ -18,9 +19,14 @@ use crate::{Result, invalid};
 /// The font files the US program draws from.
 pub const FILES: &[&str] = &["font/menu.fnt", "font/system.fnt"];
 
-/// Fonts drawn from an outline font (`<file>.<font>`, font file name),
-/// chosen by scoring every macOS font against the original (#242).
-pub const OUTLINES: &[(&str, &str)] = &[("menu.tr_30", "Times New Roman.ttf")];
+/// Fonts drawn from an outline font (`<file>.<font>`, font files), chosen by
+/// scoring every macOS font against the original (#242). The first file
+/// draws the font; the others are only searched for glyphs it does not fit
+/// (GT4's `%`, `‰` and `µ` in `tr_30` are italic).
+pub const OUTLINES: &[(&str, &[&str])] = &[(
+    "menu.tr_30",
+    &["Times New Roman.ttf", "Times New Roman Italic.ttf"],
+)];
 
 const FONT_DIRS: &[&str] = &[
     "/System/Library/Fonts/Supplemental",
@@ -43,12 +49,26 @@ pub struct Report {
     pub files: Vec<String>,
 }
 
-fn outline_font(name: &str) -> Option<PathBuf> {
-    let file = OUTLINES.iter().find(|(font, _)| *font == name)?.1;
-    FONT_DIRS
-        .iter()
-        .map(|dir| Path::new(dir).join(file))
-        .find(|path| path.is_file())
+/// The outline fonts a GT4 font is drawn from, found on this Mac: the main
+/// one and the extra ones that are there; `None` for method A.
+pub fn outline_faces(name: &str) -> Result<Option<(PathBuf, Face, Vec<Face>)>> {
+    let Some((_, files)) = OUTLINES.iter().find(|(font, _)| *font == name) else {
+        return Ok(None);
+    };
+    let find = |file: &str| {
+        FONT_DIRS
+            .iter()
+            .map(|dir| Path::new(dir).join(file))
+            .find(|path| path.is_file())
+    };
+    let Some(main) = find(files[0]) else {
+        return Ok(None);
+    };
+    let mut extra = Vec::new();
+    for path in files[1..].iter().filter_map(|f| find(f)) {
+        extra.push(Face::open(&path)?);
+    }
+    Ok(Some((main.clone(), Face::open(&main)?, extra)))
 }
 
 /// Generates every font's atlases into `out` and writes `out/manifest.tsv`.
@@ -78,10 +98,9 @@ fn generate_font(stem: &str, font: &Font, out: &Path) -> Result<(Report, Vec<Ent
     let name = format!("{stem}.{}", font.name);
     let atlas = crate::gsmem::decode_atlas4(&font.texture)?;
     let levels = Levels::from_cluts(&atlas.cluts)?;
-    let (rebuilt, rim, fit, method) = match outline_font(&name) {
-        Some(path) => {
-            let face = crate::outline::Face::open(&path)?;
-            let (rebuilt, rim, fit) = sharp::rebuild_font_outline(font, &atlas, &face)?;
+    let (rebuilt, rim, fit, method) = match outline_faces(&name)? {
+        Some((path, face, extra)) => {
+            let (rebuilt, rim, fit) = sharp::rebuild_font_outline(font, &atlas, &face, &extra)?;
             let file = path.file_name().unwrap().to_string_lossy();
             (rebuilt, rim, Some(fit), format!("B {file}"))
         }

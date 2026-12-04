@@ -485,9 +485,11 @@ fn fonts(iso: &str, folder: &str) -> Result<(), Error> {
             .as_ref()
             .map(|f| {
                 format!(
-                    ", score {:.3}, grown {:.3}, {} glyphs left to A {:x?}",
+                    ", score {:.3}, grown {:.3}, {} at their own scale {:x?}, {} glyphs left to A {:x?}",
                     f.score,
                     f.bold,
+                    f.free.len(),
+                    f.free,
                     f.fallback.len(),
                     f.fallback
                 )

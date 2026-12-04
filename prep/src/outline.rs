@@ -57,6 +57,35 @@ impl Outline {
         (outline.area().abs() > 0.0).then_some(outline)
     }
 
+    /// Several characters side by side at `spacing` times the font's
+    /// advances (no kerning), as one outline; `None` if any is missing.
+    pub fn of_text(face: &ttf_parser::Face, text: &str, spacing: f32) -> Option<Outline> {
+        let mut out = Outline::default();
+        let mut pen = 0.0;
+        for ch in text.chars() {
+            let id = face.glyph_index(ch)?;
+            let glyph = Outline::of(face, ch)?;
+            out.contours.extend(
+                glyph
+                    .contours
+                    .into_iter()
+                    .map(|c| c.into_iter().map(|(x, y)| (x + pen, y)).collect()),
+            );
+            pen += face.glyph_hor_advance(id)? as f32 * spacing;
+        }
+        Some(out)
+    }
+
+    /// The outline without its rightmost `n` contours (by their centre),
+    /// e.g. `%` from `‰` without the last ring (outline and counter).
+    pub fn without_right(&self, n: usize) -> Outline {
+        let mut contours = self.contours.clone();
+        let centre = |c: &Vec<(f32, f32)>| c.iter().map(|p| p.0).sum::<f32>() / c.len() as f32;
+        contours.sort_by(|a, b| centre(a).total_cmp(&centre(b)));
+        contours.truncate(contours.len().saturating_sub(n));
+        Outline { contours }
+    }
+
     /// Signed area (non-zero rule, holes wound the other way) in font units².
     pub fn area(&self) -> f32 {
         self.edges()

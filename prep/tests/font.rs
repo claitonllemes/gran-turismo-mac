@@ -430,19 +430,11 @@ fn players_disc_fonts() {
             let atlas = decode_atlas4(&f.texture).unwrap();
             let levels = Levels::from_cluts(&atlas.cluts).unwrap();
             let (rebuilt, floor) = if report.fit.is_some() {
-                let path = prep::fonts::OUTLINES
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .unwrap()
-                    .1;
-                let face = ["/System/Library/Fonts/Supplemental", "/Library/Fonts"]
-                    .iter()
-                    .map(|d| std::path::Path::new(d).join(path))
-                    .find(|p| p.is_file())
-                    .unwrap();
-                let face = prep::outline::Face::open(&face).unwrap();
+                let (_, face, extra) = prep::fonts::outline_faces(&name).unwrap().unwrap();
                 (
-                    sharp::rebuild_font_outline(&f, &atlas, &face).unwrap().0,
+                    sharp::rebuild_font_outline(&f, &atlas, &face, &extra)
+                        .unwrap()
+                        .0,
                     0.7,
                 )
             } else {

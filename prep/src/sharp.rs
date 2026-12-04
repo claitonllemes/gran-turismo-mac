@@ -363,14 +363,25 @@ pub struct OutlineFit {
     /// (sum of min over sum of max) of their coverage at 1x with the original.
     pub score: f32,
     /// Glyphs left to method A: no outline for the code, or a score below
-    /// [`MIN_OUTLINE_SCORE`] (a different shape, not the same letter).
+    /// [`MIN_OUTLINE_SCORE`] at the font's scale and [`MIN_FREE_SCORE`] at their
+    /// own (a different shape, not the same character).
     pub fallback: Vec<u16>,
-    /// Every glyph with an outline: code and score.
+    /// Every glyph with an outline: code and score at the font's scale and baseline.
     pub scores: Vec<(u16, f32)>,
+    /// Glyphs drawn from the outline that fits their own ink box best (the
+    /// code's character, another one, or a fraction made of digits), as the
+    /// font's scale and baseline did not fit: code and what it was drawn from.
+    pub free: Vec<(u16, String)>,
 }
 
 /// Below this a glyph from the outline font is not taken for the original's.
 pub const MIN_OUTLINE_SCORE: f32 = 0.5;
+/// The code's own character fitted to the glyph's own ink box.
+pub const MIN_OWN_SCORE: f32 = 0.35;
+/// How much better another character must fit than the code's own to be taken.
+pub const OWN_MARGIN: f32 = 0.15;
+/// Any character fitted to a glyph's own ink box, which fits any shape better.
+pub const MIN_FREE_SCORE: f32 = 0.6;
 
 /// The coverage-weighted centre of the original glyph (texels, from its box
 /// corner) and its coverage.
@@ -394,35 +405,43 @@ fn original_coverage(
     (cov, (sum > 0.0).then(|| (sx / sum, sy / sum)))
 }
 
-/// The outline filled over the glyph's padded sample grid at `scale` texels
-/// per font unit: its centre on the original's across, its baseline at
-/// `baseline` texels from the box top; with its score.
+/// Where an outline goes over a glyph box: the point `anchor` (font units)
+/// lands on `at` (box texels), at `scale` texels per font unit, widths
+/// times `stretch`.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    anchor: (f32, f32),
+    at: (f32, f32),
+    scale: f32,
+    stretch: f32,
+}
+
+/// The outline filled over the glyph's padded box at `grid` samples per
+/// texel, and its score against the original coverage.
 fn outline_shape(
     outline: &crate::outline::Outline,
     glyph: &Glyph,
     original: &[f32],
-    centre_x: f32,
-    baseline: f32,
-    scale: f32,
+    place: Place,
+    grid: usize,
 ) -> (Vec<bool>, usize, usize, f32) {
     let (w, h) = (glyph.width as usize, glyph.height as usize);
-    let (columns, rows) = ((w + 2 * PAD) * GRID, (h + 2 * PAD) * GRID);
-    let (cx, _) = outline.centroid();
-    let grid = GRID as f32;
+    let (columns, rows) = ((w + 2 * PAD) * grid, (h + 2 * PAD) * grid);
+    let g = grid as f32;
     let inside = outline.fill(columns, rows, |x, y| {
         (
-            ((x - cx) * scale + centre_x + PAD as f32) * grid,
-            (baseline - y * scale + PAD as f32) * grid,
+            ((x - place.anchor.0) * place.scale * place.stretch + place.at.0 + PAD as f32) * g,
+            (place.at.1 - (y - place.anchor.1) * place.scale + PAD as f32) * g,
         )
     });
     let (mut low, mut high) = (0.0, 0.0);
-    let per = 1.0 / (GRID * GRID) as f32;
+    let per = 1.0 / (grid * grid) as f32;
     for ty in 0..h {
         for tx in 0..w {
             let mut c = 0usize;
-            for sy in 0..GRID {
-                let row = ((PAD + ty) * GRID + sy) * columns + (PAD + tx) * GRID;
-                c += inside[row..row + GRID].iter().filter(|&&i| i).count();
+            for sy in 0..grid {
+                let row = ((PAD + ty) * grid + sy) * columns + (PAD + tx) * grid;
+                c += inside[row..row + grid].iter().filter(|&&i| i).count();
             }
             let (a, b) = (c as f32 * per, original[ty * w + tx]);
             low += a.min(b);
@@ -435,6 +454,81 @@ fn outline_shape(
         rows,
         if high > 0.0 { low / high } else { 0.0 },
     )
+}
+
+/// Ink bounds of the original (texels from the box corner, coverage of at
+/// least a quarter): x0, y0, x1, y1.
+fn ink_bounds(glyph: &Glyph, original: &[f32]) -> Option<(f32, f32, f32, f32)> {
+    let w = glyph.width as usize;
+    let mut bounds: Option<(f32, f32, f32, f32)> = None;
+    for (i, &c) in original.iter().enumerate() {
+        if c >= 0.25 {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            bounds = Some(match bounds {
+                None => (x, y, x + 1.0, y + 1.0),
+                Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + 1.0), d.max(y + 1.0)),
+            });
+        }
+    }
+    bounds
+}
+
+/// The outline (of any character of the outline font, or a few side by
+/// side) that draws a glyph best, fitted to the glyph's own ink box, its
+/// width and height adjusted by score; with its place and score.
+fn search(
+    candidates: &[crate::outline::Outline],
+    glyph: &Glyph,
+    original: &[f32],
+) -> Option<(usize, Place, f32)> {
+    const COARSE: usize = 4;
+    let (x0, y0, x1, y1) = ink_bounds(glyph, original)?;
+    let box_fit = |o: &crate::outline::Outline| -> Option<Place> {
+        let (a, b, c, d) = o.bounds();
+        if c - a <= 0.0 || d - b <= 0.0 {
+            return None;
+        }
+        let scale = (y1 - y0) / (d - b);
+        Some(Place {
+            anchor: ((a + c) / 2.0, (b + d) / 2.0),
+            at: ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+            scale,
+            stretch: ((x1 - x0) / (c - a) / scale).clamp(0.4, 2.5),
+        })
+    };
+    let mut ranked: Vec<(usize, Place, f32)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| {
+            let place = box_fit(o)?;
+            Some((i, place, outline_shape(o, glyph, original, place, COARSE).3))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
+    ranked.truncate(8);
+    // Refine the best few: size and width each within 10%, at the full grid.
+    ranked
+        .into_iter()
+        .flat_map(|(i, place, _)| {
+            (-2..=2).flat_map(move |k| {
+                (-2..=2).map(move |j| {
+                    let place = Place {
+                        scale: place.scale * (1.0 + k as f32 * 0.05),
+                        stretch: place.stretch * (1.0 + j as f32 * 0.05),
+                        ..place
+                    };
+                    (i, place)
+                })
+            })
+        })
+        .map(|(i, place)| {
+            (
+                i,
+                place,
+                outline_shape(&candidates[i], glyph, original, place, GRID).3,
+            )
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
 /// Every drawn glyph of a font rebuilt: code and glyph.
@@ -456,10 +550,47 @@ pub fn rebuild_font_outline(
     font: &Font,
     atlas: &Atlas4,
     face: &crate::outline::Face,
+    extra: &[crate::outline::Face],
 ) -> Result<(RebuiltFont, f32, OutlineFit)> {
     use crate::outline::{Outline, code_char};
     let levels = Levels::from_cluts(&atlas.cluts)?;
     let parsed = face.parsed()?;
+    // What a glyph may be drawn from when its code's character does not fit: every character
+    // a GT4 code can stand for, in the outline font and the extra ones, and the fractions as
+    // digits around a slash. `labels` is the text, `sources` says which font for the report.
+    let (mut labels, mut sources, mut candidates) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, f) in std::iter::once(face).chain(extra).enumerate() {
+        let f = f.parsed()?;
+        for code in 0x21..0x180u16 {
+            if let Some(outline) = code_char(code).and_then(|c| Outline::of(&f, c)) {
+                labels.push(code_char(code).unwrap().to_string());
+                sources.push(if n == 0 {
+                    labels.last().unwrap().clone()
+                } else {
+                    format!("{} (extra font {n})", labels.last().unwrap())
+                });
+                candidates.push(outline);
+            }
+        }
+    }
+    // GT4's `%` is drawn like its `‰` with one ring less.
+    for f in std::iter::once(face).chain(extra) {
+        if let Some(per_mille) = Outline::of(&f.parsed()?, '‰') {
+            labels.push("%".to_string());
+            sources.push("% (from ‰)".to_string());
+            candidates.push(per_mille.without_right(2));
+        }
+    }
+    for text in ["1/4", "1/2", "3/4"] {
+        // GT4 sets the digits close, over the slash: advances from 50% to 90%.
+        for tight in [0.5, 0.6, 0.7, 0.8, 0.9] {
+            if let Some(outline) = Outline::of_text(&parsed, text, tight) {
+                labels.push(text.to_string());
+                sources.push(text.to_string());
+                candidates.push(outline);
+            }
+        }
+    }
     let glyphs: Vec<Source> = font
         .pictures()
         .map(|g| {
@@ -510,7 +641,13 @@ pub fn rebuild_font_outline(
             .iter()
             .map(|(g, o, cov, c)| {
                 let baseline = dy - g.top as f32;
-                outline_shape(o.as_ref().unwrap(), g, cov, c.unwrap().0, baseline, scale).3
+                let place = Place {
+                    anchor: (o.as_ref().unwrap().centroid().0, 0.0),
+                    at: (c.unwrap().0, baseline),
+                    scale,
+                    stretch: 1.0,
+                };
+                outline_shape(o.as_ref().unwrap(), g, cov, place, GRID).3
             })
             .sum::<f32>()
             / ascii.len().max(1) as f32
@@ -523,19 +660,61 @@ pub fn rebuild_font_outline(
         .0;
     let dy = offset(scale);
     let (mut fallback, mut total, mut drawn, mut scores) = (Vec::new(), 0.0, 0, Vec::new());
+    let mut free = Vec::new();
     let mut shapes: Vec<(&Glyph, Shape, bool)> = glyphs
         .iter()
         .map(|(g, outline, cov, centre)| {
             if let (Some(outline), Some(centre)) = (outline, centre) {
-                let baseline = dy - g.top as f32;
-                let (inside, columns, rows, score) =
-                    outline_shape(outline, g, cov, centre.0, baseline, scale);
+                let place = Place {
+                    anchor: (outline.centroid().0, 0.0),
+                    at: (centre.0, dy - g.top as f32),
+                    scale,
+                    stretch: 1.0,
+                };
+                let (inside, columns, rows, score) = outline_shape(outline, g, cov, place, GRID);
                 scores.push((g.code, score));
                 if score >= MIN_OUTLINE_SCORE {
                     total += score;
                     drawn += 1;
                     return (*g, shape_of(inside, columns, rows), true);
                 }
+            }
+            // Not the character the code suggests, or drawn at another size or height (signs,
+            // fractions): whichever outline fits the glyph's own ink box best.
+            // The code's own character first, with a lower bar: a different drawing of the
+            // same character beats the bitmap rebuild. GT4's table is not Windows-1252 /
+            // Latin-1 throughout: it leaves some signs out (no `¦`, so its 0xA6 is `§`) and
+            // moves others (its 0x88 is `‡`, 0x87 in Windows-1252), so the neighbouring codes'
+            // characters are tried too.
+            let own = [g.code - 1, g.code, g.code + 1]
+                .into_iter()
+                .filter_map(code_char)
+                .flat_map(|c| {
+                    let (c, labels) = (c.to_string(), &labels);
+                    (0..labels.len()).filter(move |&i| labels[i] == c)
+                })
+                .filter_map(|i| search(&candidates[i..i + 1], g, cov).map(|(_, p, s)| (i, p, s)))
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .filter(|(.., score)| *score >= MIN_OWN_SCORE);
+            // Never a letter drawn as another letter: it would read wrong. (A sign in place of
+            // a letter is a code whose character is not the one the guess says.)
+            let letter = |text: &str| text.chars().all(char::is_alphabetic);
+            let code_letter = code_char(g.code).is_some_and(char::is_alphabetic);
+            let any = search(&candidates, g, cov).filter(|(i, _, score)| {
+                !(code_letter && letter(&labels[*i])) && *score >= MIN_FREE_SCORE
+            });
+            // The code's character unless another one fits clearly better (a dot is not `„`).
+            let best = match (own, any) {
+                (Some(own), Some(any)) if any.2 > own.2 + OWN_MARGIN => Some(any),
+                (Some(own), _) => Some(own),
+                (None, any) => any,
+            };
+            if let Some((i, place, score)) = best {
+                let (inside, columns, rows, _) = outline_shape(&candidates[i], g, cov, place, GRID);
+                free.push((g.code, sources[i].clone()));
+                total += score;
+                drawn += 1;
+                return (*g, shape_of(inside, columns, rows), true);
             }
             fallback.push(g.code);
             (*g, shape(atlas, &levels, g, Filter::CatmullRom), false)
@@ -587,6 +766,7 @@ pub fn rebuild_font_outline(
         score: total / drawn.max(1) as f32,
         fallback,
         scores,
+        free,
     };
     Ok((rebuilt, growth, fit))
 }
