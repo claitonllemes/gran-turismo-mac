@@ -7,6 +7,7 @@ edition = "2024"
 libc = "0.2"
 miniz_oxide = "0.9.1"
 sha2 = "0.10"
+ttf-parser = "0.25.1"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [dev-dependencies]

@@ -4731,6 +4731,7 @@ dependencies = [
  "libc",
  "miniz_oxide 0.9.1",
  "sha2 0.10.9",
+ "ttf-parser",
  "xxhash-rust",
 ]
 

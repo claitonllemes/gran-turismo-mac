@@ -60,7 +60,10 @@ uso: prep <comando> ...
                                       method A side by side (#242): per glyph, the
                                       original at 4x (nearest, bilinear) and the
                                       rebuild (Catmull-Rom, bilinear); plain variant
-                                      on top, outlined below";
+                                      on top, outlined below
+  fonts <iso> <folder>                the sharp fonts (#242): each font's atlas at
+                                      4x per CLUT variant and manifest.tsv; method
+                                      A, or B from a font on this Mac where listed";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -83,6 +86,7 @@ fn main() -> ExitCode {
         ["font-keys", iso] => font_keys(iso),
         ["font-match", iso, dumps @ ..] if !dumps.is_empty() => font_match(iso, dumps),
         ["font-sheet", iso, font, text, out] => font_sheet(iso, font, text, out),
+        ["fonts", iso, folder] => fonts(iso, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -471,6 +475,37 @@ fn font_match(iso: &str, dumps: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
+fn fonts(iso: &str, folder: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let started = std::time::Instant::now();
+    let reports = prep::fonts::generate(&Volume::open(&image)?, Path::new(folder))?;
+    for r in &reports {
+        let fit = r
+            .fit
+            .as_ref()
+            .map(|f| {
+                format!(
+                    ", score {:.3}, grown {:.3}, {} glyphs left to A {:x?}",
+                    f.score,
+                    f.bold,
+                    f.fallback.len(),
+                    f.fallback
+                )
+            })
+            .unwrap_or_default();
+        println!(
+            "{:20} {:24} rim {:.2}  ink {:.3}{fit}",
+            r.name, r.method, r.rim, r.ink
+        );
+    }
+    println!(
+        "{} fonts in {folder}, {:.1} s",
+        reports.len(),
+        started.elapsed().as_secs_f32()
+    );
+    Ok(())
+}
+
 fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error> {
     use prep::sharp::{self, Filter, Levels, SCALE};
     let (stem, font_name) = name
@@ -544,14 +579,14 @@ fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error>
                 row,
                 w * SCALE,
                 h * SCALE,
-                &upscale(&original, w, h, SCALE, false),
+                &sharp::upscale(&original, w, h, SCALE, false),
             );
             put(
                 i * 4 + 1,
                 row,
                 w * SCALE,
                 h * SCALE,
-                &upscale(&original, w, h, SCALE, true),
+                &sharp::upscale(&original, w, h, SCALE, true),
             );
             for (k, set) in rebuilt.iter().enumerate() {
                 let r = &set.iter().find(|(code, _)| *code == glyph.code).unwrap().1;
@@ -571,40 +606,6 @@ fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error>
         glyphs.len()
     );
     Ok(())
-}
-
-/// Straight-alpha RGBA magnified by `scale`, nearest or bilinear between texel centres (as the GS
-/// filters), clamped at the edges.
-fn upscale(rgba: &[u8], w: usize, h: usize, scale: usize, bilinear: bool) -> Vec<u8> {
-    let mut out = vec![0u8; w * scale * h * scale * 4];
-    let texel = |x: isize, y: isize, c: usize| {
-        let (x, y) = (
-            x.clamp(0, w as isize - 1) as usize,
-            y.clamp(0, h as isize - 1) as usize,
-        );
-        rgba[(y * w + x) * 4 + c] as f32
-    };
-    for py in 0..h * scale {
-        for px in 0..w * scale {
-            let (u, v) = (
-                (px as f32 + 0.5) / scale as f32 - 0.5,
-                (py as f32 + 0.5) / scale as f32 - 0.5,
-            );
-            for c in 0..4 {
-                let value = if bilinear {
-                    let (x0, y0) = (u.floor() as isize, v.floor() as isize);
-                    let (fx, fy) = (u - u.floor(), v - v.floor());
-                    let top = texel(x0, y0, c) * (1.0 - fx) + texel(x0 + 1, y0, c) * fx;
-                    let bottom = texel(x0, y0 + 1, c) * (1.0 - fx) + texel(x0 + 1, y0 + 1, c) * fx;
-                    top * (1.0 - fy) + bottom * fy
-                } else {
-                    texel((px / scale) as isize, (py / scale) as isize, c)
-                };
-                out[(py * w * scale + px) * 4 + c] = value.round() as u8;
-            }
-        }
-    }
-    out
 }
 
 /// This `prep`'s repository.

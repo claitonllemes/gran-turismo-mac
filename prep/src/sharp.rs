@@ -18,6 +18,11 @@
 //! The plain variant is white with alpha = fill coverage; the outlined one is
 //! opaque inside the rim, its grey taken from the font's own table of fill
 //! coverage to grey (black where the fill does not reach).
+//!
+//! Method B ([`rebuild_font_outline`]) takes the fill from an outline font
+//! instead (see `outline`); the rim and the two variants are made the same
+//! way. [`atlas_rgba`] puts every rebuilt glyph back in its box of the
+//! font's atlas at 4x.
 
 use crate::font::{Font, Glyph};
 use crate::gsmem::Atlas4;
@@ -194,6 +199,10 @@ fn shape(atlas: &Atlas4, levels: &Levels, glyph: &Glyph, filter: Filter) -> Shap
         }
     }
     let inside: Vec<bool> = field.iter().map(|&v| v >= 0.5).collect();
+    shape_of(inside, columns, rows)
+}
+
+fn shape_of(inside: Vec<bool>, columns: usize, rows: usize) -> Shape {
     let distance = distance_squared(&inside, columns, rows);
     Shape {
         columns,
@@ -343,6 +352,327 @@ pub fn rebuild_font(
     Ok((glyphs, growth))
 }
 
+/// How method B's outline font fits a GT4 font.
+#[derive(Debug, Clone)]
+pub struct OutlineFit {
+    /// Atlas texels per font unit.
+    pub scale: f32,
+    /// Texels the outline font's glyphs were grown by to the original's weight.
+    pub bold: f32,
+    /// Mean score of the glyphs drawn from the outline font: soft overlap
+    /// (sum of min over sum of max) of their coverage at 1x with the original.
+    pub score: f32,
+    /// Glyphs left to method A: no outline for the code, or a score below
+    /// [`MIN_OUTLINE_SCORE`] (a different shape, not the same letter).
+    pub fallback: Vec<u16>,
+    /// Every glyph with an outline: code and score.
+    pub scores: Vec<(u16, f32)>,
+}
+
+/// Below this a glyph from the outline font is not taken for the original's.
+pub const MIN_OUTLINE_SCORE: f32 = 0.5;
+
+/// The coverage-weighted centre of the original glyph (texels, from its box
+/// corner) and its coverage.
+fn original_coverage(
+    atlas: &Atlas4,
+    levels: &Levels,
+    glyph: &Glyph,
+) -> (Vec<f32>, Option<(f32, f32)>) {
+    let (w, h) = (glyph.width as usize, glyph.height as usize);
+    let mut cov = Vec::with_capacity(w * h);
+    let (mut sum, mut sx, mut sy) = (0.0, 0.0, 0.0);
+    for y in 0..h {
+        for x in 0..w {
+            let c = coverage(atlas, levels, glyph, x as isize, y as isize);
+            sum += c;
+            sx += c * (x as f32 + 0.5);
+            sy += c * (y as f32 + 0.5);
+            cov.push(c);
+        }
+    }
+    (cov, (sum > 0.0).then(|| (sx / sum, sy / sum)))
+}
+
+/// The outline filled over the glyph's padded sample grid at `scale` texels
+/// per font unit: its centre on the original's across, its baseline at
+/// `baseline` texels from the box top; with its score.
+fn outline_shape(
+    outline: &crate::outline::Outline,
+    glyph: &Glyph,
+    original: &[f32],
+    centre_x: f32,
+    baseline: f32,
+    scale: f32,
+) -> (Vec<bool>, usize, usize, f32) {
+    let (w, h) = (glyph.width as usize, glyph.height as usize);
+    let (columns, rows) = ((w + 2 * PAD) * GRID, (h + 2 * PAD) * GRID);
+    let (cx, _) = outline.centroid();
+    let grid = GRID as f32;
+    let inside = outline.fill(columns, rows, |x, y| {
+        (
+            ((x - cx) * scale + centre_x + PAD as f32) * grid,
+            (baseline - y * scale + PAD as f32) * grid,
+        )
+    });
+    let (mut low, mut high) = (0.0, 0.0);
+    let per = 1.0 / (GRID * GRID) as f32;
+    for ty in 0..h {
+        for tx in 0..w {
+            let mut c = 0usize;
+            for sy in 0..GRID {
+                let row = ((PAD + ty) * GRID + sy) * columns + (PAD + tx) * GRID;
+                c += inside[row..row + GRID].iter().filter(|&&i| i).count();
+            }
+            let (a, b) = (c as f32 * per, original[ty * w + tx]);
+            low += a.min(b);
+            high += a.max(b);
+        }
+    }
+    (
+        inside,
+        columns,
+        rows,
+        if high > 0.0 { low / high } else { 0.0 },
+    )
+}
+
+/// Every drawn glyph of a font rebuilt: code and glyph.
+pub type RebuiltFont = Vec<(u16, Rebuilt)>;
+
+/// A glyph, its outline from the outline font, its original coverage and centre.
+type Source<'a> = (
+    &'a Glyph,
+    Option<crate::outline::Outline>,
+    Vec<f32>,
+    Option<(f32, f32)>,
+);
+
+/// Method B: every drawn glyph of the font from an outline font, sized to the
+/// original's `H` and fitted by score, each centred across on the original
+/// glyph and set on the font's shared baseline, then grown to the original's
+/// weight; glyphs it cannot draw fall back to method A (Catmull-Rom).
+pub fn rebuild_font_outline(
+    font: &Font,
+    atlas: &Atlas4,
+    face: &crate::outline::Face,
+) -> Result<(RebuiltFont, f32, OutlineFit)> {
+    use crate::outline::{Outline, code_char};
+    let levels = Levels::from_cluts(&atlas.cluts)?;
+    let parsed = face.parsed()?;
+    let glyphs: Vec<Source> = font
+        .pictures()
+        .map(|g| {
+            let (cov, centre) = original_coverage(atlas, &levels, g);
+            let outline = code_char(g.code).and_then(|c| Outline::of(&parsed, c));
+            (g, outline, cov, centre)
+        })
+        .collect();
+    // First guess: the original H's rows with coverage of at least half, over the outline's H.
+    let reference = glyphs
+        .iter()
+        .find(|(g, o, ..)| g.code == u16::from(b'H') && o.is_some())
+        .ok_or_else(|| {
+            invalid(crate::i18n::t(
+                "a fonte não tem um H para medir a fonte de contorno",
+                "the font has no H to size the outline font by",
+            ))
+        })?;
+    let (glyph, outline, cov, _) = reference;
+    let w = glyph.width as usize;
+    let ink_rows: Vec<usize> = (0..glyph.height as usize)
+        .filter(|y| cov[y * w..(y + 1) * w].iter().any(|&c| c >= 0.5))
+        .collect();
+    let (_, y0, _, y1) = outline.as_ref().unwrap().bounds();
+    let guess = (ink_rows.last().unwrap() - ink_rows.first().unwrap() + 1) as f32 / (y1 - y0);
+    // Then the scale with the best mean score over the ASCII glyphs, within 10%.
+    let ascii: Vec<_> = glyphs
+        .iter()
+        .filter(|(g, o, _, c)| g.code < 0x7F && o.is_some() && c.is_some())
+        .collect();
+    // All glyphs share the baseline: `-top` texels below the box top, plus one offset per font,
+    // the median over letters and digits of the offset that would put each outline's centre on
+    // the original's (accents that sit differently in the two fonts do not move the letters).
+    let offset = |scale: f32| -> f32 {
+        let mut offsets: Vec<f32> = ascii
+            .iter()
+            .filter(|(g, ..)| (g.code as u8).is_ascii_alphanumeric())
+            .map(|(g, o, _, c)| {
+                c.unwrap().1 + o.as_ref().unwrap().centroid().1 * scale + g.top as f32
+            })
+            .collect();
+        offsets.sort_by(f32::total_cmp);
+        offsets.get(offsets.len() / 2).copied().unwrap_or(0.0)
+    };
+    let mean_score = |scale: f32| -> f32 {
+        let dy = offset(scale);
+        ascii
+            .iter()
+            .map(|(g, o, cov, c)| {
+                let baseline = dy - g.top as f32;
+                outline_shape(o.as_ref().unwrap(), g, cov, c.unwrap().0, baseline, scale).3
+            })
+            .sum::<f32>()
+            / ascii.len().max(1) as f32
+    };
+    let scale = (-10..=10)
+        .map(|step| guess * (1.0 + step as f32 / 100.0))
+        .map(|scale| (scale, mean_score(scale)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0;
+    let dy = offset(scale);
+    let (mut fallback, mut total, mut drawn, mut scores) = (Vec::new(), 0.0, 0, Vec::new());
+    let mut shapes: Vec<(&Glyph, Shape, bool)> = glyphs
+        .iter()
+        .map(|(g, outline, cov, centre)| {
+            if let (Some(outline), Some(centre)) = (outline, centre) {
+                let baseline = dy - g.top as f32;
+                let (inside, columns, rows, score) =
+                    outline_shape(outline, g, cov, centre.0, baseline, scale);
+                scores.push((g.code, score));
+                if score >= MIN_OUTLINE_SCORE {
+                    total += score;
+                    drawn += 1;
+                    return (*g, shape_of(inside, columns, rows), true);
+                }
+            }
+            fallback.push(g.code);
+            (*g, shape(atlas, &levels, g, Filter::CatmullRom), false)
+        })
+        .collect();
+    // The outline font's weight to the original's: its glyphs grown (or kept) so their area
+    // matches the original coverage of the same glyphs.
+    let target: f64 = shapes
+        .iter()
+        .zip(&glyphs)
+        .filter(|((.., outlined), _)| *outlined)
+        .map(|(_, (.., cov, _))| cov.iter().map(|&c| c as f64).sum::<f64>())
+        .sum::<f64>()
+        * (GRID * GRID) as f64;
+    // Growth is in whole steps of the sample grid (squared distances are integers), so take the
+    // step whose area is nearest; up to half a texel.
+    let area = |limit: f32| -> f64 {
+        shapes
+            .iter()
+            .filter(|(.., outlined)| *outlined)
+            .map(|(_, s, _)| s.distance.iter().filter(|&&d| d <= limit).count() as f64)
+            .sum()
+    };
+    let limit = (0..=(GRID * GRID / 4) as u32)
+        .map(|d| d as f32)
+        .min_by(|a, b| {
+            (area(*a) - target)
+                .abs()
+                .total_cmp(&(area(*b) - target).abs())
+        })
+        .unwrap_or(0.0);
+    let bold = limit.sqrt() / GRID as f32;
+    if limit > 0.0 {
+        for (_, s, _) in shapes.iter_mut().filter(|(.., outlined)| *outlined) {
+            let rows = s.inside.len() / s.columns;
+            let inside = s.distance.iter().map(|&d| d <= limit).collect();
+            *s = shape_of(inside, s.columns, rows);
+        }
+    }
+    let shapes: Vec<(&Glyph, Shape)> = shapes.into_iter().map(|(g, s, _)| (g, s)).collect();
+    let growth = rim_growth(&shapes, atlas, &levels);
+    let rebuilt = shapes
+        .iter()
+        .map(|(g, s)| (g.code, finish(s, g, growth)))
+        .collect();
+    let fit = OutlineFit {
+        scale,
+        bold,
+        score: total / drawn.max(1) as f32,
+        fallback,
+        scores,
+    };
+    Ok((rebuilt, growth, fit))
+}
+
+/// A font's whole atlas region at [`SCALE`] in one CLUT variant (RGBA,
+/// straight alpha): the original magnified bilinear, as the GS samples it,
+/// with every rebuilt glyph written over its box (atlas x / y times
+/// [`SCALE`]). Texels outside the glyph boxes (pictures no glyph points at)
+/// stay as the original.
+pub fn atlas_rgba(
+    font: &Font,
+    atlas: &Atlas4,
+    rebuilt: &[(u16, Rebuilt)],
+    levels: &Levels,
+    variant: usize,
+) -> Vec<u8> {
+    let (w, h) = (atlas.width as usize, atlas.rows as usize);
+    let clut = &atlas.cluts[variant];
+    let original: Vec<u8> = atlas
+        .indices
+        .iter()
+        .flat_map(|&i| texel_rgba(clut[i as usize]))
+        .collect();
+    let mut out = upscale(&original, w, h, SCALE, true);
+    let outlined = variant != levels.plain;
+    let width = w * SCALE;
+    for (code, glyph) in rebuilt {
+        let Some(record) = font.glyph(*code) else {
+            continue;
+        };
+        let pixels = rgba(glyph, levels, outlined);
+        let (x0, y0) = (record.x as usize * SCALE, record.y as usize * SCALE);
+        let columns = glyph.width.min(width.saturating_sub(x0));
+        for y in 0..glyph.height.min((h * SCALE).saturating_sub(y0)) {
+            let to = ((y0 + y) * width + x0) * 4;
+            let from = y * glyph.width * 4;
+            out[to..to + columns * 4].copy_from_slice(&pixels[from..from + columns * 4]);
+        }
+    }
+    out
+}
+
+/// Straight-alpha RGBA magnified by `scale`, nearest or bilinear between
+/// texel centres (as the GS filters), clamped at the edges.
+pub fn upscale(rgba: &[u8], w: usize, h: usize, scale: usize, bilinear: bool) -> Vec<u8> {
+    let mut out = vec![0u8; w * scale * h * scale * 4];
+    let texel = |x: isize, y: isize, c: usize| {
+        let (x, y) = (
+            x.clamp(0, w as isize - 1) as usize,
+            y.clamp(0, h as isize - 1) as usize,
+        );
+        rgba[(y * w + x) * 4 + c] as f32
+    };
+    for py in 0..h * scale {
+        for px in 0..w * scale {
+            let (u, v) = (
+                (px as f32 + 0.5) / scale as f32 - 0.5,
+                (py as f32 + 0.5) / scale as f32 - 0.5,
+            );
+            for c in 0..4 {
+                let value = if bilinear {
+                    let (x0, y0) = (u.floor() as isize, v.floor() as isize);
+                    let (fx, fy) = (u - u.floor(), v - v.floor());
+                    let top = texel(x0, y0, c) * (1.0 - fx) + texel(x0 + 1, y0, c) * fx;
+                    let bottom = texel(x0, y0 + 1, c) * (1.0 - fx) + texel(x0 + 1, y0 + 1, c) * fx;
+                    top * (1.0 - fy) + bottom * fy
+                } else {
+                    texel((px / scale) as isize, (py / scale) as isize, c)
+                };
+                out[(py * w * scale + px) * 4 + c] = value.round() as u8;
+            }
+        }
+    }
+    out
+}
+
+/// A CLUT entry as straight RGBA, GS alpha 0x80 = 255.
+fn texel_rgba(c: u32) -> [u8; 4] {
+    [
+        c as u8,
+        (c >> 8) as u8,
+        (c >> 16) as u8,
+        ((c >> 24) * 2).min(255) as u8,
+    ]
+}
+
 /// RGBA (straight alpha, 0..255) of a rebuilt glyph in one variant.
 pub fn rgba(glyph: &Rebuilt, levels: &Levels, outlined: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(glyph.fill.len() * 4);
@@ -365,9 +695,7 @@ pub fn original_rgba(atlas: &Atlas4, glyph: &Glyph, clut: &[u32; 16]) -> Vec<u8>
     for y in 0..glyph.height as usize {
         for x in 0..glyph.width as usize {
             let at = (glyph.y as usize + y) * atlas.width as usize + glyph.x as usize + x;
-            let c = clut[atlas.indices[at] as usize];
-            let alpha = ((c >> 24) * 2).min(255) as u8;
-            out.extend([c as u8, (c >> 8) as u8, (c >> 16) as u8, alpha]);
+            out.extend(texel_rgba(clut[atlas.indices[at] as usize]));
         }
     }
     out

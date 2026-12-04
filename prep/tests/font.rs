@@ -388,3 +388,96 @@ fn players_disc_method_a() {
     }
     assert_eq!(seen, used.len());
 }
+
+/// `prep fonts` on the player's disc: eleven fonts, a manifest entry and a 4x
+/// PNG per CLUT variant; and every glyph in place: each glyph box of the 4x
+/// atlas, averaged back to 1x, overlaps the original coverage (soft overlap
+/// of at least 0.85 for method A, 0.7 for method B's outline font).
+#[test]
+#[ignore]
+fn players_disc_fonts() {
+    use prep::gsmem::decode_atlas4;
+    use prep::iso::Image;
+    use prep::sharp::{self, Filter, Levels, SCALE};
+    use prep::vol::Volume;
+
+    let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+    let image = Image::open(iso).unwrap();
+    let volume = Volume::open(&image).unwrap();
+    let out = std::env::temp_dir().join(format!("prep-fonts-{}", std::process::id()));
+    let reports = prep::fonts::generate(&volume, &out).unwrap();
+    assert_eq!(reports.len(), 11);
+    let entries =
+        prep::manifest::parse(&std::fs::read_to_string(out.join("manifest.tsv")).unwrap()).unwrap();
+    assert_eq!(entries.len(), 22);
+    for entry in &entries {
+        let png = std::fs::read(out.join(&entry.file)).unwrap();
+        let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!(
+            (size(16), size(20)),
+            (entry.width * entry.scale, entry.rows * entry.scale),
+            "{}",
+            entry.file
+        );
+    }
+    std::fs::remove_dir_all(&out).unwrap();
+
+    for stem in ["menu", "system"] {
+        let file = volume.find(&format!("font/{stem}.fnt")).unwrap();
+        for f in font::parse(&volume.read(file).unwrap()).unwrap() {
+            let name = format!("{stem}.{}", f.name);
+            let report = reports.iter().find(|r| r.name == name).unwrap();
+            let atlas = decode_atlas4(&f.texture).unwrap();
+            let levels = Levels::from_cluts(&atlas.cluts).unwrap();
+            let (rebuilt, floor) = if report.fit.is_some() {
+                let path = prep::fonts::OUTLINES
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .unwrap()
+                    .1;
+                let face = ["/System/Library/Fonts/Supplemental", "/Library/Fonts"]
+                    .iter()
+                    .map(|d| std::path::Path::new(d).join(path))
+                    .find(|p| p.is_file())
+                    .unwrap();
+                let face = prep::outline::Face::open(&face).unwrap();
+                (
+                    sharp::rebuild_font_outline(&f, &atlas, &face).unwrap().0,
+                    0.7,
+                )
+            } else {
+                (
+                    sharp::rebuild_font(&f, &atlas, Filter::CatmullRom)
+                        .unwrap()
+                        .0,
+                    0.85,
+                )
+            };
+            let rgba = sharp::atlas_rgba(&f, &atlas, &rebuilt, &levels, levels.plain);
+            let width = atlas.width as usize * SCALE;
+            let (mut low, mut high) = (0.0f64, 0.0f64);
+            for g in f.pictures() {
+                for y in 0..g.height as usize {
+                    for x in 0..g.width as usize {
+                        let (ax, ay) = (g.x as usize + x, g.y as usize + y);
+                        let mut alpha = 0.0;
+                        for sy in 0..SCALE {
+                            for sx in 0..SCALE {
+                                let at = ((ay * SCALE + sy) * width + ax * SCALE + sx) * 4 + 3;
+                                alpha += rgba[at] as f64 / 255.0;
+                            }
+                        }
+                        let a = alpha / (SCALE * SCALE) as f64;
+                        let b = levels.fill[atlas.indices[ay * atlas.width as usize + ax] as usize]
+                            as f64;
+                        low += a.min(b);
+                        high += a.max(b);
+                    }
+                }
+            }
+            let overlap = low / high;
+            println!("{name}: {} overlap {overlap:.3}", report.method);
+            assert!(overlap >= floor, "{name}: overlap {overlap:.3}");
+        }
+    }
+}

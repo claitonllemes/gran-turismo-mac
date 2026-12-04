@@ -1,0 +1,126 @@
+//! `prep fonts`: the sharp fonts of #242, generated from the player's disc.
+//!
+//! Each font the US program draws (`font/menu.fnt` and `font/system.fnt`,
+//! mapped in #242) becomes one 4x RGBA atlas per CLUT variant, plus the
+//! replacement manifest (#240) that finds them by content. Method A rebuilds
+//! every glyph from its bitmap; the fonts in [`OUTLINES`] are drawn from an
+//! outline font on the player's Mac (method B) when it is there, method A
+//! otherwise. Everything written stays in the player's GT4 folder.
+
+use std::path::{Path, PathBuf};
+
+use crate::font::Font;
+use crate::manifest::{self, Entry};
+use crate::sharp::{self, Filter, Levels, SCALE};
+use crate::vol::Volume;
+use crate::{Result, invalid};
+
+/// The font files the US program draws from.
+pub const FILES: &[&str] = &["font/menu.fnt", "font/system.fnt"];
+
+/// Fonts drawn from an outline font (`<file>.<font>`, font file name),
+/// chosen by scoring every macOS font against the original (#242).
+pub const OUTLINES: &[(&str, &str)] = &[("menu.tr_30", "Times New Roman.ttf")];
+
+const FONT_DIRS: &[&str] = &[
+    "/System/Library/Fonts/Supplemental",
+    "/System/Library/Fonts",
+    "/Library/Fonts",
+];
+
+#[derive(Debug, Clone)]
+pub struct Report {
+    /// `<file>.<font>`.
+    pub name: String,
+    /// "A" or "B <font file>".
+    pub method: String,
+    /// Rim growth in texels.
+    pub rim: f32,
+    /// Rebuilt fill over the original coverage.
+    pub ink: f32,
+    /// Method B: mean score and the codes left to method A.
+    pub fit: Option<sharp::OutlineFit>,
+    pub files: Vec<String>,
+}
+
+fn outline_font(name: &str) -> Option<PathBuf> {
+    let file = OUTLINES.iter().find(|(font, _)| *font == name)?.1;
+    FONT_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join(file))
+        .find(|path| path.is_file())
+}
+
+/// Generates every font's atlases into `out` and writes `out/manifest.tsv`.
+pub fn generate(volume: &Volume, out: &Path) -> Result<Vec<Report>> {
+    std::fs::create_dir_all(out)?;
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut reports = Vec::new();
+    for path in FILES {
+        let file = volume.find(path).ok_or_else(|| {
+            invalid(crate::tr!(
+                "{path} não está no GT4.VOL",
+                "{path} is not in GT4.VOL"
+            ))
+        })?;
+        let stem = Path::new(path).file_stem().unwrap().to_string_lossy();
+        for font in crate::font::parse(&volume.read(file)?)? {
+            let (report, font_entries) = generate_font(&stem, &font, out)?;
+            entries.extend(font_entries);
+            reports.push(report);
+        }
+    }
+    std::fs::write(out.join("manifest.tsv"), manifest::write(&entries))?;
+    Ok(reports)
+}
+
+fn generate_font(stem: &str, font: &Font, out: &Path) -> Result<(Report, Vec<Entry>)> {
+    let name = format!("{stem}.{}", font.name);
+    let atlas = crate::gsmem::decode_atlas4(&font.texture)?;
+    let levels = Levels::from_cluts(&atlas.cluts)?;
+    let (rebuilt, rim, fit, method) = match outline_font(&name) {
+        Some(path) => {
+            let face = crate::outline::Face::open(&path)?;
+            let (rebuilt, rim, fit) = sharp::rebuild_font_outline(font, &atlas, &face)?;
+            let file = path.file_name().unwrap().to_string_lossy();
+            (rebuilt, rim, Some(fit), format!("B {file}"))
+        }
+        None => {
+            let (rebuilt, rim) = sharp::rebuild_font(font, &atlas, Filter::CatmullRom)?;
+            (rebuilt, rim, None, "A".to_string())
+        }
+    };
+    let (mut original, mut ink) = (0.0f64, 0.0f64);
+    for glyph in font.pictures() {
+        for y in 0..glyph.height as usize {
+            for x in 0..glyph.width as usize {
+                let at = (glyph.y as usize + y) * atlas.width as usize + glyph.x as usize + x;
+                original += levels.fill[atlas.indices[at] as usize] as f64;
+            }
+        }
+    }
+    for (_, glyph) in &rebuilt {
+        ink += glyph.fill.iter().map(|&f| f as f64).sum::<f64>() / (SCALE * SCALE) as f64;
+    }
+    let file_name = |variant: usize| format!("{name}.{variant}.png");
+    let mut files = Vec::new();
+    for variant in 0..atlas.cluts.len() {
+        let rgba = sharp::atlas_rgba(font, &atlas, &rebuilt, &levels, variant);
+        let (width, height) = (atlas.width as usize * SCALE, atlas.rows as usize * SCALE);
+        std::fs::write(
+            out.join(file_name(variant)),
+            crate::png::rgba(width, height, &rgba),
+        )?;
+        files.push(file_name(variant));
+    }
+    let entries = manifest::atlas_entries(&font.texture.textures, &atlas, SCALE as u32, file_name);
+    let report = Report {
+        name,
+        method,
+        rim,
+        ink: (ink / original.max(1e-9)) as f32,
+        fit,
+        files,
+    };
+    Ok((report, entries))
+}
