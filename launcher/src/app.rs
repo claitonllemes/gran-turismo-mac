@@ -87,9 +87,12 @@ pub struct Launcher {
     /// `options.txt` (read when the section opens) and the space its storage bar shows, `None`
     /// until the first measure.
     pub game_gameplay: screens::settings::Fold,
+    pub game_data: screens::settings::Fold,
     pub game_advanced: screens::settings::Fold,
     pub arcade_courses: bool,
     pub game_usage: Option<crate::data::Usage>,
+    /// What Game's Manage data panel lists (#264), measured with the storage bar.
+    pub game_manage: Option<crate::data::Manage>,
     /// Support's Logs, Tools (shown open on its own when a tool is missing) and Advanced panels,
     /// all folded at start.
     pub support_logs: screens::settings::Fold,
@@ -165,9 +168,11 @@ impl Launcher {
             video_effects: screens::settings::Fold::new(false),
             luts: Vec::new(),
             game_gameplay: screens::settings::Fold::new(false),
+            game_data: screens::settings::Fold::new(false),
             game_advanced: screens::settings::Fold::new(false),
             arcade_courses: false,
             game_usage: None,
+            game_manage: None,
             support_logs: screens::settings::Fold::new(false),
             support_tools: screens::settings::Fold::new(false),
             support_advanced: screens::settings::Fold::new(false),
@@ -518,13 +523,89 @@ impl Launcher {
                 }
                 if result.is_ok() {
                     this.show_notice(what.done(&freed), cx);
-                    if what != Removal::Logs {
+                    if matches!(what, Removal::Game | Removal::Everything) {
                         this.prep = Prep::default();
                     }
                     if what == Removal::Everything {
                         this.backend.forget();
                         this.last_exit = None;
                     }
+                }
+                this.attempt(result, cx);
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, then moves save states to the Trash (#264): they are the player's own, so the
+    /// Trash can still give them back. The space is free once the Trash is emptied. Only while
+    /// nothing runs: the game may be writing a slot.
+    pub fn trash_states(&mut self, files: Vec<crate::data::StateFile>, cx: &mut Context<Self>) {
+        if self.backend.busy != crate::state::Busy::Idle {
+            return self.attempt(
+                Err(t(
+                    "espere a instalação ou o jogo terminar",
+                    "wait for the installation or the game to finish",
+                )
+                .into()),
+                cx,
+            );
+        }
+        if files.is_empty() {
+            return;
+        }
+        self.error = None;
+        self.notice = None;
+        let size = crate::data::bytes(files.iter().map(|file| file.bytes).sum());
+        let question = match files.as_slice() {
+            [one] => tr!(
+                "Mover {} ({size}) para a Lixeira? Esvazie a Lixeira para liberar o espaço.",
+                "Move {} ({size}) to the Trash? Empty the Trash to free the space.",
+                screens::game::state_label(one)
+            ),
+            many => tr!(
+                "Mover {} save states ({size}) para a Lixeira? Esvazie a Lixeira para liberar o \
+                 espaço.",
+                "Move {} save states ({size}) to the Trash? Empty the Trash to free the space.",
+                many.len()
+            ),
+        };
+        cx.spawn(async move |this, cx| {
+            let title = t("Excluir save states", "Delete Save States");
+            let ok = t("Mover para a Lixeira", "Move to Trash");
+            if !screens::card::confirm(title, question, ok).await {
+                return;
+            }
+            let idle = this
+                .update(cx, |this, _| this.backend.busy == crate::state::Busy::Idle)
+                .unwrap_or(false);
+            if !idle {
+                return;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    for path in files.iter().flat_map(|file| &file.paths) {
+                        crate::memcard::trash(path)?;
+                    }
+                    Ok(())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match &result {
+                    Ok(()) => log::info!("save states moved to the Trash, {size}"),
+                    Err(error) => log::warn!("save states not moved to the Trash: {error}"),
+                }
+                if result.is_ok() {
+                    this.show_notice(
+                        tr!(
+                            "Movido para a Lixeira: {size}. Esvazie a Lixeira para liberar o \
+                             espaço.",
+                            "Moved to the Trash: {size}. Empty the Trash to free the space."
+                        ),
+                        cx,
+                    );
                 }
                 this.attempt(result, cx);
                 this.refresh(cx);
@@ -866,6 +947,12 @@ pub enum Removal {
     Logs,
     /// The whole GT4 folder and the shader cache.
     Everything,
+    /// The renderer's old shader archives, but the newest of each kind (#264).
+    StaleShaders,
+    /// The whole renderer cache (#264).
+    Shaders,
+    /// The sharp fonts, which Play makes again (#264).
+    Fonts,
 }
 
 impl Removal {
@@ -874,6 +961,11 @@ impl Removal {
             Removal::Game => crate::data::installed(root),
             Removal::Logs => crate::data::logs(root),
             Removal::Everything => crate::data::everything(root),
+            Removal::StaleShaders => crate::data::shader_cache()
+                .map(|dir| crate::data::stale_shader_archives(&dir))
+                .unwrap_or_default(),
+            Removal::Shaders => crate::data::shaders(),
+            Removal::Fonts => crate::data::fonts(root),
         }
     }
 
@@ -882,6 +974,9 @@ impl Removal {
             Removal::Game => t("Desinstalar o jogo?", "Uninstall the game?"),
             Removal::Logs => t("Limpar os logs?", "Clear the logs?"),
             Removal::Everything => t("Apagar todos os dados?", "Delete all data?"),
+            Removal::StaleShaders => t("Limpar os shaders antigos?", "Clear the old shader files?"),
+            Removal::Shaders => t("Limpar o cache de shaders?", "Clear the shader cache?"),
+            Removal::Fonts => t("Apagar as fontes nítidas?", "Delete the sharp fonts?"),
         }
     }
 
@@ -909,6 +1004,24 @@ impl Removal {
                  game, the memory card with your GT4 saves, save states, captures, backups, \
                  settings and logs. This cannot be undone. Your ISO is not deleted."
             ),
+            Removal::StaleShaders => tr!(
+                "Apaga os arquivos de shader de versões anteriores ({size}). O mais recente de \
+                 cada tipo, o que o jogo usa agora, fica, então o jogo abre como antes.",
+                "Removes the shader files of earlier versions ({size}). The newest of each \
+                 kind, the one the game uses now, stays, so the game starts as before."
+            ),
+            Removal::Shaders => tr!(
+                "Apaga todo o cache de shaders ({size}). O próximo início do jogo compila tudo \
+                 de novo, o que leva alguns minutos.",
+                "Removes the whole shader cache ({size}). The next game start compiles it all \
+                 again, which takes a few minutes."
+            ),
+            Removal::Fonts => tr!(
+                "Apaga as fontes do texto nítido ({size}). Jogar faz as fontes de novo em \
+                 alguns segundos, se o texto nítido estiver ligado.",
+                "Removes the sharp text fonts ({size}). Play makes them again in a few seconds \
+                 when Sharp text is on."
+            ),
         }
     }
 
@@ -917,6 +1030,8 @@ impl Removal {
             Removal::Game => t("Desinstalar", "Uninstall"),
             Removal::Logs => t("Limpar", "Clear"),
             Removal::Everything => t("Apagar tudo", "Delete All"),
+            Removal::StaleShaders | Removal::Shaders => t("Limpar", "Clear"),
+            Removal::Fonts => t("Apagar", "Delete"),
         }
     }
 
@@ -934,6 +1049,14 @@ impl Removal {
                 "Todos os dados apagados; {size} liberados.",
                 "All data deleted; {size} freed."
             ),
+            Removal::StaleShaders | Removal::Shaders => tr!(
+                "Cache de shaders limpo; {size} liberados.",
+                "Shader cache cleared; {size} freed."
+            ),
+            Removal::Fonts => tr!(
+                "Fontes nítidas apagadas; {size} liberados.",
+                "Sharp fonts deleted; {size} freed."
+            ),
         }
     }
 
@@ -942,6 +1065,15 @@ impl Removal {
             Removal::Game => t("Não há jogo instalado.", "No game is installed."),
             Removal::Logs => t("Não há logs para limpar.", "No logs to clear."),
             Removal::Everything => t("Não há dados para apagar.", "No data to delete."),
+            Removal::StaleShaders => t(
+                "Não há shaders antigos para limpar.",
+                "No old shader files to clear.",
+            ),
+            Removal::Shaders => t(
+                "O cache de shaders está vazio.",
+                "The shader cache is empty.",
+            ),
+            Removal::Fonts => t("Não há fontes para apagar.", "No fonts to delete."),
         }
     }
 }

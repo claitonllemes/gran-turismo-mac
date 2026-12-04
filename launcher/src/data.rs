@@ -1,6 +1,7 @@
 //! Removing what the launcher keeps on the Mac (#172): the installed game, the logs, or all of
-//! it. Nothing here follows a symbolic link: `disc.iso` links to the player's ISO, and removing
-//! the link never touches the disc image itself.
+//! it, and the finer parts of Game's Manage data panel (#264): save states, old shader archives,
+//! the sharp fonts. Nothing here follows a symbolic link: `disc.iso` links to the player's ISO,
+//! and removing the link never touches the disc image itself.
 
 use std::fs;
 use std::io;
@@ -50,6 +51,197 @@ pub fn logs(root: &Path) -> Vec<PathBuf> {
                 .collect()
         },
     )
+}
+
+/// The sharp fonts (#242): `Play` makes them again when they are missing.
+pub fn fonts(root: &Path) -> Vec<PathBuf> {
+    vec![
+        Layout {
+            root: root.to_path_buf(),
+        }
+        .fonts(),
+    ]
+}
+
+/// The whole renderer cache, which the next game start fills again.
+pub fn shaders() -> Vec<PathBuf> {
+    shader_cache().into_iter().collect()
+}
+
+/// The shader archives the renderer no longer uses (#264). Its archives are named by the hash
+/// of the shader source (`hw-draw-<hash>.archive`, `hw-metal-<hash>.archive`), so every update
+/// that changes a shader leaves the previous one behind. The cache does not say which hash the
+/// installed game has, so the newest of each kind is the one in use (a game run writes it when it
+/// closes) and the rest are old.
+pub fn stale_shader_archives(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(&'static str, std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let prefix = ["hw-draw-", "hw-metal-"]
+            .into_iter()
+            .find(|prefix| name.starts_with(prefix));
+        let (true, Some(prefix), Ok(meta)) = (
+            kind.is_file() && name.ends_with(".archive"),
+            prefix,
+            entry.metadata(),
+        ) else {
+            continue;
+        };
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        files.push((prefix, modified, entry.path()));
+    }
+    // Newest first within each kind; the first of a kind stays.
+    files.sort_by(|a, b| (a.0, b.1, &b.2).cmp(&(b.0, a.1, &a.2)));
+    let mut stale = Vec::new();
+    let mut last = "";
+    for (prefix, _, path) in files {
+        if prefix == last {
+            stale.push(path);
+        }
+        last = prefix;
+    }
+    stale.sort();
+    stale
+}
+
+/// How a file in `states/` stands against the installed game: the in-game menu loads a slot
+/// only when its `.stamp` is the install's `prep.stamp` (#32), and every update changes that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// A slot of this install: the in-game menu loads it.
+    Loads,
+    /// A slot saved by another build: the menu refuses it and the space is wasted.
+    OtherInstall,
+    /// A slot, but the game is not installed, so what it will match is not known.
+    NotInstalled,
+    /// Not a slot of the in-game menu: a state copied in by hand, a half-written save.
+    NotASlot,
+}
+
+/// A save state: a slot's `.state` and its `.stamp` together, or one other file of `states/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateFile {
+    /// The `.state` file's name, or the other file's.
+    pub name: String,
+    /// The in-game menu's slot, 1 to 4.
+    pub slot: Option<u32>,
+    /// What the slot's two files take.
+    pub bytes: u64,
+    /// When it was saved, seconds since 1970.
+    pub saved: Option<i64>,
+    pub fit: Fit,
+    /// The files that go with it, the state first.
+    pub paths: Vec<PathBuf>,
+}
+
+/// `slot3.state` is (3, "state"); `slot03.state` and `slot0.state` are not the menu's.
+fn slot_file(name: &str) -> Option<(u32, &str)> {
+    let rest = name.strip_prefix("slot")?;
+    let (digits, ext) = rest.split_once('.')?;
+    let number: u32 = digits.parse().ok()?;
+    (number >= 1 && number.to_string() == digits && matches!(ext, "state" | "stamp"))
+        .then_some((number, ext))
+}
+
+/// The files of `root/states`, slots first in order, then the rest by name.
+pub fn states(root: &Path) -> Vec<StateFile> {
+    let dir = root.join("states");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let installed = fs::read(root.join(prep::stamp::FILE)).ok();
+    // Regular files only: a link is never followed, and never listed.
+    let files: std::collections::BTreeMap<String, fs::Metadata> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let meta = fs::symlink_metadata(entry.path()).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((entry.file_name().into_string().ok()?, meta))
+        })
+        .collect();
+    let saved = |meta: &fs::Metadata| {
+        let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+        i64::try_from(since.ok()?.as_secs()).ok()
+    };
+    let mut out = Vec::new();
+    for (name, meta) in &files {
+        let slot = slot_file(name);
+        let mut paths = vec![dir.join(name)];
+        let mut bytes = meta.len();
+        let (number, fit) = match slot {
+            Some((number, "state")) => {
+                let stamp = format!("slot{number}.stamp");
+                if let Some(stamp_meta) = files.get(&stamp) {
+                    bytes += stamp_meta.len();
+                    paths.push(dir.join(&stamp));
+                }
+                let fit = match &installed {
+                    None => Fit::NotInstalled,
+                    Some(now) if fs::read(dir.join(&stamp)).ok().as_ref() == Some(now) => {
+                        Fit::Loads
+                    }
+                    Some(_) => Fit::OtherInstall,
+                };
+                (Some(number), fit)
+            }
+            // The stamp of a slot that has its state is listed with it.
+            Some((number, _)) if files.contains_key(&format!("slot{number}.state")) => continue,
+            _ => (None, Fit::NotASlot),
+        };
+        out.push(StateFile {
+            name: name.clone(),
+            slot: number,
+            bytes,
+            saved: saved(meta),
+            fit,
+            paths,
+        });
+    }
+    out.sort_by(|a, b| {
+        (a.slot.is_none(), a.slot, &a.name).cmp(&(b.slot.is_none(), b.slot, &b.name))
+    });
+    out
+}
+
+/// What Game's Manage data panel lists (#264), measured on the background executor.
+#[derive(Clone, Debug, Default)]
+pub struct Manage {
+    pub states: Vec<StateFile>,
+    /// The whole renderer cache and what of it is old (see [`stale_shader_archives`]).
+    pub shaders: u64,
+    pub stale: Vec<PathBuf>,
+    pub stale_bytes: u64,
+    /// The sharp fonts, the colour LUTs (the player's own files too) and what the game recorded
+    /// while playing: parts of "Other" in the storage bar.
+    pub fonts: u64,
+    pub luts: u64,
+    pub recorded: u64,
+}
+
+pub fn manage(root: &Path) -> Manage {
+    let layout = Layout {
+        root: root.to_path_buf(),
+    };
+    let stale = shader_cache()
+        .map(|dir| stale_shader_archives(&dir))
+        .unwrap_or_default();
+    Manage {
+        states: states(root),
+        shaders: size(&shaders()),
+        stale_bytes: size(&stale),
+        stale,
+        fonts: size(&fonts(root)),
+        luts: size(&[crate::luts::dir(root)]),
+        recorded: size(&[layout.entries(), layout.misses(), layout.vu1()]),
+    }
 }
 
 /// Everything: the GT4 folder and the shader cache.
@@ -284,6 +476,119 @@ mod tests {
         assert_eq!(of(Part::Captures), 0);
         assert_eq!(of(Part::Other), 5);
         assert!(usage.free.is_some_and(|free| free > 0));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_shader_archives_are_all_but_the_newest_of_each_kind() {
+        let dir = scratch("shaders");
+        let set = |name: &str, age: u64| {
+            let path = dir.join(name);
+            fs::write(&path, b"archive").unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 - age);
+            file.set_modified(at).unwrap();
+        };
+        set("hw-draw-aaaa.archive", 30);
+        set("hw-draw-bbbb.archive", 10);
+        set("hw-draw-cccc.archive", 20);
+        set("hw-metal-1111.archive", 5);
+        set("hw-metal-2222.archive", 50);
+        set("hw-keys-v2.txt", 100);
+        set("other.archive", 100);
+        let stale: Vec<String> = stale_shader_archives(&dir)
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            stale,
+            [
+                "hw-draw-aaaa.archive",
+                "hw-draw-cccc.archive",
+                "hw-metal-2222.archive"
+            ]
+        );
+        // One archive of a kind is never old, and a missing folder has none.
+        fs::remove_file(dir.join("hw-draw-aaaa.archive")).unwrap();
+        fs::remove_file(dir.join("hw-draw-cccc.archive")).unwrap();
+        assert_eq!(stale_shader_archives(&dir).len(), 1);
+        assert!(stale_shader_archives(&dir.join("none")).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn states_are_told_apart_by_their_stamp() {
+        let dir = scratch("states");
+        let root = dir.join("GT4");
+        let states = root.join("states");
+        fs::create_dir_all(&states).unwrap();
+        fs::write(root.join(prep::stamp::FILE), "build=2").unwrap();
+        for (slot, stamp) in [(1, "build=2"), (2, "build=1")] {
+            fs::write(states.join(format!("slot{slot}.state")), vec![0u8; 100]).unwrap();
+            fs::write(states.join(format!("slot{slot}.stamp")), stamp).unwrap();
+        }
+        // A slot with no stamp, a state copied in by hand, a half-written save, a slot name that
+        // is not the menu's, an orphan stamp, and a link that must never be followed.
+        fs::write(states.join("slot3.state"), vec![0u8; 100]).unwrap();
+        fs::write(states.join("tokyo-12800.state"), vec![0u8; 50]).unwrap();
+        fs::write(states.join("slot1.state.tmp"), vec![0u8; 10]).unwrap();
+        fs::write(states.join("slot01.state"), vec![0u8; 7]).unwrap();
+        fs::write(states.join("slot4.stamp"), "build=2").unwrap();
+        std::os::unix::fs::symlink(root.join("memcard.ps2"), states.join("slot5.state")).unwrap();
+
+        let list = super::states(&root);
+        let view: Vec<_> = list
+            .iter()
+            .map(|file| {
+                (
+                    file.name.as_str(),
+                    file.slot,
+                    file.fit,
+                    file.bytes,
+                    file.paths.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            view,
+            [
+                ("slot1.state", Some(1), Fit::Loads, 107, 2),
+                ("slot2.state", Some(2), Fit::OtherInstall, 107, 2),
+                ("slot3.state", Some(3), Fit::OtherInstall, 100, 1),
+                ("slot01.state", None, Fit::NotASlot, 7, 1),
+                ("slot1.state.tmp", None, Fit::NotASlot, 10, 1),
+                ("slot4.stamp", None, Fit::NotASlot, 7, 1),
+                ("tokyo-12800.state", None, Fit::NotASlot, 50, 1),
+            ]
+        );
+        // Without an install nobody can say which slots will load.
+        fs::remove_file(root.join(prep::stamp::FILE)).unwrap();
+        assert!(
+            super::states(&root)
+                .iter()
+                .filter(|file| file.slot.is_some())
+                .all(|file| file.fit == Fit::NotInstalled)
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_new_removal_reaches_the_card_or_the_iso() {
+        let dir = scratch("reach");
+        let root = dir.join("GT4");
+        let states = root.join("states");
+        fs::create_dir_all(&states).unwrap();
+        fs::write(states.join("slot1.state"), b"s").unwrap();
+        let listed: Vec<PathBuf> = super::states(&root)
+            .into_iter()
+            .flat_map(|file| file.paths)
+            .chain(fonts(&root))
+            .collect();
+        for path in listed {
+            assert!(path.starts_with(&states) || path.starts_with(root.join("fonts")));
+            assert_ne!(path, root.join("memcard.ps2"));
+            assert_ne!(path, root.join("disc.iso"));
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

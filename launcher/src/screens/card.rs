@@ -1151,7 +1151,7 @@ unsafe extern "C" {
 
 /// Seconds since 1970 in the Mac's local time, with the day's daylight saving time:
 /// (year, month, day, hour, minute). Through libc, to avoid adding a dependency.
-fn local(epoch: i64) -> Option<(i32, i32, i32, i32, i32)> {
+pub(crate) fn local(epoch: i64) -> Option<(i32, i32, i32, i32, i32)> {
     let mut tm = std::mem::MaybeUninit::<Tm>::uninit();
     // SAFETY: `localtime_r` only reads `epoch` and fills `tm`; it returns null if
     // it fails, and then `tm` is not read.

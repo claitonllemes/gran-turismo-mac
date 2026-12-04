@@ -1,12 +1,14 @@
 //! The Game section of Settings, laid out by importance like Video and Memory card (#202): one
 //! panel with the game's state and the one action that matters on top and, under a divider, the
 //! space the launcher's files take in a segmented bar; then the gameplay options kept in the
-//! game's `options.txt` (#231) and the ISO and Uninstall, each in a folded panel. The versions
-//! are in the sidebar's About popover.
+//! game's `options.txt` (#231), Manage data (#264: save states one by one, old shader files, the
+//! sharp fonts) and the ISO and Uninstall, each in a folded panel. The versions are in the
+//! sidebar's About popover.
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative, rgb,
+    AnyElement, Context, ElementId, FontWeight, Hsla, InteractiveElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
+    rgb,
 };
 use gpui_component::button::ButtonVariants;
 use gpui_component::switch::Switch;
@@ -19,7 +21,7 @@ use prep::tr;
 use super::settings::{fold, option_row};
 use crate::app::{Launcher, Removal};
 use crate::art::Icon;
-use crate::data::{Part, Usage, bytes};
+use crate::data::{Fit, Part, StateFile, Usage, bytes};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note, small};
@@ -37,11 +39,12 @@ pub fn measure(this: &mut Launcher, cx: &mut Context<Launcher>) {
     let root = this.backend.root.clone();
     let task = cx
         .background_executor()
-        .spawn(async move { crate::data::usage(&root) });
+        .spawn(async move { (crate::data::usage(&root), crate::data::manage(&root)) });
     cx.spawn(async move |this, cx| {
-        let usage = task.await;
+        let (usage, manage) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.game_usage = Some(usage);
+            this.game_manage = Some(manage);
             cx.notify();
         });
     })
@@ -71,7 +74,12 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
                 .pb(px(28.))
                 .child(storage(this.game_usage.as_ref(), p)),
         );
-    vec![any(panel), gameplay(this, p, cx), advanced(this, p, cx)]
+    vec![
+        any(panel),
+        gameplay(this, p, cx),
+        manage_data(this, p, cx),
+        advanced(this, p, cx),
+    ]
 }
 
 /// Options the game has no setting for, kept in `options.txt` with the in-game menu's own (epic
@@ -132,7 +140,7 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Jogabilidade", "Gameplay"),
         summary.to_string(),
         &this.game_gameplay,
-        |this| vec![&mut this.game_gameplay, &mut this.game_advanced],
+        data_group,
         0,
         vec![row],
         cx,
@@ -481,6 +489,301 @@ fn storage(usage: Option<&Usage>, p: &Palette) -> AnyElement {
     any(panel.child(figure).child(bar).child(legend))
 }
 
+/// "Slot 2", or the file's name for one the in-game menu does not know.
+pub fn state_label(file: &StateFile) -> String {
+    match file.slot {
+        Some(slot) => format!("Slot {slot}"),
+        None => file.name.clone(),
+    }
+}
+
+/// When the state was saved, in the Mac's time, as the Memory card screen writes dates.
+fn saved_at(file: &StateFile) -> Option<String> {
+    let (year, month, day, hour, minute) = super::card::local(file.saved?)?;
+    Some(tr!(
+        "{day:02}/{month:02}/{year}, {hour:02}:{minute:02}",
+        "{year}-{month:02}-{day:02} {hour:02}:{minute:02}"
+    ))
+}
+
+/// What the file is to the game now, under its name.
+fn fit_label(fit: Fit) -> &'static str {
+    match fit {
+        Fit::Loads => t("Carrega no jogo", "Loads in the game"),
+        Fit::OtherInstall => t(
+            "De outra versão do jogo: o menu não carrega",
+            "From another version of the game: the menu will not load it",
+        ),
+        Fit::NotInstalled => t("O jogo não está instalado", "The game is not installed"),
+        Fit::NotASlot => t(
+            "Não é um slot do menu do jogo",
+            "Not a slot of the in-game menu",
+        ),
+    }
+}
+
+/// "3 save states".
+fn states_count(n: usize) -> String {
+    if n == 1 {
+        t("1 save state", "1 save state").into()
+    } else {
+        tr!("{n} save states", "{n} save states")
+    }
+}
+
+/// A group's name inside the panel, in the panels' small caps.
+fn heading(p: &Palette, text: &'static str) -> AnyElement {
+    any(div()
+        .pt(px(14.))
+        .pb(px(2.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .child(text.to_uppercase()))
+}
+
+/// What the launcher keeps that it can clear in parts (#264): the save states one by one, the
+/// renderer's old shader files and the sharp fonts; folded, its line counts the states. What
+/// the player's own files and the game's records take is listed without an action here: the
+/// colour LUTs are managed in Video, and the records make the next install complete.
+fn manage_data(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let idle = this.backend.busy == Busy::Idle;
+    let title = t("Gerenciar dados", "Manage data");
+    let Some(data) = this.game_manage.as_ref() else {
+        return fold(
+            p,
+            "game-data",
+            Icon::Save,
+            title,
+            t("Medindo", "Measuring").to_string(),
+            &this.game_data,
+            data_group,
+            1,
+            vec![any(muted(p, t("Medindo", "Measuring")).py(px(8.)))],
+            cx,
+        );
+    };
+    let summary = if data.states.is_empty() {
+        t("Nenhum save state", "No save states").to_string()
+    } else {
+        format!(
+            "{} · {}",
+            states_count(data.states.len()),
+            bytes(data.states.iter().map(|file| file.bytes).sum())
+        )
+    };
+
+    let mut rows = vec![heading(p, t("Save states", "Save states"))];
+    if data.states.is_empty() {
+        rows.push(any(
+            muted(p, t("Nenhum save state.", "No save states.")).py(px(8.))
+        ));
+    }
+    for file in &data.states {
+        let delete = file.clone();
+        let detail = match saved_at(file) {
+            Some(when) => format!("{when} · {}", fit_label(file.fit)),
+            None => fit_label(file.fit).to_string(),
+        };
+        rows.push(any(div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(16.))
+            .py(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(div().text_size(px(14.)).truncate().child(state_label(file)))
+                    .child(small(p, detail).truncate()),
+            )
+            .child(
+                muted(p, bytes(file.bytes))
+                    .text_size(px(13.))
+                    .w(px(70.))
+                    .flex_none(),
+            )
+            .child(
+                ui::destructive_button(
+                    p,
+                    ElementId::Name(format!("state-delete-{}", file.name).into()),
+                    t("Excluir", "Delete"),
+                )
+                .disabled(!idle)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.trash_states(vec![delete.clone()], cx);
+                })),
+            )));
+    }
+    let unusable: Vec<StateFile> = data
+        .states
+        .iter()
+        .filter(|file| matches!(file.fit, Fit::OtherInstall | Fit::NotASlot))
+        .cloned()
+        .collect();
+    if !unusable.is_empty() {
+        let size = bytes(unusable.iter().map(|file| file.bytes).sum());
+        rows.push(option_row(
+            p,
+            "game-states-unusable",
+            t("Os que não carregam", "The ones that cannot load"),
+            tr!(
+                "{} · {size}, de outra versão do jogo ou fora dos slots.",
+                "{} · {size}, from another version of the game or outside the slots.",
+                states_count(unusable.len())
+            ),
+            t(
+                "Cada atualização do jogo muda a versão e o menu recusa os slots de antes, mas \
+                 eles continuam no disco até você salvar por cima. Vão para a Lixeira; os que \
+                 carregam ficam.",
+                "Each game update changes the version and the menu refuses the slots from \
+                 before, but they stay on disk until you save over them. They go to the Trash; \
+                 the ones that load stay.",
+            ),
+            any(
+                ui::destructive_button(p, "game-states-unusable", t("Excluir", "Delete"))
+                    .disabled(!idle)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.trash_states(unusable.clone(), cx)),
+                    ),
+            ),
+        ));
+    }
+
+    rows.push(heading(p, t("Cache e fontes", "Cache and fonts")));
+    rows.push(option_row(
+        p,
+        "game-stale-shaders",
+        t("Shaders antigos", "Old shader files"),
+        if data.stale.is_empty() {
+            t("Nenhum.", "None.").to_string()
+        } else {
+            tr!(
+                "{} de versões anteriores do jogo.",
+                "{} from earlier versions of the game.",
+                bytes(data.stale_bytes)
+            )
+        },
+        t(
+            "Cada atualização que muda um shader deixa o arquivo antigo no cache. Fica o mais \
+             recente de cada tipo, o que o jogo usa agora.",
+            "Each update that changes a shader leaves the old file in the cache. The newest of \
+             each kind, the one the game uses now, stays.",
+        ),
+        any(
+            ui::destructive_button(p, "game-stale-shaders", t("Limpar", "Clear"))
+                .disabled(!idle || data.stale.is_empty())
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.remove_data(Removal::StaleShaders, cx)),
+                ),
+        ),
+    ));
+    rows.push(option_row(
+        p,
+        "game-shaders",
+        t("Cache de shaders", "Shader cache"),
+        if data.shaders == 0 {
+            t("Vazio.", "Empty.").to_string()
+        } else {
+            tr!(
+                "{}. O próximo início compila de novo.",
+                "{}. The next start compiles it again.",
+                bytes(data.shaders)
+            )
+        },
+        t(
+            "O renderer guarda aqui os shaders já compilados. Sem eles, o primeiro início do \
+             jogo leva alguns minutos; depois volta a ser rápido.",
+            "The renderer keeps its compiled shaders here. Without them the first game start \
+             takes a few minutes; after that it is fast again.",
+        ),
+        any(
+            ui::destructive_button(p, "game-shaders", t("Limpar", "Clear"))
+                .disabled(!idle || data.shaders == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Shaders, cx))),
+        ),
+    ));
+    rows.push(option_row(
+        p,
+        "game-fonts",
+        t("Fontes do texto nítido", "Sharp text fonts"),
+        if data.fonts == 0 {
+            t("Nenhuma.", "None.").to_string()
+        } else {
+            tr!(
+                "{}. Jogar faz de novo em segundos.",
+                "{}. Play makes them again in seconds.",
+                bytes(data.fonts)
+            )
+        },
+        t(
+            "Geradas a partir do seu disco quando o texto nítido está ligado.",
+            "Made from your disc when Sharp text is on.",
+        ),
+        any(
+            ui::destructive_button(p, "game-fonts", t("Apagar", "Delete"))
+                .disabled(!idle || data.fonts == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Fonts, cx))),
+        ),
+    ));
+
+    rows.push(heading(p, t("Só informação", "For information")));
+    rows.push(option_row(
+        p,
+        "game-luts",
+        t("Looks de cor", "Colour looks"),
+        t(
+            "Os arquivos .cube de luts/, incluindo os seus. Gerencie em Vídeo.",
+            "The .cube files in luts/, yours included. Manage them in Video.",
+        ),
+        t(
+            "Nenhuma limpeza daqui mexe nos seus arquivos .cube.",
+            "No cleaning here touches your .cube files.",
+        ),
+        any(muted(p, bytes(data.luts))),
+    ));
+    rows.push(option_row(
+        p,
+        "game-recorded",
+        t("Anotado pelo jogo", "Recorded by the game"),
+        t(
+            "entries.txt, misses.txt e vu1/: tornam a próxima instalação completa.",
+            "entries.txt, misses.txt and vu1/: they make the next install complete.",
+        ),
+        t(
+            "Só Apagar todos os dados leva isso.",
+            "Only Delete All Data removes this.",
+        ),
+        any(muted(p, bytes(data.recorded))),
+    ));
+
+    fold(
+        p,
+        "game-data",
+        Icon::Save,
+        title,
+        summary,
+        &this.game_data,
+        data_group,
+        1,
+        rows,
+        cx,
+    )
+}
+
+/// Game's foldable panels in order: opening one folds the others.
+fn data_group(this: &mut Launcher) -> Vec<&mut crate::screens::settings::Fold> {
+    vec![
+        &mut this.game_gameplay,
+        &mut this.game_data,
+        &mut this.game_advanced,
+    ]
+}
+
 /// What rarely changes: the ISO the game is installed from, and Uninstall.
 fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let s = &this.status;
@@ -543,8 +846,8 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         summary.to_string(),
         &this.game_advanced,
-        |this| vec![&mut this.game_gameplay, &mut this.game_advanced],
-        1,
+        data_group,
+        2,
         rows,
         cx,
     )
