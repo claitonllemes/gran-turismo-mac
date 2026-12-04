@@ -9,6 +9,7 @@ pub mod events;
 pub mod explore;
 pub mod font;
 pub mod fonts;
+pub mod gaiji;
 pub mod gsmem;
 pub mod i18n;
 pub mod iso;

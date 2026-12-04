@@ -5,7 +5,8 @@
 //! replacement manifest (#240) that finds them by content. Method A rebuilds
 //! every glyph from its bitmap; the fonts in [`OUTLINES`] are drawn from an
 //! outline font on the player's Mac (method B) when it is there, method A
-//! otherwise. Everything written stays in the player's GT4 folder.
+//! otherwise, and the icons of [`ICONS`] are drawn as our own vectors
+//! (`gaiji`, #263). Everything written stays in the player's GT4 folder.
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +20,7 @@ use crate::{Result, invalid};
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit).
-pub const REVISION: u32 = 10;
+pub const REVISION: u32 = 11;
 
 /// Whether `dir` holds fonts made by this revision of the generator.
 pub fn is_current(dir: &Path) -> bool {
@@ -122,6 +123,16 @@ pub const OUTLINES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// Fonts of icons drawn as our own vectors (#263), and the faces their lettering is set in:
+/// Helvetica Neue, as the HUD's words (#258), the best fit by score per icon.
+pub const ICONS: &[&str] = &["system.Gaiji"];
+pub const ICON_FACES: &[(&str, &str)] = &[
+    ("HelveticaNeue.ttc", "HelveticaNeue-Bold"),
+    ("HelveticaNeue.ttc", "HelveticaNeue-Medium"),
+    ("HelveticaNeue.ttc", "HelveticaNeue"),
+    ("HelveticaNeue.ttc", "HelveticaNeue-CondensedBold"),
+];
+
 const FONT_DIRS: &[&str] = &[
     "/System/Library/Fonts/Supplemental",
     "/System/Library/Fonts",
@@ -132,7 +143,7 @@ const FONT_DIRS: &[&str] = &[
 pub struct Report {
     /// `<file>.<font>`.
     pub name: String,
-    /// "A" or "B <font file>".
+    /// "A", "B <font file> <face>" or "B own vectors" (the icons, #263).
     pub method: String,
     /// Rim growth in texels.
     pub rim: f32,
@@ -245,6 +256,14 @@ fn generate_font(stem: &str, font: &Font, out: &Path) -> Result<(Report, Vec<Ent
     let atlas = crate::gsmem::decode_atlas4(&font.texture)?;
     let levels = Levels::from_cluts(&atlas.cluts)?;
     let (rebuilt, rim, fit, method) = match outline_faces(&name)? {
+        _ if ICONS.contains(&name.as_str()) => {
+            let mut faces = Vec::new();
+            for (file, post_script) in ICON_FACES {
+                faces.extend(open_face(file, post_script)?.map(|(_, face)| face));
+            }
+            let (rebuilt, rim, fit) = crate::gaiji::rebuild_icons(font, &atlas, &faces)?;
+            (rebuilt, rim, Some(fit), "B own vectors".to_string())
+        }
         Some((path, face, extra)) => {
             let (rebuilt, rim, fit) = sharp::rebuild_font_outline(font, &atlas, &face, &extra)?;
             let file = path.file_name().unwrap().to_string_lossy();

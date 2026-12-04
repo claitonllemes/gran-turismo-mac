@@ -75,7 +75,8 @@ uso: prep <comando> ...
                                       keeps only faces whose name contains it
   fonts <iso> <folder>                the sharp fonts (#242): each font's atlas at
                                       4x per CLUT variant and manifest.tsv; method
-                                      A, or B from a font on this Mac where listed";
+                                      A, or B from a font on this Mac where listed,
+                                      the Gaiji icons as our own vectors (#263)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

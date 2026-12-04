@@ -33,9 +33,9 @@ pub const SCALE: usize = 4;
 /// Samples per output pixel, per axis.
 const SS: usize = 4;
 /// Samples per atlas texel, per axis.
-const GRID: usize = SCALE * SS;
+pub(crate) const GRID: usize = SCALE * SS;
 /// Texels of empty margin around a glyph box while rebuilding.
-const PAD: usize = 2;
+pub(crate) const PAD: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -119,10 +119,10 @@ pub struct Rebuilt {
 
 /// The fill shape of one glyph on the sample grid, with the squared distance
 /// (in samples) from each sample outside it to the nearest inside sample.
-struct Shape {
-    columns: usize,
-    inside: Vec<bool>,
-    distance: Vec<f32>,
+pub(crate) struct Shape {
+    pub(crate) columns: usize,
+    pub(crate) inside: Vec<bool>,
+    pub(crate) distance: Vec<f32>,
 }
 
 fn coverage(atlas: &Atlas4, levels: &Levels, glyph: &Glyph, x: isize, y: isize) -> f32 {
@@ -144,7 +144,7 @@ fn catmull_rom(t: f32) -> [f32; 4] {
     ]
 }
 
-fn shape(atlas: &Atlas4, levels: &Levels, glyph: &Glyph, filter: Filter) -> Shape {
+pub(crate) fn shape(atlas: &Atlas4, levels: &Levels, glyph: &Glyph, filter: Filter) -> Shape {
     let (w, h) = (glyph.width as usize, glyph.height as usize);
     let (columns, rows) = ((w + 2 * PAD) * GRID, (h + 2 * PAD) * GRID);
     // Coverage over the padded box, so the filter needs no bounds checks.
@@ -202,7 +202,7 @@ fn shape(atlas: &Atlas4, levels: &Levels, glyph: &Glyph, filter: Filter) -> Shap
     shape_of(inside, columns, rows)
 }
 
-fn shape_of(inside: Vec<bool>, columns: usize, rows: usize) -> Shape {
+pub(crate) fn shape_of(inside: Vec<bool>, columns: usize, rows: usize) -> Shape {
     let distance = distance_squared(&inside, columns, rows);
     Shape {
         columns,
@@ -213,7 +213,7 @@ fn shape_of(inside: Vec<bool>, columns: usize, rows: usize) -> Shape {
 
 /// Squared Euclidean distance from each cell to the nearest `true` cell
 /// (Felzenszwalb and Huttenlocher's two-pass transform).
-fn distance_squared(inside: &[bool], columns: usize, rows: usize) -> Vec<f32> {
+pub(crate) fn distance_squared(inside: &[bool], columns: usize, rows: usize) -> Vec<f32> {
     const FAR: f64 = 1e10;
     let mut d: Vec<f64> = inside.iter().map(|&i| if i { 0.0 } else { FAR }).collect();
     let mut line = Vec::new();
@@ -390,11 +390,7 @@ fn make_room(
 /// The rebuilt glyph, cropped to its box at [`SCALE`]; `rim` is the rim's
 /// growth in texels.
 fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
-    let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
-    let mut fill = vec![0f32; width * height];
-    let mut ring = vec![0f32; width * height];
     let offset = PAD * GRID;
-    let per = 1.0 / (SS * SS) as f32;
     let rows = shape.inside.len() / shape.columns;
     let (box_w, box_h) = (
         (glyph.width as usize * GRID) as f32,
@@ -414,6 +410,29 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
         (offset as f32, box_w, box_h),
         (rim + GUARD) * GRID as f32,
     );
+    draw(&inside, None, shape.columns, glyph, rim)
+}
+
+/// A fill on the padded sample grid (`columns` wide) drawn over the glyph's box at [`SCALE`],
+/// its rim grown by `rim` texels: `level` is the fill's coverage per sample where it is not 1
+/// (the Gaiji arrows' dimmed halves), the rim is grown from all of `inside`.
+pub(crate) fn draw(
+    inside: &[bool],
+    level: Option<&[f32]>,
+    columns: usize,
+    glyph: &Glyph,
+    rim: f32,
+) -> Rebuilt {
+    let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
+    let mut fill = vec![0f32; width * height];
+    let mut ring = vec![0f32; width * height];
+    let offset = PAD * GRID;
+    let per = 1.0 / (SS * SS) as f32;
+    let rows = inside.len() / columns;
+    let (box_w, box_h) = (
+        (glyph.width as usize * GRID) as f32,
+        (glyph.height as usize * GRID) as f32,
+    );
     // The rim is the union of discs centred on the fill, each no larger than
     // the distance from its centre to the glyph's box: the rim tapers where
     // the fill lies close to the box edge instead of being cut flat there
@@ -421,15 +440,15 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
     let reach = rim * GRID as f32;
     let room = |cell: usize| -> f32 {
         let (x, y) = (
-            (cell % shape.columns) as f32 + 0.5 - offset as f32,
-            (cell / shape.columns) as f32 + 0.5 - offset as f32,
+            (cell % columns) as f32 + 0.5 - offset as f32,
+            (cell / columns) as f32 + 0.5 - offset as f32,
         );
         (x.min(box_w - x).min(y).min(box_h - y) - GUARD * GRID as f32).max(0.0)
     };
-    let mut near: Vec<bool> = inside.clone();
+    let mut near: Vec<bool> = inside.to_vec();
     let steps = 12usize;
     if reach > 0.0 {
-        let rooms: Vec<f32> = (0..rows * shape.columns).map(room).collect();
+        let rooms: Vec<f32> = (0..rows * columns).map(room).collect();
         for k in 1..=steps {
             let radius = reach * k as f32 / steps as f32;
             let seeds: Vec<bool> = inside
@@ -440,7 +459,7 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
             if !seeds.contains(&true) {
                 continue;
             }
-            let d = distance_squared(&seeds, shape.columns, rows);
+            let d = distance_squared(&seeds, columns, rows);
             for (n, &dist) in near.iter_mut().zip(&d) {
                 if dist <= radius * radius {
                     *n = true;
@@ -452,11 +471,11 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
         for px in 0..width {
             let (mut f, mut r) = (0.0, 0.0);
             for sy in 0..SS {
-                let row = (offset + py * SS + sy) * shape.columns + offset + px * SS;
+                let row = (offset + py * SS + sy) * columns + offset + px * SS;
                 for sx in 0..SS {
                     let cell = row + sx;
                     if inside[cell] {
-                        f += per;
+                        f += per * level.map_or(1.0, |l| l[cell]);
                     }
                     if near[cell] {
                         r += per;
@@ -477,7 +496,7 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
 
 /// The rim growth (texels) whose rebuilt rim area over the glyphs matches the
 /// original rim texels.
-fn rim_growth(shapes: &[(&Glyph, Shape)], atlas: &Atlas4, levels: &Levels) -> f32 {
+pub(crate) fn rim_growth(shapes: &[(&Glyph, Shape)], atlas: &Atlas4, levels: &Levels) -> f32 {
     let mut target = 0usize;
     for (glyph, _) in shapes {
         for y in 0..glyph.height as usize {
@@ -567,7 +586,7 @@ pub const MIN_FREE_SCORE: f32 = 0.6;
 
 /// The coverage-weighted centre of the original glyph (texels, from its box
 /// corner) and its coverage.
-fn original_coverage(
+pub(crate) fn original_coverage(
     atlas: &Atlas4,
     levels: &Levels,
     glyph: &Glyph,
@@ -591,7 +610,7 @@ fn original_coverage(
 /// lands on `at` (box texels), at `scale` texels per font unit, widths
 /// times `stretch`.
 #[derive(Debug, Clone, Copy)]
-struct Place {
+pub(crate) struct Place {
     anchor: (f32, f32),
     at: (f32, f32),
     scale: f32,
@@ -600,7 +619,7 @@ struct Place {
 
 /// The outline filled over the glyph's padded box at `grid` samples per
 /// texel, and its score against the original coverage.
-fn outline_shape(
+pub(crate) fn outline_shape(
     outline: &crate::outline::Outline,
     glyph: &Glyph,
     original: &[f32],
@@ -716,7 +735,7 @@ fn ink_bounds(glyph: &Glyph, original: &[f32]) -> Option<(f32, f32, f32, f32)> {
 /// The outline (of any character of the outline font, or a few side by
 /// side) that draws a glyph best, fitted to the glyph's own ink box, its
 /// width and height adjusted by score; with its place and score.
-fn search(
+pub(crate) fn search(
     candidates: &[crate::outline::Outline],
     glyph: &Glyph,
     original: &[f32],
