@@ -265,6 +265,79 @@ fn transform_1d(f: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Texels between the end of the rim and the box edge: the filter at the box edge reads
+/// the neighbouring glyph, whose own rim would show as a thin line.
+const GUARD: f32 = 0.0;
+
+/// The scale (0.75 to 1) common to a font, about the baseline, at which every letter and
+/// digit keeps the whole rim inside its box; one scale for all, so they stay one size.
+fn common_scale(shapes: &[(&Glyph, Shape)], rim: f32) -> f32 {
+    let need = (rim + GUARD) * GRID as f32;
+    let offset = (PAD * GRID) as f32;
+    let mut scale = 1.0f32;
+    for (g, s) in shapes {
+        if g.code >= 0x80 || !(g.code as u8).is_ascii_alphanumeric() {
+            continue;
+        }
+        let rows = s.inside.len() / s.columns;
+        let Some((x0, y0, x1, y1)) = bounds_of(&s.inside, s.columns, rows) else {
+            continue;
+        };
+        let (box_w, box_h) = (
+            (g.width as usize * GRID) as f32,
+            (g.height as usize * GRID) as f32,
+        );
+        let base = offset - g.top as f32 * GRID as f32;
+        let (y0, y1) = (y0 as f32, y1 as f32);
+        if y0 < base {
+            scale = scale.min((base - offset - need) / (base - y0));
+        }
+        if y1 > base {
+            scale = scale.min((offset + box_h - need - base) / (y1 - base));
+        }
+        scale = scale.min((box_w - 2.0 * need) / (x1 - x0) as f32);
+    }
+    scale.clamp(0.75, 1.0)
+}
+
+fn bounds_of(inside: &[bool], columns: usize, rows: usize) -> Option<(usize, usize, usize, usize)> {
+    let _ = rows;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for i in (0..inside.len()).filter(|&i| inside[i]) {
+        let (x, y) = (i % columns, i / columns);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + 1);
+        y1 = y1.max(y + 1);
+    }
+    (x0 < x1).then_some((x0, y0, x1, y1))
+}
+
+/// `inside` scaled by `scale` about the row `base` and the fill's own centre column.
+fn scale_about(inside: &[bool], columns: usize, rows: usize, base: f32, scale: f32) -> Vec<bool> {
+    let Some((x0, _, x1, _)) = bounds_of(inside, columns, rows) else {
+        return inside.to_vec();
+    };
+    if scale >= 1.0 {
+        return inside.to_vec();
+    }
+    let cx = (x0 + x1) as f32 / 2.0;
+    let mut out = vec![false; inside.len()];
+    for y in 0..rows {
+        let sy = base + (y as f32 + 0.5 - base) / scale;
+        if sy < 0.0 || sy >= rows as f32 {
+            continue;
+        }
+        for x in 0..columns {
+            let sx = cx + (x as f32 + 0.5 - cx) / scale;
+            if sx >= 0.0 && sx < columns as f32 {
+                out[y * columns + x] = inside[sy as usize * columns + sx as usize];
+            }
+        }
+    }
+    out
+}
+
 /// `inside` moved, and shrunk by at most a quarter, so that its bounds lie `need` samples
 /// (the whole rim) inside the box (`offset`, width and height in samples) when they do not already.
 fn make_room(
@@ -316,7 +389,7 @@ fn make_room(
 
 /// The rebuilt glyph, cropped to its box at [`SCALE`]; `rim` is the rim's
 /// growth in texels.
-fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
+fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
     let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
     let mut fill = vec![0f32; width * height];
     let mut ring = vec![0f32; width * height];
@@ -330,12 +403,16 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
     // Room for the rim on every side of the box: the fill moves or shrinks a little where
     // it lies closer to an edge than the rim is wide, so the whole rim is drawn (the original's rim
     // is cut by the box).
+    // First the font's common scale, about the baseline, so the letters and digits stay the same
+    // size and on the same line; then, only for what still lies too close, the glyph's own move.
+    let base = offset as f32 - glyph.top as f32 * GRID as f32;
+    let scaled = scale_about(&shape.inside, shape.columns, rows, base, common);
     let inside = make_room(
-        &shape.inside,
+        &scaled,
         shape.columns,
         rows,
         (offset as f32, box_w, box_h),
-        rim * GRID as f32,
+        (rim + GUARD) * GRID as f32,
     );
     // The rim is the union of discs centred on the fill, each no larger than
     // the distance from its centre to the glyph's box: the rim tapers where
@@ -347,7 +424,7 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
             (cell % shape.columns) as f32 + 0.5 - offset as f32,
             (cell / shape.columns) as f32 + 0.5 - offset as f32,
         );
-        x.min(box_w - x).min(y).min(box_h - y).max(0.0)
+        (x.min(box_w - x).min(y).min(box_h - y) - GUARD * GRID as f32).max(0.0)
     };
     let mut near: Vec<bool> = inside.clone();
     let steps = 12usize;
@@ -442,9 +519,10 @@ pub fn rebuild_font(
         .map(|g| (g, shape(atlas, &levels, g, filter)))
         .collect();
     let growth = rim_growth(&shapes, atlas, &levels);
+    let common = common_scale(&shapes, growth);
     let glyphs = shapes
         .iter()
-        .map(|(g, s)| (g.code, finish(s, g, growth)))
+        .map(|(g, s)| (g.code, finish(s, g, growth, common)))
         .collect();
     Ok((glyphs, growth))
 }
@@ -952,9 +1030,10 @@ fn outline_fit(
     }
     let shapes: Vec<(&Glyph, Shape)> = shapes.into_iter().map(|(g, s, _)| (g, s)).collect();
     let growth = rim_growth(&shapes, atlas, &levels);
+    let common = common_scale(&shapes, growth);
     let rebuilt = shapes
         .iter()
-        .map(|(g, s)| (g.code, finish(s, g, growth)))
+        .map(|(g, s)| (g.code, finish(s, g, growth, common)))
         .collect();
     let fit = OutlineFit {
         scale,
@@ -1348,7 +1427,7 @@ mod tests {
         let l = levels();
         for filter in [Filter::Bilinear, Filter::CatmullRom] {
             let s = shape(&atlas, &l, &glyph, filter);
-            let g = finish(&s, &glyph, 0.0);
+            let g = finish(&s, &glyph, 0.0, 1.0);
             // Coverage 0.5 / 1 / 1 / 0.5 across texels 2..5: the edge is at 2.5 and 5.5 texels
             // (the half-covered texels' centres), so the bar is 3 texels wide: 12 output pixels.
             let middle = g.height / 2 * g.width;
