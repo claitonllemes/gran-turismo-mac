@@ -16,6 +16,8 @@ pub mod manifest;
 pub mod microcode;
 pub mod pattern;
 pub mod pipeline;
+pub mod png;
+pub mod sharp;
 pub mod stamp;
 pub mod tex1;
 pub mod texdump;

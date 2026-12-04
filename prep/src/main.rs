@@ -55,7 +55,12 @@ uso: prep <comando> ...
                                       variant), as the renderer would read it
   font-match <iso> <dump>...          which font atlases a game run drew, from
                                       PS2_HW_DUMP_TEXTURES folders, and the other
-                                      PSMT4 textures by area";
+                                      PSMT4 textures by area
+  font-sheet <iso> <file.font> <text> <out.png>
+                                      method A side by side (#242): per glyph, the
+                                      original at 4x (nearest, bilinear) and the
+                                      rebuild (Catmull-Rom, bilinear); plain variant
+                                      on top, outlined below";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,6 +82,7 @@ fn main() -> ExitCode {
         ["font-atlas", iso, folder] => font_atlas(iso, folder),
         ["font-keys", iso] => font_keys(iso),
         ["font-match", iso, dumps @ ..] if !dumps.is_empty() => font_match(iso, dumps),
+        ["font-sheet", iso, font, text, out] => font_sheet(iso, font, text, out),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -463,6 +469,142 @@ fn font_match(iso: &str, dumps: &[&str]) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error> {
+    use prep::sharp::{self, Filter, Levels, SCALE};
+    let (stem, font_name) = name
+        .split_once('.')
+        .ok_or_else(|| Error::Invalid("font as <file>.<font>, e.g. system.hn_14".into()))?;
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    let file = volume
+        .find(&format!("font/{stem}.fnt"))
+        .ok_or_else(|| Error::Invalid(format!("no font/{stem}.fnt")))?;
+    let font = prep::font::parse(&volume.read(file)?)?
+        .into_iter()
+        .find(|f| f.name == font_name)
+        .ok_or_else(|| Error::Invalid(format!("no font {font_name} in {stem}.fnt")))?;
+    let atlas = prep::gsmem::decode_atlas4(&font.texture)?;
+    let levels = Levels::from_cluts(&atlas.cluts)?;
+    let plain = levels.plain;
+    let outlined = 1 - plain.min(1);
+    let mut rebuilt = Vec::new();
+    for filter in [Filter::CatmullRom, Filter::Bilinear] {
+        let (glyphs, growth) = sharp::rebuild_font(&font, &atlas, filter)?;
+        eprintln!("{filter:?}: rim grown {growth:.2} texels");
+        rebuilt.push(glyphs);
+    }
+    let glyphs: Vec<&prep::font::Glyph> = text
+        .chars()
+        .filter_map(|c| font.glyph(c as u16))
+        .filter(|g| g.has_picture())
+        .collect();
+    if glyphs.is_empty() {
+        return Err(Error::Invalid(format!(
+            "{font_name} draws none of {text:?}"
+        )));
+    }
+    // Cells: 4 columns per glyph, 2 rows (plain, outlined), 8 px gaps.
+    let gap = 8;
+    let cell_w = glyphs.iter().map(|g| g.width as usize).max().unwrap() * SCALE;
+    let cell_h = glyphs.iter().map(|g| g.height as usize).max().unwrap() * SCALE;
+    let columns = glyphs.len() * 4;
+    let (width, height) = (columns * (cell_w + gap) + gap, 2 * (cell_h + gap) + gap);
+    let mut sheet = vec![0u8; width * height * 4];
+    let backdrop = [[0x1C, 0x24, 0x30], [0x4A, 0x6A, 0x8C]];
+    for (row, colour) in backdrop.iter().enumerate() {
+        for y in row * (cell_h + gap)..(row + 1) * (cell_h + gap) + gap {
+            for x in 0..width {
+                sheet[(y * width + x) * 4..(y * width + x) * 4 + 4]
+                    .copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
+            }
+        }
+    }
+    let mut put = |cell_x: usize, row: usize, w: usize, h: usize, rgba: &[u8]| {
+        let (x0, y0) = (gap + cell_x * (cell_w + gap), gap + row * (cell_h + gap));
+        for y in 0..h {
+            for x in 0..w {
+                let s = &rgba[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                let at = ((y0 + y) * width + x0 + x) * 4;
+                let a = s[3] as u32;
+                for c in 0..3 {
+                    sheet[at + c] =
+                        ((s[c] as u32 * a + sheet[at + c] as u32 * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    };
+    for (i, glyph) in glyphs.iter().enumerate() {
+        let (w, h) = (glyph.width as usize, glyph.height as usize);
+        for (row, variant) in [plain, outlined].into_iter().enumerate() {
+            let original = sharp::original_rgba(&atlas, glyph, &atlas.cluts[variant]);
+            put(
+                i * 4,
+                row,
+                w * SCALE,
+                h * SCALE,
+                &upscale(&original, w, h, SCALE, false),
+            );
+            put(
+                i * 4 + 1,
+                row,
+                w * SCALE,
+                h * SCALE,
+                &upscale(&original, w, h, SCALE, true),
+            );
+            for (k, set) in rebuilt.iter().enumerate() {
+                let r = &set.iter().find(|(code, _)| *code == glyph.code).unwrap().1;
+                put(
+                    i * 4 + 2 + k,
+                    row,
+                    r.width,
+                    r.height,
+                    &sharp::rgba(r, &levels, row == 1),
+                );
+            }
+        }
+    }
+    std::fs::write(out, prep::png::rgba(width, height, &sheet))?;
+    println!(
+        "{out}: {} glyphs; columns per glyph: original nearest, original bilinear, rebuild Catmull-Rom, rebuild bilinear",
+        glyphs.len()
+    );
+    Ok(())
+}
+
+/// Straight-alpha RGBA magnified by `scale`, nearest or bilinear between texel centres (as the GS
+/// filters), clamped at the edges.
+fn upscale(rgba: &[u8], w: usize, h: usize, scale: usize, bilinear: bool) -> Vec<u8> {
+    let mut out = vec![0u8; w * scale * h * scale * 4];
+    let texel = |x: isize, y: isize, c: usize| {
+        let (x, y) = (
+            x.clamp(0, w as isize - 1) as usize,
+            y.clamp(0, h as isize - 1) as usize,
+        );
+        rgba[(y * w + x) * 4 + c] as f32
+    };
+    for py in 0..h * scale {
+        for px in 0..w * scale {
+            let (u, v) = (
+                (px as f32 + 0.5) / scale as f32 - 0.5,
+                (py as f32 + 0.5) / scale as f32 - 0.5,
+            );
+            for c in 0..4 {
+                let value = if bilinear {
+                    let (x0, y0) = (u.floor() as isize, v.floor() as isize);
+                    let (fx, fy) = (u - u.floor(), v - v.floor());
+                    let top = texel(x0, y0, c) * (1.0 - fx) + texel(x0 + 1, y0, c) * fx;
+                    let bottom = texel(x0, y0 + 1, c) * (1.0 - fx) + texel(x0 + 1, y0 + 1, c) * fx;
+                    top * (1.0 - fy) + bottom * fy
+                } else {
+                    texel((px / scale) as isize, (py / scale) as isize, c)
+                };
+                out[(py * w * scale + px) * 4 + c] = value.round() as u8;
+            }
+        }
+    }
+    out
 }
 
 /// This `prep`'s repository.

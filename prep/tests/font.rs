@@ -318,3 +318,73 @@ fn players_disc_atlases() {
         assert!(!found.is_empty(), "no atlas of the disc in the dump");
     }
 }
+
+/// Method A on the eleven fonts the US build draws (`GT4_ISO`, `cargo test --
+/// --ignored`): the rebuilt fill keeps each font's ink (its area at 4x against
+/// the original coverage) within 8%, and every drawn glyph keeps some ink.
+#[test]
+#[ignore]
+fn players_disc_method_a() {
+    use prep::gsmem::decode_atlas4;
+    use prep::iso::Image;
+    use prep::sharp::{self, Filter, Levels, SCALE};
+    use prep::vol::Volume;
+
+    let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+    let image = Image::open(iso).unwrap();
+    let volume = Volume::open(&image).unwrap();
+    let used = [
+        "menu.tr_30",
+        "system.FC_26",
+        "system.FC_48",
+        "system.Gaiji",
+        "system.GT4meter",
+        "system.GT4oddmeter",
+        "system.hb_24",
+        "system.hc_20",
+        "system.hm_16",
+        "system.hn_14",
+        "system.hn_20R",
+    ];
+    let mut seen = 0;
+    for stem in ["menu", "system"] {
+        let file = volume.find(&format!("font/{stem}.fnt")).unwrap();
+        for f in font::parse(&volume.read(file).unwrap()).unwrap() {
+            if !used.contains(&format!("{stem}.{}", f.name).as_str()) {
+                continue;
+            }
+            seen += 1;
+            let atlas = decode_atlas4(&f.texture).unwrap();
+            let levels = Levels::from_cluts(&atlas.cluts).unwrap();
+            let (glyphs, growth) = sharp::rebuild_font(&f, &atlas, Filter::CatmullRom).unwrap();
+            let mut original = 0.0f64;
+            for g in f.pictures() {
+                for y in 0..g.height as usize {
+                    for x in 0..g.width as usize {
+                        let at = (g.y as usize + y) * atlas.width as usize + g.x as usize + x;
+                        original += levels.fill[atlas.indices[at] as usize] as f64;
+                    }
+                }
+            }
+            let rebuilt: f64 = glyphs
+                .iter()
+                .map(|(_, r)| r.fill.iter().map(|&v| v as f64).sum::<f64>())
+                .sum::<f64>()
+                / (SCALE * SCALE) as f64;
+            let ratio = rebuilt / original;
+            eprintln!(
+                "{stem}.{}: ink {ratio:.3} of the original, rim grown {growth:.2} texels",
+                f.name
+            );
+            assert!((0.92..=1.08).contains(&ratio), "{stem}.{}: {ratio}", f.name);
+            for (code, r) in &glyphs {
+                assert!(
+                    r.fill.iter().any(|&v| v > 0.5),
+                    "{}: {code:#x} lost",
+                    f.name
+                );
+            }
+        }
+    }
+    assert_eq!(seen, used.len());
+}
