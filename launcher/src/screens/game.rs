@@ -1,8 +1,8 @@
 //! The Game section of Settings, laid out by importance like Video and Memory card (#202): one
 //! panel with the game's state and the one action that matters on top and, under a divider, the
 //! space the launcher's files take in a segmented bar; then the gameplay options kept in the
-//! game's `options.txt` (#231), Manage data (#264: save states one by one, old shader files, the
-//! sharp fonts) and the ISO and Uninstall, each in a folded panel. The versions are in the
+//! game's `options.txt` (#231), Manage data (#264: save states one by one, old shader files and the
+//! shader cache) and the ISO and Uninstall, each in a folded panel. The versions are in the
 //! sidebar's About popover.
 
 use gpui::{
@@ -543,7 +543,7 @@ fn heading(p: &Palette, text: &'static str) -> AnyElement {
 }
 
 /// What the launcher keeps that it can clear in parts (#264): the save states one by one, the
-/// renderer's old shader files and the sharp fonts; folded, its line counts the states. What
+/// renderer's old shader files and its cache; folded, its line counts the states. What
 /// the player's own files and the game's records take is listed without an action here: the
 /// colour LUTs are managed in Video, and the records make the next install complete.
 fn manage_data(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
@@ -654,7 +654,7 @@ fn manage_data(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyE
         ));
     }
 
-    rows.push(heading(p, t("Cache e fontes", "Cache and fonts")));
+    rows.push(heading(p, t("Cache", "Cache")));
     rows.push(option_row(
         p,
         "game-stale-shaders",
@@ -707,30 +707,6 @@ fn manage_data(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyE
                 .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Shaders, cx))),
         ),
     ));
-    rows.push(option_row(
-        p,
-        "game-fonts",
-        t("Fontes do texto nítido", "Sharp text fonts"),
-        if data.fonts == 0 {
-            t("Nenhuma.", "None.").to_string()
-        } else {
-            tr!(
-                "{}. Jogar faz de novo em segundos.",
-                "{}. Play makes them again in seconds.",
-                bytes(data.fonts)
-            )
-        },
-        t(
-            "Geradas a partir do seu disco quando o texto nítido está ligado.",
-            "Made from your disc when Sharp text is on.",
-        ),
-        any(
-            ui::destructive_button(p, "game-fonts", t("Apagar", "Delete"))
-                .disabled(!idle || data.fonts == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.remove_data(Removal::Fonts, cx))),
-        ),
-    ));
-
     rows.push(heading(p, t("Só informação", "For information")));
     rows.push(option_row(
         p,

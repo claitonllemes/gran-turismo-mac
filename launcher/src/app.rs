@@ -951,8 +951,6 @@ pub enum Removal {
     StaleShaders,
     /// The whole renderer cache (#264).
     Shaders,
-    /// The sharp fonts, which Play makes again (#264).
-    Fonts,
 }
 
 impl Removal {
@@ -965,7 +963,6 @@ impl Removal {
                 .map(|dir| crate::data::stale_shader_archives(&dir))
                 .unwrap_or_default(),
             Removal::Shaders => crate::data::shaders(),
-            Removal::Fonts => crate::data::fonts(root),
         }
     }
 
@@ -976,7 +973,6 @@ impl Removal {
             Removal::Everything => t("Apagar todos os dados?", "Delete all data?"),
             Removal::StaleShaders => t("Limpar os shaders antigos?", "Clear the old shader files?"),
             Removal::Shaders => t("Limpar o cache de shaders?", "Clear the shader cache?"),
-            Removal::Fonts => t("Apagar as fontes nítidas?", "Delete the sharp fonts?"),
         }
     }
 
@@ -1016,12 +1012,6 @@ impl Removal {
                 "Removes the whole shader cache ({size}). The next game start compiles it all \
                  again, which takes a few minutes."
             ),
-            Removal::Fonts => tr!(
-                "Apaga as fontes do texto nítido ({size}). Jogar faz as fontes de novo em \
-                 alguns segundos, se o texto nítido estiver ligado.",
-                "Removes the sharp text fonts ({size}). Play makes them again in a few seconds \
-                 when Sharp text is on."
-            ),
         }
     }
 
@@ -1031,7 +1021,6 @@ impl Removal {
             Removal::Logs => t("Limpar", "Clear"),
             Removal::Everything => t("Apagar tudo", "Delete All"),
             Removal::StaleShaders | Removal::Shaders => t("Limpar", "Clear"),
-            Removal::Fonts => t("Apagar", "Delete"),
         }
     }
 
@@ -1053,10 +1042,6 @@ impl Removal {
                 "Cache de shaders limpo; {size} liberados.",
                 "Shader cache cleared; {size} freed."
             ),
-            Removal::Fonts => tr!(
-                "Fontes nítidas apagadas; {size} liberados.",
-                "Sharp fonts deleted; {size} freed."
-            ),
         }
     }
 
@@ -1073,7 +1058,6 @@ impl Removal {
                 "O cache de shaders está vazio.",
                 "The shader cache is empty.",
             ),
-            Removal::Fonts => t("Não há fontes para apagar.", "No fonts to delete."),
         }
     }
 }

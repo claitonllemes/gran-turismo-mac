@@ -1,6 +1,6 @@
 //! Removing what the launcher keeps on the Mac (#172): the installed game, the logs, or all of
-//! it, and the finer parts of Game's Manage data panel (#264): save states, old shader archives,
-//! the sharp fonts. Nothing here follows a symbolic link: `disc.iso` links to the player's ISO,
+//! it, and the finer parts of Game's Manage data panel (#264): save states and old shader
+//! archives. Nothing here follows a symbolic link: `disc.iso` links to the player's ISO,
 //! and removing the link never touches the disc image itself.
 
 use std::fs;
@@ -51,16 +51,6 @@ pub fn logs(root: &Path) -> Vec<PathBuf> {
                 .collect()
         },
     )
-}
-
-/// The sharp fonts (#242): `Play` makes them again when they are missing.
-pub fn fonts(root: &Path) -> Vec<PathBuf> {
-    vec![
-        Layout {
-            root: root.to_path_buf(),
-        }
-        .fonts(),
-    ]
 }
 
 /// The whole renderer cache, which the next game start fills again.
@@ -219,9 +209,8 @@ pub struct Manage {
     pub shaders: u64,
     pub stale: Vec<PathBuf>,
     pub stale_bytes: u64,
-    /// The sharp fonts, the colour LUTs (the player's own files too) and what the game recorded
+    /// The colour LUTs (the player's own files too) and what the game recorded
     /// while playing: parts of "Other" in the storage bar.
-    pub fonts: u64,
     pub luts: u64,
     pub recorded: u64,
 }
@@ -238,7 +227,6 @@ pub fn manage(root: &Path) -> Manage {
         shaders: size(&shaders()),
         stale_bytes: size(&stale),
         stale,
-        fonts: size(&fonts(root)),
         luts: size(&[crate::luts::dir(root)]),
         recorded: size(&[layout.entries(), layout.misses(), layout.vu1()]),
     }
@@ -582,10 +570,9 @@ mod tests {
         let listed: Vec<PathBuf> = super::states(&root)
             .into_iter()
             .flat_map(|file| file.paths)
-            .chain(fonts(&root))
             .collect();
         for path in listed {
-            assert!(path.starts_with(&states) || path.starts_with(root.join("fonts")));
+            assert!(path.starts_with(&states));
             assert_ne!(path, root.join("memcard.ps2"));
             assert_ne!(path, root.join("disc.iso"));
         }
