@@ -15,7 +15,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - A launcher that picks your ISO, prepares the game and plays it, with no command line.
 - A hardware renderer on Metal: 1080p, 1440p or 4K, with optional MetalFX.
 - Widescreen, 480p races, and races that fill a 16:10 screen.
-- Sharp text (optional): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp at 1080p and 4K. They are generated on your Mac and never leave it.
+- Sharp text (always on): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp at 1080p and 4K. They are generated on your Mac and never leave it.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume and every course in Arcade.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
 

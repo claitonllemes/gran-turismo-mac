@@ -614,7 +614,7 @@ impl Launcher {
         .detach();
     }
 
-    /// Opens the game. With "Sharp text" on and no current fonts it makes them first (seconds, in the
+    /// Opens the game. With no current sharp fonts it makes them first (seconds, in the
     /// background); if that fails the game opens without them.
     pub fn play(&mut self, cx: &mut Context<Self>) {
         let (iso, out) = match self.backend.begin_fonts() {

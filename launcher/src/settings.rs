@@ -40,10 +40,6 @@ pub struct Settings {
     /// Off by default, like the other gameplay options (epic #132).
     pub fill_screen: bool,
     pub fullscreen: bool,
-    /// Sharp text (epic #243): the menus' and HUD's fonts drawn from the HD versions `prep fonts` made from the
-    /// player's disc (`PS2_HW_REPLACE=<fonts folder>`, #240). Off until the before and after frames are
-    /// checked, then on by default.
-    pub sharp_text: bool,
     /// Colour grading (#246): the `.cube` file in `luts/` the window shows the picture through, `None` for
     /// none (the default), and how much of it in percent, 10 to 100 (`gt4-run --lut`, `--lut-amount`).
     pub lut: Option<String>,
@@ -88,7 +84,6 @@ impl Default for Settings {
             color32: true,
             fill_screen: false,
             fullscreen: false,
-            sharp_text: false,
             lut: None,
             lut_amount: 100,
             saturation: 100,
@@ -402,9 +397,6 @@ impl Settings {
         if self.fills_screen() {
             parts.push("races fill the screen".into());
         }
-        if self.sharp_text {
-            parts.push("sharp text".into());
-        }
         if let Some(lut) = &self.lut {
             parts.push(format!("LUT {lut} at {}%", self.lut_amount()));
         }
@@ -483,7 +475,6 @@ mod tests {
         assert!(settings.progressive);
         assert!(settings.color32);
         assert!(!settings.fill_screen);
-        assert!(!settings.sharp_text);
         assert!(!settings.fullscreen);
         assert_eq!(settings.controller, Pad::XboxOne);
         assert!(!Settings::default().metalfx);
