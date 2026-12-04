@@ -15,6 +15,7 @@ pub mod iso;
 pub mod kit;
 pub mod labels;
 pub mod manifest;
+pub mod map;
 pub mod microcode;
 pub mod outline;
 pub mod pattern;

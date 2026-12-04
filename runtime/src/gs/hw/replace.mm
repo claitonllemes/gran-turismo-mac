@@ -285,6 +285,8 @@ bool decode_file(const std::string &path, const Entry &e, std::vector<std::uint3
 namespace {
 
 struct Table {
+    id<MTLDevice> device = nil;
+    std::string dir;
     std::vector<std::unique_ptr<Replacement>> all;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> sizes;
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t>, std::vector<Replacement *>> by_clut;
@@ -341,34 +343,54 @@ void load(id<MTLDevice> device, std::string dir, std::vector<Replacement *> todo
 
 }  // namespace
 
+// Entries whose decoded texels are over this many bytes are lazy: the fonts' (1 to 10 MB each) are loaded at start so text never shows the original first; a map tile is
+// 6 MB at 4x and the sixteen are 100 MB, which a race never needs.
+constexpr std::size_t kLazyBytes = 4u << 20;
+
 bool start(id<MTLDevice> device, const std::string &dir) {
     if (g_table) return true;
-    std::ifstream in(dir + "/manifest.tsv", std::ios::binary);
-    if (!in) {
+    std::vector<Entry> entries;
+    bool any = false;
+    for (const char *name : {"manifest.tsv", "manifest.map.tsv"}) {
+        std::ifstream in(dir + "/" + name, std::ios::binary);
+        if (!in) continue;
+        std::stringstream text;
+        text << in.rdbuf();
+        std::string error;
+        if (!parse_manifest(text.str(), entries, error)) {
+            std::fprintf(stderr, "[hw] replacements: %s/%s, %s\n", dir.c_str(), name, error.c_str());
+            return false;
+        }
+        any = true;
+    }
+    if (!any) {
         std::fprintf(stderr, "[hw] replacements: no %s/manifest.tsv\n", dir.c_str());
         return false;
     }
-    std::stringstream text;
-    text << in.rdbuf();
-    std::vector<Entry> entries;
-    std::string error;
-    if (!parse_manifest(text.str(), entries, error)) {
-        std::fprintf(stderr, "[hw] replacements: %s/manifest.tsv, %s\n", dir.c_str(), error.c_str());
-        return false;
-    }
     auto *t = new Table;
+    t->device = device;
+    t->dir = dir;
     std::vector<Replacement *> todo;
     for (Entry &e : entries) {
         auto r = std::make_unique<Replacement>();
         r->e = std::move(e);
+        r->lazy = static_cast<std::size_t>(r->e.width) * r->e.scale * r->e.rows * r->e.scale * 4 > kLazyBytes;
         t->sizes.emplace(r->e.psm, r->e.tw, r->e.th);
         t->by_clut[{r->e.psm, r->e.tw, r->e.th, r->e.clut_key}].push_back(r.get());
-        todo.push_back(r.get());
+        if (!r->lazy) {
+            r->requested.store(true);
+            todo.push_back(r.get());
+        }
         t->all.push_back(std::move(r));
     }
     g_table = t;
     std::thread(load, device, dir, std::move(todo)).detach();
     return true;
+}
+
+void request(Replacement *r) {
+    if (!g_table || !r->lazy || r->requested.exchange(true)) return;
+    std::thread(load, g_table->device, g_table->dir, std::vector<Replacement *>{r}).detach();
 }
 
 bool sized(std::uint32_t psm, std::uint32_t tw, std::uint32_t th) { return g_table && g_table->sizes.count({psm, tw, th}) != 0; }

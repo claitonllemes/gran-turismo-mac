@@ -5,11 +5,11 @@
 //! in GS memory:
 //!
 //! - **Region key**: XXH3-64 (seed 0) of the texture's indices over the
-//!   region, one byte per texel (0..15 for PSMT4), row by row from the
+//!   region, one byte per texel (0..15 for PSMT4, 0..255 for PSMT8), row by row from the
 //!   texture's corner: `width` texels of row 0, then row 1, up to `rows`.
 //! - **CLUT key**: XXH3-64 (seed 0) of the CLUT entries the texture reads, as
 //!   the GS holds them (PSMCT32, GS alpha with 0x80 opaque), each a u32 little
-//!   endian: 16 entries, 64 bytes, for PSMT4.
+//!   endian: 16 entries, 64 bytes, for PSMT4; 256 entries, 1 KiB, for PSMT8 (the GT Mode map, `map.rs`).
 //!
 //! The renderer hashes a new texture whose PSM, TW and TH match an entry,
 //! over that entry's region, and takes the file of the entry whose CLUT key

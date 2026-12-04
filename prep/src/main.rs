@@ -65,6 +65,11 @@ uso: prep <comando> ...
                                       drew (a texture dump of PS2_HW_DUMP_TEXTURES,
                                       #241), by comparing texels; finds the sources
                                       of word pictures (#258)
+  map-source <iso> <out.png>          the GT Mode map picture as the disc holds it
+                                      (1440 x 1080), to be enlarged
+  map <iso> <picture.png> <folder>    cuts the enlarged map (a whole multiple of
+                                      1440 x 1080) into the 16 replacement tiles and
+                                      writes manifest.map.tsv, into the fonts folder
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
@@ -96,6 +101,8 @@ fn main() -> ExitCode {
         ["tex1-find", iso, dump, patterns @ ..] => tex1_find(iso, dump, patterns),
         ["font-score", iso, font, filter @ ..] => font_score(iso, font, filter),
         ["fonts", iso, folder] => fonts(iso, folder),
+        ["map-source", iso, out] => map_source(iso, out),
+        ["map", iso, picture, folder] => map_tiles(iso, picture, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -489,6 +496,28 @@ fn font_match(iso: &str, dumps: &[&str]) -> Result<(), Error> {
             t.area
         );
     }
+    Ok(())
+}
+
+fn map_source(iso: &str, out: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let tiles = prep::map::tiles(&Volume::open(&image)?)?;
+    let (w, h, pixels) = prep::map::assemble(&tiles);
+    std::fs::write(out, prep::png::rgba(w, h, &pixels))?;
+    println!("{out}: {w} x {h}");
+    Ok(())
+}
+
+fn map_tiles(iso: &str, picture: &str, folder: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let tiles = prep::map::tiles(&Volume::open(&image)?)?;
+    let (w, h, pixels) = prep::map::decode_png(&std::fs::read(picture)?)?;
+    let scale = prep::map::write_tiles(&tiles, &pixels, w, h, Path::new(folder))?;
+    println!(
+        "{} tiles at {scale}x ({w} x {h}) and {} in {folder}",
+        tiles.len(),
+        prep::map::MANIFEST
+    );
     Ok(())
 }
 

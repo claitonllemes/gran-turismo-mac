@@ -2196,12 +2196,15 @@ std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t 
     return s.version;
 }
 
-// The replacement for a texture made from GS memory (#240, replace.hpp), or null: an entry with the texture's PSM, TW, TH and CLUT key (16 CT32 entries of a PSMT4 texture)
-// whose region key is the XXH3-64 of the texture's indices over the region. Called once per new texture key, and the indices are read only when the CLUT key matches.
+// The replacement for a texture made from GS memory (#240, replace.hpp), or null: an entry with the texture's PSM, TW, TH and CLUT key (16 CT32 entries of a PSMT4 texture, 256 of a
+// PSMT8 one: the GT Mode map's tiles) whose region key is the XXH3-64 of the texture's indices over the region. Called once per new texture key, and the indices are read only
+// when the CLUT key matches.
 const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t *clut) {
     Draws &D = *g;
-    if (c.tpsm != PSMT4 || c.cpsm != PSMCT32 || c.mxl || !hwreplace::sized(c.tpsm, c.tw, c.th)) return nullptr;
-    const auto cands = hwreplace::candidates(c.tpsm, c.tw, c.th, hwreplace::xxh3_64(clut + (c.csa & 15u) * 16u, 16 * 4));
+    const bool t8 = c.tpsm == PSMT8;
+    if ((c.tpsm != PSMT4 && !t8) || c.cpsm != PSMCT32 || c.mxl || !hwreplace::sized(c.tpsm, c.tw, c.th)) return nullptr;
+    const std::uint32_t *entries = t8 ? clut : clut + (c.csa & 15u) * 16u, n = t8 ? 256u : 16u;
+    const auto cands = hwreplace::candidates(c.tpsm, c.tw, c.th, hwreplace::xxh3_64(entries, n * 4));
     std::vector<std::uint8_t> &idx = D.repl_indices;
     std::uint32_t width = 0, rows = 0;
     for (hwreplace::Replacement *r : cands) {
@@ -2213,7 +2216,8 @@ const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t 
                 if (o->e.width == width) rows = std::max(rows, o->e.rows);
             idx.resize(static_cast<std::size_t>(width) * rows);
             for (std::uint32_t y = 0; y < rows; ++y)
-                for (std::uint32_t x = 0; x < width; ++x) idx[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(read_pixel(PSMT4, c.tbp, c.tbw, x, y) & 15u);
+                for (std::uint32_t x = 0; x < width; ++x)
+                    idx[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(read_pixel(c.tpsm, c.tbp, c.tbw, x, y) & (t8 ? 255u : 15u));
             ++D.totals.repl_hashed;
         }
         const std::uint64_t key = hwreplace::xxh3_64(idx.data(), static_cast<std::size_t>(width) * r->e.rows);
@@ -2221,6 +2225,7 @@ const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t 
             ++D.totals.repl_matched;
             if (!r->said_match) std::fprintf(stderr, "[hw] replacement %s: matched (TBP %X)\n", r->e.file.c_str(), c.tbp);
             r->said_match = true;
+            hwreplace::request(r);
             return r;
         }
         if (!r->said_miss) std::fprintf(stderr, "[hw] replacement %s: the CLUT matches, the region key is %016llx (TBP %X)\n", r->e.file.c_str(), static_cast<unsigned long long>(key), c.tbp);

@@ -5,6 +5,66 @@ pub fn rgba(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
     encode(width, height, 6, 4, pixels)
 }
 
+/// Like [`rgba`] for photographs and large pictures: each row takes the PNG filter (none, Sub, Up, Average, Paeth) that
+/// leaves the smallest sum of absolute bytes, and the deflate is at its strongest. Several times slower, and a map tile
+/// takes about 80% of the bytes.
+pub fn rgba_small(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
+    assert_eq!(pixels.len(), width * height * 4);
+    let row = width * 4;
+    let mut raw = Vec::with_capacity((row + 1) * height);
+    let mut tries: [Vec<u8>; 5] = std::array::from_fn(|_| vec![0u8; row]);
+    let zero = vec![0u8; row];
+    for y in 0..height {
+        let line = &pixels[y * row..(y + 1) * row];
+        let prior = if y > 0 {
+            &pixels[(y - 1) * row..y * row]
+        } else {
+            &zero[..]
+        };
+        for x in 0..row {
+            let a = if x >= 4 { line[x - 4] } else { 0 } as i32;
+            let b = prior[x] as i32;
+            let c = if x >= 4 { prior[x - 4] } else { 0 } as i32;
+            let p = a + b - c;
+            let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+            let paeth = if pa <= pb && pa <= pc {
+                a
+            } else if pb <= pc {
+                b
+            } else {
+                c
+            };
+            let v = line[x];
+            tries[0][x] = v;
+            tries[1][x] = v.wrapping_sub(a as u8);
+            tries[2][x] = v.wrapping_sub(b as u8);
+            tries[3][x] = v.wrapping_sub(((a + b) / 2) as u8);
+            tries[4][x] = v.wrapping_sub(paeth as u8);
+        }
+        let cost = |t: &Vec<u8>| {
+            t.iter()
+                .map(|&v| (v as i8).unsigned_abs() as u64)
+                .sum::<u64>()
+        };
+        let best = (0..5).min_by_key(|&f| cost(&tries[f])).unwrap();
+        raw.push(best as u8);
+        raw.extend_from_slice(&tries[best]);
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend((width as u32).to_be_bytes());
+    header.extend((height as u32).to_be_bytes());
+    header.extend([8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &header);
+    chunk(
+        &mut out,
+        b"IDAT",
+        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9),
+    );
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 pub fn grey(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
     encode(width, height, 0, 1, pixels)
 }

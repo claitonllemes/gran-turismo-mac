@@ -13,8 +13,8 @@
 
 // Texture replacement (#240, epic #243): textures the game draws are replaced by pictures `prep fonts` (#242) generated from the player's disc, found by content.
 //
-// The manifest (`prep/src/manifest.rs` is the reference) lists entries: PSM, TEX0's TW and TH, a region (width and rows from the texture's corner), the XXH3-64 of the
-// texture's indices over that region (one byte per texel, row by row), the XXH3-64 of the 16 CT32 CLUT entries the texture reads (u32 little endian), the replacement's
+// The manifest (`prep/src/manifest.rs` is the reference) lists entries: PSM (PSMT4 or PSMT8), TEX0's TW and TH, a region (width and rows from the texture's corner), the XXH3-64 of the
+// texture's indices over that region (one byte per texel, row by row), the XXH3-64 of the 16 (PSMT4) or 256 (PSMT8) CT32 CLUT entries the texture reads (u32 little endian), the replacement's
 // scale and its file: an RGBA PNG of the region at that scale, the CLUT applied, straight alpha with 255 for the GS's 0x80.
 //
 // The renderer hashes a texture it makes from GS memory when its PSM, TW, TH and CLUT key are an entry's, once per new texture key (draw.mm, `replacement_for`), and reads
@@ -45,10 +45,15 @@ struct Replacement {
     id<MTLTexture> tex = nil;           // private RGBA8Uint, width * scale x rows * scale; set before `ready`
     std::atomic<bool> ready{false};
     bool said_match = false, said_miss = false;  // the drawing thread printed its first match, its first CLUT match with another region key
+    bool lazy = false;                           // a big picture (the GT Mode map's tiles, 100 MB of texels in all): loaded when first matched, not at start
+    std::atomic<bool> requested{false};          // its load has been started
 };
 
-// Reads `dir`/manifest.tsv and loads its files on a thread of their own. False (printed) when there is no manifest or it does not parse; nothing is replaced then.
+// Reads `dir`/manifest.tsv (the fonts) and `dir`/manifest.map.tsv (the GT Mode map, `prep map`), either may be missing, and loads their files on a thread of their own
+// (a lazy entry's, when `request` is called for it). False (printed) when there is no manifest or it does not parse; nothing is replaced then.
 bool start(id<MTLDevice> device, const std::string &dir);
+// Starts loading a lazy entry's file (once); the drawing thread calls it when it matches a texture to the entry. A no-op for the other entries.
+void request(Replacement *r);
 // Whether some entry has this PSM and size: the test before a CLUT key is hashed.
 bool sized(std::uint32_t psm, std::uint32_t tw, std::uint32_t th);
 // The entries with this PSM, size and CLUT key (usually one); empty when none.

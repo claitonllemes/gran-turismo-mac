@@ -141,6 +141,9 @@ history before the commit that shortened it (#259).
   the original until its file is ready. Inside the region the replacement is read bilinear at the fragment's UVs (no
   sprite point rule, or text stays at the GS pixel's size); outside it, the decoded texture with the GS's rules.
   Checked runs never replace. `replace-check [folder]` tests the XXH3, the manifest reader and a folder's files.
+  PSMT8 works the same with the 256 CLUT entries (the GT Mode map's 16 tiles, `prep map`, `manifest.map.tsv` beside
+  `manifest.tsv`). An entry whose decoded texels are over 4 MB is lazy: its file loads when a texture first matches it
+  (`hwreplace::request`), so a race never holds the map's 100 MB.
 
 ## Frame recording and batching (#86, #91, #99, #103, #124, #237)
 
