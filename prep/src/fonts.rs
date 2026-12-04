@@ -19,7 +19,7 @@ use crate::{Result, invalid};
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit).
-pub const REVISION: u32 = 3;
+pub const REVISION: u32 = 4;
 
 /// Whether `dir` holds fonts made by this revision of the generator.
 pub fn is_current(dir: &Path) -> bool {
@@ -67,6 +67,50 @@ pub const OUTLINES: &[(&str, &[(&str, &str)])] = &[
     (
         "system.hn_20R",
         &[("HelveticaNeue.ttc", "HelveticaNeue-Medium")],
+    ),
+    // The HUD's italic digits (FC) are GT4's own drawing; Avenir Next Condensed's italics are
+    // the nearest on a Mac (scores 0.6-0.74 over the digits; `prep font-score`).
+    (
+        "system.FC_26",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-DemiBoldItalic",
+        )],
+    ),
+    (
+        "race.FC_26",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-DemiBoldItalic",
+        )],
+    ),
+    (
+        "system.FC_48",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-BoldItalic",
+        )],
+    ),
+    (
+        "race.FC_48",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-BoldItalic",
+        )],
+    ),
+    (
+        "race.FC_20",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-BoldItalic",
+        )],
+    ),
+    (
+        "race.FC_16",
+        &[(
+            "Avenir Next Condensed.ttc",
+            "AvenirNextCondensed-BoldItalic",
+        )],
     ),
 ];
 

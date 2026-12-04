@@ -658,7 +658,13 @@ fn font_score(iso: &str, name: &str, filter: &[&str]) -> Result<(), Error> {
                     if !filter.iter().all(|f| lower.contains(&f.to_lowercase())) {
                         continue;
                     }
-                    if let Ok(fit) = prep::sharp::score_outline(&font, &atlas, &face) {
+                    let fit = prep::sharp::score_outline(&font, &atlas, &face);
+                    if let Err(e) = &fit {
+                        if std::env::var_os("SCORE_ERRORS").is_some() {
+                            eprintln!("{label}: {e}");
+                        }
+                    }
+                    if let Ok(fit) = fit {
                         results.lock().unwrap().push((
                             fit.score,
                             format!(

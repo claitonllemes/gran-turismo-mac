@@ -269,11 +269,50 @@ fn transform_1d(f: &[f64]) -> Vec<f64> {
 /// growth in texels.
 fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
     let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
-    let limit = (rim * GRID as f32).powi(2);
     let mut fill = vec![0f32; width * height];
     let mut ring = vec![0f32; width * height];
     let offset = PAD * GRID;
     let per = 1.0 / (SS * SS) as f32;
+    let rows = shape.inside.len() / shape.columns;
+    // The rim is the union of discs centred on the fill, each no larger than
+    // the distance from its centre to the glyph's box: the rim tapers where
+    // the fill lies close to the box edge instead of being cut flat there
+    // (the game cannot draw outside the box). Quantised in steps of radius.
+    let reach = rim * GRID as f32;
+    let (box_w, box_h) = (
+        (glyph.width as usize * GRID) as f32,
+        (glyph.height as usize * GRID) as f32,
+    );
+    let room = |cell: usize| -> f32 {
+        let (x, y) = (
+            (cell % shape.columns) as f32 + 0.5 - offset as f32,
+            (cell / shape.columns) as f32 + 0.5 - offset as f32,
+        );
+        x.min(box_w - x).min(y).min(box_h - y).max(0.0)
+    };
+    let mut near: Vec<bool> = shape.inside.clone();
+    let steps = 12usize;
+    if reach > 0.0 {
+        let rooms: Vec<f32> = (0..rows * shape.columns).map(room).collect();
+        for k in 1..=steps {
+            let radius = reach * k as f32 / steps as f32;
+            let seeds: Vec<bool> = shape
+                .inside
+                .iter()
+                .zip(&rooms)
+                .map(|(&i, &r)| i && r >= radius)
+                .collect();
+            if !seeds.contains(&true) {
+                continue;
+            }
+            let d = distance_squared(&seeds, shape.columns, rows);
+            for (n, &dist) in near.iter_mut().zip(&d) {
+                if dist <= radius * radius {
+                    *n = true;
+                }
+            }
+        }
+    }
     for py in 0..height {
         for px in 0..width {
             let (mut f, mut r) = (0.0, 0.0);
@@ -284,7 +323,7 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
                     if shape.inside[cell] {
                         f += per;
                     }
-                    if shape.distance[cell] <= limit {
+                    if near[cell] {
                         r += per;
                     }
                 }
@@ -463,6 +502,36 @@ fn outline_shape(
     )
 }
 
+/// How far (texels) an outline may run past the original's ink before it is not used.
+const SLACK: f32 = 1.5;
+
+/// Whether an outline placed over a glyph stays within [`SLACK`] texels of the original's ink
+/// on every side: the rim is drawn around the fill inside the glyph's box, so a letter
+/// that is longer or wider than the original would leave no room for it (a slash that
+/// runs on past the original's ends is drawn without its rim there).
+fn stays_in_ink(inside: &[bool], columns: usize, original: &[f32], glyph: &Glyph) -> bool {
+    let Some((x0, y0, x1, y1)) = ink_bounds(glyph, original) else {
+        return true;
+    };
+    let offset = (PAD * GRID) as f32;
+    let (mut a, mut b, mut c, mut d) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for i in (0..inside.len()).filter(|&i| inside[i]) {
+        let (x, y) = ((i % columns) as f32, (i / columns) as f32);
+        a = a.min(x);
+        b = b.min(y);
+        c = c.max(x + 1.0);
+        d = d.max(y + 1.0);
+    }
+    if a > c {
+        return true;
+    }
+    let texel = |v: f32| (v - offset) / GRID as f32;
+    texel(a) >= x0 - SLACK
+        && texel(b) >= y0 - SLACK
+        && texel(c) <= x1 + SLACK
+        && texel(d) <= y1 + SLACK
+}
+
 /// Ink bounds of the original (texels from the box corner, coverage of at
 /// least a quarter): x0, y0, x1, y1.
 fn ink_bounds(glyph: &Glyph, original: &[f32]) -> Option<(f32, f32, f32, f32)> {
@@ -633,13 +702,18 @@ fn outline_fit(
         })
         .collect();
     // First guess: the original H's rows with coverage of at least half, over the outline's H.
-    let reference = glyphs
-        .iter()
-        .find(|(g, o, ..)| g.code == u16::from(b'H') && o.is_some())
+    // A digits-only font (the HUD's) has no H: a digit, as tall as the capitals, does as well.
+    let reference = [b'H', b'0', b'8', b'1', b'2']
+        .into_iter()
+        .find_map(|c| {
+            glyphs
+                .iter()
+                .find(|(g, o, ..)| g.code == u16::from(c) && o.is_some())
+        })
         .ok_or_else(|| {
             invalid(crate::i18n::t(
-                "a fonte não tem um H para medir a fonte de contorno",
-                "the font has no H to size the outline font by",
+                "a fonte não tem um H nem um dígito para medir a fonte de contorno",
+                "the font has no H or digit to size the outline font by",
             ))
         })?;
     let (glyph, outline, cov, _) = reference;
@@ -730,7 +804,7 @@ fn outline_fit(
                 };
                 let (inside, columns, rows, score) = outline_shape(outline, g, cov, place, GRID);
                 scores.push((g.code, score));
-                if score >= MIN_OUTLINE_SCORE {
+                if score >= MIN_OUTLINE_SCORE && stays_in_ink(&inside, columns, cov, g) {
                     total += score;
                     drawn += 1;
                     return (*g, shape_of(inside, columns, rows), true);
