@@ -12,6 +12,7 @@ pub mod gsmem;
 pub mod i18n;
 pub mod iso;
 pub mod kit;
+pub mod manifest;
 pub mod microcode;
 pub mod pattern;
 pub mod pipeline;

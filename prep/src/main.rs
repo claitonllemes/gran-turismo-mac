@@ -49,7 +49,10 @@ uso: prep <comando> ...
                                       atlas and its textures
   font-atlas <iso> <folder>           decodes each font's atlas as the GS reads it:
                                       <file>-<font>.pgm (index x 17 over the region)
-                                      and .clut (each texture's 16 colours)";
+                                      and .clut (each texture's 16 colours)
+  font-keys <iso>                     the replacement manifest of every font atlas
+                                      (content keys, region, one line per CLUT
+                                      variant), as the renderer would read it";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -69,6 +72,7 @@ fn main() -> ExitCode {
         ["vol", iso] => vol(iso),
         ["font-info", iso] => font_info(iso),
         ["font-atlas", iso, folder] => font_atlas(iso, folder),
+        ["font-keys", iso] => font_keys(iso),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -299,6 +303,53 @@ fn font_atlas(iso: &str, folder: &str) -> Result<(), Error> {
         }
     }
     println!("{count} atlases in {folder}");
+    Ok(())
+}
+
+fn font_keys(iso: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    let mut entries: Vec<prep::manifest::Entry> = Vec::new();
+    let mut repeated = 0;
+    // The US program's files first, so a font the Korean and Taiwanese files repeat is named
+    // after them.
+    let mut files: Vec<_> = volume
+        .files()
+        .iter()
+        .filter(|f| pattern::matches("font/*.fnt", &f.path))
+        .collect();
+    files.sort_by_key(|f| {
+        (
+            f.path.starts_with("font/kr_") || f.path.starts_with("font/tw_"),
+            &f.path,
+        )
+    });
+    for file in files {
+        let stem = Path::new(&file.path)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        for font in prep::font::parse(&volume.read(file)?)? {
+            let atlas = prep::gsmem::decode_atlas4(&font.texture)?;
+            let name = |variant: usize| format!("{stem}.{}.{variant}.png", font.name);
+            for entry in prep::manifest::atlas_entries(&font.texture.textures, &atlas, 4, name) {
+                let same = |e: &prep::manifest::Entry| {
+                    (e.region_key, e.clut_key) == (entry.region_key, entry.clut_key)
+                };
+                if entries.iter().any(same) {
+                    repeated += 1;
+                } else {
+                    entries.push(entry);
+                }
+            }
+        }
+    }
+    print!("{}", prep::manifest::write(&entries));
+    eprintln!(
+        "{} entries, {repeated} repeated in another file left out",
+        entries.len()
+    );
     Ok(())
 }
 

@@ -257,6 +257,7 @@ fn players_disc() {
 fn players_disc_atlases() {
     use prep::gsmem::decode_atlas4;
     use prep::iso::Image;
+    use prep::manifest;
     use prep::vol::Volume;
 
     let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
@@ -265,7 +266,7 @@ fn players_disc_atlases() {
         .map(|dir| read_dump(&dir));
     let image = Image::open(iso).unwrap();
     let volume = Volume::open(&image).unwrap();
-    let mut found = Vec::new();
+    let (mut found, mut cluts) = (Vec::new(), 0);
     for file in volume
         .files()
         .iter()
@@ -284,26 +285,51 @@ fn players_disc_atlases() {
             }
             assert!(atlas.cluts.iter().all(|c| c[0] >> 24 == 0), "{}", f.name);
             if let Some(dump) = &dump {
-                let region = atlas.indices.iter().map(|i| i * 17).collect::<Vec<u8>>();
+                // The keys over what the runtime decoded: the dump's indices over the
+                // region, and the CLUTs it drew the texture with.
                 let width = atlas.width as usize;
-                if dump
+                let size = width * atlas.rows as usize;
+                let entries =
+                    manifest::atlas_entries(&f.texture.textures, &atlas, 4, |v| v.to_string());
+                for texture in dump
                     .iter()
-                    .any(|(w, pixels)| *w == width && pixels.starts_with(&region))
+                    .filter(|t| t.width == width && t.indices.len() >= size)
                 {
+                    if manifest::region_key(&texture.indices[..size]) != entries[0].region_key {
+                        continue;
+                    }
+                    for clut in &texture.cluts {
+                        let key = manifest::clut_key(clut);
+                        assert!(
+                            entries.iter().any(|e| e.clut_key == key),
+                            "{}: drawn with a CLUT not in the font",
+                            f.name
+                        );
+                        cluts += 1;
+                    }
                     found.push(format!("{}:{}", file.path, f.name));
                 }
             }
         }
     }
     if dump.is_some() {
-        eprintln!("atlases found in the dump: {found:?}");
+        found.dedup();
+        eprintln!("keys found in the dump: {found:?}, {cluts} CLUTs drawn");
         assert!(!found.is_empty(), "no atlas of the disc in the dump");
     }
 }
 
-/// The indexed PNGs of a texture dump: width and grey pixels (index x 17).
-fn read_dump(dir: &str) -> Vec<(usize, Vec<u8>)> {
+/// A PSMT4 texture of a texture dump: its width, its indices over the whole
+/// texture and the CLUTs it was drawn with.
+struct Dumped {
+    width: usize,
+    indices: Vec<u8>,
+    cluts: Vec<Vec<u32>>,
+}
+
+fn read_dump(dir: &str) -> Vec<Dumped> {
     let list = std::fs::read_to_string(format!("{dir}/textures.tsv")).unwrap();
+    let cluts = std::fs::read_to_string(format!("{dir}/cluts.tsv")).unwrap();
     let mut out = Vec::new();
     for line in list.lines().skip(1) {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -313,7 +339,23 @@ fn read_dump(dir: &str) -> Vec<(usize, Vec<u8>)> {
         let Ok(png) = std::fs::read(format!("{dir}/{}.png", fields[0])) else {
             continue;
         };
-        out.push(grey_png(&png));
+        let (width, grey) = grey_png(&png);
+        let cluts = cluts
+            .lines()
+            .skip(1)
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .filter(|c| c[0] == fields[0])
+            .map(|c| {
+                c[6].split(',')
+                    .map(|v| u32::from_str_radix(v, 16).unwrap())
+                    .collect()
+            })
+            .collect();
+        out.push(Dumped {
+            width,
+            indices: grey.iter().map(|g| g / 17).collect(),
+            cluts,
+        });
     }
     out
 }
