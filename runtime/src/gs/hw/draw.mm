@@ -2,6 +2,7 @@
 
 #include "metal.hpp"
 #include "pages.hpp"
+#include "replace.hpp"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -290,6 +291,8 @@ inline int wrap_coord(int v, int size, uint mode, uint mn, uint mx) {
 //      at its own resolution.
 //   4  the target the draw draws into, each fragment reading its own pixel (#129): a 1:1 point-sampled sprite whose in-place read (3) would land on the fragment's own
 //      target pixel at this scale. The texel is the framebuffer fetch (Mem::dst), so the draw needs no copy of the region and does not end the pass.
+//   5  a replacement (#240, replace.hpp) over its manifest's region, in src[0] (su[0]: RGBA8 at src[0].sx times the region, width src[0].w, rows src[0].h); the texture of 0
+//      everywhere else.
 // A source: a target's texture with its GS layout. kind: 0 32-bit colour (CT32, and CT24, whose alpha is GS memory's byte above), 1 CT16, 2 CT16S, 3 Z32 (integer), 4 Z24,
 // 5 Z16, 6 Z16S (Depth32Float), 7 a CLUT snapshot (entry i at (i, 0), 1x). (ox, oy) is where the texture starts in the target's scaled pixels (a copy of a region).
 struct Src { uint bp, bw, kind, w, h; float sx, sy; int ox, oy; };
@@ -498,6 +501,36 @@ inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, 
     return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
 }
 
+// kTsrc 5 (#240): replacement texel (X, Y), in its own texels (k per texel of the original). The GS's wrap and clamp move the original texel it belongs to, the place in it
+// stays; a texel outside the region is the original's (tex).
+inline uint4 repl_texel(texture2d<uint> tex, int X, int Y, int k, constant Draw &d, St s, thread const Mem &m) {
+    constant Src &r = m.w->src[0];
+    const int tx = X >= 0 ? X / k : (X + 1) / k - 1, ty = Y >= 0 ? Y / k : (Y + 1) / k - 1;   // floor division
+    const int ux = wrap_coord(tx, int(d.texw), s.wms, d.minu, d.maxu), uy = wrap_coord(ty, int(d.texh), s.wmt, d.minv, d.maxv);
+    if (uint(ux) < r.w && uint(uy) < r.h) return m.u[0].read(uint2(uint(ux * k + (X - tx * k)), uint(uy * k + (Y - ty * k))));
+    return tex.read(uint2(uint(ux), uint(uy)));
+}
+
+// kTsrc 5: a sample whose texel (under (u, v), the UVs of the GS's rules) is outside the region is the original's, read as tsrc 0. Inside, the replacement is read bilinear,
+// whatever MMAG asks, at (ru, rv): the UVs at the fragment, never moved to the GS pixel's centre (a sprite's point rule, #60), so the picture keeps its detail above 1x.
+inline int4 repl_sample(texture2d<uint> tex, float ru, float rv, float u, float v, constant Draw &d, St s, thread const Mem &m) {
+    constant Src &r = m.w->src[0];
+    const int ox = wrap_coord(int(floor(u + 0.00390625)), int(d.texw), s.wms, d.minu, d.maxu), oy = wrap_coord(int(floor(v + 0.00390625)), int(d.texh), s.wmt, d.minv, d.maxv);
+    if (uint(ox) >= r.w || uint(oy) >= r.h) {
+        St o = s;
+        o.tsrc = 0u;
+        return tex_sample(tex, u, v, d, o, m);
+    }
+    const int k = int(r.sx);
+    const float2 p = float2(ru, rv) * float(k) - 0.5;
+    const int2 x0 = int2(floor(p));
+    const float2 f = p - float2(x0);
+    const float4 c00 = float4(repl_texel(tex, x0.x, x0.y, k, d, s, m)), c10 = float4(repl_texel(tex, x0.x + 1, x0.y, k, d, s, m));
+    const float4 c01 = float4(repl_texel(tex, x0.x, x0.y + 1, k, d, s, m)), c11 = float4(repl_texel(tex, x0.x + 1, x0.y + 1, k, d, s, m));
+    const float4 top = c00 + (c10 - c00) * f.x, bottom = c01 + (c11 - c01) * f.x;
+    return int4(clamp(top + (bottom - top) * f.y + 0.5, 0.0, 255.0));
+}
+
 // One level of a mipmapped texture (the texture's level `lv`): the wrap size and the CLAMP region halve with the level, as in the CPU renderer's Level.
 inline uint4 tex_fetch_l(texture2d<uint> tex, int x, int y, uint lv, constant Draw &d, St s, thread const Mem &m) {
     const int w = max(int(d.texw) >> lv, 1), h = max(int(d.texh) >> lv, 1);
@@ -605,15 +638,21 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     int r = int(c.r + bias), g = int(c.g + bias), b = int(c.b + bias), a = int(c.a + bias);
     if (s.tme) {
         float u, v;
+        float ru = 0.0, rv = 0.0;   // kTsrc 5: the UVs at the fragment itself (in.stq, not moved)
         if (s.fst) {
             u = istq.x / 16.0;
             v = istq.y / 16.0;
+            ru = in.stq.x / 16.0;
+            rv = in.stq.y / 16.0;
         } else {
             const float q = istq.z != 0.0 ? istq.z : 1.0;
             u = istq.x / q * float(d.texw);
             v = istq.y / q * float(d.texh);
+            const float rq = in.stq.z != 0.0 ? in.stq.z : 1.0;
+            ru = in.stq.x / rq * float(d.texw);
+            rv = in.stq.y / rq * float(d.texh);
         }
-        const int4 t = s.mip ? tex_sample_mip(tex, u, v, lq, d, s, m) : tex_sample(tex, u, v, d, s, m);
+        const int4 t = s.mip ? tex_sample_mip(tex, u, v, lq, d, s, m) : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m) : tex_sample(tex, u, v, d, s, m);
         if (s.tfx == 0) {
             r = clamp255((t.r * r) >> 7);
             g = clamp255((t.g * g) >> 7);
@@ -1298,6 +1337,7 @@ struct Totals {
     std::uint64_t tex_key_ns = 0, tex_loop_ns = 0, tex_up_ns = 0, tex_loop_px = 0;
     struct TexFrame { std::uint64_t frame, key_ns, loop_ns, up_ns, hits, misses, px; };
     std::vector<TexFrame> tex_frames;
+    std::uint64_t repl_hashed = 0, repl_matched = 0, repl_draws = 0;  // #240: textures whose region was hashed, those that matched an entry, draws that read a replacement
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
     std::map<std::uint32_t, std::uint64_t> by_tpsm;
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
@@ -1427,6 +1467,7 @@ struct Draws {
         std::shared_ptr<const std::vector<std::uint32_t>> pixels;
         std::uint32_t w = 0, h = 0;
         std::uint32_t max_alpha = 0;  // the largest texel alpha, to know whether As can pass 0x80 (a fixed-function blend needs C <= 1)
+        const hwreplace::Replacement *repl = nullptr;  // #240: the replacement whose keys this texture has; drawn with it (kTsrc 5) once its file is loaded
     };
     std::unordered_map<std::uint64_t, TexEntry> textures;
     std::size_t texture_bytes = 0;
@@ -1493,6 +1534,8 @@ struct Draws {
     id<MTLCommandBuffer> up_cb = nil;
     id<MTLBlitCommandEncoder> up_blit = nil;
     bool no_up_cb = false;  // PS2_HW_NO_UPCB=1: uploads back in the pass sequence (blit_enc)
+    bool replace = false;   // #240: PS2_HW_REPLACE=<folder> has a manifest (PS2_HW_NO_REPLACE=1 off)
+    std::vector<std::uint8_t> repl_indices;  // #240: a region's indices, reused
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
     id<MTLComputePipelineState> load_cs = nil;
     id<MTLRenderPipelineState> load_pso_zi = nil;  // Z32 pages written from a fragment inside a draw pass (#92)
@@ -2153,6 +2196,39 @@ std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t 
     return s.version;
 }
 
+// The replacement for a texture made from GS memory (#240, replace.hpp), or null: an entry with the texture's PSM, TW, TH and CLUT key (16 CT32 entries of a PSMT4 texture)
+// whose region key is the XXH3-64 of the texture's indices over the region. Called once per new texture key, and the indices are read only when the CLUT key matches.
+const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t *clut) {
+    Draws &D = *g;
+    if (c.tpsm != PSMT4 || c.cpsm != PSMCT32 || c.mxl || !hwreplace::sized(c.tpsm, c.tw, c.th)) return nullptr;
+    const auto cands = hwreplace::candidates(c.tpsm, c.tw, c.th, hwreplace::xxh3_64(clut + (c.csa & 15u) * 16u, 16 * 4));
+    std::vector<std::uint8_t> &idx = D.repl_indices;
+    std::uint32_t width = 0, rows = 0;
+    for (hwreplace::Replacement *r : cands) {
+        if (r->e.width != width || r->e.rows > rows) {
+            // The indices over the widest region of the candidates with this width (one read for entries that share a texture size and width, #242).
+            width = r->e.width;
+            rows = 0;
+            for (const hwreplace::Replacement *o : cands)
+                if (o->e.width == width) rows = std::max(rows, o->e.rows);
+            idx.resize(static_cast<std::size_t>(width) * rows);
+            for (std::uint32_t y = 0; y < rows; ++y)
+                for (std::uint32_t x = 0; x < width; ++x) idx[static_cast<std::size_t>(y) * width + x] = static_cast<std::uint8_t>(read_pixel(PSMT4, c.tbp, c.tbw, x, y) & 15u);
+            ++D.totals.repl_hashed;
+        }
+        const std::uint64_t key = hwreplace::xxh3_64(idx.data(), static_cast<std::size_t>(width) * r->e.rows);
+        if (key == r->e.region_key) {
+            ++D.totals.repl_matched;
+            if (!r->said_match) std::fprintf(stderr, "[hw] replacement %s: matched (TBP %X)\n", r->e.file.c_str(), c.tbp);
+            r->said_match = true;
+            return r;
+        }
+        if (!r->said_miss) std::fprintf(stderr, "[hw] replacement %s: the CLUT matches, the region key is %016llx (TBP %X)\n", r->e.file.c_str(), static_cast<unsigned long long>(key), c.tbp);
+        r->said_miss = true;
+    }
+    return nullptr;
+}
+
 // The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by TEX0, TEXA, the CLUT and the contents of its pages.
 // With mipmaps (c.mxl > 0) every level is decoded from its own place (MIPTBP1/2) into the texture's levels. Returns null when the texture could not be made.
 // `clut`: the 512 CLUT values to apply. `indices`: the CLUT indices instead, for a palette read on the GPU (#82; the key then has no CLUT). `upload` false keeps only the pixels
@@ -2262,6 +2338,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     e.h = h;
     e.max_alpha = max_alpha;
     if (keep_pixels || check) e.pixels = level_pixels[0];
+    else if (D.replace && !indices) e.repl = replacement_for(c, clut);
     D.totals.tex_up_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t1).count();
     D.totals.tex_decode_us += static_cast<std::uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
     return &e;
@@ -3613,6 +3690,9 @@ void convert_pages(Target &t, const PageSet &pages) {
     }
 }
 
+// kTsrc 5 (#240): a replacement read over its region, the texture decoded from GS memory elsewhere. It reads no target.
+constexpr std::uint32_t kTsrcReplace = 5;
+
 // Where a textured draw's texels come from.
 struct TexPlan {
     std::uint32_t tsrc = 0;            // the MSL's kTsrc
@@ -3921,6 +4001,14 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         pl.tsrc = pl.clut_drawn ? 1u : 0u;
         pl.tex = texture_for(c, checked, D.clut_values, pl.clut_drawn);
         T.x_indexed += pl.clut_drawn;
+        if (pl.tex && pl.tex->repl && !checked && pl.tex->repl->ready.load(std::memory_order_acquire)) {
+            // #240: the replacement over its region, the decoded texture elsewhere (kTsrc 5).
+            const hwreplace::Entry &e = pl.tex->repl->e;
+            pl.tsrc = kTsrcReplace;
+            pl.srcs[0] = pl.tex->repl->tex;
+            w.src[0] = {0, 0, 3, e.width, e.rows, static_cast<float>(e.scale), static_cast<float>(e.scale), 0, 0};
+            ++T.repl_draws;
+        }
         w.tsrc = pl.tsrc;
         return pl.tex != nullptr;
     };
@@ -4650,6 +4738,9 @@ void pipeline_report() {
     const Totals &T = g->totals;
     std::fprintf(stderr, "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
                  static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
+    if (g->replace)
+        std::fprintf(stderr, "[hw] replacements (#240): %llu texture regions hashed, %llu textures matched, %llu draws read a replacement\n", static_cast<unsigned long long>(T.repl_hashed),
+                     static_cast<unsigned long long>(T.repl_matched), static_cast<unsigned long long>(T.repl_draws));
 }
 
 // Where the pipelines' binary archive lives (Caches/GT4/hw-draw-<hash of the MSL source>.archive), or nil without a caches folder.
@@ -4686,6 +4777,8 @@ bool start(const Options &o) {
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
         d->no_up_cb = std::getenv("PS2_HW_NO_UPCB") != nullptr;
+        // Texture replacement (#240): the launcher's "Sharp text" sets PS2_HW_REPLACE to the folder `prep fonts` wrote (#242).
+        if (const char *e = std::getenv("PS2_HW_REPLACE"); e && *e && !std::getenv("PS2_HW_NO_REPLACE")) d->replace = hwreplace::start(d->device, e);
         if (const char *e = std::getenv("PS2_HW_EARLY")) d->early_calls = std::strtoull(e, nullptr, 10);
         if (std::getenv("PS2_HW_ETIME")) {
             // Per-encoder GPU timestamps (#94): the report is printed by finish().
@@ -5345,7 +5438,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             }
             p.reads = plan.reads;
             p.clut_drawn = plan.clut_drawn;
-            if (plan.tsrc >= 2) {
+            if (plan.tsrc >= 2 && plan.tsrc != kTsrcReplace) {
                 PageSet written = color_pages;
                 if (zt && !c.zmsk) written |= z_pages;
                 const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
@@ -5474,7 +5567,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
             rect_mark(D.def_w, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
             if (zt) rect_mark(D.def_r, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-            if (plan.tsrc >= 2) rect_mark(D.def_r, c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
+            if (plan.tsrc >= 2 && plan.tsrc != kTsrcReplace) rect_mark(D.def_r, c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
         };
 
         const double sx = D.options.scale_x, sy = D.options.scale_y;

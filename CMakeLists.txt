@@ -55,6 +55,7 @@ add_library(ps2runtime STATIC
     runtime/src/gs/hw/proto.mm
     runtime/src/gs/hw/metal.mm
     runtime/src/gs/hw/draw.mm
+    runtime/src/gs/hw/replace.mm
     runtime/src/iop/cpu.cpp
     runtime/src/iop/kernel.cpp
     runtime/src/iop/libs.cpp
@@ -69,10 +70,10 @@ target_include_directories(ps2runtime PUBLIC runtime/include)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 # Metal and MetalFX are Objective-C only: the hardware renderer's files are Objective-C++ with ARC. They stay CXX
 # sources so that enabling OBJCXX does not also change how SDL2 compiles its .m files.
-set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_link_libraries(ps2runtime PUBLIC
     "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation"
-    "-framework IOKit" "-framework IOSurface" objc)
+    "-framework IOKit" "-framework IOSurface" "-framework ImageIO" "-framework CoreGraphics" objc)
 
 # Static SDL2: gt4-run depends on no library outside the system
 FetchContent_Declare(sdl2
@@ -111,6 +112,10 @@ target_link_libraries(gt4hooks PRIVATE ps2runtime)
 # gs-replay: runs a GS capture (PS2_GS_RECORD, #66) without the game
 add_executable(gs-replay runtime/tools/gs_replay.cpp)
 target_link_libraries(gs-replay PRIVATE ps2runtime)
+
+# replace-check: the texture replacement loader's hash and manifest reader (#240), and a folder `prep fonts` wrote
+add_executable(replace-check runtime/tools/replace_check.cpp)
+target_link_libraries(replace-check PRIVATE ps2runtime)
 
 # lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)

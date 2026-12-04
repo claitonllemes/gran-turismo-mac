@@ -152,7 +152,7 @@ const LIBS: [&str; 4] = [
 /// Runtime and runner frameworks (`ps2runtime` and `gt4runner` in `CMakeLists.txt`; CoreText draws the in-game
 /// menu) and static SDL2's (the `Libs` of `sdl2.pc`).
 const FRAMEWORKS: &str = "-framework Metal -framework MetalFX -framework QuartzCore -framework Foundation \
-     -framework CoreText -framework CoreGraphics \
+     -framework CoreText -framework CoreGraphics -framework ImageIO \
      -framework CoreFoundation -framework IOKit -framework IOSurface -framework CoreVideo \
      -framework Cocoa -framework ForceFeedback -framework Carbon -framework CoreAudio \
      -framework AudioToolbox -framework AVFoundation -framework GameController \
