@@ -668,6 +668,34 @@ fn stays_in_ink(inside: &[bool], columns: usize, original: &[f32], glyph: &Glyph
         && texel(d) <= y1 + SLACK
 }
 
+/// A bar over the ink box of the original, its ends rounded (the timer's dash).
+fn bar_shape(glyph: &Glyph, original: &[f32]) -> Option<Shape> {
+    let (x0, y0, x1, y1) = ink_bounds(glyph, original)?;
+    let (columns, rows) = (
+        (glyph.width as usize + 2 * PAD) * GRID,
+        (glyph.height as usize + 2 * PAD) * GRID,
+    );
+    let offset = (PAD * GRID) as f32;
+    let g = GRID as f32;
+    let (left, right) = (offset + x0 * g, offset + x1 * g);
+    let (top, bottom) = (offset + y0 * g, offset + y1 * g);
+    let radius = ((bottom - top) / 2.0).min((right - left) / 2.0);
+    let mut inside = vec![false; columns * rows];
+    for y in 0..rows {
+        for x in 0..columns {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            if px < left || px > right || py < top || py > bottom {
+                continue;
+            }
+            // Distance past the straight part, at the two ends.
+            let dx = (left + radius - px).max(px - (right - radius)).max(0.0);
+            let dy = (top + radius - py).max(py - (bottom - radius)).max(0.0);
+            inside[y * columns + x] = dx * dx + dy * dy <= radius * radius;
+        }
+    }
+    Some(shape_of(inside, columns, rows))
+}
+
 /// Ink bounds of the original (texels from the box corner, coverage of at
 /// least a quarter): x0, y0, x1, y1.
 fn ink_bounds(glyph: &Glyph, original: &[f32]) -> Option<(f32, f32, f32, f32)> {
@@ -947,8 +975,12 @@ fn outline_fit(
                 }
             }
             // 0x7F is no character: GT4 draws the lap timer's dash with it (`-'--.---`), and the nearest
-            // outline, the `~` of the code before it, would draw a wave. A bar needs no outline.
+            // outline, the `~` of the code before it, would draw a wave. A bar needs no outline: ours,
+            // drawn over the original's ink box with rounded ends.
             if g.code == 0x7f {
+                if let Some(bar) = bar_shape(g, cov) {
+                    return (*g, bar, false);
+                }
                 fallback.push(g.code);
                 return (*g, shape(atlas, &levels, g, Filter::CatmullRom), false);
             }
@@ -973,8 +1005,13 @@ fn outline_fit(
             // a letter is a code whose character is not the one the guess says.)
             let letter = |text: &str| text.chars().all(char::is_alphabetic);
             let code_letter = code_char(g.code).is_some_and(char::is_alphabetic);
+            // Nor a digit as a sign (the meters' 1 once came out as a bracket).
+            let code_digit = g.code < 0x80 && (g.code as u8).is_ascii_digit();
+            let digit = |text: &str| text.chars().all(|c| c.is_ascii_digit());
             let any = search(&candidates, g, cov).filter(|(i, _, score)| {
-                !(code_letter && letter(&labels[*i])) && *score >= MIN_FREE_SCORE
+                !(code_letter && letter(&labels[*i]))
+                    && !(code_digit && !digit(&labels[*i]))
+                    && *score >= MIN_FREE_SCORE
             });
             // The code's character unless another one fits clearly better (a dot is not `„`).
             let best = match (own, any) {

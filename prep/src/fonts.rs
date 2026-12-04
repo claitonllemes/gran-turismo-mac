@@ -19,7 +19,7 @@ use crate::{Result, invalid};
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit).
-pub const REVISION: u32 = 9;
+pub const REVISION: u32 = 10;
 
 /// Whether `dir` holds fonts made by this revision of the generator.
 pub fn is_current(dir: &Path) -> bool {
@@ -67,6 +67,14 @@ pub const OUTLINES: &[(&str, &[(&str, &str)])] = &[
     (
         "system.hn_20R",
         &[("HelveticaNeue.ttc", "HelveticaNeue-Medium")],
+    ),
+    (
+        "system.GT4meter",
+        &[("Avenir Next.ttc", "AvenirNext-DemiBold")],
+    ),
+    (
+        "system.GT4oddmeter",
+        &[("Avenir Next.ttc", "AvenirNext-DemiBold")],
     ),
     // The HUD's italic digits (FC) are GT4's own drawing; Avenir Next Condensed's italics are
     // the nearest on a Mac (scores 0.6-0.74 over the digits; `prep font-score`).
