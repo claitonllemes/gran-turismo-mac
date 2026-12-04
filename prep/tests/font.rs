@@ -263,7 +263,7 @@ fn players_disc_atlases() {
     let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
     let dump = std::env::var("GT4_TEXTURE_DUMP")
         .ok()
-        .map(|dir| read_dump(&dir));
+        .map(|dir| prep::texdump::read(std::path::Path::new(&dir)).unwrap());
     let image = Image::open(iso).unwrap();
     let volume = Volume::open(&image).unwrap();
     let (mut found, mut cluts) = (Vec::new(), 0);
@@ -293,7 +293,7 @@ fn players_disc_atlases() {
                     manifest::atlas_entries(&f.texture.textures, &atlas, 4, |v| v.to_string());
                 for texture in dump
                     .iter()
-                    .filter(|t| t.width == width && t.indices.len() >= size)
+                    .filter(|t| t.width as usize == width && t.indices.len() >= size)
                 {
                     if manifest::region_key(&texture.indices[..size]) != entries[0].region_key {
                         continue;
@@ -317,66 +317,4 @@ fn players_disc_atlases() {
         eprintln!("keys found in the dump: {found:?}, {cluts} CLUTs drawn");
         assert!(!found.is_empty(), "no atlas of the disc in the dump");
     }
-}
-
-/// A PSMT4 texture of a texture dump: its width, its indices over the whole
-/// texture and the CLUTs it was drawn with.
-struct Dumped {
-    width: usize,
-    indices: Vec<u8>,
-    cluts: Vec<Vec<u32>>,
-}
-
-fn read_dump(dir: &str) -> Vec<Dumped> {
-    let list = std::fs::read_to_string(format!("{dir}/textures.tsv")).unwrap();
-    let cluts = std::fs::read_to_string(format!("{dir}/cluts.tsv")).unwrap();
-    let mut out = Vec::new();
-    for line in list.lines().skip(1) {
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.get(1) != Some(&"indexed") || fields.get(5) != Some(&"14") {
-            continue;
-        }
-        let Ok(png) = std::fs::read(format!("{dir}/{}.png", fields[0])) else {
-            continue;
-        };
-        let (width, grey) = grey_png(&png);
-        let cluts = cluts
-            .lines()
-            .skip(1)
-            .map(|l| l.split('\t').collect::<Vec<_>>())
-            .filter(|c| c[0] == fields[0])
-            .map(|c| {
-                c[6].split(',')
-                    .map(|v| u32::from_str_radix(v, 16).unwrap())
-                    .collect()
-            })
-            .collect();
-        out.push(Dumped {
-            width,
-            indices: grey.iter().map(|g| g / 17).collect(),
-            cluts,
-        });
-    }
-    out
-}
-
-/// The runtime's PNGs: 8-bit grey, filter 0 on every row.
-fn grey_png(png: &[u8]) -> (usize, Vec<u8>) {
-    let (mut at, mut width, mut idat) = (8, 0, Vec::new());
-    while at + 12 <= png.len() {
-        let size = u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as usize;
-        let body = &png[at + 8..at + 8 + size];
-        match &png[at + 4..at + 8] {
-            b"IHDR" => width = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize,
-            b"IDAT" => idat.extend_from_slice(body),
-            _ => {}
-        }
-        at += 12 + size;
-    }
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).unwrap();
-    let pixels = raw
-        .chunks_exact(width + 1)
-        .flat_map(|row| row[1..].iter().copied())
-        .collect();
-    (width, pixels)
 }

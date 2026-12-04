@@ -18,6 +18,7 @@ pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
 pub mod tex1;
+pub mod texdump;
 pub mod version;
 pub mod vol;
 

@@ -52,7 +52,10 @@ uso: prep <comando> ...
                                       and .clut (each texture's 16 colours)
   font-keys <iso>                     the replacement manifest of every font atlas
                                       (content keys, region, one line per CLUT
-                                      variant), as the renderer would read it";
+                                      variant), as the renderer would read it
+  font-match <iso> <dump>...          which font atlases a game run drew, from
+                                      PS2_HW_DUMP_TEXTURES folders, and the other
+                                      PSMT4 textures by area";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -73,6 +76,7 @@ fn main() -> ExitCode {
         ["font-info", iso] => font_info(iso),
         ["font-atlas", iso, folder] => font_atlas(iso, folder),
         ["font-keys", iso] => font_keys(iso),
+        ["font-match", iso, dumps @ ..] if !dumps.is_empty() => font_match(iso, dumps),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -306,9 +310,9 @@ fn font_atlas(iso: &str, folder: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn font_keys(iso: &str) -> Result<(), Error> {
-    let image = Image::open(iso)?;
-    let volume = Volume::open(&image)?;
+/// The manifest of every font atlas on the disc and how many entries repeated
+/// another file's (left out).
+fn disc_entries(volume: &Volume) -> Result<(Vec<prep::manifest::Entry>, usize), Error> {
     let mut entries: Vec<prep::manifest::Entry> = Vec::new();
     let mut repeated = 0;
     // The US program's files first, so a font the Korean and Taiwanese files repeat is named
@@ -345,11 +349,119 @@ fn font_keys(iso: &str) -> Result<(), Error> {
             }
         }
     }
+    Ok((entries, repeated))
+}
+
+fn font_keys(iso: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let (entries, repeated) = disc_entries(&Volume::open(&image)?)?;
     print!("{}", prep::manifest::write(&entries));
     eprintln!(
         "{} entries, {repeated} repeated in another file left out",
         entries.len()
     );
+    Ok(())
+}
+
+fn font_match(iso: &str, dumps: &[&str]) -> Result<(), Error> {
+    use prep::manifest::{clut_key, region_key};
+    let image = Image::open(iso)?;
+    let (entries, _) = disc_entries(&Volume::open(&image)?)?;
+    let mut textures = Vec::new();
+    for dir in dumps {
+        textures.extend(prep::texdump::read(Path::new(dir))?);
+    }
+    // Per atlas (the entry of its first variant): dump textures, frames, area, variants drawn.
+    let atlases: Vec<&prep::manifest::Entry> = entries
+        .iter()
+        .filter(|e| e.file.ends_with(".0.png"))
+        .collect();
+    let mut seen = vec![
+        (
+            0usize,
+            std::collections::HashSet::<u64>::new(),
+            0f64,
+            [false; 2],
+            None::<(i32, i32, i32, i32)>,
+        );
+        atlases.len()
+    ];
+    let mut others = Vec::new();
+    for texture in textures.iter().filter(|t| t.psm == prep::tex1::PSMT4) {
+        let hit = atlases.iter().position(|a| {
+            let size = (a.width * a.rows) as usize;
+            texture.width == 1 << a.tw
+                && texture.height == 1 << a.th
+                && texture.indices.len() >= size
+                && region_key(&texture.indices[..size]) == a.region_key
+        });
+        let Some(i) = hit else {
+            others.push(texture);
+            continue;
+        };
+        let s = &mut seen[i];
+        s.0 += 1;
+        s.1.extend(&texture.frames);
+        s.2 += texture.area;
+        if let Some((x0, y0, x1, y1)) = texture.screen {
+            s.4 = Some(match s.4 {
+                None => (x0, y0, x1, y1),
+                Some((a, b, c, d)) => (a.min(x0), b.min(y0), c.max(x1), d.max(y1)),
+            });
+        }
+        for clut in &texture.cluts {
+            let key = clut_key(clut);
+            for (variant, e) in entries
+                .iter()
+                .filter(|e| e.region_key == atlases[i].region_key)
+                .enumerate()
+            {
+                if e.clut_key == key {
+                    s.3[variant.min(1)] = true;
+                }
+            }
+        }
+    }
+    println!(
+        "font atlas\tregion\tdump textures\tframes drawn\tarea (GS px)\tscreen box\tvariants drawn"
+    );
+    for (a, s) in atlases.iter().zip(&seen) {
+        let name = a.file.trim_end_matches(".0.png");
+        let variants: Vec<&str> = [(s.3[0], "0 outlined"), (s.3[1], "1 plain")]
+            .iter()
+            .filter(|v| v.0)
+            .map(|v| v.1)
+            .collect();
+        println!(
+            "{name}\t{}x{}\t{}\t{}\t{:.0}\t{}\t{}",
+            a.width,
+            a.rows,
+            s.0,
+            s.1.len(),
+            s.2,
+            s.4.map(|(a, b, c, d)| format!("{a},{b}-{c},{d}"))
+                .unwrap_or_default(),
+            if s.0 == 0 {
+                "not drawn".to_string()
+            } else {
+                variants.join(", ")
+            }
+        );
+    }
+    others.sort_by(|a, b| b.area.total_cmp(&a.area));
+    println!("\nother PSMT4 textures, by area\tsize\tTBP\tfirst frame\tframes\tarea (GS px)");
+    for t in others.iter().take(30) {
+        println!(
+            "{}\t{}x{}\t{:X}\t{}\t{}\t{:.0}",
+            t.id,
+            t.width,
+            t.height,
+            t.tbp,
+            t.first_frame,
+            t.frames.len(),
+            t.area
+        );
+    }
     Ok(())
 }
 
