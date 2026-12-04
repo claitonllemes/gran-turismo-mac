@@ -15,6 +15,7 @@ pub mod pattern;
 pub mod pipeline;
 pub mod stamp;
 pub mod version;
+pub mod vol;
 
 use std::fmt;
 

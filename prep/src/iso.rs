@@ -115,6 +115,20 @@ impl Image {
         Ok(data)
     }
 
+    /// Reads `data.len()` bytes of the file from `offset`.
+    pub fn read_at(&self, entry: &Entry, offset: u64, data: &mut [u8]) -> Result<()> {
+        if offset + data.len() as u64 > entry.size {
+            return Err(invalid(crate::tr!(
+                "{}: leitura além do fim do arquivo",
+                "{}: read past the end of the file",
+                entry.path
+            )));
+        }
+        self.file
+            .read_exact_at(data, entry.sector * SECTOR + offset)?;
+        Ok(())
+    }
+
     /// Copies the file to `root/<path on disc>` and returns the destination.
     pub fn extract(&self, entry: &Entry, root: &Path) -> Result<PathBuf> {
         let destination = root.join(&entry.path);

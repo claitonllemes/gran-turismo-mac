@@ -8,6 +8,7 @@ use prep::events::{Event, Step};
 use prep::iso::Image;
 use prep::kit::Engine;
 use prep::pipeline::{self, Config};
+use prep::vol::Volume;
 use prep::{Error, pattern};
 
 const USAGE: &str = "\
@@ -40,7 +41,10 @@ uso: prep <comando> ...
   extract <iso> <pasta> [arquivos...] [--limit MiB]
                                       copia arquivos do disco (aceita * e ?); sem
                                       nomes, copia tudo até --limit (padrão 64)
-  core <CORE.GT4 | iso> <core.elf>    descompacta o CORE.GT4 e gera o ELF";
+  core <CORE.GT4 | iso> <core.elf>    descompacta o CORE.GT4 e gera o ELF
+  vol <iso>                           GT4.VOL files: page, size, packed size, path
+  vol-extract <iso> <folder> <files...>
+                                      unpacks GT4.VOL files (accepts * and ?)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +61,10 @@ fn main() -> ExitCode {
         ["list", iso] => list(iso),
         ["extract", iso, destination, rest @ ..] => extract(iso, destination, rest),
         ["core", source, output] => core(source, output),
+        ["vol", iso] => vol(iso),
+        ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
+            vol_extract(iso, destination, patterns)
+        }
         ["-h" | "--help" | "help"] => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -156,6 +164,42 @@ fn core(source: &str, output: &str) -> Result<(), Error> {
         println!("0x{:08x}-0x{end:08x}", segment.address);
     }
     println!("entrada 0x{:08x} -> {output}", core.entry);
+    Ok(())
+}
+
+fn vol(iso: &str) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    for file in volume.files() {
+        let packed = if file.packed {
+            file.stored.to_string()
+        } else {
+            "-".into()
+        };
+        println!(
+            "{:8} {:10} {:>10}  {}",
+            file.page, file.size, packed, file.path
+        );
+    }
+    Ok(())
+}
+
+fn vol_extract(iso: &str, destination: &str, patterns: &[&str]) -> Result<(), Error> {
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    let mut count = 0;
+    for file in volume.files() {
+        if !patterns.iter().any(|p| pattern::matches(p, &file.path)) {
+            continue;
+        }
+        let out = Path::new(destination).join(&file.path);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&out, volume.read(file)?)?;
+        count += 1;
+    }
+    println!("{count} files unpacked to {destination}");
     Ok(())
 }
 
