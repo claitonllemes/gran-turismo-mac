@@ -19,7 +19,7 @@ use crate::{Result, invalid};
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit).
-pub const REVISION: u32 = 4;
+pub const REVISION: u32 = 5;
 
 /// Whether `dir` holds fonts made by this revision of the generator.
 pub fn is_current(dir: &Path) -> bool {

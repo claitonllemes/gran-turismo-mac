@@ -265,6 +265,56 @@ fn transform_1d(f: &[f64]) -> Vec<f64> {
     out
 }
 
+/// The rim's least width (texels) the fill keeps from the box edge.
+const RIM_ROOM: f32 = 1.25;
+
+/// `inside` moved, and shrunk by at most a fifth, so that its bounds lie `need` samples
+/// inside the box (`offset`, width and height in samples) when they do not already.
+fn make_room(
+    inside: &[bool],
+    columns: usize,
+    rows: usize,
+    (offset, box_w, box_h): (f32, f32, f32),
+    need: f32,
+) -> Vec<bool> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for i in (0..inside.len()).filter(|&i| inside[i]) {
+        let (x, y) = (i % columns, i / columns);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + 1);
+        y1 = y1.max(y + 1);
+    }
+    if need <= 0.0 || x0 >= x1 {
+        return inside.to_vec();
+    }
+    let (fw, fh) = ((x1 - x0) as f32, (y1 - y0) as f32);
+    let (lo_x, hi_x) = (offset + need, offset + box_w - need);
+    let (lo_y, hi_y) = (offset + need, offset + box_h - need);
+    let scale = ((hi_x - lo_x) / fw).min((hi_y - lo_y) / fh).clamp(0.8, 1.0);
+    // The new bounds: the old centre, kept inside the room.
+    let place = |from: usize, size: f32, lo: f32, hi: f32| -> f32 {
+        let centre = from as f32 + size / 2.0;
+        let width = size * scale;
+        (centre - width / 2.0).clamp(lo, (hi - width).max(lo))
+    };
+    let (nx, ny) = (place(x0, fw, lo_x, hi_x), place(y0, fh, lo_y, hi_y));
+    if scale == 1.0 && (nx - x0 as f32).abs() < 0.5 && (ny - y0 as f32).abs() < 0.5 {
+        return inside.to_vec();
+    }
+    let mut out = vec![false; inside.len()];
+    for y in 0..rows {
+        for x in 0..columns {
+            let sx = x0 as f32 + (x as f32 + 0.5 - nx) / scale;
+            let sy = y0 as f32 + (y as f32 + 0.5 - ny) / scale;
+            if sx >= x0 as f32 && sx < x1 as f32 && sy >= y0 as f32 && sy < y1 as f32 {
+                out[y * columns + x] = inside[sy as usize * columns + sx as usize];
+            }
+        }
+    }
+    out
+}
+
 /// The rebuilt glyph, cropped to its box at [`SCALE`]; `rim` is the rim's
 /// growth in texels.
 fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
@@ -274,15 +324,24 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
     let offset = PAD * GRID;
     let per = 1.0 / (SS * SS) as f32;
     let rows = shape.inside.len() / shape.columns;
+    let (box_w, box_h) = (
+        (glyph.width as usize * GRID) as f32,
+        (glyph.height as usize * GRID) as f32,
+    );
+    // Room for the rim on every side of the box: the fill moves or shrinks a little where
+    // it lies closer to an edge than the rim can be drawn, instead of the rim being lost there.
+    let inside = make_room(
+        &shape.inside,
+        shape.columns,
+        rows,
+        (offset as f32, box_w, box_h),
+        rim.min(RIM_ROOM) * GRID as f32,
+    );
     // The rim is the union of discs centred on the fill, each no larger than
     // the distance from its centre to the glyph's box: the rim tapers where
     // the fill lies close to the box edge instead of being cut flat there
     // (the game cannot draw outside the box). Quantised in steps of radius.
     let reach = rim * GRID as f32;
-    let (box_w, box_h) = (
-        (glyph.width as usize * GRID) as f32,
-        (glyph.height as usize * GRID) as f32,
-    );
     let room = |cell: usize| -> f32 {
         let (x, y) = (
             (cell % shape.columns) as f32 + 0.5 - offset as f32,
@@ -290,14 +349,13 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
         );
         x.min(box_w - x).min(y).min(box_h - y).max(0.0)
     };
-    let mut near: Vec<bool> = shape.inside.clone();
+    let mut near: Vec<bool> = inside.clone();
     let steps = 12usize;
     if reach > 0.0 {
         let rooms: Vec<f32> = (0..rows * shape.columns).map(room).collect();
         for k in 1..=steps {
             let radius = reach * k as f32 / steps as f32;
-            let seeds: Vec<bool> = shape
-                .inside
+            let seeds: Vec<bool> = inside
                 .iter()
                 .zip(&rooms)
                 .map(|(&i, &r)| i && r >= radius)
@@ -320,7 +378,7 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
                 let row = (offset + py * SS + sy) * shape.columns + offset + px * SS;
                 for sx in 0..SS {
                     let cell = row + sx;
-                    if shape.inside[cell] {
+                    if inside[cell] {
                         f += per;
                     }
                     if near[cell] {
