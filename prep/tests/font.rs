@@ -473,3 +473,19 @@ fn players_disc_fonts() {
         }
     }
 }
+
+/// A face of a collection is found by its PostScript name, not its position
+/// (macOS is free to reorder `HelveticaNeue.ttc`); skipped where the file is not there.
+#[test]
+fn collection_face_by_post_script_name() {
+    use prep::outline::Face;
+    let path = std::path::Path::new("/System/Library/Fonts/HelveticaNeue.ttc");
+    if !path.is_file() {
+        return;
+    }
+    for name in ["HelveticaNeue-Medium", "HelveticaNeue-CondensedBold"] {
+        let face = Face::open_named(path, name).unwrap().expect(name);
+        assert_eq!(face.post_script_name(), name);
+    }
+    assert!(Face::open_named(path, "NoSuchFont").unwrap().is_none());
+}

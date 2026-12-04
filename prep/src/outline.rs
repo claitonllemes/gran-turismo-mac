@@ -16,25 +16,97 @@ const CURVE_STEPS: usize = 16;
 
 pub struct Face {
     data: Vec<u8>,
+    index: u32,
 }
 
 impl Face {
+    /// The first face of the file.
     pub fn open(path: &Path) -> Result<Face> {
+        Face::open_index(path, 0)
+    }
+
+    /// Face `index` of a font file (a collection, `.ttc`, holds several).
+    pub fn open_index(path: &Path, index: u32) -> Result<Face> {
         let face = Face {
             data: std::fs::read(path)?,
+            index,
         };
         face.parsed()?;
         Ok(face)
     }
 
+    /// How many faces the font file holds (1 unless it is a collection).
+    pub fn count(path: &Path) -> u32 {
+        std::fs::read(path)
+            .ok()
+            .and_then(|data| ttf_parser::fonts_in_collection(&data))
+            .unwrap_or(1)
+    }
+
+    /// The face of a font file whose PostScript name is `name` (a collection's
+    /// order is not something to rely on across macOS versions).
+    pub fn open_named(path: &Path, name: &str) -> Result<Option<Face>> {
+        let data = std::fs::read(path)?;
+        for index in 0..ttf_parser::fonts_in_collection(&data).unwrap_or(1) {
+            let Ok(face) = ttf_parser::Face::parse(&data, index) else {
+                continue;
+            };
+            if post_script_name(&face) == name {
+                return Ok(Some(Face { data, index }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The face's PostScript name, for reports and for [`Face::open_named`].
+    pub fn post_script_name(&self) -> String {
+        self.parsed()
+            .map(|face| post_script_name(&face))
+            .unwrap_or_default()
+    }
+
+    /// The face's family and style names, for reports.
+    pub fn name(&self) -> String {
+        let Ok(face) = self.parsed() else {
+            return String::new();
+        };
+        let get = |id| {
+            face.names()
+                .into_iter()
+                .find(|n| n.name_id == id && n.is_unicode())
+                .and_then(|n| n.to_string())
+        };
+        format!(
+            "{} {}",
+            get(ttf_parser::name_id::FAMILY).unwrap_or_default(),
+            get(ttf_parser::name_id::SUBFAMILY).unwrap_or_default()
+        )
+    }
+
     pub fn parsed(&self) -> Result<ttf_parser::Face<'_>> {
-        ttf_parser::Face::parse(&self.data, 0).map_err(|error| {
+        ttf_parser::Face::parse(&self.data, self.index).map_err(|error| {
             invalid(crate::tr!(
                 "fonte de contorno ilegível: {error}",
                 "unreadable outline font: {error}"
             ))
         })
     }
+}
+
+/// The PostScript name: Unicode and Windows names decode as UTF-16, the
+/// Macintosh ones are plain ASCII for these.
+fn post_script_name(face: &ttf_parser::Face) -> String {
+    face.names()
+        .into_iter()
+        .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+        .find_map(|n| {
+            n.to_string().or_else(|| {
+                n.name
+                    .is_ascii()
+                    .then(|| String::from_utf8_lossy(n.name).into_owned())
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// A glyph's outline as closed polygons, font units, y up.

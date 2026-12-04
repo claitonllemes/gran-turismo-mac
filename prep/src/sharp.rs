@@ -357,8 +357,15 @@ pub fn rebuild_font(
 pub struct OutlineFit {
     /// Atlas texels per font unit.
     pub scale: f32,
+    /// Widths of the outline font's glyphs over their natural ones: a face
+    /// drawn wider or narrower than the original's (the `system.h*` fonts are
+    /// wider than Helvetica Neue).
+    pub stretch: f32,
     /// Texels the outline font's glyphs were grown by to the original's weight.
     pub bold: f32,
+    /// The outline font's glyphs' area before growing, over the original's
+    /// coverage of the same glyphs: above 1 the face is heavier than the original.
+    pub weight: f32,
     /// Mean score of the glyphs drawn from the outline font: soft overlap
     /// (sum of min over sum of max) of their coverage at 1x with the original.
     pub score: f32,
@@ -552,6 +559,27 @@ pub fn rebuild_font_outline(
     face: &crate::outline::Face,
     extra: &[crate::outline::Face],
 ) -> Result<(RebuiltFont, f32, OutlineFit)> {
+    outline_fit(font, atlas, face, extra, false)
+}
+
+/// How well an outline font's letters and digits fit the font at their best
+/// scale: `OutlineFit::score` is the mean over the ASCII glyphs, and nothing
+/// is rebuilt. Fast enough to try every face on a Mac (`prep font-score`).
+pub fn score_outline(
+    font: &Font,
+    atlas: &Atlas4,
+    face: &crate::outline::Face,
+) -> Result<OutlineFit> {
+    outline_fit(font, atlas, face, &[], true).map(|(.., fit)| fit)
+}
+
+fn outline_fit(
+    font: &Font,
+    atlas: &Atlas4,
+    face: &crate::outline::Face,
+    extra: &[crate::outline::Face],
+    quick: bool,
+) -> Result<(RebuiltFont, f32, OutlineFit)> {
     use crate::outline::{Outline, code_char};
     let levels = Levels::from_cluts(&atlas.cluts)?;
     let parsed = face.parsed()?;
@@ -559,7 +587,12 @@ pub fn rebuild_font_outline(
     // a GT4 code can stand for, in the outline font and the extra ones, and the fractions as
     // digits around a slash. `labels` is the text, `sources` says which font for the report.
     let (mut labels, mut sources, mut candidates) = (Vec::new(), Vec::new(), Vec::new());
-    for (n, f) in std::iter::once(face).chain(extra).enumerate() {
+    let extra = if quick { &[] } else { extra };
+    for (n, f) in std::iter::once(face)
+        .chain(extra)
+        .enumerate()
+        .filter(|_| !quick)
+    {
         let f = f.parsed()?;
         for code in 0x21..0x180u16 {
             if let Some(outline) = code_char(code).and_then(|c| Outline::of(&f, c)) {
@@ -574,14 +607,14 @@ pub fn rebuild_font_outline(
         }
     }
     // GT4's `%` is drawn like its `‰` with one ring less.
-    for f in std::iter::once(face).chain(extra) {
+    for f in std::iter::once(face).chain(extra).filter(|_| !quick) {
         if let Some(per_mille) = Outline::of(&f.parsed()?, '‰') {
             labels.push("%".to_string());
             sources.push("% (from ‰)".to_string());
             candidates.push(per_mille.without_right(2));
         }
     }
-    for text in ["1/4", "1/2", "3/4"] {
+    for text in ["1/4", "1/2", "3/4"].into_iter().filter(|_| !quick) {
         // GT4 sets the digits close, over the slash: advances from 50% to 90%.
         for tight in [0.5, 0.6, 0.7, 0.8, 0.9] {
             if let Some(outline) = Outline::of_text(&parsed, text, tight) {
@@ -635,7 +668,7 @@ pub fn rebuild_font_outline(
         offsets.sort_by(f32::total_cmp);
         offsets.get(offsets.len() / 2).copied().unwrap_or(0.0)
     };
-    let mean_score = |scale: f32| -> f32 {
+    let mean_score = |scale: f32, stretch: f32| -> f32 {
         let dy = offset(scale);
         ascii
             .iter()
@@ -645,20 +678,44 @@ pub fn rebuild_font_outline(
                     anchor: (o.as_ref().unwrap().centroid().0, 0.0),
                     at: (c.unwrap().0, baseline),
                     scale,
-                    stretch: 1.0,
+                    stretch,
                 };
                 outline_shape(o.as_ref().unwrap(), g, cov, place, GRID).3
             })
             .sum::<f32>()
             / ascii.len().max(1) as f32
     };
-    let scale = (-10..=10)
-        .map(|step| guess * (1.0 + step as f32 / 100.0))
-        .map(|scale| (scale, mean_score(scale)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap()
-        .0;
+    let best = |values: Vec<f32>, score: &dyn Fn(f32) -> f32| -> f32 {
+        values
+            .into_iter()
+            .map(|v| (v, score(v)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0
+    };
+    let sizes = |centre: f32, steps: i32, step: f32| -> Vec<f32> {
+        (-steps..=steps)
+            .map(|k| centre * (1.0 + k as f32 * step))
+            .collect()
+    };
+    // Size first, then width at that size, then size again at that width.
+    let scale = best(sizes(guess, 10, 0.01), &|v| mean_score(v, 1.0));
+    let stretch = best(sizes(1.0, 8, 0.03), &|v| mean_score(scale, v));
+    let scale = best(sizes(scale, 5, 0.01), &|v| mean_score(v, stretch));
     let dy = offset(scale);
+    if quick {
+        let fit = OutlineFit {
+            scale,
+            stretch,
+            bold: 0.0,
+            weight: 0.0,
+            score: mean_score(scale, stretch),
+            fallback: Vec::new(),
+            scores: Vec::new(),
+            free: Vec::new(),
+        };
+        return Ok((Vec::new(), 0.0, fit));
+    }
     let (mut fallback, mut total, mut drawn, mut scores) = (Vec::new(), 0.0, 0, Vec::new());
     let mut free = Vec::new();
     let mut shapes: Vec<(&Glyph, Shape, bool)> = glyphs
@@ -669,7 +726,7 @@ pub fn rebuild_font_outline(
                     anchor: (outline.centroid().0, 0.0),
                     at: (centre.0, dy - g.top as f32),
                     scale,
-                    stretch: 1.0,
+                    stretch,
                 };
                 let (inside, columns, rows, score) = outline_shape(outline, g, cov, place, GRID);
                 scores.push((g.code, score));
@@ -747,6 +804,7 @@ pub fn rebuild_font_outline(
         })
         .unwrap_or(0.0);
     let bold = limit.sqrt() / GRID as f32;
+    let weight = (area(0.0) / target.max(1e-9)) as f32;
     if limit > 0.0 {
         for (_, s, _) in shapes.iter_mut().filter(|(.., outlined)| *outlined) {
             let rows = s.inside.len() / s.columns;
@@ -762,7 +820,9 @@ pub fn rebuild_font_outline(
         .collect();
     let fit = OutlineFit {
         scale,
+        stretch,
         bold,
+        weight,
         score: total / drawn.max(1) as f32,
         fallback,
         scores,

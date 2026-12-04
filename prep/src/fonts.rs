@@ -19,14 +19,44 @@ use crate::{Result, invalid};
 /// The font files the US program draws from.
 pub const FILES: &[&str] = &["font/menu.fnt", "font/system.fnt"];
 
-/// Fonts drawn from an outline font (`<file>.<font>`, font files), chosen by
-/// scoring every macOS font against the original (#242). The first file
-/// draws the font; the others are only searched for glyphs it does not fit
-/// (GT4's `%`, `‰` and `µ` in `tr_30` are italic).
-pub const OUTLINES: &[(&str, &[&str])] = &[(
-    "menu.tr_30",
-    &["Times New Roman.ttf", "Times New Roman Italic.ttf"],
-)];
+/// Fonts drawn from an outline font (`<file>.<font>`, then font files, each
+/// with its PostScript name in a collection or `""` for the first face),
+/// chosen by scoring every font on a Mac against the original (#242,
+/// `prep font-score`). The first file draws the font; the others are only
+/// searched for glyphs it does not fit (GT4's `%`, `‰` and `µ` in `tr_30` are
+/// italic). The `system.h*` fonts are Helvetica Neue, which every score put at
+/// the top or within 0.01 of it: `hn_14` is its Medium (score 0.83, weight
+/// 0.95), `hc_20` its Condensed Bold (0.81), `hb_24` its Bold (0.80, drawn
+/// 1.15 wide), `hm_16` and `hn_20R` its Medium (0.79, 1.18 wide).
+pub const OUTLINES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "menu.tr_30",
+        &[
+            ("Times New Roman.ttf", ""),
+            ("Times New Roman Italic.ttf", ""),
+        ],
+    ),
+    (
+        "system.hn_14",
+        &[("HelveticaNeue.ttc", "HelveticaNeue-Medium")],
+    ),
+    (
+        "system.hc_20",
+        &[("HelveticaNeue.ttc", "HelveticaNeue-CondensedBold")],
+    ),
+    (
+        "system.hb_24",
+        &[("HelveticaNeue.ttc", "HelveticaNeue-Bold")],
+    ),
+    (
+        "system.hm_16",
+        &[("HelveticaNeue.ttc", "HelveticaNeue-Medium")],
+    ),
+    (
+        "system.hn_20R",
+        &[("HelveticaNeue.ttc", "HelveticaNeue-Medium")],
+    ),
+];
 
 const FONT_DIRS: &[&str] = &[
     "/System/Library/Fonts/Supplemental",
@@ -55,20 +85,29 @@ pub fn outline_faces(name: &str) -> Result<Option<(PathBuf, Face, Vec<Face>)>> {
     let Some((_, files)) = OUTLINES.iter().find(|(font, _)| *font == name) else {
         return Ok(None);
     };
-    let find = |file: &str| {
-        FONT_DIRS
+    let open = |(file, post_script): &(&str, &str)| -> Result<Option<(PathBuf, Face)>> {
+        let Some(path) = FONT_DIRS
             .iter()
             .map(|dir| Path::new(dir).join(file))
             .find(|path| path.is_file())
+        else {
+            return Ok(None);
+        };
+        let face = if post_script.is_empty() {
+            Some(Face::open(&path)?)
+        } else {
+            Face::open_named(&path, post_script)?
+        };
+        Ok(face.map(|face| (path, face)))
     };
-    let Some(main) = find(files[0]) else {
+    let Some((main, face)) = open(&files[0])? else {
         return Ok(None);
     };
     let mut extra = Vec::new();
-    for path in files[1..].iter().filter_map(|f| find(f)) {
-        extra.push(Face::open(&path)?);
+    for file in &files[1..] {
+        extra.extend(open(file)?.map(|(_, face)| face));
     }
-    Ok(Some((main.clone(), Face::open(&main)?, extra)))
+    Ok(Some((main, face, extra)))
 }
 
 /// Generates every font's atlases into `out` and writes `out/manifest.tsv`.
@@ -102,7 +141,8 @@ fn generate_font(stem: &str, font: &Font, out: &Path) -> Result<(Report, Vec<Ent
         Some((path, face, extra)) => {
             let (rebuilt, rim, fit) = sharp::rebuild_font_outline(font, &atlas, &face, &extra)?;
             let file = path.file_name().unwrap().to_string_lossy();
-            (rebuilt, rim, Some(fit), format!("B {file}"))
+            let style = face.post_script_name();
+            (rebuilt, rim, Some(fit), format!("B {file} {style}"))
         }
         None => {
             let (rebuilt, rim) = sharp::rebuild_font(font, &atlas, Filter::CatmullRom)?;

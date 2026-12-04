@@ -61,6 +61,9 @@ uso: prep <comando> ...
                                       original at 4x (nearest, bilinear) and the
                                       rebuild (Catmull-Rom, bilinear); plain variant
                                       on top, outlined below
+  font-score <iso> <file.font> [text]  scores every outline font on this Mac against
+                                      a GT4 font (method B fit), best first; `text`
+                                      keeps only faces whose name contains it
   fonts <iso> <folder>                the sharp fonts (#242): each font's atlas at
                                       4x per CLUT variant and manifest.tsv; method
                                       A, or B from a font on this Mac where listed";
@@ -86,6 +89,7 @@ fn main() -> ExitCode {
         ["font-keys", iso] => font_keys(iso),
         ["font-match", iso, dumps @ ..] if !dumps.is_empty() => font_match(iso, dumps),
         ["font-sheet", iso, font, text, out] => font_sheet(iso, font, text, out),
+        ["font-score", iso, font, filter @ ..] => font_score(iso, font, filter),
         ["fonts", iso, folder] => fonts(iso, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
@@ -508,6 +512,82 @@ fn fonts(iso: &str, folder: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn font_score(iso: &str, name: &str, filter: &[&str]) -> Result<(), Error> {
+    use prep::outline::Face;
+    let (stem, font_name) = name
+        .split_once('.')
+        .ok_or_else(|| Error::Invalid("font as <file>.<font>, e.g. system.hn_14".into()))?;
+    let image = Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    let file = volume
+        .find(&format!("font/{stem}.fnt"))
+        .ok_or_else(|| Error::Invalid(format!("no font/{stem}.fnt")))?;
+    let font = prep::font::parse(&volume.read(file)?)?
+        .into_iter()
+        .find(|f| f.name == font_name)
+        .ok_or_else(|| Error::Invalid(format!("no font {font_name} in {stem}.fnt")))?;
+    let atlas = prep::gsmem::decode_atlas4(&font.texture)?;
+    let mut work: Vec<(std::path::PathBuf, u32)> = Vec::new();
+    let mut dirs = vec![
+        Path::new("/System/Library/Fonts").to_path_buf(),
+        Path::new("/Library/Fonts").to_path_buf(),
+    ];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("ttf" | "otf" | "ttc")
+            ) {
+                for index in 0..Face::count(&path) {
+                    work.push((path.clone(), index));
+                }
+            }
+        }
+    }
+    let queue = std::sync::Mutex::new(work);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            scope.spawn(|| {
+                while let Some((path, index)) = queue.lock().unwrap().pop() {
+                    let Ok(face) = Face::open_index(&path, index) else {
+                        continue;
+                    };
+                    let label = format!("{} [{}]", face.name(), face.post_script_name());
+                    let lower = format!("{} {}", path.display(), label).to_lowercase();
+                    if !filter.iter().all(|f| lower.contains(&f.to_lowercase())) {
+                        continue;
+                    }
+                    if let Ok(fit) = prep::sharp::score_outline(&font, &atlas, &face) {
+                        results.lock().unwrap().push((
+                            fit.score,
+                            format!(
+                                "{:.3}  scale {:.4}  stretch {:.2}  {}#{index} {label}",
+                                fit.score,
+                                fit.scale,
+                                fit.stretch,
+                                path.display()
+                            ),
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, line) in results.iter().take(if filter.is_empty() { 25 } else { 60 }) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error> {
     use prep::sharp::{self, Filter, Levels, SCALE};
     let (stem, font_name) = name
@@ -530,6 +610,24 @@ fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error>
     for filter in [Filter::CatmullRom, Filter::Bilinear] {
         let (glyphs, growth) = sharp::rebuild_font(&font, &atlas, filter)?;
         eprintln!("{filter:?}: rim grown {growth:.2} texels");
+        rebuilt.push(glyphs);
+    }
+    // OUTLINE=<font file>#<face index>: the last column is method B from that face.
+    if let Ok(spec) = std::env::var("OUTLINE") {
+        let (path, index) = spec.split_once('#').unwrap_or((&spec, "0"));
+        let face = prep::outline::Face::open_index(Path::new(path), index.parse().unwrap_or(0))?;
+        let (glyphs, growth, fit) = sharp::rebuild_font_outline(&font, &atlas, &face, &[])?;
+        eprintln!(
+            "method B: rim {growth:.2}, stretch {:.2}, score {:.3}, weight {:.2}, grown {:.3}, {} free, {} left to A {:x?}",
+            fit.stretch,
+            fit.score,
+            fit.weight,
+            fit.bold,
+            fit.free.len(),
+            fit.fallback.len(),
+            fit.fallback
+        );
+        rebuilt.pop();
         rebuilt.push(glyphs);
     }
     let glyphs: Vec<&prep::font::Glyph> = text
