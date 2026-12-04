@@ -258,16 +258,21 @@ void poll_port(int port) {
     pressure.fill(0xFF);
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
     float turn = 0.0f;
+    const bool race = ps2::race_shows();
     if (port == 0) {
-        // the keys on the D-pad also push the left stick all the way, since GT4 steers with it
+        // While a race shows, the keys on the D-pad also push the left stick all the way, since GT4 steers with it.
+        // Only there (#257): GT4's menus read the D-pad and the stick as two separate steps, so one key press moved
+        // the cursor two items.
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
         std::uint16_t typed = 0;
         for (const KeyBinding &b : g_keys)
             if (keys[b.key]) typed |= b.button;
-        if (typed & kLeft) lx = 0x00;
-        if (typed & kRight) lx = 0xFF;
-        if (typed & kUp) ly = 0x00;
-        if (typed & kDown) ly = 0xFF;
+        if (race) {
+            if (typed & kLeft) lx = 0x00;
+            if (typed & kRight) lx = 0xFF;
+            if (typed & kUp) ly = 0x00;
+            if (typed & kDown) ly = 0xFF;
+        }
         pressed |= typed;
     }
     if (pad) {
@@ -278,7 +283,6 @@ void poll_port(int port) {
         // two triggers on one button give the deeper one. That binding holds only while a race shows (#168): in the
         // menus RT on Cross would pick and LT on Square go back, and button codes need R2/L2, so there RT is R2 and
         // LT is L2, as on a DualShock 2.
-        const bool race = ps2::race_shows();
         const std::uint16_t digital = pressed;
         std::uint16_t analog = 0;
         for (const PadBinding &b : g_pad_buttons) {
