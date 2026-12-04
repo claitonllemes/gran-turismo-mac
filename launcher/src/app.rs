@@ -533,8 +533,42 @@ impl Launcher {
         .detach();
     }
 
-    /// Opens `gt4-run` and hides the launcher until the game closes.
+    /// Opens the game. With "Sharp text" on and no current fonts it makes them first (seconds, in the
+    /// background); if that fails the game opens without them.
     pub fn play(&mut self, cx: &mut Context<Self>) {
+        let (iso, out) = match self.backend.begin_fonts() {
+            Ok(None) => return self.play_game(cx),
+            Ok(Some(job)) => job,
+            Err(error) => return self.attempt(Err(error), cx),
+        };
+        let making = cx.background_executor().spawn(async move {
+            prep::fonts::generate_from_disc(&iso, &out)
+                .map(|fonts| fonts.len())
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = making.await;
+            let _ = this.update(cx, |this, cx| {
+                this.backend.release();
+                if let Err(error) = result {
+                    log::warn!("sharp text not made: {error}");
+                    this.show_notice(
+                        tr!(
+                            "texto nítido não preparado, o jogo abre sem ele: {error}",
+                            "sharp text not prepared, the game opens without it: {error}"
+                        ),
+                        cx,
+                    );
+                }
+                this.play_game(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Opens `gt4-run` and hides the launcher until the game closes.
+    fn play_game(&mut self, cx: &mut Context<Self>) {
         let (child, log) = match self.backend.play() {
             Ok(game) => game,
             Err(error) => {

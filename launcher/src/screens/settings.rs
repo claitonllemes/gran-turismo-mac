@@ -1307,6 +1307,7 @@ fn advanced(
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
     let on: Vec<&str> = [
+        (settings.sharp_text, t("Texto nítido", "Sharp text")),
         (settings.color32, t("Cor de 32 bits", "32-bit colour")),
         (settings.progressive, "480p"),
         (settings.upscale(), "MetalFX"),
@@ -1322,6 +1323,27 @@ fn advanced(
     let metalfx_forced = settings.resolution.metalfx();
     let options = {
         vec![
+            toggle(
+                p,
+                "sharp_text",
+                t("Texto nítido", "Sharp text"),
+                t(
+                    "Menus e painel da corrida com letras nítidas em 1080p e 4K.",
+                    "Menus and race HUD with sharp letters at 1080p and 4K.",
+                ),
+                t(
+                    "As fontes do jogo são redesenhadas em alta resolução a partir do seu disco, \
+                     na primeira vez que o jogo abre com a opção ligada, e ficam só neste Mac. \
+                     Desligado, as letras ficam como no console.",
+                    "The game's fonts are redrawn at high resolution from your disc, the first \
+                     time the game opens with the option on, and stay on this Mac only. Off, \
+                     the letters stay as on the console.",
+                ),
+                settings.sharp_text,
+                true,
+                |s, on| s.sharp_text = on,
+                cx,
+            ),
             toggle(
                 p,
                 "color32",

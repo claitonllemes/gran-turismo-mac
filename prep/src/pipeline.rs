@@ -139,6 +139,10 @@ impl Layout {
     pub fn explore(&self) -> PathBuf {
         self.root.join("explore")
     }
+    /// The sharp fonts `prep fonts` writes (#242), which `PS2_HW_REPLACE` points the game at.
+    pub fn fonts(&self) -> PathBuf {
+        self.root.join("fonts")
+    }
     /// The launcher's log and the game's.
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
@@ -430,6 +434,7 @@ impl Pipeline<'_> {
             "compiling the renderer's shaders (slow only when they change)",
         ));
         self.warm_shaders()?;
+        self.make_fonts();
         let mut stamp = Stamp::current(&self.config.engine, &self.config.iso, &serial)?;
         stamp.vu_programs = Some(recorded);
         stamp.write(&self.layout.root)?;
@@ -440,6 +445,25 @@ impl Pipeline<'_> {
             memcard: self.layout.memcard(),
         });
         Ok(())
+    }
+
+    /// The sharp fonts of #242, from the disc, for the launcher's "Sharp text". They are an extra: a
+    /// failure is a warning, and the launcher makes them again when it needs them.
+    fn make_fonts(&mut self) {
+        let started = Instant::now();
+        let result = crate::fonts::generate_from_disc(&self.config.iso, &self.layout.fonts());
+        match result {
+            Ok(reports) => self.info(format!(
+                "{}: {} fonts, {:.0} s",
+                crate::i18n::t("texto nítido", "sharp text"),
+                reports.len(),
+                started.elapsed().as_secs_f32()
+            )),
+            Err(error) => self.warn(format!(
+                "{}: {error}",
+                crate::i18n::t("texto nítido não gerado", "sharp text not made")
+            )),
+        }
     }
 
     /// Starts a step, unless the preparation was cancelled.

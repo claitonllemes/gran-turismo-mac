@@ -15,6 +15,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - A launcher that picks your ISO, prepares the game and plays it, with no command line.
 - A hardware renderer on Metal: 1080p, 1440p or 4K, with optional MetalFX.
 - Widescreen, 480p races, and races that fill a 16:10 screen.
+- Sharp text (optional): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp at 1080p and 4K. They are generated on your Mac and never leave it.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume and every course in Arcade.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
 
@@ -63,6 +64,8 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 The recompiler and the runtime come from Samir Nuri's [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) (MIT). The MPEG decoder's VLC tables come from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause). Several fixes and much of the GT4 knowledge come from [GT4Recomp](https://github.com/moesuito/gt4-staticrecomp) (MIT, João Alano and GT4Recomp contributors), the Windows recompilation of the same game: the SPU2 release fix, the license demo guard (`gt4/license.cpp`), the FoV zoom's site and rule (`gt4/fov.cpp`), the 360-degree camera's sites and rule (`gt4/camera.cpp`), the sites, formulas and scene rule for races at the screen's shape (`gt4/aspect.cpp`), the idea of the steering response curve (#165), the idea of the launcher's disc and settings checks (#148) and addresses and findings cited in the issues.
 
 The EE FPU's multiplier, divider and square root (`runtime/include/ps2/fpu.hpp`), bit-exact with the PS2, come from [GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited)'s `ee_float` (MIT, Matthew Pulsipher and the GT3 Revisited contributors), the engine of [GT4-revisited](https://github.com/matt-pulsipher/GT4-revisited). The launcher's GT4 save editor (`launcher/src/memcard/gt4/`: the save's scrambling, its layout, and the disc's volume index and database tables it reads the license tests from) is adapted from GT4-revisited's save codec and format notes (MIT, Matthew Pulsipher and the GT4 Revisited contributors).
+
+Sharp text reads GT4's font files (`FT01`, `font/*.fnt`) with the help of the format notes of GT3 Revisited (`docs/formats/text.md`) and GT4-revisited (`docs/formats/menu.md`), both MIT. The letters are redrawn from outline fonts that ship with macOS (Helvetica Neue and Times New Roman), which are read from your Mac when the fonts are made; nothing of them is bundled.
 
 The app includes [SDL2](https://www.libsdl.org) (zlib) and [Ninja](https://ninja-build.org) (Apache 2.0); the licenses go in `Contents/Resources/kit/licenses`.
 

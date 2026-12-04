@@ -16,6 +16,16 @@ The exploration presses start and then X every 300 frames. With a memory card th
 
 The exploration does not go through every track and car. When playing through the launcher, `gt4-run` records what was missing: EE functions in `misses.txt` (`--misses`) and VU1 microprograms in `vu1/` (`PS2_VU_RECORD`), one file per new microprogram (about 0.1 ms, once each). The Home screen shows how many were recorded since the preparation and the **Prepare quickly** button, which is `prep gt4 --quick`: it skips the exploration, adds the functions to `entries.txt`, translates again, runs `vurecomp` and rebuilds only what changed. The full preparation also adds `misses.txt`.
 
+## Sharp text
+
+```bash
+cargo run --release --manifest-path prep/Cargo.toml -- fonts "Gran Turismo 4.iso" <folder>
+```
+
+`prep fonts` (also the end of `prep gt4`, into `fonts/` of the output folder, ~13 s) reads the 11 fonts the US build draws from `GT4.VOL` and writes each as 4x RGBA PNGs, one per CLUT variant, plus `manifest.tsv`, which the hardware renderer matches textures against by content (#240, `PS2_HW_REPLACE=<folder>`, `PS2_HW_NO_REPLACE=1` off). Method A rebuilds each glyph's contour from its bitmap; method B draws the glyphs from an outline font on the Mac, fitted by score: `menu.tr_30` from Times New Roman and the `system.h*` fonts from Helvetica Neue (#242). A face missing on the Mac leaves its font on method A. `stamp.txt` holds the generator's revision (`fonts::REVISION`), which the launcher compares to make the fonts again after a change.
+
+`prep font-score <iso> <file.font> [filter]` scores every outline font on the Mac against one of GT4's (best first), and `OUTLINE=<font file>#<face> prep font-sheet <iso> <file.font> <text> <out.png>` puts method B beside the original and method A.
+
 ## Measuring speed
 
 To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.

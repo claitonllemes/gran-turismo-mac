@@ -27,6 +27,9 @@
 //! `psm` is decimal (20 = PSMT4); `tw` and `th` are TEX0's exponents; keys are 16 hex digits; `scale` is the
 //! replacement's size over the region's; `file` is relative to the manifest.
 
+/// The manifest's file name in the fonts folder.
+pub const FILE: &str = "manifest.tsv";
+
 use std::fmt::Write as _;
 
 use xxhash_rust::xxh3::xxh3_64;

@@ -165,6 +165,10 @@ fn status(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElemen
                 .into(),
             ),
         ),
+        Busy::Fonts => (
+            t("Preparando o texto nítido", "Preparing sharp text").into(),
+            Some(t("O jogo abre em seguida.", "The game opens next.").into()),
+        ),
         Busy::Playing => (
             t("O jogo está aberto", "The game is open").into(),
             Some(

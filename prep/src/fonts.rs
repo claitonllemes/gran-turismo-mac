@@ -16,6 +16,18 @@ use crate::sharp::{self, Filter, Levels, SCALE};
 use crate::vol::Volume;
 use crate::{Result, invalid};
 
+/// The generator's revision, written to `stamp.txt` in the output folder: a folder
+/// made by an older one is made again. Raise it when the files or the manifest change
+/// (new fonts, another fit).
+pub const REVISION: u32 = 1;
+
+/// Whether `dir` holds fonts made by this revision of the generator.
+pub fn is_current(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("stamp.txt"))
+        .is_ok_and(|text| text.trim() == REVISION.to_string())
+        && dir.join(manifest::FILE).is_file()
+}
+
 /// The font files the US program draws from.
 pub const FILES: &[&str] = &["font/menu.fnt", "font/system.fnt"];
 
@@ -110,9 +122,16 @@ pub fn outline_faces(name: &str) -> Result<Option<(PathBuf, Face, Vec<Face>)>> {
     Ok(Some((main, face, extra)))
 }
 
+/// [`generate`] from a disc image: what the preparation and the launcher call.
+pub fn generate_from_disc(iso: &Path, out: &Path) -> Result<Vec<Report>> {
+    let image = crate::iso::Image::open(iso)?;
+    generate(&Volume::open(&image)?, out)
+}
+
 /// Generates every font's atlases into `out` and writes `out/manifest.tsv`.
 pub fn generate(volume: &Volume, out: &Path) -> Result<Vec<Report>> {
     std::fs::create_dir_all(out)?;
+    let _ = std::fs::remove_file(out.join("stamp.txt"));
     let mut entries: Vec<Entry> = Vec::new();
     let mut reports = Vec::new();
     for path in FILES {
@@ -129,7 +148,9 @@ pub fn generate(volume: &Volume, out: &Path) -> Result<Vec<Report>> {
             reports.push(report);
         }
     }
-    std::fs::write(out.join("manifest.tsv"), manifest::write(&entries))?;
+    std::fs::write(out.join(manifest::FILE), manifest::write(&entries))?;
+    // Last, so an interrupted run is not taken for a finished one.
+    std::fs::write(out.join("stamp.txt"), format!("{REVISION}\n"))?;
     Ok(reports)
 }
 

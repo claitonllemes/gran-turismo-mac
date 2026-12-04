@@ -26,6 +26,8 @@ use crate::tools::{self, Tools};
 pub enum Busy {
     Idle,
     Preparing,
+    /// Making the sharp fonts (#242) before the game opens.
+    Fonts,
     Playing,
 }
 
@@ -186,6 +188,11 @@ impl Backend {
                 "the installation is still running",
             )
             .into()),
+            Busy::Fonts => Err(t(
+                "o texto nítido ainda está sendo preparado",
+                "the sharp text is still being prepared",
+            )
+            .into()),
             Busy::Playing => Err(t("o jogo está aberto", "the game is open").into()),
         }
     }
@@ -297,6 +304,23 @@ impl Backend {
         Ok(())
     }
 
+    /// The sharp fonts `prep fonts` writes (#242).
+    pub fn fonts_dir(&self) -> PathBuf {
+        self.layout().fonts()
+    }
+
+    /// When "Sharp text" is on and the fonts are missing or from an older generator (an install from before
+    /// the option, or a preparation that could not make them): takes the lock and gives the disc and the
+    /// folder to make them from. The caller makes them on the background executor and calls
+    /// [`Backend::release`].
+    pub fn begin_fonts(&mut self) -> Result<Option<(PathBuf, PathBuf)>, String> {
+        if !self.settings.sharp_text || prep::fonts::is_current(&self.fonts_dir()) {
+            return Ok(None);
+        }
+        self.claim(Busy::Fonts)?;
+        Ok(Some((self.layout().disc(), self.fonts_dir())))
+    }
+
     /// Opens `gt4-run` with the settings and the log in `logs/gt4-run.log`.
     pub fn play(&mut self) -> Result<(Child, PathBuf), String> {
         // Before anything: the open game still writes to the log.
@@ -369,6 +393,18 @@ impl Backend {
         }
         if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
+        }
+        // Sharp text (#243): the folder of `prep fonts`, while it is there.
+        if settings.sharp_text {
+            let fonts = self.fonts_dir();
+            if prep::fonts::is_current(&fonts) {
+                command.env("PS2_HW_REPLACE", fonts);
+            } else {
+                log::warn!(
+                    "sharp text is on but {} has no current fonts",
+                    fonts.display()
+                );
+            }
         }
         // Colour grading (#246): the folder the game's menu lists, and the chosen LUT while its file is there.
         let luts = crate::luts::dir(&self.root);

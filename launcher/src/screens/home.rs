@@ -108,6 +108,15 @@ fn stage(this: &Launcher) -> Stage {
             .into(),
             tone: Tone::Info,
         },
+        Busy::Fonts => Stage {
+            title: t("Preparando o texto nítido", "Preparing sharp text"),
+            detail: t(
+                "Uma vez, a partir do seu disco. O jogo abre em seguida.",
+                "Once, from your disc. The game opens next.",
+            )
+            .into(),
+            tone: Tone::Info,
+        },
         Busy::Preparing if this.prep.cancelling => Stage {
             title: t("Cancelando", "Cancelling"),
             detail: String::new(),

@@ -489,3 +489,26 @@ fn collection_face_by_post_script_name() {
     }
     assert!(Face::open_named(path, "NoSuchFont").unwrap().is_none());
 }
+
+/// A fonts folder is current only with this revision's stamp and a manifest.
+#[test]
+fn fonts_folder_is_current_by_stamp() {
+    let dir = std::env::temp_dir().join(format!("gt4-fonts-stamp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!prep::fonts::is_current(&dir));
+    std::fs::write(dir.join(prep::manifest::FILE), "").unwrap();
+    assert!(!prep::fonts::is_current(&dir));
+    std::fs::write(
+        dir.join("stamp.txt"),
+        format!("{}\n", prep::fonts::REVISION + 1),
+    )
+    .unwrap();
+    assert!(!prep::fonts::is_current(&dir));
+    std::fs::write(
+        dir.join("stamp.txt"),
+        format!("{}\n", prep::fonts::REVISION),
+    )
+    .unwrap();
+    assert!(prep::fonts::is_current(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
