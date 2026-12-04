@@ -264,6 +264,14 @@ fn font_info(iso: &str) -> Result<(), Error> {
                 right.unwrap_or(0),
                 bottom.unwrap_or(0),
             );
+            if std::env::var_os("FONT_BOXES").is_some() {
+                for g in &pictures {
+                    println!(
+                        "    box {:#x} {} {} {} {}",
+                        g.code, g.x, g.y, g.width, g.height
+                    );
+                }
+            }
             for texture in &font.texture.textures {
                 let (u, v) = texture.region();
                 println!(

@@ -1236,6 +1236,25 @@ pub fn atlas_rgba(
     let mut out = upscale(&original, w, h, SCALE, true);
     let outlined = variant != levels.plain;
     let width = w * SCALE;
+    // Nothing outside the glyphs' boxes: the original's texels between them (the edge of a
+    // neighbour's rim) are read by the filter at a box edge and show as thin lines.
+    let mut kept = vec![false; w * h * SCALE * SCALE];
+    for (code, glyph) in rebuilt {
+        let Some(record) = font.glyph(*code) else {
+            continue;
+        };
+        let (x0, y0) = (record.x as usize * SCALE, record.y as usize * SCALE);
+        for y in y0..(y0 + glyph.height).min(h * SCALE) {
+            for x in x0..(x0 + glyph.width).min(width) {
+                kept[y * width + x] = true;
+            }
+        }
+    }
+    for (pixel, keep) in out.chunks_exact_mut(4).zip(&kept) {
+        if !keep {
+            pixel.fill(0);
+        }
+    }
     for (code, glyph) in rebuilt {
         let Some(record) = font.glyph(*code) else {
             continue;
