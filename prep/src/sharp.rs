@@ -736,6 +736,12 @@ fn outline_fit(
                     return (*g, shape_of(inside, columns, rows), true);
                 }
             }
+            // 0x7F is no character: GT4 draws the lap timer's dash with it (`-'--.---`), and the nearest
+            // outline, the `~` of the code before it, would draw a wave. A bar needs no outline.
+            if g.code == 0x7f {
+                fallback.push(g.code);
+                return (*g, shape(atlas, &levels, g, Filter::CatmullRom), false);
+            }
             // Not the character the code suggests, or drawn at another size or height (signs,
             // fractions): whichever outline fits the glyph's own ink box best.
             // The code's own character first, with a lower bar: a different drawing of the
