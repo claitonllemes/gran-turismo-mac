@@ -265,11 +265,8 @@ fn transform_1d(f: &[f64]) -> Vec<f64> {
     out
 }
 
-/// The rim's least width (texels) the fill keeps from the box edge.
-const RIM_ROOM: f32 = 1.25;
-
-/// `inside` moved, and shrunk by at most a fifth, so that its bounds lie `need` samples
-/// inside the box (`offset`, width and height in samples) when they do not already.
+/// `inside` moved, and shrunk by at most a quarter, so that its bounds lie `need` samples
+/// (the whole rim) inside the box (`offset`, width and height in samples) when they do not already.
 fn make_room(
     inside: &[bool],
     columns: usize,
@@ -291,7 +288,9 @@ fn make_room(
     let (fw, fh) = ((x1 - x0) as f32, (y1 - y0) as f32);
     let (lo_x, hi_x) = (offset + need, offset + box_w - need);
     let (lo_y, hi_y) = (offset + need, offset + box_h - need);
-    let scale = ((hi_x - lo_x) / fw).min((hi_y - lo_y) / fh).clamp(0.8, 1.0);
+    let scale = ((hi_x - lo_x) / fw)
+        .min((hi_y - lo_y) / fh)
+        .clamp(0.75, 1.0);
     // The new bounds: the old centre, kept inside the room.
     let place = |from: usize, size: f32, lo: f32, hi: f32| -> f32 {
         let centre = from as f32 + size / 2.0;
@@ -329,13 +328,14 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32) -> Rebuilt {
         (glyph.height as usize * GRID) as f32,
     );
     // Room for the rim on every side of the box: the fill moves or shrinks a little where
-    // it lies closer to an edge than the rim can be drawn, instead of the rim being lost there.
+    // it lies closer to an edge than the rim is wide, so the whole rim is drawn (the original's rim
+    // is cut by the box).
     let inside = make_room(
         &shape.inside,
         shape.columns,
         rows,
         (offset as f32, box_w, box_h),
-        rim.min(RIM_ROOM) * GRID as f32,
+        rim * GRID as f32,
     );
     // The rim is the union of discs centred on the fill, each no larger than
     // the distance from its centre to the glyph's box: the rim tapers where
