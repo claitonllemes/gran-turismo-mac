@@ -52,3 +52,8 @@
 # Every course in Arcade (courses.cpp): with the ARCADE COURSES setting the course-available check answers yes for the
 # isCourseAvailable script method 0x00166670, so Arcade lists every course; the save's lists are not touched (#231).
 0042EAE8 27BDFFF0 arcade_courses   # addiu sp, sp, -16: entry of the course-available check, for ra 0x00166758
+
+# Skip the intro (intro.cpp): with the launcher's Skip the intro switch the boot script reads the save's
+# opening_after_autoload option as off and goes from the save's loading screen to
+# where the save resumes, without the Polyphony Digital logo, the opening movie and the title screen; the save is not touched (#277).
+002FE278 27BDFFD0 skip_intro   # addiu sp, sp, -48: entry of the script integer constructor, for ra 0x00186B88 (the option's read)

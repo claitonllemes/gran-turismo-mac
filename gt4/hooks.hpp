@@ -37,5 +37,6 @@ bool aspect_text(ps2::Cpu &c);
 bool aspect_text_end(ps2::Cpu &c);
 bool wind_volume(ps2::Cpu &c);
 bool arcade_courses(ps2::Cpu &c);
+bool skip_intro(ps2::Cpu &c);
 
 }

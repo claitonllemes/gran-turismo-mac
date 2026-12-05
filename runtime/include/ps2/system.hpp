@@ -80,6 +80,9 @@ struct Gameplay {
     // Every course in Arcade (#231): the course-available check answers yes for Arcade's lists, without writing the save.
     // Read when a course list is built, so a change applies the next time one opens. Off by default.
     std::atomic<bool> arcade_courses{false};
+    // Skip the intro (#277): the boot script reads the save's opening_after_autoload option as off, so a boot that loads a
+    // save goes to where it resumes without the logo, the opening movie and the title screen. Read once at boot, so a change applies from the next start. Off by default.
+    std::atomic<bool> skip_intro{false};
 };
 
 extern Gameplay g_gameplay;

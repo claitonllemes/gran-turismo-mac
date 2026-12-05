@@ -1,6 +1,6 @@
 //! The game's own options file, `options.txt` in the GT4 folder: one `name value` per line, written by `gt4-run`'s
 //! in-game menu (`--options`). The launcher sets the lines that must be chosen before the game starts, such as
-//! `arcadecourses 1` (#231), and keeps every other line as it is. While the game runs the file is the game's: it
+//! `arcadecourses 1` (#231) and `skipintro 1` (#277), and keeps every other line as it is. While the game runs the file is the game's: it
 //! writes the whole file on each change in its menu, so the launcher does not write it then.
 
 use std::fs;
@@ -12,16 +12,39 @@ pub const FILE: &str = "options.txt";
 /// Every course in Arcade (#231): `arcadecourses 1`, off when the line is missing.
 const ARCADE_COURSES: &str = "arcadecourses";
 
+/// Skip the intro (#277): `skipintro 1`, off when the line is missing.
+const SKIP_INTRO: &str = "skipintro";
+
 /// Whether the file in `root` has Every course in Arcade on; a missing file has it off.
 pub fn arcade_courses(root: &Path) -> bool {
+    read_flag(root, ARCADE_COURSES)
+}
+
+/// Turns Every course in Arcade on or off in the file in `root`.
+pub fn set_arcade_courses(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, ARCADE_COURSES, on)
+}
+
+/// Whether the file in `root` has Skip the intro on; a missing file has it off.
+pub fn skip_intro(root: &Path) -> bool {
+    read_flag(root, SKIP_INTRO)
+}
+
+/// Turns Skip the intro on or off in the file in `root`.
+pub fn set_skip_intro(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, SKIP_INTRO, on)
+}
+
+/// The flag `name` in the file in `root`; a missing file has it off.
+fn read_flag(root: &Path, name: &str) -> bool {
     flag(
         &fs::read_to_string(root.join(FILE)).unwrap_or_default(),
-        ARCADE_COURSES,
+        name,
     )
 }
 
-/// Turns Every course in Arcade on or off in the file in `root`, written beside it and renamed.
-pub fn set_arcade_courses(root: &Path, on: bool) -> io::Result<()> {
+/// Sets the flag `name` in the file in `root`, written beside it and renamed.
+fn write_flag(root: &Path, name: &str, on: bool) -> io::Result<()> {
     let path = root.join(FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -30,7 +53,7 @@ pub fn set_arcade_courses(root: &Path, on: bool) -> io::Result<()> {
     };
     fs::create_dir_all(root)?;
     let partial = root.join(format!("{FILE}.partial"));
-    fs::write(&partial, with_flag(&text, ARCADE_COURSES, on))?;
+    fs::write(&partial, with_flag(&text, name, on))?;
     fs::rename(partial, path)
 }
 
@@ -107,6 +130,16 @@ mod tests {
         fs::write(root.join(FILE), format!("{GAME}arcadecourses 1\n")).unwrap();
         set_arcade_courses(&root, false).unwrap();
         assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), GAME);
+        // The two flags are separate lines: one does not change the other.
+        set_skip_intro(&root, true).unwrap();
+        set_arcade_courses(&root, true).unwrap();
+        assert!(skip_intro(&root) && arcade_courses(&root));
+        set_arcade_courses(&root, false).unwrap();
+        assert!(skip_intro(&root) && !arcade_courses(&root));
+        assert_eq!(
+            fs::read_to_string(root.join(FILE)).unwrap(),
+            format!("{GAME}skipintro 1\n")
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -30,6 +30,7 @@ use crate::ui::{self, any, muted, note, small};
 /// own menu may have changed, and measures the storage.
 pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.arcade_courses = crate::options::arcade_courses(&this.backend.root);
+    this.skip_intro = crate::options::skip_intro(&this.backend.root);
     measure(this, cx);
 }
 
@@ -83,11 +84,50 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
 }
 
 /// Options the game has no setting for, kept in `options.txt` with the in-game menu's own (epic
-/// #132): Every course in Arcade (#231). The game writes that file while it runs, so the switch
-/// waits for it to close; its menu has the same row.
+/// #132): Skip the intro (#277) and Every course in Arcade (#231). The game writes that file
+/// while it runs, so the switches wait for it to close; its menu has the Arcade row.
 fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let on = this.arcade_courses;
     let playing = this.backend.busy == Busy::Playing;
+    let intro_label = t("Pular a intro", "Skip the intro");
+    let intro_switch = Switch::new("skip-intro")
+        .checked(this.skip_intro)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(intro_label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_skip_intro(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.skip_intro = on;
+            }
+            this.attempt(result, cx);
+        }));
+    let intro_row = option_row(
+        p,
+        "skip-intro",
+        intro_label,
+        if playing {
+            t(
+                "O jogo está aberto: a mudança vale a partir da próxima vez que ele abrir.",
+                "The game is open: a change applies from the next time it opens.",
+            )
+        } else {
+            t(
+                "O jogo abre direto onde o save parou, sem o filme de abertura nem a tela de título.",
+                "The game opens straight where the save left off, without the opening movie or the title screen.",
+            )
+        },
+        t(
+            "Vale quando o jogo carrega um save do memory card ao abrir. O save não muda: \
+             desligado, o filme volta. Num memory card sem save, o filme toca como no PS2.",
+            "It applies when the game loads a save from the memory card as it opens. The save \
+             does not change: off, the movie is back. On a memory card with no save, the movie \
+             plays as on a PS2.",
+        ),
+        any(intro_switch),
+    );
     let label = t("Todos os circuitos no Arcade", "Every course in Arcade");
     let switch = Switch::new("arcade-courses")
         .checked(on)
@@ -127,21 +167,22 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         ),
         any(switch),
     );
-    let summary = if on {
-        t("Todos os circuitos no Arcade", "Every course in Arcade")
-    } else {
-        t("Como no PS2", "As on a PS2")
+    let summary = match (this.skip_intro, on) {
+        (false, false) => t("Como no PS2", "As on a PS2").to_string(),
+        (true, false) => t("Sem intro", "No intro").to_string(),
+        (false, true) => t("Todos os circuitos no Arcade", "Every course in Arcade").to_string(),
+        (true, true) => t("Sem intro, todos os circuitos", "No intro, every course").to_string(),
     };
     fold(
         p,
         "game-gameplay",
         Icon::Game,
         t("Jogabilidade", "Gameplay"),
-        summary.to_string(),
+        summary,
         &this.game_gameplay,
         data_group,
         0,
-        vec![row],
+        vec![intro_row, row],
         cx,
     )
 }

@@ -19,6 +19,8 @@ struct Options {
     int steering = 0;
     // Every course in Arcade (#231): kept as "arcadecourses 1" when on. The launcher's switch writes the same line.
     bool arcade_courses = false;
+    // Skip the intro (#277): kept as "skipintro 1" when on. Only the launcher sets it; the game reads it at start.
+    bool skip_intro = false;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.
