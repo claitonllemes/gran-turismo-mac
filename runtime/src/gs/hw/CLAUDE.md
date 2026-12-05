@@ -1,255 +1,61 @@
-# GS renderer on Metal: how it works and the rules it keeps
+# GS renderer on Metal: rules a change must keep
 
-Loaded when working in `runtime/src/gs/hw/` (epic #63). This file says how the renderer works, which rules a change
-must keep and what was already tried. Measurements, verification runs and the reasoning behind each step live in the
-issue named in each entry (`gh issue view <n>`); the long version of this file, with every number inline, is in git
-history before the commit that shortened it (#259).
+Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each part works is in
+`docs/gs-renderer.md`, section "How the hardware renderer works": find a section with
+`grep -n "^### " docs/gs-renderer.md` and read only that one. Numbers and reasoning live in the issue named there.
 
-## Files (#261)
+## Where things are (#261)
 
-- `draw.hpp` is hwdraw's interface; `draw_state.hpp` is private to the `draw*.mm` files: uniform layouts, `Cfg`, `PipeKey`,
-  `Target`, `Draws` and `g`, and the functions one file defines for the others. File-local code is in `hwdraw::detail`.
-- `draw.mm`: entry points (`start`, `before`/`after` with the checked runs' exact model, `vblank`, `transfer`,
-  downloads, `finish`, `selftest`). `draw_batch.mm`: `draw_metal`, `draw_fast`, batches, `pair_groups`, the atlas
-  schedule and `settle`. `draw_textures.mm`: texture decode and keys, `plan_texture`, `plan_clut`, CLUT loads, the
-  texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
-  `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
-  `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
-  loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto.mm` is the
-  `gs-replay --metal` prototype (#56) and colour LUT loop check.
-- A function another `draw*.mm` file calls is declared in `draw_state.hpp` under its file's heading; everything else
-  stays in its file.
+- `draw.hpp` is the interface. `draw_state.hpp` is private to the `draw*.mm` files. A function another `draw*.mm`
+  calls is declared there under its file's heading; everything else stays in its file (`hwdraw::detail`).
+- `draw.mm` entry points; `draw_batch.mm` batches, runs, atlas, `settle`; `draw_textures.mm` texture/CLUT planning;
+  `draw_targets.mm` target table, page loads, conversions, write-backs; `draw_frame.mm` command buffers, encoders,
+  `stage_alloc`, reports; `draw_pipelines.mm` pipelines and archive; `draw_tone.mm` colour-tile loop; `draw_shaders.mm`
+  MSL; `metal.mm` presents; `replace.mm` replacements; `proto.mm` the `gs-replay --metal` prototype (#56).
 
-## Platform decisions
+## Invariants
 
-- Metal 3 floor (M1+/Apple7, macOS 14), its own `MTLDevice`, queue and `CAMetalLayer`. Metal 4 was rejected: its gains
-  are on the CPU and compile side, and the renderer is GPU-bound.
-- Host code is Objective-C++ (`.mm`, ARC) because Metal has only Objective-C and Swift interfaces. It is not rewritten
-  in Rust (Rust is `launcher/`, `prep/`, `package/`).
-- This is the only GPU renderer and draws every `gt4-run`. `raster.cpp` (CPU, 1x) is the reference, behind
-  `PS2_GS=cpu` (`gt4-run --renderer cpu`) and in `gs-replay`. The compute renderer (wgpu, WGSL) left in #62;
-  comparisons "against the compute renderer" in old issues cannot be repeated.
-- MSL is compiled at run time (`newLibraryWithSource`, worker thread) and pipelines are cached in a `MTLBinaryArchive`
-  keyed by the source hash: the player's Mac has only the Command Line Tools, which have no `metal` compiler, so there
-  is no offline `.metallib`. MSL stays in raw strings in the `.mm` files; `.metal` files embedded by CMake were judged
-  an editing convenience only (revisit for `draw_shaders.mm` if its MSL keeps growing).
-- Design: ubershader plus specialised pipelines (no stutter), raw GS vertices in a shared ring converted in the vertex
-  shader, per-axis internal scale (`PS2_SCALE` up to 6 or `6x5`).
-- GT4 runs 640x224 interlaced fields in menus and 640x448 progressive in races (`--progressive`); those are the game's
-  modes, not output targets. Output starts at 1080p.
-- Known issue: `MTL_SHADER_VALIDATION=1` crashes in the `metal.mm` worker build (unexplored).
+- Metal 3 floor (M1+/Apple7, macOS 14); no Metal 4, no metal-cpp; host code is Objective-C++ (ARC). MSL stays in raw
+  strings, compiled at run time (the player's Mac has no `metal` compiler), pipelines cached in the binary archive.
+- The drawing thread never compiles: ubershaders exist before the first draw, specialised pipelines build on workers.
+- **Bump `kKeyLayout` whenever `PipeKey::pack()` changes.**
+- **A new write site must call `wrote()`**, or a write-back may read the target before that write.
+- **Anything that records other GPU work flushes the batch first** (`blit_enc`, `pass_enc`, `draw_enc`, `stage_alloc`,
+  `submit`).
+- Nothing per primitive may allocate or touch kilobytes (~17-20k primitives per race frame): hazards go straight into
+  `def_w` / `def_r` / `def_cw` with `rect_hits` / `rect_mark`, never a `BlockSet` per draw; counters use integer keys.
+- The CPU rasteriser is out of game runs: CPU work that reads GS memory writes back what it needs first (`Back::Read`).
+- A texture is made once per key and never written again; texture keys use page versions, never a per-draw hash.
+- A state save writes every page back first, so a state is 1x GS memory and loads at any scale and renderer.
+- Overlapping two-variant (AFAIL) primitives stay pass then fail per primitive; only primitives sharing no sample pair.
+- GT4-specific shortcuts (colour-tile loop, Z-less ZBUF decode) must prove themselves against raster.cpp's rules.
+- Window pass effects run after read-out: dumps, gs-replay and the frame gate never see them.
 
-## What decides speed (read before optimising)
+## Before optimising
 
-- Draw calls, command-buffer splits, early commits and slots in flight were each cut without moving GPU time (#91,
-  #107, #109, #237). What GPU time follows is fragment work in the scene passes and chains of small dependent passes
-  (#110, #111). A pass costs ~20 us fixed; count passes only where they form a chain.
-- Fewer GPU sync points save nothing while one remains: measure ms per frame, not wait counts (#101, #102).
-- Headless GPU busy follows the GPU clock (DVFS): more frequent commits lower it with no less work. Compare commit
-  schedules on the same passes' fragment time, not on busy (#237). Replay timing medians are noisy; use headless game
-  runs from a state (#129).
-- The CPU side runs ~17-20k primitives per race frame: nothing per primitive may allocate or touch kilobytes (#100).
-  Hazard checks mark rectangles straight into `def_w` / `def_r` / `def_cw` (`rect_hits`, `rect_mark`, never a
-  `BlockSet` per draw); the batch carries CLUT bytes only for indexed textures and only the range read (`clut_lo`,
-  `clut_n`); counters use integer keys; `each_target` walks `Draws::all`; CLUT loads cache their source lookup.
+- GPU time follows fragment work in scene passes and chains of small dependent passes. Draw calls, command-buffer
+  splits, early commits and slots in flight were each cut with no GPU gain (#91, #107, #109, #237). A pass costs ~20 us
+  fixed: count passes only where they form a chain.
+- Fewer sync points save nothing while one remains: compare ms per frame, not wait counts (#101, #102).
+- Headless GPU busy follows the GPU clock (DVFS): compare the same passes' fragment time, not busy (#237). Replay
+  medians are noisy; use headless game runs from a state (#129).
+- Already tried and not kept: see "Tried and not kept" at the end of `docs/gs-renderer.md`. Read it before proposing
+  a speed change.
 
-## Testing and measuring
+## Checking a change
 
-- `build/gs-replay <capture> --renderer hw` (captures in `~/Library/Application Support/GT4/captures`) checks every
-  draw against the CPU renderer at 1x and prints the blend path, mipmapped draws and display read-out differences.
-  `--hw-selftest <n>` random states; `--hw-check-targets` checks the target table (slow); `--hw-states <n>` round-trips
-  write-backs and states; `--hw-keys <file>` writes the pipeline keys seen; `--frames-dir` dumps the read-out.
-  Checked runs reload from GS memory the drawn pages a draw or CLUT load reads (`seed`), so their display read-out
-  drifts from an unchecked game run's.
-- `--hw-game --hw-scale <s>` draws as a game run does (no per-draw check, no CPU rasteriser) and prints
-  `frame recording`. Replay GPU numbers from before #117 came from the CPU-rasteriser path and are not comparable.
-- `--metal <tsv> --metal-scales 1,2.5,5` runs the colour LUT loop check (#75). Compare an end-to-end Metal frame with
-  the CPU renderer only when the loop is seeded from the CPU's memory: small scene differences spread through palettes.
-- Pipelines: `--hw-pipelines async|uber|sync|compare` (`PS2_HW_PIPELINES` in a game run, #142). Async runs are not
-  reproducible (ubershader and specialised pipeline differ by a few bits); dumps for `cmp` and the frame gate use
-  `sync`. `compare` draws everything twice (~20 min for six captures).
-- Game-run diagnostics: `PS2_HW_ETIME=1` per-encoder GPU table at exit (#94, #108; the "charged" column includes
-  waiting, read fragment spans for cost); `PS2_HW_WAITS=1` drawing-thread time (`hw before/after/clut/transfer`) and
-  waits (#106; the clocks cost windowed fps, compare runs only); `PS2_HW_BATCHES=1` why batches break (#237);
-  `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256);
-  `PS2_HW_COMPARE=<frame>` (+ `PS2_HW_CPU=1`, 1x, `PS2_HW_COMPARE_LOG=1`) owned pages against CPU memory;
-  `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
-  `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
-  answers one frame late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
-- Accuracy target at 1x: within 2 per channel of the reference, every pixel beyond that listed with its cause.
-  `tools/frame-gate/frame-gate.sh` proves "no visible change" with `cmp`; update its manifest when a change is meant.
+- Correctness at 1x: `build/gs-replay <capture> --renderer hw` checks every draw against the CPU renderer. Target:
+  within 2 per channel, every pixel beyond that listed with its cause. Options and `PS2_HW_*` diagnostics are listed
+  in the doc's "Testing and measuring" section.
+- "No visible change": `tools/frame-gate/frame-gate.sh` (`cmp` of dumped frames, sync pipelines). Update its manifest
+  when a change is meant. Async pipeline runs are not reproducible; dumps for `cmp` use `sync`.
+- Draws left to the CPU (`PS2_HW_STALE=1`) should stay 0.
 
-## Pipelines (#72, #62, #155, #157, #225)
+## Kill switches
 
-- The drawing thread never compiles. Three ubershaders (`kUber`, GS state in the `Draw` uniforms, framebuffer fetch,
-  one per depth attachment) exist before the first draw; a key's specialised pipeline is built on a worker when the
-  key is first seen and replaces the ubershader when ready.
-- Both go through `Caches/GT4/hw-draw-<hash>.archive` (`PS2_HW_NO_ARCHIVE=1` skips it). Metal's shader cache keys on
-  compiled code, so a comment edit in MSL does not make a run cold; a real change does.
-- Recorded keys: a game run writes every specialised key to `Caches/GT4/hw-keys-v<kKeyLayout>.txt` and prebuilds the
-  recorded keys at start on a third of the cores (`PS2_HW_PREBUILD_WAIT=1` waits, used by prep's warm-up;
-  `PS2_HW_NO_PREBUILD`). **Bump `kKeyLayout` whenever `PipeKey::pack()` changes.** gs-replay records nothing.
-- Metal usually fails to re-save an archive loaded from file after pipelines were added ("expecting 'fragment' stage
-  in pipeline no. N"), so `write_archive` rebuilds it from the run's ubershaders and ready pipelines
-  (`pipeline_descriptor`), copying binaries from the reopened archive rather than compiling.
-- Cold archive: when `hwdraw::pipelines_cached()` is false, `run_window` starts the renderer (minutes of ubershader
-  compile) on its own thread before emulation and shows a wait card through the overlay; closing early loses it.
+A switch that only restores a replaced path is removed once the new path is validated and the frame gate covers it
+(#260). A switch stays only with a reason written next to it in the doc.
 
-## GS memory model: targets and pages (#80, #84, #88, #97, #101, #105, #113, #256)
+## Known issue
 
-- GS memory is 512 pages of 8 KiB (`pages.hpp`). Each target has the pages it covers and holds (`valid`); each page
-  has an owner (the target a GPU draw last wrote it in, or GS memory) and a write serial. A GPU draw takes its pages
-  from every other target; a host upload, local copy or CPU-rendered draw gives them back to GS memory
-  (`hwdraw::transfer` at TRXDIR, `hwdraw::memory_loaded` on state load or reset). Pages a draw touches that its target
-  does not hold are loaded from GS memory at the scale (`load_pages`); pages another target owns are converted on the
-  GPU (`convert_pages`).
-- Write-back (`write_back`, `back_at`): owned pages go back to GS memory at 1x, each GS pixel from the target pixel at
-  its centre (the inverse of `load_pages`), in GS formats. A state save writes every page back first, so a state is
-  1x GS memory and loads at any scale and in any renderer. The owner keeps the pages (`Draws::synced`).
-- The CPU rasteriser is out of game runs (#97, `Options::cpu_off`): GS memory holds a target's pages only after a
-  write-back, so all CPU work that reads GS memory writes back what it needs first (`Back::Read`): textures decoded
-  from GS memory, the source of a local copy, pages a transfer only partly writes, everything a CPU-rendered draw
-  touches (`cpu_draw`). `z24_to_memory` brings a Z24 target's pages back in one wait.
-- Z24 targets are Depth32Float and do not keep the byte above 24 bits, which GT4 reads back. Z24-owned pages count as
-  owned by nobody for texture planning; conversions into a destination that keeps that byte take GS memory's byte,
-  staged when planned (`ConvPer::hb`, #101).
-- Write-backs without draining the queue (#105): every frame command buffer has a sequence number and every encoder
-  that writes a target records it with `wrote()`. **A new write site must call `wrote()`, or a write-back may read the
-  target before that write.** A target written back once for a CPU read (`Target::eager`, up to 4 MB) is copied to a
-  shared buffer at the end of every command buffer that writes it. TRXDIR 1 only notes the source pages
-  (`render_read_image` writes them back).
-- A texture's pages come from the blocks it reads (`hwpages::pages_exact`, #121); targets, draws and hazards keep
-  `pages_of`, whose over-counting is safe there.
-- Textures over target pages and pages nobody covers (#256): with no target page in the UV box the texture is decoded
-  from GS memory; otherwise its target pages are written back and the whole texture decoded. The draw stays on the
-  GPU. Draws left to the CPU for "pages no target covers" should be 0.
-
-## Textures and CLUTs (#73, #74, #81, #82, #98, #125, #129, #152, #153)
-
-- `plan_texture` decides where a draw's texture comes from. A texture whose pages a target owns is read by the
-  draw's own shader from that target, never decoded: in place
-  when it has the target's layout (`kTsrc` 3, at the scale), else through GS addresses (`kTsrc` 2: texture swizzle,
-  then the owner's inverse swizzle, up to two targets) with format conversion and palette in the same pass. Indices
-  from GS memory with a drawn palette are `kTsrc` 1. A 1:1 point sprite reading its own pixels uses the framebuffer
-  fetch (`kTsrc` 4, `own_axis`, checked per scale). Other self-reads
-  read a blit copy of the region their UVs reach. Chosen over a compute decode because it adds no pass.
-- Texture keys use page versions (content hash after GS memory wrote the pages, newest serial for owned pages), not a
-  per-draw hash. A texture is made once per key and never written again; its uploads go to a command buffer of their
-  own committed ahead of the frame's (#95, `upload_enc`).
-- A CLUT load keeps each entry's GS address in the target that owns it (`Draws::clut`) and the shader reads it there;
-  `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. Entry lists come from
-  a 64-entry cache keyed by TEX0 / TEXCLUT (`Draws::ClutPlan`, #104).
-- UV box (`uv_box_pages`, `TexPlan::uv_box`): tried only when the whole 2^TW x 2^TH extent would leave the draw to the
-  CPU, would span more than two targets, or would have two owners. With two owners of one `layout_class` at one base
-  and width, the smaller's pages are converted into the larger and the texture is read from it in place (#153).
-- In-place reads above 1x have a texel per target pixel, so they take no `kFlagSpritePoint`; the snap stops at the
-  last GS pixel the sprite draws (`cells`, #125). A texel moved by the GS clamp or wrap is read only at pixels whose
-  centres are in it (#131).
-- Mipmaps (#73): LOD per PS2 pixel (Q carried to the integer GS pixel with screen derivatives); MMIN 2/4 round the LOD
-  (decided, the GS manual is silent); levels from MIPTBP1/2, clamped to MXL; `kMip` is a function constant. Levels
-  that do not halve stay on the CPU renderer. MTBA is not implemented: GT4 never sets it.
-- CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
-  as 0x80).
-- Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,
-  `PS2_HW_REPLACE_SET=outfit` reads `manifest.outfit.tsv` for the fonts, #262):
-  a texture decoded from GS memory whose PSM, TW, TH and CLUT key are a manifest entry's is hashed over the region
-  once per new texture key (`replacement_for`), never per draw. Files load on a thread of their own; a texture keeps
-  the original until its file is ready. Inside the region the replacement is read bilinear at the fragment's UVs (no
-  sprite point rule, or text stays at the GS pixel's size); outside it, the decoded texture with the GS's rules.
-  Checked runs never replace. `replace-check [folder]` tests the XXH3, the manifest reader and a folder's files.
-  PSMT8 works the same with the 256 CLUT entries (the GT Mode map's 16 tiles, `prep map`, `manifest.map.tsv` beside
-  `manifest.tsv`). An entry whose decoded texels are over 4 MB is lazy: its file loads when a texture first matches it
-  (`hwreplace::request`), so a race never holds the map's 100 MB.
-
-## Frame recording and batching (#86, #91, #99, #103, #124, #237)
-
-- A frame's work goes into command buffers committed at vblank, by `wait()` (which commits first so queue order
-  holds) or early every 40 draw calls (`early_calls`, `PS2_HW_EARLY`); never waited for, at most 3 in flight
-  (`Draws::inflight`). CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
-  (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
-- Consecutive draws into the same colour and depth attachments share a render pass; page loads and conversions into
-  the draw's own target join it (`Draws::hint_depth`, `load_pso_d` / `conv_pso_d`).
-- Batching: `encode` appends a primitive's vertices to `Draws::batch` when target, depth attachment, pipeline, depth
-  state, `DrawUniforms`, view, CLUT bytes, sources, viewport and scissor match; `flush_batch` issues one
-  `drawPrimitives` via `record_batch` (the vertex shader takes primitive and corner from the vertex id, so order
-  holds). **Anything that records other GPU work flushes first** (`blit_enc`, `pass_enc`, `draw_enc`, `stage_alloc`,
-  `submit`); `Draws::recording` keeps `stage_alloc`'s flush from recording a batch twice.
-- Runs (`Draws::Run`, `draw_fast`): after a full-path primitive, the next with the same GS
-  setup (`g_setup_generation`; writing a register with its current value does not bump it) and no hwdraw event in
-  between (`Draws::epoch`) redoes only what its vertices change. Not started by checked draws, region copies, tile-loop
-  strips, the async ubershader, targets holding CLUT entries, textures over pages the run writes, or a texture plan
-  decided by UVs (`TexPlan::by_uv`).
-- Two-variant draws (AFAIL FB_ONLY / ZB_ONLY / RGB_ONLY) are one batch entry with the fail variant in `pso2` /
-  `dstate2` / `v2`. Consecutive primitives that share no sample (`pair_groups`) draw pass variants in one call, then
-  fail variants; overlapping ones stay pass then fail per primitive, or the order of writes changes.
-
-## GT4's colour-tile loop (#90, #92, #111, #119, #128)
-
-- The loop (per 64x32 tile: a palette load, 48 scratch sprites, 8 CLUT loads and CT24 strips) is recognised and drawn
-  as one framebuffer-fetch pass (`Draws::Tone`, `tone_take`, `tone_prove`, `tone_emit`, MSL `fs_tone`;
-  `PS2_HW_NO_TONE=1` off; kept because the tile-by-tile path it forces runs whenever the pass declines a loop, and it
-  found #125's seams). The first tile is drawn and proven byte by byte with raster.cpp's sprite rules, later tiles
-  compared event by event; any other hwdraw event ends a run (`tone_end`). Any per-byte weight matrix constant over the
-  first tile is taken (`Tone::mix`, #247). This is a GT4-specific shortcut under epic #63's rule.
-- When the tone pass declines or is off: the atlas schedule (`Draws::Atlas`, `Draws::deferred`, `settle`; checked runs,
-  `--hw-check-targets` and `compare` pipelines draw tile by tile without it) gives the palette scratch one atlas slot per tile and records the deferred strips in one pass. Hazards on 256-byte
-  blocks (`def_w`, `def_r`, `def_cw`) make `settle()` run before anything that could touch deferred work. Z32 page
-  loads go inside the strips' pass (`Draws::defer_z`, `fs_load_z32`), other Z32 loads are one compute encoder (`load_cs`;
-  a render pass only if that pipeline fails to build), and conversions outside it share one pass (`tail_conv_add`).
-- A draw with ZTE, ZTST ALWAYS and ZMSK decodes as one without Z (`decode`, #119): GT4 points ZBUF at the frame that
-  way and each such draw used to pull the frame's pages into the Z target.
-
-## Shading at the internal scale (#60, #71, #96, #126, #130, #131, #145, #156, #161)
-
-- Blend (#71): fixed-function blend (dual-source, `Source1Color` = C) when the GS equation is exact; whole-channel FBMSK
-  and RGB_ONLY are the write mask. Framebuffer fetch for DATE, C = Ad, bit-partial FBMSK, CT16, PABE, wrap, As above
-  0x80 and factors above 1.
-- Sample grid (#60, `shade`, `snap`): the target pixel that stands for GS pixel x is floor((x + 0.5) * s), where
-  write-backs, reads through GS addresses and CLUT loads take it; it evaluates UV, colour and fog at x exactly
-  Point-sampled 1:1 sprites take their UV at the GS pixel's centre (`kFlagSpritePoint`).
-  Evaluating every attribute at the centre was rejected: it flattens the opening video's magnified triangles.
-- Sprites above 1x cover whole GS pixel blocks: edges at ceil(edge) - 0.5, UVs moved along the gradient (#161).
-  Lines are drawn as whole GS pixel cells (#96).
-- Reductions (#156, `reduction`, `kFlagGsTexels`): a bilinear FST sprite reading its own
-  target in place, with more than one texel per GS pixel on both axes, reads GS texels at their centres (GT4's flare
-  table halving chain).
-- Field scale (#126, `field_scale`, `rescale`; `PS2_NO_FIELD_SCALE=1` off, kept to trade the menus' extra rows for GPU
-  time on a slower Mac): in field mode targets are drawn at up to
-  twice the vertical scale, within 12.5 target pixels per GS pixel and 8 rows per GS row (the car select's GPU time
-  sets that budget). The switch happens at a vblank: everything is written back and targets are made again. A target
-  remembers whether its last draw was the bottom field (`Target::bottom`), and the read-out shows it half a field row
-  lower, with no weave.
-- Dither (#130): DIMX after the blend, before clamp and 16-bit truncation, indexed by the target pixel (by the GS pixel
-  the pattern grows with the scale and bands).
-- 32-bit colour (#145, `PS2_HW_COLOR32=1`, set by the launcher, off in gs-replay and the frame gate): draws into a CT16
-  buffer a recent vblank displayed (`hwdraw::vblank`, from the capture in gs-replay) keep 8 bits per channel; GS
-  memory's layout does not change.
-
-## Presentation (#61, #87, #112, #115, #154, #246, #252, #253)
-
-- The window and dumps show the PCRTC read-out of the targets (`present`, `hwdraw::page_target`), weave (field mode),
-  MetalFX and the fit with the menu overlay on one command buffer, then publish the picture (`Backend::mail`).
-- A `CAMetalDisplayLink` thread draws the newest picture at each tick and never waits (skips are counted). No ticks for
-  250 ms means the window is hidden and `present` returns at once. One picture waits (`Backend::mail`); a newer one
-  replaces it and counts as dropped.
-- Game clock: while ticks arrive at 59-61 Hz, `pace()` waits one tick per emulated frame and `queue_audio` stretches
-  chunks by up to ~0.5% (`PS2_NO_TICK_LOCK=1` keeps the audio clock, as PAL and hidden windows do; kept to rule the
-  tick lock out when pacing or audio misbehaves).
-- Movies (#154, `gs/movie.cpp`; `PS2_NO_MOVIE=1` off, kept to compare with the plain field read-out): a 1:1 copy of host-uploaded fields that fills the field buffer
-  is snapshotted; the presenter deinterlaces (yadif/bwdif rules, past fields only) and scales with Lanczos-3. Any
-  later write over the buffer cancels it. MetalFX from 640x448 was rejected (halos around text).
-- Window pass effects (`fit_fx_fs`): LUT (eight lattice reads blended in fp32, not the texture filter), saturation,
-  sharpen, vignette, grain, CRT. They run after read-out, so dumps, gs-replay and the frame gate never see them. With
-  nothing set the pass is plain `fit_fs`.
-
-## Tried and not kept
-
-- More early commits or command buffers in flight (#107), commits only at pass breaks (#109): no GPU gain.
-- Merging host uploads into the owner of a partly written page (#114): correct, but cost more than it saved; code
-  removed in #234.
-- Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.
-- Every attribute at the GS pixel centre (#60), MetalFX for movies (#154), picture queue by default (#115).
-- Kill switches that only restore a replaced path (#260): removed once the new path is validated and the frame gate
-  covers it (runs, atlas, Z32 page loads, upload command buffer, sample grid snap, 1:1 self-reads, reductions, dither by
-  GS pixel, picture queue). A switch is kept only with a reason in its entry above.
-- For Tokyo's GPU time (#237): fewer draw calls, fewer commits, skipping fail variants. Its gap is fragment time.
+`MTL_SHADER_VALIDATION=1` crashes in the `metal.mm` worker build (unexplored).

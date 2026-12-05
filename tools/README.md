@@ -1,5 +1,8 @@
 # Tools
 
+- `context-size.sh`: size caps of the context files (root `CLAUDE.md` 6 KB, nested `CLAUDE.md` 8 KB, Claude's
+  memory index 3 KB as a warning), read from the git index (#290). `hooks/pre-commit` runs it; enable it once per clone
+  with `git config core.hooksPath tools/hooks`.
 - [`frame-gate/`](frame-gate/README.md): did this change alter any frame? Headless SHA-256 of the frames of the save
   states and GS captures against a local manifest (#142). Run it before committing a runtime or renderer change.
 - `build/lut-check` (`runtime/tools/lut_check.cpp`): the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, headless.
