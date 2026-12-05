@@ -16,7 +16,8 @@ pub fn shader_cache() -> Option<PathBuf> {
 }
 
 /// What an install writes and a reinstall builds again: the translated and built game, the
-/// engine, `core.elf`, the disc link, the last exploration, the stamp and the shader cache.
+/// engine, `core.elf`, the disc link, the last exploration, the sharp fonts (`fonts/`, #242), the
+/// stamp and the shader cache.
 /// The memory card, save states, captures, backups, settings, logs and what the game recorded
 /// while playing (`entries.txt`, `misses.txt`, `vu1/`, which make the next install complete)
 /// stay.
@@ -33,6 +34,7 @@ pub fn installed(root: &Path) -> Vec<PathBuf> {
         layout.elf(),
         layout.microcode(),
         layout.disc(),
+        layout.fonts(),
         root.join(prep::stamp::FILE),
     ];
     paths.extend(shader_cache());
@@ -242,8 +244,8 @@ pub fn everything(root: &Path) -> Vec<PathBuf> {
 /// What the launcher keeps on the Mac, in parts, for the storage bar in Game (#202).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The translated and built game, the engine and the disc link: what Uninstall removes,
-    /// but the shader cache.
+    /// The translated and built game, the engine, the sharp fonts and the disc link: what
+    /// Uninstall removes, but the shader cache.
     Game,
     ShaderCache,
     /// `memcard.ps2` and its backups.
@@ -388,6 +390,8 @@ mod tests {
         fs::write(root.join("build/GT4.app/gt4-run"), b"x").unwrap();
         fs::create_dir_all(root.join("generated")).unwrap();
         fs::write(root.join("core.elf"), b"elf").unwrap();
+        fs::create_dir_all(root.join("fonts")).unwrap();
+        fs::write(root.join("fonts/manifest.tsv"), b"font").unwrap();
         std::os::unix::fs::symlink(&iso, root.join("disc.iso")).unwrap();
         for keep in ["memcard.ps2", "launcher.json", "entries.txt"] {
             fs::write(root.join(keep), b"keep").unwrap();
@@ -405,6 +409,7 @@ mod tests {
         assert!(!root.join("build").exists());
         assert!(!root.join("generated").exists());
         assert!(!root.join("core.elf").exists());
+        assert!(!root.join("fonts").exists());
         assert!(fs::symlink_metadata(root.join("disc.iso")).is_err());
         assert_eq!(fs::read(&iso).unwrap().len(), 4096);
         for keep in ["memcard.ps2", "launcher.json", "entries.txt", "states"] {
@@ -451,6 +456,8 @@ mod tests {
         let root = dir.join("GT4");
         fs::create_dir_all(root.join("generated")).unwrap();
         fs::write(root.join("generated/a.cpp"), vec![0u8; 100]).unwrap();
+        fs::create_dir_all(root.join("fonts")).unwrap();
+        fs::write(root.join("fonts/map.00.png"), vec![0u8; 40]).unwrap();
         fs::write(root.join("memcard.ps2"), vec![0u8; 30]).unwrap();
         fs::create_dir_all(root.join("backups")).unwrap();
         fs::write(root.join("backups/memcard-1.ps2"), vec![0u8; 30]).unwrap();
@@ -459,7 +466,7 @@ mod tests {
         fs::write(root.join("launcher.json"), vec![0u8; 5]).unwrap();
         let usage = usage(&root);
         let of = |part| usage.parts.iter().find(|(p, _)| *p == part).unwrap().1;
-        assert_eq!(of(Part::Game), 100);
+        assert_eq!(of(Part::Game), 140);
         assert_eq!(of(Part::MemoryCard), 60);
         assert_eq!(of(Part::SaveStates), 20);
         assert_eq!(of(Part::Captures), 0);
