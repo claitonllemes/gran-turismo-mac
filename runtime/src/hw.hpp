@@ -23,17 +23,7 @@ namespace hw {
 void state(ps2::state::Stream &s);
 std::function<void()> event_action(int id, std::uint64_t at);
 
-enum Event {
-    kEventVblank,
-    kEventVblankEnd,
-    kEventTimer0,
-    kEventTimer1,
-    kEventTimer2,
-    kEventTimer3,
-    kEventDma0,
-    kEventIop = kEventDma0 + 10,
-    kEventCount
-};
+enum Event { kEventVblank, kEventVblankEnd, kEventTimer0, kEventTimer1, kEventTimer2, kEventTimer3, kEventDma0, kEventIop = kEventDma0 + 10, kEventCount };
 
 void vblank_start();
 std::uint32_t intc_pending();

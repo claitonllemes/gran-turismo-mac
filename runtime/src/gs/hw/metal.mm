@@ -395,7 +395,7 @@ id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t
     if (!t) return nil;
     t.label = @"Colour LUT";
     [t replaceRegion:MTLRegionMake3D(0, 0, 0, n, n, n) mipmapLevel:0 slice:0 withBytes:half.data() bytesPerRow:static_cast<NSUInteger>(n) * 8
-       bytesPerImage:static_cast<NSUInteger>(n) * n * 8];
+        bytesPerImage:static_cast<NSUInteger>(n) * n * 8];
     return t;
 }
 
@@ -505,8 +505,8 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
 // The window pass: `picture` fitted into `view` of `to` with the overlay over it. When `graded`, through the colour LUT when one is set with an
 // amount above 0 (#246), the saturation when it is not 100 % (#253) and the effects above 0 (#252), with `lines` the display's height in GS
 // lines and `frame` the grain's seed; with none of them on it is the plain `fit_fs` pass, bound as before any of them existed.
-void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view,
-              NSString *label, bool graded, std::uint32_t lines, std::uint32_t frame) {
+void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view, NSString *label,
+              bool graded, std::uint32_t lines, std::uint32_t frame) {
     id<MTLTexture> lut = nil;
     FxArgs args{};
     bool on = false;
@@ -626,8 +626,7 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
 
     if (memory_pages) {
         // GS memory at 1x, as the CPU path reads it out, for the pieces no target has.
-        if (!slot.stage || slot.stage.width != w || slot.stage.height != hs)
-            slot.stage = texture(MTLPixelFormatRGBA8Unorm, w, hs, MTLTextureUsageShaderRead, MTLStorageModeShared);
+        if (!slot.stage || slot.stage.width != w || slot.stage.height != hs) slot.stage = texture(MTLPixelFormatRGBA8Unorm, w, hs, MTLTextureUsageShaderRead, MTLStorageModeShared);
         g->stage_px.resize(static_cast<std::size_t>(w) * hs);
         for (const Piece &pc : pieces) {
             if (pc.tex) continue;
@@ -721,10 +720,10 @@ id<MTLTexture> movie_picture(id<MTLCommandBuffer> cb, Slot &slot, const movie::F
         float k;
         std::uint32_t vertical;
     } across{static_cast<float>(double(fw) / out_w), 0u}, down{static_cast<float>(double(fh) / out_h), 1u};
-    draw_picture(cb, g->movie_scale, g->movie_frame, nil, slot.movie_mid, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(fh), 0, 1}, &across,
-                 sizeof across, @"Movie scale across");
-    draw_picture(cb, g->movie_scale, slot.movie_mid, nil, slot.movie_out, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(out_h), 0, 1}, &down,
-                 sizeof down, @"Movie scale down");
+    draw_picture(cb, g->movie_scale, g->movie_frame, nil, slot.movie_mid, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(fh), 0, 1}, &across, sizeof across,
+                 @"Movie scale across");
+    draw_picture(cb, g->movie_scale, slot.movie_mid, nil, slot.movie_out, MTLLoadActionDontCare, MTLViewport{0, 0, double(out_w), double(out_h), 0, 1}, &down, sizeof down,
+                 @"Movie scale down");
     return slot.movie_out;
 }
 
@@ -956,7 +955,8 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
                 // The woven picture at the internal size, scaled by MetalFX, all on this command buffer.
                 draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
                 if (!slot.fx_out || slot.fx_out.width != vw || slot.fx_out.height != vh)
-                    slot.fx_out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
+                    slot.fx_out =
+                        texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
                 g->scaler.colorTexture = g->fx_in;
                 g->scaler.outputTexture = slot.fx_out;
                 g->scaler.inputContentWidth = W;
@@ -1033,7 +1033,8 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
                 const float aspect = static_cast<float>(osize[0]) / static_cast<float>(osize[1]);
                 const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(sw), static_cast<float>(sh) * aspect)));
                 const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
-                const MTLViewport view{static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
+                const MTLViewport view{
+                    static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
                 draw_picture(cb, b->fit_bgra, b->blank, overlay, drawable.texture, MTLLoadActionClear, view, osize, sizeof osize, @"Notice");
             } else {
                 id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(drawable.texture, MTLLoadActionClear)];
@@ -1045,7 +1046,8 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             const float aspect = f.aspect;
             const std::uint32_t vw = std::max(1u, static_cast<std::uint32_t>(std::min(static_cast<float>(sw), static_cast<float>(sh) * aspect)));
             const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
-            const MTLViewport view{static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
+            const MTLViewport view{
+                static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
             DispSlot &slot = b->dslots[b->next_dslot];
             b->next_dslot = (b->next_dslot + 1) % kFramesInFlight;
             std::uint32_t osize[2] = {0, 0};
@@ -1120,15 +1122,9 @@ bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::ui
         const NSUInteger bytes = static_cast<NSUInteger>(W) * H * 4;
         id<MTLBuffer> out = [g->device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-        [blit copyFromTexture:picture
-                  sourceSlice:0
-                  sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                   sourceSize:MTLSizeMake(W, H, 1)
-                     toBuffer:out
-            destinationOffset:0
-       destinationBytesPerRow:static_cast<NSUInteger>(W) * 4
-     destinationBytesPerImage:bytes];
+        [blit copyFromTexture:picture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1) toBuffer:out destinationOffset:0
+              destinationBytesPerRow:static_cast<NSUInteger>(W) * 4
+            destinationBytesPerImage:bytes];
         [blit endEncoding];
         finish(cb);
         // A completion handler wakes this thread; the bytes are in a shared buffer.
@@ -1202,8 +1198,8 @@ void set_display_effects(float sharpen, float vignette, float grain, float crt) 
     grade.crt.store(std::clamp(crt, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
-bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
-                 std::uint32_t lines, std::uint32_t frame, std::vector<std::uint32_t> &out, int passes, double *gpu_ms) {
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::uint32_t lines,
+                 std::uint32_t frame, std::vector<std::uint32_t> &out, int passes, double *gpu_ms) {
     if (!g || !rgba || !width || !height || !out_w || !out_h) return false;
     if (!pipelines_ready(true)) return false;
     passes = std::max(1, passes);
@@ -1277,17 +1273,20 @@ void stats() {
     std::uint64_t shown = 0;
     for (int i = 0; i < kPacingBuckets; ++i) shown += p.histogram[i];
     if (shown) {
-        std::fprintf(stderr, "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
-                     static_cast<unsigned long long>(shown), static_cast<unsigned long long>(p.ticks), static_cast<unsigned long long>(p.repeats), static_cast<unsigned long long>(p.dropped),
-                     static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
+        std::fprintf(
+            stderr,
+            "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
+            static_cast<unsigned long long>(shown), static_cast<unsigned long long>(p.ticks), static_cast<unsigned long long>(p.repeats),
+            static_cast<unsigned long long>(p.dropped), static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
         for (int i = 0; i < kPacingBuckets; ++i)
             if (p.histogram[i]) std::fprintf(stderr, " %d%s: %u", i, i == kPacingBuckets - 1 ? "+" : "", p.histogram[i]);
         std::fprintf(stderr, "\n");
     }
     const ReadoutStats &r = g->readouts;
     if (r.readouts)
-        std::fprintf(stderr, "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu\n", static_cast<unsigned long long>(r.readouts),
-                     static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory), static_cast<unsigned long long>(r.unusable));
+        std::fprintf(stderr, "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu\n",
+                     static_cast<unsigned long long>(r.readouts), static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory),
+                     static_cast<unsigned long long>(r.unusable));
 }
 
 }

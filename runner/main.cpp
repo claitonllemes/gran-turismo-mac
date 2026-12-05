@@ -38,16 +38,15 @@ bool parse_aspect(const std::string &text, float &out) {
 }
 
 int usage() {
-    std::fprintf(stderr,
-                 "usage: gt4-run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
-                 "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
-                 "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
-                 "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
-                 "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
-                 "              [--patches file] [--record-input file] [--play-input file]\n"
-                 "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
-                 "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent]\n"
-                 "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent]\n");
+    std::fprintf(stderr, "usage: gt4-run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
+                         "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                         "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
+                         "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen] [--controls file]\n"
+                         "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
+                         "              [--patches file] [--record-input file] [--play-input file]\n"
+                         "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
+                         "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent]\n"
+                         "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent]\n");
     return 2;
 }
 
@@ -70,8 +69,7 @@ int main(int argc, char **argv) {
         else if (a == "--ntsc" || a == "--pal") {
             ps2::g_options.pal = a == "--pal";
             ps2::g_options.rate_forced = true;
-        }
-        else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
+        } else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--progressive") ps2::g_options.progressive = true;
@@ -79,23 +77,19 @@ int main(int argc, char **argv) {
             float aspect = 0.0f;
             if (!parse_aspect(argv[++i], aspect)) return usage();
             ps2::g_gameplay.race_aspect.store(aspect);
-        }
-        else if (a == "--renderer" && i + 1 < argc) {
+        } else if (a == "--renderer" && i + 1 < argc) {
             // hw: the hardware renderer (default, epic #63); cpu: the CPU rasteriser (raster.cpp, 1x), the reference
             const std::string which = argv[++i];
             if (which != "hw" && which != "cpu") return usage();
             if (which == "cpu") setenv("PS2_GS", "cpu", 1);
-        }
-        else if (a == "--upscale" && i + 1 < argc) {
+        } else if (a == "--upscale" && i + 1 < argc) {
             const std::string how = argv[++i];
             if (how != "off" && how != "metalfx") return usage();
             const std::uint32_t options = ps2::video_options() & ~ps2::kVideoMetalFx;
             ps2::set_video_options(how == "metalfx" ? options | ps2::kVideoMetalFx : options);
-        }
-        else if (a == "--patches" && i + 1 < argc) {
+        } else if (a == "--patches" && i + 1 < argc) {
             if (!ps2::load_patches(argv[++i])) return usage();
-        }
-        else if (a == "--trace-io") ps2::g_options.trace_io = true;
+        } else if (a == "--trace-io") ps2::g_options.trace_io = true;
         else if (a == "--trace-threads") ps2::g_options.trace_threads = true;
         else if (a == "--disc" && i + 1 < argc) ps2::g_options.disc_path = argv[++i];
         else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
@@ -106,13 +100,11 @@ int main(int argc, char **argv) {
             ps2::Press press;
             if (!ps2::parse_press(argv[++i], press)) return usage();
             ps2::g_options.presses.push_back(press);
-        }
-        else if (a == "--axis" && i + 1 < argc) {
+        } else if (a == "--axis" && i + 1 < argc) {
             ps2::AxisPress press;
             if (!ps2::parse_axis(argv[++i], press)) return usage();
             ps2::g_options.axis_presses.push_back(press);
-        }
-        else if (a == "--window") window = true;
+        } else if (a == "--window") window = true;
         else if (a == "--controls" && i + 1 < argc) controls = argv[++i];
         else if (a == "--states" && i + 1 < argc) states_dir = argv[++i];
         else if (a == "--stamp" && i + 1 < argc) stamp_file = argv[++i];
@@ -139,8 +131,7 @@ int main(int argc, char **argv) {
             const long percent = std::strtol(argv[++i], &end, 10);
             if (*end != '\0' || percent < 0 || percent > 100) return usage();
             (a == "--sharpen" ? grade.sharpen : a == "--vignette" ? grade.vignette : a == "--grain" ? grade.grain : grade.crt) = static_cast<int>(percent);
-        }
-        else if (a == "--fullscreen") window = fullscreen = true;
+        } else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
             const std::string spec = argv[++i];
@@ -148,8 +139,7 @@ int main(int argc, char **argv) {
             if (colon == std::string::npos) return usage();
             ps2::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
             ps2::g_options.save_state_path = spec.substr(colon + 1);
-        }
-        else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
+        } else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
         else if (a == "--record-input" && i + 1 < argc) record_path = argv[++i];
         else if (a == "--play-input" && i + 1 < argc) play_path = argv[++i];
         else return usage();

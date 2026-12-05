@@ -1,0 +1,25 @@
+# The C++ and Objective-C++ layout (#268): every change goes through clang-format, as the Rust crates go through cargo fmt.
+# Tuned to the layout the code already had: 4-space indent, wide lines, short statements kept on one line.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ObjCBlockIndentWidth: 4
+ColumnLimit: 180
+AccessModifierOffset: -4
+FixNamespaceComments: false
+MaxEmptyLinesToKeep: 2
+# Include order can matter (ObjC imports, headers that need others first).
+SortIncludes: Never
+SortUsingDeclarations: Never
+# Long comment lines and long strings are deliberate: never reflowed or split.
+ReflowComments: false
+BreakStringLiterals: false
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+BreakTemplateDeclarations: Yes
+SpacesBeforeTrailingComments: 2
+AlignTrailingComments:
+  Kind: Leave
+AlignEscapedNewlines: DontAlign
+ObjCBreakBeforeNestedBlockParam: false

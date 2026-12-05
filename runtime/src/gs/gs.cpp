@@ -131,7 +131,9 @@ T get(std::uint32_t a) {
 }
 
 template <typename T>
-void put(std::uint32_t a, T v) { std::memcpy(g_memory + wrap(a), &v, sizeof v); }
+void put(std::uint32_t a, T v) {
+    std::memcpy(g_memory + wrap(a), &v, sizeof v);
+}
 
 std::uint32_t page_address(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t pw, std::uint32_t ph) {
     const std::uint32_t per_row = std::max<std::uint32_t>(1, bw * 64 / pw);
@@ -145,12 +147,17 @@ void raise(std::uint32_t bit) {
 
 std::uint32_t bits_per_pixel(std::uint32_t psm) {
     switch (psm) {
-    case PSMCT24: case PSMZ24: return 24;
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: return 16;
+    case PSMCT24:
+    case PSMZ24: return 24;
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: return 16;
     case PSMT8: return 8;
     case PSMT4: return 4;
     case PSMT8H: return 8;
-    case PSMT4HL: case PSMT4HH: return 4;
+    case PSMT4HL:
+    case PSMT4HH: return 4;
     default: return 32;
     }
 }
@@ -177,8 +184,8 @@ void remember(const DownloadKey &key, const std::uint8_t *data, std::size_t byte
     auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return c.key == key; });
     if (it == g_download_cache.end()) {
         if (g_download_cache.size() >= 16)
-            g_download_cache.erase(std::min_element(g_download_cache.begin(), g_download_cache.end(),
-                                                    [](const CachedDownload &a, const CachedDownload &b) { return a.used < b.used; }));
+            g_download_cache.erase(
+                std::min_element(g_download_cache.begin(), g_download_cache.end(), [](const CachedDownload &a, const CachedDownload &b) { return a.used < b.used; }));
         it = g_download_cache.insert(g_download_cache.end(), CachedDownload{key, {}, 0});
     }
     it->data.assign(data, data + bytes);
@@ -336,7 +343,8 @@ void feed_pixels(const std::uint8_t *data, std::size_t bytes, std::uint32_t psm)
     default: {
         // Formats write_pixel stores as 32 bits (bits_per_pixel says 32): the general write, as before.
         const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
-        const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+        const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu,
+                            dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
         const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
         const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
         if (!rrw) return;
@@ -381,15 +389,15 @@ void feed_image(const std::uint8_t *data, std::size_t bytes) {
 void local_copy() {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
     const std::uint32_t sbp = static_cast<std::uint32_t>(buf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, spsm = static_cast<std::uint32_t>(buf >> 24) & 0x3Fu;
-    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu,
+                        dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
     const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
     const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
     const std::uint32_t dir = static_cast<std::uint32_t>(pos >> 59) & 3u;
     const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(rrw) * rrh);
     for (std::uint32_t y = 0; y < rrh; ++y)
-        for (std::uint32_t x = 0; x < rrw; ++x)
-            pixels[y * rrw + x] = read_pixel(spsm, sbp, sbw, (ssax + x) & 0x7FFu, (ssay + y) & 0x7FFu);
+        for (std::uint32_t x = 0; x < rrw; ++x) pixels[y * rrw + x] = read_pixel(spsm, sbp, sbw, (ssax + x) & 0x7FFu, (ssay + y) & 0x7FFu);
     for (std::uint32_t y = 0; y < rrh; ++y) {
         const std::uint32_t sy = (dir & 2u) ? rrh - 1 - y : y;
         for (std::uint32_t x = 0; x < rrw; ++x) {
@@ -408,12 +416,16 @@ const bool g_trace_msgs = std::getenv("PS2_HW_WAITS") != nullptr;
 
 void print_msg_times() {
     if (!g_trace_msgs) return;
-    static const char *names[32] = {"wrap", "gif", "gifReset", "reset", "softReset", "vblank", "present", "download", "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync", "path3Idle", "",
-                                    "hw before", "raster", "hw after", "hw transfer", "hw clut", "hw vblank", "", "", "", "", "", "", "", "", "", ""};
+    static const char *names[32] = {
+        "wrap",      "gif", "gifReset",  "reset",  "softReset", "vblank",      "present", "download",  "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync",
+        "path3Idle", "",    "hw before", "raster", "hw after",  "hw transfer", "hw clut", "hw vblank", "",     "",          "",        "",      "",        "",
+        "",          "",    "",          ""};
     std::fprintf(stderr, "[waits] time in the draw path and message handlers (nested calls counted in both), over the frames since the start:");
     const double frames = std::max<double>(1.0, static_cast<double>(g_msg_time[21].n.load()));
     for (int i = 0; i < 32; ++i)
-        if (g_msg_time[i].n) std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n.load()), g_msg_time[i].ns.load() / 1e6, g_msg_time[i].ns.load() / 1e6 / frames);
+        if (g_msg_time[i].n)
+            std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n.load()),
+                         g_msg_time[i].ns.load() / 1e6, g_msg_time[i].ns.load() / 1e6 / frames);
     std::fprintf(stderr, "\n[waits] render thread idle %.0f ms\n", queue::waited_ms(queue::Role::Render));
 }
 
@@ -440,13 +452,22 @@ void load_clut(std::uint64_t tex0) {
     case 1: break;
     case 2: cbp0 = cbp; break;
     case 3: cbp1 = cbp; break;
-    case 4: if (cbp0 == cbp) return; cbp0 = cbp; break;
-    case 5: if (cbp1 == cbp) return; cbp1 = cbp; break;
+    case 4:
+        if (cbp0 == cbp) return;
+        cbp0 = cbp;
+        break;
+    case 5:
+        if (cbp1 == cbp) return;
+        cbp1 = cbp;
+        break;
     default: return;
     }
     if (census::g_on) census::clut_load(tex0, g_state.texclut);
     if (hwproto::g_on) hwproto::clut_load(tex0, g_state.texclut);
-    if (hwdraw::g_on) { MsgScope m(20); hwdraw::clut_load(tex0, g_state.texclut); }
+    if (hwdraw::g_on) {
+        MsgScope m(20);
+        hwdraw::clut_load(tex0, g_state.texclut);
+    }
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u;
@@ -495,11 +516,11 @@ void swizzle_tables(std::vector<std::uint32_t> &out) {
     for (auto &row : g_off4) out.insert(out.end(), std::begin(row), std::end(row));
 }
 
-std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
-    return wrap(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63]);
-}
+std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) { return wrap(page_address(bp, bw, x, y, 64, 32) + g_off32[y & 31][x & 63]); }
 
-void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits) { px_bits(psm, bp, bw, x, y, a, bytes, bits); }
+void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits) {
+    px_bits(psm, bp, bw, x, y, a, bytes, bits);
+}
 
 
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
@@ -629,7 +650,8 @@ bool active() {
 }
 
 void dump_target(std::uint64_t frame, int rows, const char *why) {
-    const std::uint32_t fbp = static_cast<std::uint32_t>(frame) & 0x1FFu, fbw = static_cast<std::uint32_t>(frame >> 16) & 0x3Fu, psm = static_cast<std::uint32_t>(frame >> 24) & 0x3Fu;
+    const std::uint32_t fbp = static_cast<std::uint32_t>(frame) & 0x1FFu, fbw = static_cast<std::uint32_t>(frame >> 16) & 0x3Fu,
+                        psm = static_cast<std::uint32_t>(frame >> 24) & 0x3Fu;
     if (!fbw || rows <= 0) return;
     const std::uint32_t w = std::min<std::uint32_t>(fbw * 64u, 2048u), h = static_cast<std::uint32_t>(std::min(rows, 2048));
     char name[96];
@@ -680,8 +702,8 @@ void prim(const State &s, int needed) {
     const Context &x = s.ctx[c];
     Batch &b = g_batch;
     switch_target(x.frame);
-    if (!b.open || b.prim != (prim & 0x7FFu) || b.ctx != c || b.frame != x.frame || b.zbuf != x.zbuf || b.tex0 != x.tex0 || b.tex1 != x.tex1 ||
-        b.clamp != x.clamp || b.alpha != x.alpha || b.test != x.test) {
+    if (!b.open || b.prim != (prim & 0x7FFu) || b.ctx != c || b.frame != x.frame || b.zbuf != x.zbuf || b.tex0 != x.tex0 || b.tex1 != x.tex1 || b.clamp != x.clamp ||
+        b.alpha != x.alpha || b.test != x.test) {
         flush();
         b = Batch{};
         b.open = true;
@@ -745,7 +767,8 @@ void vblank() {
         std::fclose(g_log);
         g_log = nullptr;
         g_done = true;
-        std::fprintf(stderr, "[gs] captured %llu draws and %llu images in %s\n", static_cast<unsigned long long>(g_draws), static_cast<unsigned long long>(g_images), g_dir.c_str());
+        std::fprintf(stderr, "[gs] captured %llu draws and %llu images in %s\n", static_cast<unsigned long long>(g_draws), static_cast<unsigned long long>(g_images),
+                     g_dir.c_str());
     }
 }
 
@@ -789,10 +812,19 @@ void kick(bool draw) {
         if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
         if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
         // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
-        const bool hw_drawn = hwdraw::g_on && [&] { MsgScope m(16); return hwdraw::before(s, s.queue, needed); }();
+        const bool hw_drawn = hwdraw::g_on && [&] {
+            MsgScope m(16);
+            return hwdraw::before(s, s.queue, needed);
+        }();
         // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
-        if (!(hw_drawn && hwdraw::cpu_left_out())) { MsgScope m(17); raster::draw(s, s.queue, needed); }
-        if (hw_drawn) { MsgScope m(18); hwdraw::after(); }
+        if (!(hw_drawn && hwdraw::cpu_left_out())) {
+            MsgScope m(17);
+            raster::draw(s, s.queue, needed);
+        }
+        if (hw_drawn) {
+            MsgScope m(18);
+            hwdraw::after();
+        }
         // A movie uploaded one field per vsync is shown deinterlaced by the presenter (#154).
         if (hwdraw::g_on) movie::draw(s, needed);
         capture::prim(s, needed);
@@ -814,9 +846,7 @@ void kick(bool draw) {
         s.queue[1] = s.queue[2];
         s.count = 2;
         break;
-    default:
-        s.count = 0;
-        break;
+    default: s.count = 0; break;
     }
 }
 
@@ -847,28 +877,40 @@ namespace {
 std::uint64_t *setup_reg(State &s, std::uint32_t reg) {
     switch (reg) {
     case 0x00: return &s.prim;
-    case 0x06: case 0x07: return &s.ctx[reg - 6].tex0;
-    case 0x08: case 0x09: return &s.ctx[reg - 8].clamp;
-    case 0x14: case 0x15: return &s.ctx[reg - 0x14].tex1;
-    case 0x18: case 0x19: return &s.ctx[reg - 0x18].xyoffset;
+    case 0x06:
+    case 0x07: return &s.ctx[reg - 6].tex0;
+    case 0x08:
+    case 0x09: return &s.ctx[reg - 8].clamp;
+    case 0x14:
+    case 0x15: return &s.ctx[reg - 0x14].tex1;
+    case 0x18:
+    case 0x19: return &s.ctx[reg - 0x18].xyoffset;
     case 0x1A: return &s.prmodecont;
     case 0x1B: return &s.prmode;
     case 0x1C: return &s.texclut;
     case 0x22: return &s.scanmsk;
-    case 0x34: case 0x35: return &s.ctx[reg - 0x34].miptbp1;
-    case 0x36: case 0x37: return &s.ctx[reg - 0x36].miptbp2;
+    case 0x34:
+    case 0x35: return &s.ctx[reg - 0x34].miptbp1;
+    case 0x36:
+    case 0x37: return &s.ctx[reg - 0x36].miptbp2;
     case 0x3B: return &s.texa;
     case 0x3D: return &s.fogcol;
-    case 0x40: case 0x41: return &s.ctx[reg - 0x40].scissor;
-    case 0x42: case 0x43: return &s.ctx[reg - 0x42].alpha;
+    case 0x40:
+    case 0x41: return &s.ctx[reg - 0x40].scissor;
+    case 0x42:
+    case 0x43: return &s.ctx[reg - 0x42].alpha;
     case 0x44: return &s.dimx;
     case 0x45: return &s.dthe;
     case 0x46: return &s.colclamp;
-    case 0x47: case 0x48: return &s.ctx[reg - 0x47].test;
+    case 0x47:
+    case 0x48: return &s.ctx[reg - 0x47].test;
     case 0x49: return &s.pabe;
-    case 0x4A: case 0x4B: return &s.ctx[reg - 0x4A].fba;
-    case 0x4C: case 0x4D: return &s.ctx[reg - 0x4C].frame;
-    case 0x4E: case 0x4F: return &s.ctx[reg - 0x4E].zbuf;
+    case 0x4A:
+    case 0x4B: return &s.ctx[reg - 0x4A].fba;
+    case 0x4C:
+    case 0x4D: return &s.ctx[reg - 0x4C].frame;
+    case 0x4E:
+    case 0x4F: return &s.ctx[reg - 0x4E].zbuf;
     case 0x50: return &s.bitbltbuf;
     case 0x51: return &s.trxpos;
     case 0x52: return &s.trxreg;
@@ -904,48 +946,69 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x01: s.rgbaq = value; break;
     case 0x02: s.st = value; break;
     case 0x03: s.uv = value; break;
-    case 0x04: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
-                      static_cast<std::uint32_t>(value >> 32) & 0xFFFFFFu, static_cast<std::uint8_t>(value >> 56), true); break;
-    case 0x05: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
-                      static_cast<std::uint32_t>(value >> 32), static_cast<std::uint8_t>(s.fog >> 56), true); break;
-    case 0x06: case 0x07:
+    case 0x04:
+        vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu, static_cast<std::uint32_t>(value >> 32) & 0xFFFFFFu,
+               static_cast<std::uint8_t>(value >> 56), true);
+        break;
+    case 0x05:
+        vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu, static_cast<std::uint32_t>(value >> 32),
+               static_cast<std::uint8_t>(s.fog >> 56), true);
+        break;
+    case 0x06:
+    case 0x07:
         s.ctx[reg - 6].tex0 = value;
         load_clut(value);
         break;
-    case 0x08: case 0x09: s.ctx[reg - 8].clamp = value; break;
+    case 0x08:
+    case 0x09: s.ctx[reg - 8].clamp = value; break;
     case 0x0A: s.fog = value; break;
-    case 0x0C: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
-                      static_cast<std::uint32_t>(value >> 32) & 0xFFFFFFu, static_cast<std::uint8_t>(value >> 56), false); break;
-    case 0x0D: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
-                      static_cast<std::uint32_t>(value >> 32), static_cast<std::uint8_t>(s.fog >> 56), false); break;
-    case 0x14: case 0x15: s.ctx[reg - 0x14].tex1 = value; break;
-    case 0x16: case 0x17: {
+    case 0x0C:
+        vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu, static_cast<std::uint32_t>(value >> 32) & 0xFFFFFFu,
+               static_cast<std::uint8_t>(value >> 56), false);
+        break;
+    case 0x0D:
+        vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu, static_cast<std::uint32_t>(value >> 32),
+               static_cast<std::uint8_t>(s.fog >> 56), false);
+        break;
+    case 0x14:
+    case 0x15: s.ctx[reg - 0x14].tex1 = value; break;
+    case 0x16:
+    case 0x17: {
         Context &c = s.ctx[reg - 0x16];
         const std::uint64_t mask = 0xFFFFFFE0'03F00000ull;
         c.tex0 = (c.tex0 & ~mask) | (value & mask);
         load_clut(c.tex0);
         break;
     }
-    case 0x18: case 0x19: s.ctx[reg - 0x18].xyoffset = value; break;
+    case 0x18:
+    case 0x19: s.ctx[reg - 0x18].xyoffset = value; break;
     case 0x1A: s.prmodecont = value; break;
     case 0x1B: s.prmode = value; break;
     case 0x1C: s.texclut = value; break;
     case 0x22: s.scanmsk = value; break;
-    case 0x34: case 0x35: s.ctx[reg - 0x34].miptbp1 = value; break;
-    case 0x36: case 0x37: s.ctx[reg - 0x36].miptbp2 = value; break;
+    case 0x34:
+    case 0x35: s.ctx[reg - 0x34].miptbp1 = value; break;
+    case 0x36:
+    case 0x37: s.ctx[reg - 0x36].miptbp2 = value; break;
     case 0x3B: s.texa = value; break;
     case 0x3D: s.fogcol = value; break;
     case 0x3F: break;
-    case 0x40: case 0x41: s.ctx[reg - 0x40].scissor = value; break;
-    case 0x42: case 0x43: s.ctx[reg - 0x42].alpha = value; break;
+    case 0x40:
+    case 0x41: s.ctx[reg - 0x40].scissor = value; break;
+    case 0x42:
+    case 0x43: s.ctx[reg - 0x42].alpha = value; break;
     case 0x44: s.dimx = value; break;
     case 0x45: s.dthe = value; break;
     case 0x46: s.colclamp = value; break;
-    case 0x47: case 0x48: s.ctx[reg - 0x47].test = value; break;
+    case 0x47:
+    case 0x48: s.ctx[reg - 0x47].test = value; break;
     case 0x49: s.pabe = value; break;
-    case 0x4A: case 0x4B: s.ctx[reg - 0x4A].fba = value; break;
-    case 0x4C: case 0x4D: s.ctx[reg - 0x4C].frame = value; break;
-    case 0x4E: case 0x4F: s.ctx[reg - 0x4E].zbuf = value; break;
+    case 0x4A:
+    case 0x4B: s.ctx[reg - 0x4A].fba = value; break;
+    case 0x4C:
+    case 0x4D: s.ctx[reg - 0x4C].frame = value; break;
+    case 0x4E:
+    case 0x4F: s.ctx[reg - 0x4E].zbuf = value; break;
     case 0x50: s.bitbltbuf = value; break;
     case 0x51: s.trxpos = value; break;
     case 0x52: s.trxreg = value; break;
@@ -957,7 +1020,10 @@ void write(std::uint32_t reg, std::uint64_t value) {
         capture::transfer(s, value);
         if (census::g_on) census::transfer(s, value);
         if (hwproto::g_on) hwproto::transfer(s, value);
-        if (hwdraw::g_on) { MsgScope m(19); hwdraw::transfer(s, value); }
+        if (hwdraw::g_on) {
+            MsgScope m(19);
+            hwdraw::transfer(s, value);
+        }
         if (hwdraw::g_on) movie::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
@@ -968,14 +1034,13 @@ void write(std::uint32_t reg, std::uint64_t value) {
             record::step(record::Step::copy);
         } else if ((value & 3u) == 1) g_transfer.active = true;
         break;
-    case 0x54:
-        feed_image(reinterpret_cast<const std::uint8_t *>(&value), 8);
-        break;
-    case 0x60: case 0x61: case 0x62:
+    case 0x54: feed_image(reinterpret_cast<const std::uint8_t *>(&value), 8); break;
+    case 0x60:
+    case 0x61:
+    case 0x62:
         if (!queue::active()) signal(reg, value);
         break;
-    default:
-        break;
+    default: break;
     }
 }
 
@@ -1015,8 +1080,7 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
     case 0x1: {
         std::uint32_t qbits;
         std::memcpy(&qbits, &s.q, 4);
-        s.rgbaq = (q.w[0] & 0xFFu) | ((q.w[1] & 0xFFu) << 8) | ((q.w[2] & 0xFFu) << 16) | ((q.w[3] & 0xFFu) << 24) |
-                  (static_cast<std::uint64_t>(qbits) << 32);
+        s.rgbaq = (q.w[0] & 0xFFu) | ((q.w[1] & 0xFFu) << 8) | ((q.w[2] & 0xFFu) << 16) | ((q.w[3] & 0xFFu) << 24) | (static_cast<std::uint64_t>(qbits) << 32);
         break;
     }
     case 0x2:
@@ -1025,8 +1089,7 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
         break;
     case 0x3: s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
     case 0x4: {
-        const std::uint64_t v = (q.w[0] & 0xFFFFu) | (static_cast<std::uint64_t>(q.w[1] & 0xFFFFu) << 16) |
-                                (static_cast<std::uint64_t>((q.w[2] >> 4) & 0xFFFFFFu) << 32) |
+        const std::uint64_t v = (q.w[0] & 0xFFFFu) | (static_cast<std::uint64_t>(q.w[1] & 0xFFFFu) << 16) | (static_cast<std::uint64_t>((q.w[2] >> 4) & 0xFFFFFFu) << 32) |
                                 (static_cast<std::uint64_t>((q.w[3] >> 4) & 0xFFu) << 56);
         write(((q.d[1] >> 47) & 1u) ? 0x0C : 0x04, v);
         break;
@@ -1037,9 +1100,10 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
         break;
     }
     case 0xA: s.fog = static_cast<std::uint64_t>((q.w[3] >> 4) & 0xFFu) << 56; break;
-    case 0xC: write(0x0C, (q.w[0] & 0xFFFFu) | (static_cast<std::uint64_t>(q.w[1] & 0xFFFFu) << 16) |
-                              (static_cast<std::uint64_t>((q.w[2] >> 4) & 0xFFFFFFu) << 32) |
-                              (static_cast<std::uint64_t>((q.w[3] >> 4) & 0xFFu) << 56)); break;
+    case 0xC:
+        write(0x0C, (q.w[0] & 0xFFFFu) | (static_cast<std::uint64_t>(q.w[1] & 0xFFFFu) << 16) | (static_cast<std::uint64_t>((q.w[2] >> 4) & 0xFFFFFFu) << 32) |
+                        (static_cast<std::uint64_t>((q.w[3] >> 4) & 0xFFu) << 56));
+        break;
     case 0xD: write(0x0D, (q.w[0] & 0xFFFFu) | (static_cast<std::uint64_t>(q.w[1] & 0xFFFFu) << 16) | (static_cast<std::uint64_t>(q.w[2]) << 32)); break;
     case 0xE: write(static_cast<std::uint32_t>(q.d[1] & 0xFFu), q.d[0]); break;
     case 0xF: break;
@@ -1072,8 +1136,8 @@ void trace_download(const DownloadKey &key, bool hit, const std::uint8_t *data) 
     for (std::size_t i = 0; i < static_cast<std::size_t>(key.qwords) * 16; ++i) hash = (hash ^ data[i]) * 0x100000001B3ull;
     std::fprintf(stderr, "[download] frame %llu psm 0x%02X %ux%u dbp 0x%04X qwords %u offset %u repeat %d cacheable %d hit %d bytes %016llX\n",
                  static_cast<unsigned long long>(ps2::frame_count()), static_cast<unsigned>((key.buf >> 24) & 0x3Fu), static_cast<unsigned>(key.reg & 0xFFFu),
-                 static_cast<unsigned>((key.reg >> 32) & 0xFFFu), static_cast<unsigned>(key.buf & 0x3FFFu), key.qwords, key.offset, repeat ? 1 : 0,
-                 cacheable(key) ? 1 : 0, hit ? 1 : 0, static_cast<unsigned long long>(hash));
+                 static_cast<unsigned>((key.reg >> 32) & 0xFFFu), static_cast<unsigned>(key.buf & 0x3FFFu), key.qwords, key.offset, repeat ? 1 : 0, cacheable(key) ? 1 : 0,
+                 hit ? 1 : 0, static_cast<unsigned long long>(hash));
     // PS2_TRACE_DOWNLOADS=bytes also prints the bytes of a download of up to 4 KiB, 32 bytes a line (#156: the flare table is 2 KiB).
     static const bool bytes = std::strcmp(std::getenv("PS2_TRACE_DOWNLOADS"), "bytes") == 0;
     const std::size_t n = static_cast<std::size_t>(key.qwords) * 16;
@@ -1287,7 +1351,10 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
         else {
             if (census::g_on) census::vblank(frame_count());
-            if (hwdraw::g_on) { MsgScope m(21); hwdraw::vblank(frame_count(), regs); }
+            if (hwdraw::g_on) {
+                MsgScope m(21);
+                hwdraw::vblank(frame_count(), regs);
+            }
             movie::vblank();
             record::vblank(frame_count(), regs);
         }
@@ -1296,9 +1363,7 @@ void vblank(bool start) {
 
 bool interlaced_odd_field() { return g_odd_field; }
 
-bool attach_window(void *layer, std::uint32_t width, std::uint32_t height) {
-    return hwmetal::active() && hwmetal::attach_surface(layer, width, height);
-}
+bool attach_window(void *layer, std::uint32_t width, std::uint32_t height) { return hwmetal::active() && hwmetal::attach_surface(layer, width, height); }
 
 void resize_window(std::uint32_t width, std::uint32_t height) {
     if (hwmetal::active()) hwmetal::resize_surface(width, height);
@@ -1405,7 +1470,8 @@ bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32
     const std::uint32_t psm = static_cast<std::uint32_t>(fb >> 15) & 0x1Fu;
     const std::uint32_t dbx = static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, dby = static_cast<std::uint32_t>(fb >> 43) & 0x7FFu;
     const std::uint32_t magh = (static_cast<std::uint32_t>(disp >> 23) & 0xFu) + 1, magv = (static_cast<std::uint32_t>(disp >> 27) & 3u) + 1;
-    const std::uint32_t dw = (static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1, dh = shown_lines((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1, static_cast<std::uint32_t>(disp >> 12) & 0x7FFu, r.smode2);
+    const std::uint32_t dw = (static_cast<std::uint32_t>(disp >> 32) & 0xFFFu) + 1,
+                        dh = shown_lines((static_cast<std::uint32_t>(disp >> 44) & 0x7FFu) + 1, static_cast<std::uint32_t>(disp >> 12) & 0x7FFu, r.smode2);
     width = dw / magh;
     height = dh / magv;
     if (!width || !height || width > 2048 || height > 2048) return false;
@@ -1414,8 +1480,7 @@ bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32
     for (std::uint32_t y = 0; y < height; ++y)
         for (std::uint32_t x = 0; x < width; ++x) {
             std::uint32_t c = read_pixel(psm, fbp * 32, fbw, dbx + x, dby + (halved ? y / 2 : y));
-            if (psm == PSMCT16 || psm == PSMCT16S)
-                c = ((c & 0x1Fu) << 3) | ((c & 0x3E0u) << 6) | ((c & 0x7C00u) << 9) | 0xFF000000u;
+            if (psm == PSMCT16 || psm == PSMCT16S) c = ((c & 0x1Fu) << 3) | ((c & 0x3E0u) << 6) | ((c & 0x7C00u) << 9) | 0xFF000000u;
             rgba[static_cast<std::size_t>(y) * width + x] = c | 0xFF000000u;
         }
     return true;
@@ -1556,7 +1621,8 @@ void stats() {
     if (hwdraw::g_on) hwdraw::waits_report();
     const movie::Stats m = movie::stats();
     if (m.copies)
-        std::fprintf(stderr, "[gs] movie fields (#154): %llu 1:1 copies, %llu without fresh uploads, %llu recognised, %llu fields shown deinterlaced in %llu read-outs, %llu cancelled\n",
+        std::fprintf(stderr,
+                     "[gs] movie fields (#154): %llu 1:1 copies, %llu without fresh uploads, %llu recognised, %llu fields shown deinterlaced in %llu read-outs, %llu cancelled\n",
                      static_cast<unsigned long long>(m.copies), static_cast<unsigned long long>(m.stale), static_cast<unsigned long long>(m.snapshots),
                      static_cast<unsigned long long>(m.fields), static_cast<unsigned long long>(m.shown), static_cast<unsigned long long>(m.cancelled));
     print_msg_times();

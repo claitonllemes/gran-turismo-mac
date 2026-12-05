@@ -52,10 +52,17 @@ struct Pages {
 
 std::uint32_t bits(std::uint32_t psm) {
     switch (psm) {
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: return 16;
-    case PSMCT24: case PSMZ24: return 24;
-    case PSMT8: case PSMT8H: return 8;
-    case PSMT4: case PSMT4HL: case PSMT4HH: return 4;
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: return 16;
+    case PSMCT24:
+    case PSMZ24: return 24;
+    case PSMT8:
+    case PSMT8H: return 8;
+    case PSMT4:
+    case PSMT4HL:
+    case PSMT4HH: return 4;
     default: return 32;
     }
 }
@@ -301,15 +308,23 @@ int decode(const Context &c, std::uint64_t texa, const Pages &tex_pages, bool in
                 continue;
             }
             switch (tpsm) {
-            case PSMCT32: case PSMZ32: out = raw; break;
-            case PSMCT24: case PSMZ24: out = (raw & 0xFFFFFFu) | (((aem && !(raw & 0xFFFFFFu)) ? 0u : ta0) << 24); break;
-            case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: out = expand16(raw, ta0, ta1, aem); break;
-            case PSMT8: case PSMT8H: {
+            case PSMCT32:
+            case PSMZ32: out = raw; break;
+            case PSMCT24:
+            case PSMZ24: out = (raw & 0xFFFFFFu) | (((aem && !(raw & 0xFFFFFFu)) ? 0u : ta0) << 24); break;
+            case PSMCT16:
+            case PSMCT16S:
+            case PSMZ16:
+            case PSMZ16S: out = expand16(raw, ta0, ta1, aem); break;
+            case PSMT8:
+            case PSMT8H: {
                 const std::uint32_t e = g_state.clut[raw & 255u];
                 out = clut16 ? expand16(e, ta0, ta1, aem) : e;
                 break;
             }
-            case PSMT4: case PSMT4HL: case PSMT4HH: {
+            case PSMT4:
+            case PSMT4HL:
+            case PSMT4HH: {
                 const std::uint32_t e = g_state.clut[((csa & 15u) * 16u + (raw & 15u)) & 511u];
                 out = clut16 ? expand16(e, ta0, ta1, aem) : e;
                 break;
@@ -474,7 +489,9 @@ void flush() {
                 const int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
                 b.post.resize(static_cast<std::size_t>(w) * h);
                 for (int y = 0; y < h; ++y)
-                    for (int x = 0; x < w; ++x) b.post[static_cast<std::size_t>(y) * w + x] = read_pixel(PSMCT32, ct.page * 32, ct.bw, static_cast<std::uint32_t>(b.x0 + x), static_cast<std::uint32_t>(b.y0 + y));
+                    for (int x = 0; x < w; ++x)
+                        b.post[static_cast<std::size_t>(y) * w + x] =
+                            read_pixel(PSMCT32, ct.page * 32, ct.bw, static_cast<std::uint32_t>(b.x0 + x), static_cast<std::uint32_t>(b.y0 + y));
             }
         } else {
             b.src = kSrcDecoded;
@@ -508,8 +525,7 @@ void flush() {
 }
 
 std::uint32_t pack(const Vertex &v) {
-    return static_cast<std::uint32_t>(v.r) | (static_cast<std::uint32_t>(v.g) << 8) | (static_cast<std::uint32_t>(v.b) << 16) |
-           (static_cast<std::uint32_t>(v.a) << 24);
+    return static_cast<std::uint32_t>(v.r) | (static_cast<std::uint32_t>(v.g) << 8) | (static_cast<std::uint32_t>(v.b) << 16) | (static_cast<std::uint32_t>(v.a) << 24);
 }
 
 }
@@ -531,8 +547,8 @@ void draw(const State &s, const Vertex *v, int n) {
     Open &o = g_open;
     const std::uint32_t type = static_cast<std::uint32_t>(prim) & 7u;
     if (type == 7) return;
-    if (!o.open || o.prim != (prim & 0x7FFu) || o.ctx != ci || std::memcmp(&o.c, &x, sizeof x) != 0 || o.texa != s.texa ||
-        o.colclamp != s.colclamp || o.pabe != s.pabe || o.dthe != s.dthe || o.fogcol != s.fogcol || o.clut != g_clut.serial) {
+    if (!o.open || o.prim != (prim & 0x7FFu) || o.ctx != ci || std::memcmp(&o.c, &x, sizeof x) != 0 || o.texa != s.texa || o.colclamp != s.colclamp || o.pabe != s.pabe ||
+        o.dthe != s.dthe || o.fogcol != s.fogcol || o.clut != g_clut.serial) {
         flush();
         o = Open{};
         o.open = true;
@@ -621,7 +637,8 @@ void transfer(const State &s, std::uint64_t trxdir) {
     const std::uint32_t dir = static_cast<std::uint32_t>(trxdir) & 3u;
     if (dir == 3) return;
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
-    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu,
+                        dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
     const int dx = static_cast<int>((pos >> 32) & 0x7FFu), dy = static_cast<int>((pos >> 48) & 0x7FFu);
     const int w = static_cast<int>(reg & 0xFFFu), h = static_cast<int>((reg >> 32) & 0xFFFu);
     if (!w || !h) return;
@@ -643,10 +660,12 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     Timed timed(g_record_us);
     flush();
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu, cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu;
-    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u,
+                        csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t cformat = cpsm == 0 ? PSMCT32 : cpsm;
-    const std::uint32_t cbw = static_cast<std::uint32_t>(texclut) & 0x3Fu, cou = (static_cast<std::uint32_t>(texclut) >> 6) & 0x3Fu, cov = (static_cast<std::uint32_t>(texclut) >> 12) & 0x3FFu;
+    const std::uint32_t cbw = static_cast<std::uint32_t>(texclut) & 0x3Fu, cou = (static_cast<std::uint32_t>(texclut) >> 6) & 0x3Fu,
+                        cov = (static_cast<std::uint32_t>(texclut) >> 12) & 0x3FFu;
     Pages src;
     if (csm) src = pages(cbp, cbw, cformat, static_cast<int>(cou * 16), static_cast<int>(cov), static_cast<int>(cou * 16 + (eight ? 255 : 15)), static_cast<int>(cov));
     else src = pages(cbp, 1, cformat, 0, 0, eight ? 15 : 7, eight ? 15 : 1);
@@ -985,8 +1004,8 @@ struct DrawKind {
 
     std::string key() const {
         char s[160];
-        std::snprintf(s, sizeof s, "%d.%d.%d.%d.%d.%d|%d%d%d%d%d%d%d%d%d%d%d%d|%d.%d.%d.%u.%d", src, tfx, atst, blend, view, clut, tcc, fge, ainv, date, datm, wrap,
-                      bilinear, fba, mask, fetch, blending, depth, op, sf, df, write, 0);
+        std::snprintf(s, sizeof s, "%d.%d.%d.%d.%d.%d|%d%d%d%d%d%d%d%d%d%d%d%d|%d.%d.%d.%u.%d", src, tfx, atst, blend, view, clut, tcc, fge, ainv, date, datm, wrap, bilinear, fba,
+                      mask, fetch, blending, depth, op, sf, df, write, 0);
         return s;
     }
 };
@@ -1114,8 +1133,7 @@ Plan plan(const Batch &b, bool depth) {
         bool ns, nd;
         coefficient(A, B, D, 0, ks, fs);
         coefficient(A, B, D, 1, kd, fd);
-        const bool ok = C != 1 && !(b.pabe & 1u) && (b.colclamp & 1u) && !(C == 2 && fix > 0x80) && factor(ks, fs, sf, ns) && factor(kd, fd, df, nd) &&
-                        !(ns && nd);
+        const bool ok = C != 1 && !(b.pabe & 1u) && (b.colclamp & 1u) && !(C == 2 && fix > 0x80) && factor(ks, fs, sf, ns) && factor(kd, fd, df, nd) && !(ns && nd);
         if (ok && !fetch) {
             k.blending = true;
             k.sf = sf;
@@ -1379,8 +1397,7 @@ Stats encode(id<MTLCommandBuffer> cb, const Frame &f, const std::vector<Group> &
     if (f.b.empty()) return st;
     id<MTLBuffer> vb = [g_device newBufferWithBytes:f.v.data() length:std::max<std::size_t>(f.v.size() * sizeof(Vtx), 16) options:MTLResourceStorageModeShared];
     static const std::uint32_t zeros[4] = {};
-    id<MTLBuffer> cbuf = [g_device newBufferWithBytes:(f.clut.empty() ? static_cast<const void *>(zeros) : f.clut.data())
-                                               length:std::max<std::size_t>(f.clut.size() * 4, 16)
+    id<MTLBuffer> cbuf = [g_device newBufferWithBytes:(f.clut.empty() ? static_cast<const void *>(zeros) : f.clut.data()) length:std::max<std::size_t>(f.clut.size() * 4, 16)
                                               options:MTLResourceStorageModeShared];
     const std::size_t np = f.p.size();
     std::vector<int> pass_group(np, -1), version(g_targets.size(), 0), next_version(g_targets.size(), 1);
@@ -1641,8 +1658,9 @@ void setup() {
         td.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [g_device newTextureWithDescriptor:td];
         id<MTLBuffer> staging = [g_device newBufferWithBytes:d.rgba.data() length:d.rgba.size() * 4 options:MTLResourceStorageModeShared];
-        [bl copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:d.w * 4 sourceBytesPerImage:d.w * d.h * 4 sourceSize:MTLSizeMake(d.w, d.h, 1)
-                 toTexture:tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:d.w * 4 sourceBytesPerImage:d.w * d.h * 4 sourceSize:MTLSizeMake(d.w, d.h, 1) toTexture:tex destinationSlice:0
+               destinationLevel:0
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
         g_decoded_tex.push_back(tex);
     }
     [bl endEncoding];
@@ -1779,7 +1797,8 @@ void lut_check(const Options &opt, const std::vector<std::vector<Group>> &atlas_
             id<MTLBuffer> up = [g_device newBufferWithBytes:px.data() length:px.size() * 4 options:MTLResourceStorageModeShared];
             id<MTLCommandBuffer> cb = [g_queue commandBuffer];
             id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-            [bl copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:w * 4 sourceBytesPerImage:px.size() * 4 sourceSize:MTLSizeMake(w, h, 1) toTexture:scene destinationSlice:0 destinationLevel:0
+            [bl copyFromBuffer:up sourceOffset:0 sourceBytesPerRow:w * 4 sourceBytesPerImage:px.size() * 4 sourceSize:MTLSizeMake(w, h, 1) toTexture:scene destinationSlice:0
+                   destinationLevel:0
                   destinationOrigin:MTLOriginMake(0, 0, 0)];
             [bl endEncoding];
             [cb commit];
@@ -1800,8 +1819,9 @@ void lut_check(const Options &opt, const std::vector<std::vector<Group>> &atlas_
         id<MTLBuffer> rb = [g_device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
         id<MTLCommandBuffer> c2 = [g_queue commandBuffer];
         id<MTLBlitCommandEncoder> bl = [c2 blitCommandEncoder];
-        [bl copyFromTexture:out sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb destinationOffset:0 destinationBytesPerRow:w * 4
-             destinationBytesPerImage:w * h * 4];
+        [bl copyFromTexture:out sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb destinationOffset:0
+              destinationBytesPerRow:w * 4
+            destinationBytesPerImage:w * h * 4];
         [bl endEncoding];
         [c2 commit];
         [c2 waitUntilCompleted];
@@ -1839,23 +1859,26 @@ void lut_check(const Options &opt, const std::vector<std::vector<Group>> &atlas_
                     over += d > 2, f_over += d > 2;
                     worst = std::max(worst, d);
                     if (d > 2 && shown++ < 4)
-                        std::fprintf(stderr, "    frame %llu (%d,%d): metal %06X cpu %06X\n", static_cast<unsigned long long>(f.number), b.x0 + x, b.y0 + y, a & 0xFFFFFFu, r & 0xFFFFFFu);
+                        std::fprintf(stderr, "    frame %llu (%d,%d): metal %06X cpu %06X\n", static_cast<unsigned long long>(f.number), b.x0 + x, b.y0 + y, a & 0xFFFFFFu,
+                                     r & 0xFFFFFFu);
                 }
         }
-        std::fprintf(stderr, "  LUT loop, frame %llu: %llu pixels in the strips, %llu beyond 2 per channel\n", static_cast<unsigned long long>(f.number), static_cast<unsigned long long>(f_pixels),
-                     static_cast<unsigned long long>(f_over));
+        std::fprintf(stderr, "  LUT loop, frame %llu: %llu pixels in the strips, %llu beyond 2 per channel\n", static_cast<unsigned long long>(f.number),
+                     static_cast<unsigned long long>(f_pixels), static_cast<unsigned long long>(f_over));
     }
     (void)opt;
     if (!frames) {
         std::fprintf(stderr, "[metal] LUT check: no frame with the colour LUT loop\n");
         return;
     }
-    std::fprintf(stderr, "[metal] LUT check control: the loop changes %llu of those pixels by more than 2 (%.1f%%); Metal left %llu of them as the seeded scene had them\n", static_cast<unsigned long long>(changed_by_loop),
-                 100.0 * static_cast<double>(changed_by_loop) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)), static_cast<unsigned long long>(kept_seed));
-    std::fprintf(stderr, "[metal] LUT check at 1x, %llu frames, %llu strips, %llu pixels: %llu within 2 per channel (%.4f%%), %llu beyond (R %llu, G %llu, B %llu), largest difference %d\n",
-                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(strips), static_cast<unsigned long long>(pixels), static_cast<unsigned long long>(within),
-                 100.0 * static_cast<double>(within) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)), static_cast<unsigned long long>(over),
-                 static_cast<unsigned long long>(per_channel_over[0]), static_cast<unsigned long long>(per_channel_over[1]), static_cast<unsigned long long>(per_channel_over[2]), worst);
+    std::fprintf(stderr, "[metal] LUT check control: the loop changes %llu of those pixels by more than 2 (%.1f%%); Metal left %llu of them as the seeded scene had them\n",
+                 static_cast<unsigned long long>(changed_by_loop), 100.0 * static_cast<double>(changed_by_loop) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)),
+                 static_cast<unsigned long long>(kept_seed));
+    std::fprintf(
+        stderr, "[metal] LUT check at 1x, %llu frames, %llu strips, %llu pixels: %llu within 2 per channel (%.4f%%), %llu beyond (R %llu, G %llu, B %llu), largest difference %d\n",
+        static_cast<unsigned long long>(frames), static_cast<unsigned long long>(strips), static_cast<unsigned long long>(pixels), static_cast<unsigned long long>(within),
+        100.0 * static_cast<double>(within) / static_cast<double>(std::max<std::uint64_t>(pixels, 1)), static_cast<unsigned long long>(over),
+        static_cast<unsigned long long>(per_channel_over[0]), static_cast<unsigned long long>(per_channel_over[1]), static_cast<unsigned long long>(per_channel_over[2]), worst);
 }
 
 int run(const Options &opt) {
@@ -1883,14 +1906,18 @@ int run(const Options &opt) {
             }
         }
         const double nf = static_cast<double>(g_frames.size());
-        std::fprintf(stderr, "[metal] %zu frames (%llu-%llu): %.0f batches, %.0f direct passes per frame. Batches per frame: %.0f untextured, %.0f decoded texture, "
-                             "%.0f target in its layout, %.0f target through GS addresses, %.0f uploaded indices with a drawn palette; %.0f framebuffer fetch, %.0f two draws\n",
-                     g_frames.size(), static_cast<unsigned long long>(g_frames.front().number), static_cast<unsigned long long>(g_frames.back().number), batches / nf,
-                     passes / nf, plain / nf, decoded / nf, target / nf, view / nf, palette / nf, fetch / nf, two / nf);
+        std::fprintf(stderr,
+                     "[metal] %zu frames (%llu-%llu): %.0f batches, %.0f direct passes per frame. Batches per frame: %.0f untextured, %.0f decoded texture, "
+                     "%.0f target in its layout, %.0f target through GS addresses, %.0f uploaded indices with a drawn palette; %.0f framebuffer fetch, %.0f two draws\n",
+                     g_frames.size(), static_cast<unsigned long long>(g_frames.front().number), static_cast<unsigned long long>(g_frames.back().number), batches / nf, passes / nf,
+                     plain / nf, decoded / nf, target / nf, view / nf, palette / nf, fetch / nf, two / nf);
         std::fprintf(stderr, "[metal] %zu decoded textures (%.0f ms on the CPU), %zu targets\n", g_decoded.size(), g_decode_ms_us / 1000.0, g_targets.size());
         for (std::size_t i = 0; i < g_targets.size(); ++i) {
             const Target &t = g_targets[i];
-            std::fprintf(stderr, "  target %zu: page %03X, FBW %u, %u x %u, %s\n", i, t.page, t.bw, cols_of(t), rows_of(t), t.kind == kZ ? "Z" : t.kind == kColor16 ? "16-bit" : "32-bit");
+            std::fprintf(stderr, "  target %zu: page %03X, FBW %u, %u x %u, %s\n", i, t.page, t.bw, cols_of(t), rows_of(t),
+                         t.kind == kZ         ? "Z"
+                         : t.kind == kColor16 ? "16-bit"
+                                              : "32-bit");
         }
         struct Schedule {
             const char *name;
@@ -1898,7 +1925,8 @@ int run(const Options &opt) {
             bool skip_view;
             bool lut_only;
         };
-        const Schedule schedules[] = {{"direct", 0, false, false}, {"reordered", 1, false, false}, {"atlas", 2, false, false}, {"atlas_nolut", 2, true, false}, {"atlas_lut", 2, false, true}};
+        const Schedule schedules[] = {
+            {"direct", 0, false, false}, {"reordered", 1, false, false}, {"atlas", 2, false, false}, {"atlas_nolut", 2, true, false}, {"atlas_lut", 2, false, true}};
         std::vector<std::vector<Group>> orders[3];
         int cycles = 0;
         for (const Frame &f : g_frames) {
@@ -1910,9 +1938,11 @@ int run(const Options &opt) {
         }
         if (cycles) std::fprintf(stderr, "[metal] %d frames had a cycle in the reordered schedule (kept capture order)\n", cycles);
         lut_check(opt, orders[2]);
-        std::fprintf(stderr, "[metal] recording on the GS thread: %.2f ms per frame (%.2f ms of it decoding textures on the CPU, as the renderer must; the checks' own snapshots, %.2f ms per frame, left out)\n",
-                     (g_record_us - g_check_us) / 1000.0 / static_cast<double>(g_frames.size()), g_decode_ms_us / 1000.0 / static_cast<double>(g_frames.size()),
-                     g_check_us / 1000.0 / static_cast<double>(g_frames.size()));
+        std::fprintf(
+            stderr,
+            "[metal] recording on the GS thread: %.2f ms per frame (%.2f ms of it decoding textures on the CPU, as the renderer must; the checks' own snapshots, %.2f ms per frame, left out)\n",
+            (g_record_us - g_check_us) / 1000.0 / static_cast<double>(g_frames.size()), g_decode_ms_us / 1000.0 / static_cast<double>(g_frames.size()),
+            g_check_us / 1000.0 / static_cast<double>(g_frames.size()));
         // Frames after the first: the first one starts from pages drawn before the capture.
         const std::size_t from = g_frames.size() > 1 ? 1 : 0;
         std::fprintf(stderr, "\n  scale  schedule          GPU ms/frame alone (min-max)  in a row  CPU enc  passes  draws  renames\n");
@@ -2012,8 +2042,9 @@ int run(const Options &opt) {
                         id<MTLBuffer> rb = [g_device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
                         id<MTLCommandBuffer> c2 = [g_queue commandBuffer];
                         id<MTLBlitCommandEncoder> bl = [c2 blitCommandEncoder];
-                        [bl copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb
-                             destinationOffset:0 destinationBytesPerRow:w * 4 destinationBytesPerImage:w * h * 4];
+                        [bl copyFromTexture:tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:rb destinationOffset:0
+                              destinationBytesPerRow:w * 4
+                            destinationBytesPerImage:w * h * 4];
                         [bl endEncoding];
                         [c2 commit];
                         [c2 waitUntilCompleted];

@@ -11,7 +11,8 @@ std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>
 // compressed. Cleared when made; a larger one copies the old contents.
 id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_t h1, id<MTLTexture> old, std::uint32_t old_w1, std::uint32_t old_h1, bool z32) {
     if (old) settle("grow");  // work waiting for the old texture is recorded before its contents are copied
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y) mipmapped:false];
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y)
+                                                                             mipmapped:false];
     // Colour and depth targets are also read by a shader: presenting reads the picture out of them (#87), textures and CLUTs are read from them (#81, #82). ShaderRead keeps the
     // lossless compression; ShaderWrite would not.
     d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
@@ -32,8 +33,9 @@ id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_
     pass_enc(p, @"Target clear");
     if (old) {
         id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
-        [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1)
-                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1) toTexture:t destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
         wrote(t);
     }
     (void)old_w1;
@@ -99,7 +101,8 @@ void eager_copies() {
         if (!c.buf || c.buf.length < bytes) c.buf = [D.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         if (!blit) blit = [D.rec_cb blitCommandEncoder], blit.label = @"Write-back copies";
         [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:c.buf destinationOffset:0
-            destinationBytesPerRow:w * 4 destinationBytesPerImage:bytes];
+              destinationBytesPerRow:w * 4
+            destinationBytesPerImage:bytes];
         c.tex = t.tex, c.seq = D.cb_seq;
         ++D.totals.b_copies, D.totals.b_copy_bytes += bytes;
     });
@@ -133,7 +136,9 @@ void checkpoint() {
     T.k_missed += missed.count();
     if (missed.any() && D.table_samples.size() < 40) {
         std::string pages;
-        missed.each([&](std::uint32_t p) { if (pages.size() < 80) pages += " " + std::to_string(p); });
+        missed.each([&](std::uint32_t p) {
+            if (pages.size() < 80) pages += " " + std::to_string(p);
+        });
         D.table_samples.push_back("pages changed by " + D.event + " that no event marked:" + pages);
     }
     (changed & D.marked).each([&](std::uint32_t p) {
@@ -233,8 +238,8 @@ void check_stale(const PageSet &pages, const char *what, const Target *self) {
         if (!o || o == self || D.synced.test(p)) return;
         ++D.totals.stale_reads;
         if (logged++ < 60)
-            std::fprintf(stderr, "[hw] STALE read of page %u (%s): owned by a %s target bp %X bw %u psm %02X, frame %llu draw %llu\n", p, what, o->depth ? "depth" : "colour", o->bp, o->bw, o->psm,
-                         static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws));
+            std::fprintf(stderr, "[hw] STALE read of page %u (%s): owned by a %s target bp %X bw %u psm %02X, frame %llu draw %llu\n", p, what, o->depth ? "depth" : "colour",
+                         o->bp, o->bw, o->psm, static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws));
     });
 }
 
@@ -295,7 +300,9 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
-    struct R { std::uint32_t x0, y0, x1, y1; };
+    struct R {
+        std::uint32_t x0, y0, x1, y1;
+    };
     std::vector<R> rects;
     std::uint32_t bx0 = ~0u, by0 = ~0u, bx1 = 0, by1 = 0;
     hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
@@ -310,7 +317,9 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas) {
         // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
         // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
-        struct ZR { std::uint32_t gx, gy, gw, off, X0, Y0, W, H; };
+        struct ZR {
+            std::uint32_t gx, gy, gw, off, X0, Y0, W, H;
+        };
         auto data = std::make_shared<std::vector<std::uint32_t>>();
         auto zr = std::make_shared<std::vector<ZR>>();
         const double dsx = D.options.scale_x, dsy = D.options.scale_y;
@@ -318,7 +327,8 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         for (const R &r : rects) {
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(r.x0, dsx), Y0 = lo(r.y0, dsy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, dsx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, dsy), static_cast<std::uint32_t>(t.tex.height));
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, dsx), static_cast<std::uint32_t>(t.tex.width)),
+                                Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, dsy), static_cast<std::uint32_t>(t.tex.height));
             if (X1 <= X0 || Y1 <= Y0) continue;
             const std::uint32_t gw = r.x1 - r.x0 + 1;
             zr->push_back({r.x0, r.y0, gw, static_cast<std::uint32_t>(data->size()), X0, Y0, X1 - X0, Y1 - Y0});
@@ -420,7 +430,8 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         for (const R &r : rects) {
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(r.x0, csx), Y0 = lo(r.y0, csy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, csx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, csy), static_cast<std::uint32_t>(t.tex.height));
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, csx), static_cast<std::uint32_t>(t.tex.width)),
+                                Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, csy), static_cast<std::uint32_t>(t.tex.height));
             if (X1 <= X0 || Y1 <= Y0) continue;
             const std::uint32_t rect[4] = {X0, Y0, X1 - X0, Y1 - Y0};
             [ce setBytes:rect length:sizeof rect atIndex:2];
@@ -465,7 +476,8 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         // Target pixel X belongs to GS pixel floor((X + 0.5) / scale).
         const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
         const std::uint32_t X0 = lo(r.x0, sx), Y0 = lo(r.y0, sy);
-        const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+        const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
+                            Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
         if (X1 <= X0 || Y1 <= Y0) continue;
         [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -492,9 +504,7 @@ void ensure(Target &t, const PageSet &touched) {
 // and written back unchanged comes out the same at any scale. At 1x and odd scales it is the GS pixel's own sample; at 2x and 2.5x no target pixel samples the centre, so
 // textures and edges differ from what the GS draws at 1x whatever is read back (gs-replay --hw-states, pixels beyond the tolerance: menu 2x 41%, 2.5x 21%, 3x 0.9%; a bilinear
 // value at the centre gave 31%, 20% and 0.9% on the menu but 13% against 12% on the race at 2.5x, and the average of the pixels 30% at 3x, so neither was kept).
-std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) {
-    return std::min<std::uint32_t>(size - 1, static_cast<std::uint32_t>(std::floor((x + 0.5) * s)));
-}
+std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) { return std::min<std::uint32_t>(size - 1, static_cast<std::uint32_t>(std::floor((x + 0.5) * s))); }
 
 // The value GS memory holds for a target texel, as write_pixel takes it: the inverse of target_rgba (CT24 is the whole word: the target keeps GS memory's byte above the pixel
 // as its alpha, #81, and write_back writes it with PSMCT32; CT16 packs the 5-bit values) and of load_pages's Z (Depth32Float is Z / z_div, rounded down the way after()
@@ -502,8 +512,8 @@ std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) {
 std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
     if (!t.depth) {
         switch (t.psm) {
-        case PSMCT16: case PSMCT16S:
-            return ((texel >> 3) & 0x1Fu) | (((texel >> 11) & 0x1Fu) << 5) | (((texel >> 19) & 0x1Fu) << 10) | ((texel & 0x80000000u) ? 0x8000u : 0u);
+        case PSMCT16:
+        case PSMCT16S: return ((texel >> 3) & 0x1Fu) | (((texel >> 11) & 0x1Fu) << 5) | (((texel >> 19) & 0x1Fu) << 10) | ((texel & 0x80000000u) ? 0x8000u : 0u);
         default: return texel;
         }
     }
@@ -560,8 +570,11 @@ std::uint32_t write_back(const PageSet &want, Back why) {
     @autoreleasepool {
         id<MTLBuffer> buf = scratch(D.back_pages, bytes);
         if (g_trace_waits) {
-            g_wait_reason = why == Back::Read ? std::string("read: ") + std::string(D.why_read, std::strstr(D.why_read, " into ") ? std::strstr(D.why_read, " into ") - D.why_read : std::strlen(D.why_read))
-                                              : why == Back::Download ? "download" : why == Back::State ? "state" : "compare";
+            g_wait_reason = why == Back::Read ? std::string("read: ") + std::string(D.why_read, std::strstr(D.why_read, " into ") ? std::strstr(D.why_read, " into ") - D.why_read
+                                                                                                                                  : std::strlen(D.why_read))
+                            : why == Back::Download ? "download"
+                            : why == Back::State    ? "state"
+                                                    : "compare";
         }
         // (#105) The newest frame command buffer that wrote a texture read here. Written in the open one: what is recorded is committed and the read waits for all of it, as
         // before. Written in a committed one: only that buffer is waited for (none if it is done), and the read goes on its own queue, so the work after it keeps running.
@@ -594,7 +607,9 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
             for (const Piece &c : pieces)
                 [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
-                    destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
+                           destinationOffset:c.at
+                      destinationBytesPerRow:c.W * 4
+                    destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
             [blit endEncoding];
         };
         if (from_copies) {
@@ -687,8 +702,8 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             }
         }
         if (why == Back::Compare && page_diff && std::getenv("PS2_HW_COMPARE_LOG"))
-            std::fprintf(stderr, "[hw] frame %llu page %u (%s bp %X bw %u psm %02X): %u pixels differ, %u beyond the tolerance, worst %d\n", static_cast<unsigned long long>(g->frame), c.page,
-                         t.depth ? "depth" : "colour", t.bp, t.bw, t.psm, page_diff, page_far, page_worst);
+            std::fprintf(stderr, "[hw] frame %llu page %u (%s bp %X bw %u psm %02X): %u pixels differ, %u beyond the tolerance, worst %d\n",
+                         static_cast<unsigned long long>(g->frame), c.page, t.depth ? "depth" : "colour", t.bp, t.bw, t.psm, page_diff, page_far, page_worst);
     }
     const std::uint32_t n = done.count();
     T.b_ns += static_cast<std::uint64_t>(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count());
@@ -697,21 +712,25 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         return n;
     }
     D.synced |= done;
-    if (g_trace_waits) g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason].wb_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (g_trace_waits)
+        g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason].wb_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     if (why == Back::Download) ++T.b_downloads, T.b_download_pages += n;
     else if (why == Back::Read) {
         ++T.b_reads, T.b_read_pages += n;
         static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
         if (log) {
             std::string list;
-            done.each([&](std::uint32_t p) { if (list.size() < 90) list += " " + std::to_string(p); });
-            std::fprintf(stderr, "[hw] write-back for a CPU read, frame %llu draw %llu: %u pages%s (%s)\n", static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(T.draws), n, list.c_str(), D.why_read);
+            done.each([&](std::uint32_t p) {
+                if (list.size() < 90) list += " " + std::to_string(p);
+            });
+            std::fprintf(stderr, "[hw] write-back for a CPU read, frame %llu draw %llu: %u pages%s (%s)\n", static_cast<unsigned long long>(D.frame),
+                         static_cast<unsigned long long>(T.draws), n, list.c_str(), D.why_read);
         }
-    }
-    else ++T.b_states, T.b_state_pages += n;
+    } else ++T.b_states, T.b_state_pages += n;
     g_readbacks.fetch_add(1, std::memory_order_relaxed);
     // The pages changed by the write-back (the GPU's pixels where they differ from the CPU renderer's) are no event's for --hw-check-targets.
-    if (D.options.check_targets && !D.shadow.empty()) done.each([&](std::uint32_t p) { std::memcpy(D.shadow.data() + static_cast<std::size_t>(p) * 8192, memory() + static_cast<std::size_t>(p) * 8192, 8192); });
+    if (D.options.check_targets && !D.shadow.empty())
+        done.each([&](std::uint32_t p) { std::memcpy(D.shadow.data() + static_cast<std::size_t>(p) * 8192, memory() + static_cast<std::size_t>(p) * 8192, 8192); });
     return n;
 }
 
@@ -755,8 +774,15 @@ std::uint32_t src_kind(const Target &t) {
 }
 
 SrcUniforms src_of(const Target &t) {
-    return {t.bp, t.bw, src_kind(t), static_cast<std::uint32_t>(t.tex.width), static_cast<std::uint32_t>(t.tex.height), static_cast<float>(g->options.scale_x),
-            static_cast<float>(g->options.scale_y), 0, 0};
+    return {t.bp,
+            t.bw,
+            src_kind(t),
+            static_cast<std::uint32_t>(t.tex.width),
+            static_cast<std::uint32_t>(t.tex.height),
+            static_cast<float>(g->options.scale_x),
+            static_cast<float>(g->options.scale_y),
+            0,
+            0};
 }
 
 // The bindings of the three sources (the MSL's sf, su and sd arrays): each texture in the array of its kind, dummies elsewhere.
@@ -776,7 +802,8 @@ int layout_class(const Target &t) {
     switch (t.psm) {
     case PSMCT16: return 1;
     case PSMCT16S: return 2;
-    case PSMZ32: case PSMZ24: return 3;
+    case PSMZ32:
+    case PSMZ24: return 3;
     case PSMZ16: return 4;
     case PSMZ16S: return 5;
     default: return 0;
@@ -884,7 +911,9 @@ void convert_pages(Target &t, const PageSet &pages) {
     if (checked_run())
         for (Target *o : owners) {
             PageSet mine;
-            pages.each([&](std::uint32_t p) { if (D.owner[p] == o) mine.set(p); });
+            pages.each([&](std::uint32_t p) {
+                if (D.owner[p] == o) mine.set(p);
+            });
             seed(*o, mine, false);
         }
     const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
@@ -932,7 +961,8 @@ void convert_pages(Target &t, const PageSet &pages) {
             const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph, x1 = std::min(x0 + pw, t.w1) - 1, y1 = std::min(y0 + ph, t.h1) - 1;
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(x0, sx), Y0 = lo(y0, sy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
+                                Y1 = std::min<std::uint32_t>(lo(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
             if (X1 <= X0 || Y1 <= Y0) return;
             const MTLScissorRect rc{X0, Y0, X1 - X0, Y1 - Y0};
             (zpass && (X1 > cw || Y1 > ch) ? away : u).rects.push_back(rc);

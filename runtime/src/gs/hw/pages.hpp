@@ -48,10 +48,17 @@ struct PageSet {
         for (std::uint32_t i = 0; i < kPages / 64; ++i) w[i] &= ~o.w[i];
         return *this;
     }
-    PageSet without(const PageSet &o) const { PageSet r = *this; return r.remove(o); }
-    PageSet operator&(const PageSet &o) const { PageSet r = *this; return r &= o; }
+    PageSet without(const PageSet &o) const {
+        PageSet r = *this;
+        return r.remove(o);
+    }
+    PageSet operator&(const PageSet &o) const {
+        PageSet r = *this;
+        return r &= o;
+    }
     bool operator==(const PageSet &) const = default;
-    template <typename F> void each(F f) const {
+    template <typename F>
+    void each(F f) const {
         for (std::uint32_t i = 0; i < kPages / 64; ++i)
             for (std::uint64_t v = w[i]; v; v &= v - 1) f(i * 64 + static_cast<std::uint32_t>(std::countr_zero(v)));
     }
@@ -60,7 +67,10 @@ struct PageSet {
 // The size of a page in pixels for a pixel format (the H formats live in 32-bit pages), as read_pixel uses it.
 inline void page_dims(std::uint32_t psm, std::uint32_t &pw, std::uint32_t &ph) {
     switch (psm) {
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: pw = 64, ph = 64; break;
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: pw = 64, ph = 64; break;
     case PSMT8: pw = 128, ph = 64; break;
     case PSMT4: pw = 128, ph = 128; break;
     default: pw = 64, ph = 32; break;
@@ -70,7 +80,8 @@ inline void page_dims(std::uint32_t psm, std::uint32_t &pw, std::uint32_t &ph) {
 inline std::uint32_t per_row(std::uint32_t bw, std::uint32_t pw) { return std::max<std::uint32_t>(1, bw * 64 / pw); }
 
 // Calls f(logical page, first physical page) for every logical page the pixel rectangle [x0, x1] x [y0, y1] (inclusive, x1 and y1 below 4096) touches.
-template <typename F> void each_logical(std::uint32_t psm, std::uint32_t bw, std::uint32_t bp, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1, F f) {
+template <typename F>
+void each_logical(std::uint32_t psm, std::uint32_t bw, std::uint32_t bp, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1, F f) {
     std::uint32_t pw, ph;
     page_dims(psm, pw, ph);
     const std::uint32_t pr = per_row(bw, pw);
@@ -96,7 +107,10 @@ inline PageSet pages_of(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, s
 // The size of a block (256 bytes, 32 to a page) in pixels for a pixel format, as read_pixel's tables lay them out.
 inline void block_dims(std::uint32_t psm, std::uint32_t &bw_px, std::uint32_t &bh_px) {
     switch (psm) {
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: bw_px = 16, bh_px = 8; break;
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: bw_px = 16, bh_px = 8; break;
     case PSMT8: bw_px = 16, bh_px = 16; break;
     case PSMT4: bw_px = 32, bh_px = 16; break;
     default: bw_px = 8, bh_px = 8; break;

@@ -5,6 +5,7 @@
 
 namespace recomp {
 
+// clang-format off: the op list keeps its rows by instruction group, and the enum it fills ends without a comma.
 #define R5900_OPS(X) \
     X(Invalid) \
     X(Sll) X(Srl) X(Sra) X(Sllv) X(Srlv) X(Srav) X(Jr) X(Jalr) X(Movz) X(Movn) X(Syscall) X(Break) X(Sync) \
@@ -51,6 +52,7 @@ enum class Op : std::uint16_t {
 #undef X
     Count
 };
+// clang-format on
 
 struct Insn {
     std::uint32_t pc{};

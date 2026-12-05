@@ -18,12 +18,11 @@ struct ColorGrade {
     int saturation = 100;
     int sharpen = 0, vignette = 0, grain = 0, crt = 0;
     ps2::DisplayEffects effects() const {
-        return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f,
-                static_cast<float>(crt) / 100.0f};
+        return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f, static_cast<float>(crt) / 100.0f};
     }
 };
 
 // options_path: where the menu keeps the player's options (already applied as `options`), or empty to keep none
-bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file,
-                 const std::string &options_path, const runner::Options &options, const ColorGrade &grade);
+bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file, const std::string &options_path,
+                 const runner::Options &options, const ColorGrade &grade);
 int run_window(const std::function<int()> &emulate);

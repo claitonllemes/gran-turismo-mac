@@ -79,10 +79,27 @@ struct ViewUniforms {
 static_assert(sizeof(ViewUniforms) == 220);
 
 enum : std::uint32_t {
-    kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
-    kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
-    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18,
-    kFlagGsTexels = 1u << 21, kFlagColor32 = 1u << 22,
+    kFlagIip = 1u << 0,
+    kFlagFge = 1u << 1,
+    kFlagAbe = 1u << 2,
+    kFlagPabe = 1u << 3,
+    kFlagColclamp = 1u << 4,
+    kFlagAte = 1u << 5,
+    kFlagFailDraw = 1u << 6,
+    kFlagDate = 1u << 7,
+    kFlagDatm = 1u << 8,
+    kFlagFba = 1u << 9,
+    kFlagZwrite = 1u << 10,
+    kFlagRgbOnly = 1u << 11,
+    kFlagTme = 1u << 12,
+    kFlagTcc = 1u << 13,
+    kFlagBilinear = 1u << 14,
+    kFlagFst = 1u << 15,
+    kFlagColorWrite = 1u << 16,
+    kFlagEmuFixed = 1u << 17,
+    kFlagSpritePoint = 1u << 18,
+    kFlagGsTexels = 1u << 21,
+    kFlagColor32 = 1u << 22,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -198,7 +215,8 @@ inline int frame_class(std::uint32_t psm) {
     switch (psm) {
     case PSMCT32: return 0;
     case PSMCT24: return 1;
-    case PSMCT16: case PSMCT16S: return 2;
+    case PSMCT16:
+    case PSMCT16S: return 2;
     default: return -1;
     }
 }
@@ -213,8 +231,8 @@ inline std::uint32_t frame_rgba(std::uint32_t psm, std::uint32_t bp, std::uint32
     const std::uint32_t raw = read_pixel(psm, bp, bw, x, y);
     switch (psm) {
     case PSMCT24: return raw | 0x80000000u;
-    case PSMCT16: case PSMCT16S:
-        return ((raw & 0x1Fu) << 3) | (((raw >> 5) & 0x1Fu) << 11) | (((raw >> 10) & 0x1Fu) << 19) | ((raw & 0x8000u) ? 0x80000000u : 0u);
+    case PSMCT16:
+    case PSMCT16S: return ((raw & 0x1Fu) << 3) | (((raw >> 5) & 0x1Fu) << 11) | (((raw >> 10) & 0x1Fu) << 19) | ((raw & 0x8000u) ? 0x80000000u : 0u);
     default: return raw;
     }
 }
@@ -247,7 +265,10 @@ struct PipeKey {
     std::uint64_t pack() const {
         std::uint64_t k = 0;
         int at = 0;
-        const auto put = [&](std::uint64_t v, int bits) { k |= v << at; at += bits; };
+        const auto put = [&](std::uint64_t v, int bits) {
+            k |= v << at;
+            at += bits;
+        };
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
@@ -259,7 +280,11 @@ struct PipeKey {
     static PipeKey unpack(std::uint64_t k) {
         PipeKey p;
         int at = 0;
-        const auto get = [&](int bits) { const std::uint64_t v = (k >> at) & ((1ull << bits) - 1); at += bits; return v; };
+        const auto get = [&](int bits) {
+            const std::uint64_t v = (k >> at) & ((1ull << bits) - 1);
+            at += bits;
+            return v;
+        };
         const auto u = [&](std::uint32_t &f, int bits) { f = static_cast<std::uint32_t>(get(bits)); };
         const auto b = [&](bool &f) { f = get(1) != 0; };
         u(p.prim, 2), u(p.fpsm, 2), b(p.iip), b(p.fge), b(p.abe), b(p.pabe), b(p.colclamp), b(p.ate), u(p.atst, 3), b(p.fail_draw);
@@ -294,8 +319,8 @@ struct Target {
     std::uint32_t bp = 0, bw = 0, psm = 0;  // base block (FBP or ZBP in blocks), width in 64-pixel units, format
     PageSet pages, valid;
     std::uint64_t used = 0;  // the last frame a draw went into it
-    bool bottom = false;     // its last draw was offset as the bottom field: XYOFFSET's OFY a half GS row or more past the whole row (#126)
-    mutable std::uint32_t snaps = 0;     // CLUT snapshots made because it was about to be drawn over
+    bool bottom = false;  // its last draw was offset as the bottom field: XYOFFSET's OFY a half GS row or more past the whole row (#126)
+    mutable std::uint32_t snaps = 0;  // CLUT snapshots made because it was about to be drawn over
     mutable std::uint32_t clut_reads = 0;  // CLUT loads that took entries from it: a small target drawn over between such loads is a palette scratch (#90, step 3)
     // (#105) A small target written back for a CPU read before: every frame command buffer that writes it copies its texture into a shared buffer as its last work (one per arena
     // slot), so the next write-back reads that copy instead of a GPU round trip.
@@ -303,7 +328,7 @@ struct Target {
     struct Copy {
         BufferRef buf = nil;
         TextureRef tex = nil;  // the texture copied (a grown target has a new one)
-        std::uint64_t seq = 0;     // the command buffer that copies it
+        std::uint64_t seq = 0;  // the command buffer that copies it
     } copies[6];
 };
 
@@ -313,7 +338,8 @@ struct BlockSet {
     static constexpr std::uint32_t kBlocks = kPages * 32;
     std::uint64_t w[kBlocks / 64] = {};
     // f(word, mask) for the blocks [first, first + n), wrapping at the end of memory, a word at a time; f returns true to stop.
-    template <typename F> static bool words(std::uint32_t first, std::uint32_t n, F f) {
+    template <typename F>
+    static bool words(std::uint32_t first, std::uint32_t n, F f) {
         first %= kBlocks;
         while (n) {
             const std::uint32_t bit = first & 63u, take = std::min(n, 64u - bit);
@@ -324,7 +350,10 @@ struct BlockSet {
         return false;
     }
     void set_run(std::uint32_t first, std::uint32_t n) {
-        words(first, n, [&](std::uint32_t i, std::uint64_t m) { w[i] |= m; return false; });
+        words(first, n, [&](std::uint32_t i, std::uint64_t m) {
+            w[i] |= m;
+            return false;
+        });
     }
     bool any_run(std::uint32_t first, std::uint32_t n) const {
         return words(first, n, [&](std::uint32_t i, std::uint64_t m) { return (w[i] & m) != 0; });
@@ -404,12 +433,15 @@ struct Totals {
     int mip_worst = 0;
     // Texture time on the drawing thread (#74), in ns: building the key (hashing the pages), the CPU decode loops, and the upload (blit and wait); per frame as well.
     std::uint64_t tex_key_ns = 0, tex_loop_ns = 0, tex_up_ns = 0, tex_loop_px = 0;
-    struct TexFrame { std::uint64_t frame, key_ns, loop_ns, up_ns, hits, misses, px; };
+    struct TexFrame {
+        std::uint64_t frame, key_ns, loop_ns, up_ns, hits, misses, px;
+    };
     std::vector<TexFrame> tex_frames;
     std::uint64_t repl_hashed = 0, repl_matched = 0, repl_draws = 0;  // #240: textures whose region was hashed, those that matched an entry, draws that read a replacement
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
     std::map<std::uint32_t, std::uint64_t> by_tpsm;
-    std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0, f_scanmsk = 0, f_flat = 0;
+    std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0,
+                  f_scanmsk = 0, f_flat = 0;
     // Colour draws by how they blend and mask (#71): the pipeline's blend, framebuffer fetch (and why), neither.
     std::uint64_t v_fixed = 0, v_fetch = 0, v_fetch_blend = 0, v_fetch_date = 0, v_fetch_mask = 0, v_plain = 0, v_wmask = 0, why[6] = {};
     std::map<std::uint64_t, std::uint64_t> mask_fetch;  // frame (format << 32 | FBMSK) of colour draws whose mask needs the destination
@@ -418,15 +450,19 @@ struct Totals {
     // target before a draw (of which the newest contents were in another target: a conversion that #81 does on the GPU); local copies and downloads that read pages a target owns
     // (#83, #84); textured draws whose texture reads pages a target owns (#81).
     std::uint64_t t_made = 0, t_grown = 0, t_dropped = 0, t_max = 0, t_draw_pages = 0, t_taken = 0;
-    std::uint64_t t_uploads = 0, t_upload_pages = 0, t_uploads_over = 0, t_copies = 0, t_copy_pages = 0, t_copies_over = 0, t_cpu_draws = 0, t_cpu_pages = 0, t_cpu_over = 0, t_invalidated = 0;
+    std::uint64_t t_uploads = 0, t_upload_pages = 0, t_uploads_over = 0, t_copies = 0, t_copy_pages = 0, t_copies_over = 0, t_cpu_draws = 0, t_cpu_pages = 0, t_cpu_over = 0,
+                  t_invalidated = 0;
     std::uint64_t z_inpass = 0, z_compute = 0;  // Z32 page rectangles written inside a draw pass / by a compute dispatch (#92)
     std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0, t_tex_from = 0;
     // Texture contents (#80): versions recomputed because a page changed, by kind (a content hash of pages that only GS memory wrote, or the write serial of pages a target drew).
     std::uint64_t v_hashes = 0, v_hash_pages = 0, v_serials = 0;
     // Pages written back from the targets into GS memory (#84, #88): for downloads and state saves (times, pages), the time in all; gs-replay --hw-states's comparisons with the
     // CPU renderer's memory (colour pixels exact / within after()'s tolerance / beyond, the worst channel; the same for Z).
-    std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0, b_reads = 0, b_read_pages = 0, stale_reads = 0;
-    std::uint64_t b_drained = 0, b_own_queue = 0, b_waited_writer = 0, b_writer_ns = 0, b_own_ns = 0, b_copies = 0, b_copy_bytes = 0, b_from_copy = 0, b_copy_waited = 0, b_dl_deferred = 0, b_dl_waited = 0;  // write-backs that waited for all recorded work, that read on their own queue, and of those that waited for the writer (#105)
+    std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0, b_reads = 0, b_read_pages = 0,
+                  stale_reads = 0;
+    std::uint64_t b_drained = 0, b_own_queue = 0, b_waited_writer = 0, b_writer_ns = 0, b_own_ns = 0, b_copies = 0, b_copy_bytes = 0, b_from_copy = 0, b_copy_waited = 0,
+                  b_dl_deferred = 0,
+                  b_dl_waited = 0;  // write-backs that waited for all recorded work, that read on their own queue, and of those that waited for the writer (#105)
     std::uint64_t b_px = 0, b_exact = 0, b_near = 0, b_far = 0, b_z_px = 0, b_z_exact = 0, b_z_near = 0, b_z_far = 0;
     int b_worst = 0;
     // --hw-check-targets: GS memory compared page by page with a shadow copy at every event (draw, transfer, vblank). Pages the reference changed, the ones no event marked
@@ -434,18 +470,25 @@ struct Totals {
     // target's valid set). Before each 1x draw, the target is read back over the rectangle where GS memory is current and compared with it exactly. Each texture cache hit is
     // decoded again and compared with the cached pixels (base level).
     std::uint64_t k_points = 0, k_changed = 0, k_missed = 0, k_over = 0, k_owner = 0, k_px = 0, k_px_bad = 0, k_draws_bad = 0, k_hits = 0, k_stale = 0;
-    struct TableFrame { std::uint64_t frame, targets, draw_pages, uploads, uploads_over, invalidated, loaded, cpu_pages, hashes, serials, tex_from; };
+    struct TableFrame {
+        std::uint64_t frame, targets, draw_pages, uploads, uploads_over, invalidated, loaded, cpu_pages, hashes, serials, tex_from;
+    };
     // Textures and CLUTs from pages the GPU drew (#81, #82). Textured draws by where their texels came from: read in place from one target (the same layout), read through GS
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
     // the CPU renderer (mipmaps over drawn pages, more than two targets, pages no target covers). CLUT loads, how many took entries from a target, the snapshots made because the
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
-    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_cover_back = 0, x_uv_box = 0, x_uv_merged = 0, x_self = 0;
-    std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
+    std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_cover_back = 0,
+                  x_uv_box = 0, x_uv_merged = 0, x_self = 0;
+    std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0,
+                  x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
     std::unordered_map<std::uint32_t, std::uint64_t> x_kinds, x_conv_kinds;
     // The checked draws among them, counted apart: draws, pixels, pixels the CPU renderer changed, beyond the tolerance, of those not explained (DEFECTS), worst; by what they read.
-    struct Reads { std::uint64_t draws = 0, pixels = 0, changed = 0, beyond = 0, defects = 0, z_defects = 0; int worst = 0; };
+    struct Reads {
+        std::uint64_t draws = 0, pixels = 0, changed = 0, beyond = 0, defects = 0, z_defects = 0;
+        int worst = 0;
+    };
     Reads r_tex, r_self, r_clut;
     std::vector<TableFrame> table_frames;
 };
@@ -556,17 +599,17 @@ struct Draws {
         std::int32_t ox = 0, oy = 0;  // as Src::ox / oy: negative for a slot of the scratch atlas (the source's pixel (0, 0) is at (-ox, -oy) in the texture)
     };
     struct ClutEntry {
-        int src = -1;           // -1: v is the value
-        std::uint32_t v = 0;    // value, or GS byte address
-        bool half = false;      // a 16-bit entry (CPSM CT16/CT16S)
-        bool rgb = false;       // a 24-bit entry (CPSM CT24, as read_pixel reads it)
+        int src = -1;  // -1: v is the value
+        std::uint32_t v = 0;  // value, or GS byte address
+        bool half = false;  // a 16-bit entry (CPSM CT16/CT16S)
+        bool rgb = false;  // a 24-bit entry (CPSM CT24, as read_pixel reads it)
     };
     std::vector<ClutSrc> clut_srcs;
-    std::vector<int> clut_map;       // compact_clut's scratch (no allocation per CLUT load, #100)
-    bool clut_compact = true;        // clut_srcs is as compact_clut leaves it (no unused source, numbered in entry order): compacting again would change nothing
+    std::vector<int> clut_map;  // compact_clut's scratch (no allocation per CLUT load, #100)
+    bool clut_compact = true;  // clut_srcs is as compact_clut leaves it (no unused source, numbered in entry order): compacting again would change nothing
     std::vector<ClutSrc> clut_kept;
     ClutEntry clut[512];
-    std::uint32_t clut_values[512] = {};   // the values of the value entries (for the CPU decode and its key)
+    std::uint32_t clut_values[512] = {};  // the values of the value entries (for the CPU decode and its key)
     // CLUT loads' entry lists by TEX0 / TEXCLUT (#104): the slots, GS addresses and pages of a load depend on its registers only, and the race repeats ~1600 loads per frame
     // over a few dozen keys. Direct-mapped, the full key compared.
     struct ClutPlan {
@@ -580,7 +623,7 @@ struct Draws {
     id<MTLRenderPipelineState> snap_pso = nil;
     id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
     id<MTLRenderPipelineState> load_pso_z = nil, conv_pso_z = nil;  // the depth kind inside a draw pass (a colour attachment with no write)
-    id<MTLTexture> hint_depth = nil, hint_color = nil;                                // the depth attachment of the draw being prepared, so that its page loads join its pass
+    id<MTLTexture> hint_depth = nil, hint_color = nil;  // the depth attachment of the draw being prepared, so that its page loads join its pass
     id<MTLRenderPipelineState> conv_pso[3] = {nil, nil, nil};  // converting pages from another target (#81), by attachment like load_pso
     id<MTLBuffer> stage = nil, stage_z = nil, back = nil, back_z = nil;
     Pending pending;
@@ -602,20 +645,20 @@ struct Draws {
     // copy against the pass sequence, and it no longer ends the draw pass that is open.
     id<MTLCommandBuffer> up_cb = nil;
     id<MTLBlitCommandEncoder> up_blit = nil;
-    bool replace = false;   // #240: PS2_HW_REPLACE=<folder> has a manifest (PS2_HW_NO_REPLACE=1 off)
+    bool replace = false;  // #240: PS2_HW_REPLACE=<folder> has a manifest (PS2_HW_NO_REPLACE=1 off)
     std::vector<std::uint8_t> repl_indices;  // #240: a region's indices, reused
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
     id<MTLComputePipelineState> load_cs = nil;
     id<MTLRenderPipelineState> load_pso_zi = nil;  // Z32 pages written from a fragment inside a draw pass (#92)
     id<MTLRenderPipelineState> conv_pso_zi = nil;  // ... converted from another target there (#101)
-    bool hint_atlas = false;                       // the draw being prepared goes into a slot of the atlas: its fragment positions are not target pixels
+    bool hint_atlas = false;  // the draw being prepared goes into a slot of the atlas: its fragment positions are not target pixels
     std::vector<std::function<void()>> tail;  // work for the end of the settle in progress (#92)
     // The last item of `tail` when it is a conversion pass over the rectangles the strips' pass cannot reach (#111): the next such conversion into the same texture joins it, so a
     // settle writes them all in one pass instead of one pass each (119 per frame in the grid).
     std::shared_ptr<void> tail_conv;
     id<MTLTexture> tail_conv_tex = nil;
     std::size_t tail_conv_idx = 0;
-    bool defer_z = false;                          // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
+    bool defer_z = false;  // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     dispatch_semaphore_t inflight = nullptr;
     // Command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame). 12 instead of 6 gave the same fps in the windowed grid
@@ -630,19 +673,34 @@ struct Draws {
     struct ETime {
         static constexpr std::size_t kCap = 1024;  // encoders sampled per command buffer: four samples each, a sample buffer is at most 32 KB
         enum Kind : std::uint8_t { Draw, Pass, Compute, Blit };
-        struct Enc { Kind kind; std::string key; };
-        struct Rec { Kind kind; std::string key; std::uint64_t t[4]; };  // start of vertex, end of vertex, start of fragment, end of fragment (compute and blit: start, -, -, end)
-        struct Cb { std::uint64_t no; double cb_ms; std::uint64_t t0, t1; std::size_t encoders; };
+        struct Enc {
+            Kind kind;
+            std::string key;
+        };
+        struct Rec {
+            Kind kind;
+            std::string key;
+            std::uint64_t t[4];
+        };  // start of vertex, end of vertex, start of fragment, end of fragment (compute and blit: start, -, -, end)
+        struct Cb {
+            std::uint64_t no;
+            double cb_ms;
+            std::uint64_t t0, t1;
+            std::size_t encoders;
+        };
         bool on = false;
         id<MTLCounterSampleBuffer> buf[kSlots] = {};  // by arena slot
-        std::vector<Enc> encs[kSlots];                              // the encoders recorded in the slot's command buffer, in sample order
+        std::vector<Enc> encs[kSlots];  // the encoders recorded in the slot's command buffer, in sample order
         std::unordered_map<std::uint64_t, std::vector<Rec>> frames;  // by frame_no, filled by completion handlers (under rec_mutex)
         std::vector<Cb> cbs;
         std::uint64_t cpu0 = 0, gpu0 = 0;
         std::uint64_t unsampled = 0;
     } et;
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
-    struct FrameRec { std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0; double gpu_ms = 0.0; };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
+    struct FrameRec {
+        std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0;
+        double gpu_ms = 0.0;
+    };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
     // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
@@ -673,7 +731,8 @@ struct Draws {
     std::uint64_t dl_seq = 0;
     std::vector<std::uint8_t> dl_save;  // GS memory's pages while the copy stands in for them
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;  // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored
-    std::uint64_t brk[6] = {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
+    std::uint64_t brk[6] =
+        {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
     std::vector<FrameRec> frame_recs;
     // The pending batch (#91): consecutive primitives with the same state are one draw call. Everything else that records GPU work flushes it first (`flush_batch`).
@@ -732,15 +791,15 @@ struct Draws {
         bool enabled = true;
         id<MTLTexture> tex = nil;
         std::uint32_t slot_w = 0, slot_h = 0, cols = 0, rows = 0;  // a slot is the scratch's 64 x 32 GS pixels at the scale
-        std::uint32_t cur = 0;                                     // the current slot
-        std::uint32_t tid = 0;                                     // Target::id of the target drawn into the atlas (0: none)
-        Target *target = nullptr;                                  // valid between a draw and the next vblank
-        bool slot_valid = false, slot_read = false;                // a slot is current; its palettes were loaded from it
-        PageSet dirty;                                             // pages whose newest contents are in the atlas, not in the target's texture
-        std::uint64_t cov[32] = {};                                // GS pixels of the current slot written by a draw that overwrote them whole (a row per word, bit x)
+        std::uint32_t cur = 0;  // the current slot
+        std::uint32_t tid = 0;  // Target::id of the target drawn into the atlas (0: none)
+        Target *target = nullptr;  // valid between a draw and the next vblank
+        bool slot_valid = false, slot_read = false;  // a slot is current; its palettes were loaded from it
+        PageSet dirty;  // pages whose newest contents are in the atlas, not in the target's texture
+        std::uint64_t cov[32] = {};  // GS pixels of the current slot written by a draw that overwrote them whole (a row per word, bit x)
         std::uint32_t cov_n = 0;
         std::uint64_t epochs = 0, slots = 0, wraps = 0, strips = 0, convs = 0, settles = 0, uncovered = 0, copy_backs = 0, ineligible = 0;
-        std::map<std::string, std::uint64_t> why;                  // settles by reason
+        std::map<std::string, std::uint64_t> why;  // settles by reason
     } atlas;
     // GT4's colour-tile loop as one pass at the scale (#128, the code before before()). The first tile of a run is drawn as usual and recorded; tone_prove() then checks, pixel
     // by pixel with the CPU renderer's sprite rules, that every scene pixel of that tile ends up with each colour channel k = sum over its bytes j of
@@ -764,36 +823,36 @@ struct Draws {
             Cfg c{};
             Vertex v[2]{};
         };
-        std::vector<Item> items;              // the first tile's events: scratch sprites, then CLUT loads from the scratch and strips
+        std::vector<Item> items;  // the first tile's events: scratch sprites, then CLUT loads from the scratch and strips
         bool strip_seen = false;
-        PageSet scratch_pages;                // what the scratch sprites of the first tile write
-        std::uint32_t pal[256] = {};          // the palette the scratch sprites read (CT32 values)
-        std::uint32_t mix[4] = {};            // fs_tone's weights: W[j] (r | g << 8 | b << 16) of the scratch sprites that read scene byte j; mix[3] = 1: the sums wrap (COLCLAMP 0)
-        bool pal_known = false;               // a palette load was seen and checked: later ones with its key load the same values
+        PageSet scratch_pages;  // what the scratch sprites of the first tile write
+        std::uint32_t pal[256] = {};  // the palette the scratch sprites read (CT32 values)
+        std::uint32_t mix[4] = {};  // fs_tone's weights: W[j] (r | g << 8 | b << 16) of the scratch sprites that read scene byte j; mix[3] = 1: the sums wrap (COLCLAMP 0)
+        bool pal_known = false;  // a palette load was seen and checked: later ones with its key load the same values
         std::uint64_t pal_key = 0, pal_tex0 = 0, pal_texclut = 0;
         std::uint32_t s_fbp = 0, s_fbw = 0, t_fbp = 0, t_fbw = 0, tbp0 = 0;  // scratch, scene, the first tile's texture base
-        int tx0 = 0, ty0 = 0;                 // the first tile's origin in the scene, GS pixels
+        int tx0 = 0, ty0 = 0;  // the first tile's origin in the scene, GS pixels
         struct Tile {
             std::uint32_t tbp = 0;
             int tx = 0, ty = 0;
         };
-        std::size_t pos = 0;                  // events of the tile in progress
-        bool pre = false;                     // the palette load before the tile in progress was taken
+        std::size_t pos = 0;  // events of the tile in progress
+        bool pre = false;  // the palette load before the tile in progress was taken
         Tile cur;
-        std::vector<Tile> tiles;              // complete tiles the pass has yet to do
-        std::vector<std::uint8_t> taken;      // by tile index (ty / 32) * fbw + tx / 64: no tile twice in a run
-        Target *target = nullptr;             // the scene's colour target, which owns every tile's pages
-        PageSet pages;                        // the tiles' pages
-        std::uint64_t reject_frame = ~0ull;   // a first tile failed the proof in this frame: no other attempt until the next
+        std::vector<Tile> tiles;  // complete tiles the pass has yet to do
+        std::vector<std::uint8_t> taken;  // by tile index (ty / 32) * fbw + tx / 64: no tile twice in a run
+        Target *target = nullptr;  // the scene's colour target, which owns every tile's pages
+        PageSet pages;  // the tiles' pages
+        std::uint64_t reject_frame = ~0ull;  // a first tile failed the proof in this frame: no other attempt until the next
         id<MTLRenderPipelineState> pso = nil;
         std::uint64_t runs = 0, done = 0, passes = 0, rejects = 0, breaks = 0, replayed = 0, lost = 0, events = 0;
         std::map<std::string, std::uint64_t> why;  // proofs that failed, by reason
     } tone;
-    std::vector<std::function<void()>> deferred;                   // work that records GPU work, in stream order
-    BlockSet def_w, def_r, def_cw;                                 // what the deferred work writes and reads (blocks); def_cw: pages converted into def_cw_tex
+    std::vector<std::function<void()>> deferred;  // work that records GPU work, in stream order
+    BlockSet def_w, def_r, def_cw;  // what the deferred work writes and reads (blocks); def_cw: pages converted into def_cw_tex
     id<MTLTexture> def_cw_tex = nil;
-    bool defer_ctx = false;                                        // preparing a draw whose work will be deferred: conversions into its target are deferred too
-    bool to_atlas = false;                                         // preparing a draw that renders into a slot of the atlas: its attachment is the atlas, not its target's texture
+    bool defer_ctx = false;  // preparing a draw whose work will be deferred: conversions into its target are deferred too
+    bool to_atlas = false;  // preparing a draw that renders into a slot of the atlas: its attachment is the atlas, not its target's texture
     std::uint64_t brk_calls = 0;
     // PS2_HW_BATCHES=1 (#237): what ended each batch (one draw call), by reason. A primitive whose state differs from the batch counts the first field that differs
     // ("state: first ..."), "state: only ..." when no other one does, and the whole set; any other event that records GPU work counts its own reason.
@@ -801,7 +860,8 @@ struct Draws {
     std::vector<std::uint32_t> pair_ends;  // record_batch's groups of a two-variant batch (#237), kept to reuse its storage
     std::mutex rec_mutex;
     std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
-    std::unordered_map<std::uint64_t, std::vector<std::pair<double, double>>> gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame; the frame's GPU time is their union
+    std::unordered_map<std::uint64_t, std::vector<std::pair<double, double>>>
+        gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame; the frame's GPU time is their union
     bool async_failed = false;
 };
 
@@ -831,7 +891,8 @@ struct Staged {
 
 using hwpages::page_dims;
 
-template <typename F> void each_target(F f) {
+template <typename F>
+void each_target(F f) {
     Draws &D = *g;
     if (D.all_stale) {
         D.all.clear();
@@ -853,8 +914,8 @@ constexpr std::uint32_t kTsrcReplace = 5;
 
 // Where a textured draw's texels come from.
 struct TexPlan {
-    std::uint32_t tsrc = 0;            // the MSL's kTsrc
-    Draws::TexEntry *tex = nullptr;    // tsrc 0 and 1
+    std::uint32_t tsrc = 0;  // the MSL's kTsrc
+    Draws::TexEntry *tex = nullptr;  // tsrc 0 and 1
     ViewUniforms view{};
     // plan_clut filled clut[clut_lo, clut_lo + clut_n) (an indexed texture), the only entries the shader reads (texel_of: CSA * 16 + a 4-bit index, or an 8-bit index);
     // otherwise the draw reads no palette and binds zeros.
@@ -863,10 +924,10 @@ struct TexPlan {
     std::uint32_t clut[512];
     __strong id<MTLTexture> srcs[3] = {nil, nil, nil};
     bool clut_drawn = false;
-    bool loop = false;                 // see Pending
-    bool uv_box = false;               // the texture's pages are those its vertices' UVs reach (#98): the next primitive may reach others, so no run starts from it
-    bool by_uv = false;                // the plan was decided by the vertices' UVs (the UV box tried, taken or not; read in place because the UVs stay inside the target): no run
-    int reads = 0;                     // 1: targets; 2: also the target it draws into
+    bool loop = false;  // see Pending
+    bool uv_box = false;  // the texture's pages are those its vertices' UVs reach (#98): the next primitive may reach others, so no run starts from it
+    bool by_uv = false;  // the plan was decided by the vertices' UVs (the UV box tried, taken or not; read in place because the UVs stay inside the target): no run
+    int reads = 0;  // 1: targets; 2: also the target it draws into
     // Copies of the regions of the targets the draw writes that it reads, made in its command buffer before the pass (scaled pixels).
     struct Copy {
         id<MTLTexture> from = nil, to = nil;
@@ -930,7 +991,8 @@ void wait(id<MTLCommandBuffer> cb);
 
 // Defined in draw_targets.mm.
 std::uint32_t scaled(std::uint32_t n, double s);
-Target &target_for(std::unordered_map<std::uint64_t, Target> &map, std::uint64_t key, MTLPixelFormat format, bool depth, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t rows, bool z32);
+Target &target_for(std::unordered_map<std::uint64_t, Target> &map, std::uint64_t key, MTLPixelFormat format, bool depth, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
+                   std::uint32_t rows, bool z32);
 id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write);
 void eager_copies();
 void bump(const PageSet &pages);

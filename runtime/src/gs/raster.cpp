@@ -79,14 +79,22 @@ std::uint32_t fetch(const Setup &s, const Level &lv, int x, int y) {
     y = wrap(y, 1 << lv.th, s.wmt, lv.minv, lv.maxv);
     const std::uint32_t raw = read_pixel(s.tpsm, lv.tbp, lv.tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
     switch (s.tpsm) {
-    case PSMCT32: case PSMZ32: return raw;
-    case PSMCT24: case PSMZ24: return (raw & 0xFFFFFFu) | (((s.aem && !(raw & 0xFFFFFFu)) ? 0u : s.ta0) << 24);
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: return expand16(raw, s);
-    case PSMT8: case PSMT8H: {
+    case PSMCT32:
+    case PSMZ32: return raw;
+    case PSMCT24:
+    case PSMZ24: return (raw & 0xFFFFFFu) | (((s.aem && !(raw & 0xFFFFFFu)) ? 0u : s.ta0) << 24);
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: return expand16(raw, s);
+    case PSMT8:
+    case PSMT8H: {
         const std::uint32_t e = s.clut[raw & 255u];
         return s.cpsm == PSMCT32 || s.cpsm == PSMCT24 ? e : expand16(e, s);
     }
-    case PSMT4: case PSMT4HL: case PSMT4HH: {
+    case PSMT4:
+    case PSMT4HL:
+    case PSMT4HH: {
         const std::uint32_t e = s.clut[((s.csa & 15u) * 16u + (raw & 15u)) & 511u];
         return s.cpsm == PSMCT32 || s.cpsm == PSMCT24 ? e : expand16(e, s);
     }
@@ -135,8 +143,10 @@ std::uint32_t sample_mip(const Setup &s, float u, float v, float q) {
     const float l = std::min(lod, static_cast<float>(s.mxl));
     switch (s.mmin) {
     case 1: return sample_level(s, 0, true, u, v);
-    case 2: case 4: return sample_level(s, static_cast<std::uint32_t>(std::floor(l + 0.5f)), s.mmin == 4, u, v);
-    case 3: case 5: {
+    case 2:
+    case 4: return sample_level(s, static_cast<std::uint32_t>(std::floor(l + 0.5f)), s.mmin == 4, u, v);
+    case 3:
+    case 5: {
         const std::uint32_t n = static_cast<std::uint32_t>(std::floor(l));
         const bool linear = s.mmin == 5;
         if (n >= s.mxl) return sample_level(s, s.mxl, linear, u, v);
@@ -150,19 +160,18 @@ std::uint32_t read_frame(const Setup &s, int x, int y) {
     const std::uint32_t raw = read_pixel(s.fpsm, s.fbp, s.fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
     switch (s.fpsm) {
     case PSMCT24: return raw | 0x80000000u;
-    case PSMCT16: case PSMCT16S:
-        return ((raw & 0x1Fu) << 3) | (((raw >> 5) & 0x1Fu) << 11) | (((raw >> 10) & 0x1Fu) << 19) | ((raw & 0x8000u) ? 0x80000000u : 0u);
+    case PSMCT16:
+    case PSMCT16S: return ((raw & 0x1Fu) << 3) | (((raw >> 5) & 0x1Fu) << 11) | (((raw >> 10) & 0x1Fu) << 19) | ((raw & 0x8000u) ? 0x80000000u : 0u);
     default: return raw;
     }
 }
 
 void write_frame(const Setup &s, int x, int y, std::uint32_t c, std::uint32_t mask) {
     switch (s.fpsm) {
-    case PSMCT16: case PSMCT16S: {
+    case PSMCT16:
+    case PSMCT16S: {
         const std::uint32_t old = read_pixel(s.fpsm, s.fbp, s.fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
-        const auto pack = [](std::uint32_t v) {
-            return ((v >> 3) & 0x1Fu) | (((v >> 11) & 0x1Fu) << 5) | (((v >> 19) & 0x1Fu) << 10) | ((v & 0x80000000u) ? 0x8000u : 0u);
-        };
+        const auto pack = [](std::uint32_t v) { return ((v >> 3) & 0x1Fu) | (((v >> 11) & 0x1Fu) << 5) | (((v >> 19) & 0x1Fu) << 10) | ((v & 0x80000000u) ? 0x8000u : 0u); };
         const std::uint32_t m16 = pack(mask) | ((mask & 0x80000000u) ? 0x8000u : 0u);
         write_pixel(s.fpsm, s.fbp, s.fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), (pack(c) & ~m16) | (old & m16));
         break;
@@ -187,7 +196,8 @@ void write_frame(const Setup &s, int x, int y, std::uint32_t c, std::uint32_t ma
 std::uint32_t z_max(std::uint32_t psm) {
     switch (psm) {
     case PSMZ24: return 0xFFFFFFu;
-    case PSMZ16: case PSMZ16S: return 0xFFFFu;
+    case PSMZ16:
+    case PSMZ16S: return 0xFFFFu;
     default: return 0xFFFFFFFFu;
     }
 }
@@ -222,7 +232,9 @@ void plot(const Setup &s, int x, int y, const Attr &at) {
             a = s.tcc ? clamp255((ta * a) >> 7) : a;
             break;
         case 1:
-            r = tr; g = tg; b = tb;
+            r = tr;
+            g = tg;
+            b = tb;
             a = s.tcc ? ta : a;
             break;
         case 2:
@@ -266,7 +278,10 @@ void plot(const Setup &s, int x, int y, const Attr &at) {
             case 0: return;
             case 1: write_z = false; break;
             case 2: write_fb = false; break;
-            default: write_z = false; write_alpha = false; break;
+            default:
+                write_z = false;
+                write_alpha = false;
+                break;
             }
         }
     }
@@ -489,8 +504,7 @@ void triangle(const Setup &s, const Vertex *v) {
             const float e0 = (x1 - px) * (y2 - py) - (x2 - px) * (y1 - py);
             const float e1 = (x2 - px) * (y0 - py) - (x0 - px) * (y2 - py);
             const float e2 = (x0 - px) * (y1 - py) - (x1 - px) * (y0 - py);
-            if (!edge_in(e0 * sg, (y1 - y2) * sg, (x2 - x1) * sg) || !edge_in(e1 * sg, (y2 - y0) * sg, (x0 - x2) * sg) ||
-                !edge_in(e2 * sg, (y0 - y1) * sg, (x1 - x0) * sg))
+            if (!edge_in(e0 * sg, (y1 - y2) * sg, (x2 - x1) * sg) || !edge_in(e1 * sg, (y2 - y0) * sg, (x0 - x2) * sg) || !edge_in(e2 * sg, (y0 - y1) * sg, (x1 - x0) * sg))
                 continue;
             const float w0 = e0 * inv;
             const float w1 = e1 * inv;
@@ -533,8 +547,7 @@ void line(const Setup &s, const Vertex *v) {
     const int steps = static_cast<int>(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0)));
     for (int i = 0; i < std::max(steps, 1); ++i) {
         const float t = steps ? static_cast<float>(i) / static_cast<float>(steps) : 0.0f;
-        plot(s, static_cast<int>(std::lround(x0 + (x1 - x0) * t)), static_cast<int>(std::lround(y0 + (y1 - y0) * t)),
-             lerp3(a, b, b, 1.0f - t, t, 0.0f));
+        plot(s, static_cast<int>(std::lround(x0 + (x1 - x0) * t)), static_cast<int>(std::lround(y0 + (y1 - y0) * t)), lerp3(a, b, b, 1.0f - t, t, 0.0f));
     }
 }
 
@@ -551,8 +564,13 @@ void draw(const State &st, const Vertex *v, int count) {
              static_cast<int>((static_cast<float>(v[0].y) - static_cast<float>(s.ofy)) / 16.0f), a);
         break;
     }
-    case 1: case 2: line(s, v); break;
-    case 3: case 4: case 5: if (count >= 3) triangle(s, v); break;
+    case 1:
+    case 2: line(s, v); break;
+    case 3:
+    case 4:
+    case 5:
+        if (count >= 3) triangle(s, v);
+        break;
     case 6: sprite(s, v); break;
     default: break;
     }

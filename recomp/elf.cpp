@@ -23,7 +23,10 @@ Image Image::load(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("cannot open " + path);
     const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(file), {}};
-    if (data.size() < 52 || std::memcmp(data.data(), "\x7f" "ELF\x01\x01", 6) != 0)
+    if (data.size() < 52 || std::memcmp(data.data(),
+                                        "\x7f"
+                                        "ELF\x01\x01",
+                                        6) != 0)
         throw std::runtime_error(path + " is not a little endian ELF32 file");
 
     Image image;
@@ -87,8 +90,7 @@ bool Image::executable(std::uint32_t address) const {
     // Zero-filled memory is data until the game loads code there. Translating its
     // initial zeroes would mask a fixed-address overlay loaded into that space.
     for (const auto &segment : segments_)
-        if (segment.executable && address >= segment.address && address - segment.address < segment.initialized_size)
-            return true;
+        if (segment.executable && address >= segment.address && address - segment.address < segment.initialized_size) return true;
     return false;
 }
 

@@ -22,7 +22,8 @@ void init_watch();
 
 template <typename T>
 inline bool watched(std::uint32_t a, std::uint32_t v) {
-    if (g_watch_on && a >= g_watch_base && a < g_watch_end) [[unlikely]] watch_hit(a, v, "store");
+    if (g_watch_on && a >= g_watch_base && a < g_watch_end) [[unlikely]]
+        watch_hit(a, v, "store");
     return false;
 }
 
@@ -39,7 +40,8 @@ void slow_st128(std::uint32_t a, const Reg128 &v);
 
 template <typename T>
 inline T *fast(std::uint32_t a) {
-    if (a < kRamSize) [[likely]] return reinterpret_cast<T *>(g_ram + a);
+    if (a < kRamSize) [[likely]]
+        return reinterpret_cast<T *>(g_ram + a);
     if ((a >> 14) == (kScratchpadBase >> 14)) return reinterpret_cast<T *>(g_spr + (a & (kScratchpadSize - 1)));
     return nullptr;
 }
@@ -52,7 +54,9 @@ inline T load(const void *p) {
 }
 
 template <typename T>
-inline void store(void *p, T v) { std::memcpy(p, &v, sizeof v); }
+inline void store(void *p, T v) {
+    std::memcpy(p, &v, sizeof v);
+}
 
 inline std::uint8_t ld8(std::uint32_t a) {
     if (auto *p = fast<std::uint8_t>(a)) return *p;
@@ -75,37 +79,55 @@ inline std::uint64_t ld64(std::uint32_t a) {
 }
 
 inline void ld128(std::uint32_t a, Reg128 &out) {
-    if (auto *p = fast<std::uint8_t>(a)) { std::memcpy(&out, p, 16); return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        std::memcpy(&out, p, 16);
+        return;
+    }
     slow_ld128(a, out);
 }
 
 inline void st8(std::uint32_t a, std::uint8_t v) {
     watched<std::uint8_t>(a, v);
-    if (auto *p = fast<std::uint8_t>(a)) { *p = v; return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        *p = v;
+        return;
+    }
     slow_st8(a, v);
 }
 
 inline void st16(std::uint32_t a, std::uint16_t v) {
     watched<std::uint16_t>(a, v);
-    if (auto *p = fast<std::uint8_t>(a)) { store(p, v); return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        store(p, v);
+        return;
+    }
     slow_st16(a, v);
 }
 
 inline void st32(std::uint32_t a, std::uint32_t v) {
     watched<std::uint32_t>(a, v);
-    if (auto *p = fast<std::uint8_t>(a)) { store(p, v); return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        store(p, v);
+        return;
+    }
     slow_st32(a, v);
 }
 
 inline void st64(std::uint32_t a, std::uint64_t v) {
     watched<std::uint32_t>(a, static_cast<std::uint32_t>(v));
-    if (auto *p = fast<std::uint8_t>(a)) { store(p, v); return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        store(p, v);
+        return;
+    }
     slow_st64(a, v);
 }
 
 inline void st128(std::uint32_t a, const Reg128 &v) {
     watched<std::uint32_t>(a, v.w[0]);
-    if (auto *p = fast<std::uint8_t>(a)) { std::memcpy(p, &v, 16); return; }
+    if (auto *p = fast<std::uint8_t>(a)) {
+        std::memcpy(p, &v, 16);
+        return;
+    }
     slow_st128(a, v);
 }
 

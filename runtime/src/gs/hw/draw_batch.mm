@@ -120,7 +120,8 @@ void record_batch(Draws::Batch &b) {
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
     [enc setViewport:MTLViewport{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
-    [enc setScissorRect:MTLScissorRect{static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[0]) + b.ox), static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[1]) + b.oy), b.sc[2], b.sc[3]}];
+    [enc setScissorRect:MTLScissorRect{static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[0]) + b.ox), static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[1]) + b.oy),
+                                       b.sc[2], b.sc[3]}];
     [enc setVertexBuffer:vs.buf offset:vs.off atIndex:0];
     if (b.zsrc) [enc setFragmentTexture:b.zsrc atIndex:0], wrote(b.zsrc);  // the integer Z32 target, written by the shader (#105)
     [enc setFragmentTexture:b.tex ? b.tex : D.dummy_tex atIndex:1];
@@ -204,8 +205,12 @@ void settle(const char *why) {
     if (A.dirty.any() && A.target && A.slot_valid) {
         if (A.cov_n != 64u * 32u) ++A.uncovered;
         id<MTLBlitCommandEncoder> blit = blit_enc("atlas copy-back");
-        [blit copyFromTexture:A.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((A.cur % A.cols) * A.slot_w, (A.cur / A.cols) * A.slot_h, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1)
-                    toTexture:A.target->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit copyFromTexture:A.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((A.cur % A.cols) * A.slot_w, (A.cur / A.cols) * A.slot_h, 0)
+                   sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1)
+                    toTexture:A.target->tex
+             destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
         wrote(A.target->tex);
         ++A.copy_backs;
     }
@@ -295,17 +300,18 @@ void cpu_draw(const State &st, const Vertex *v, int count) {
     if (!cw.fbw) cw.fbw = 1;
     const Rect r = draw_rect(cw, v, nverts);
     if (r.empty()) return;
-    PageSet pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
+    PageSet pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1),
+                                      static_cast<std::uint32_t>(r.y1));
     if (c.zte && !c.zmsk)
-        pages |= hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
+        pages |= hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1),
+                                   static_cast<std::uint32_t>(r.y1));
     // The CPU renderer reads these pages (the frame and Z it blends and tests against, the texture) from GS memory, which has a target's pixels only after a write-back (#97). The
     // palette it loaded at TEX0 was read from GS memory when it was loaded; a palette in a drawn page is not handled.
     if (g->options.cpu_off) {
         PageSet reads = pages;
         if (c.tme) {
             const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-            for (std::uint32_t n = 0; n <= c.mxl; ++n)
-                reads |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
+            for (std::uint32_t n = 0; n <= c.mxl; ++n) reads |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
         }
         g->why_read = "draw left to the CPU renderer";
         write_back(reads, Back::Read);
@@ -349,8 +355,9 @@ void atlas_init(const Target &t) {
     Draws::Atlas &A = g->atlas;
     id<MTLBlitCommandEncoder> blit = blit_enc("atlas init");
     for (std::uint32_t i = 0; i < A.cols * A.rows; ++i)
-        [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1) toTexture:A.tex destinationSlice:0 destinationLevel:0
-                 destinationOrigin:MTLOriginMake((i % A.cols) * A.slot_w, (i / A.cols) * A.slot_h, 0)];
+        [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1) toTexture:A.tex destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake((i % A.cols) * A.slot_w, (i / A.cols) * A.slot_h, 0)];
 }
 
 // The next slot. Palettes still live in it (a lap of the atlas) are copied out first, and the strips waiting for it are recorded.
@@ -404,7 +411,8 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
     Draws &D = *g;
     Draws::Atlas &A = D.atlas;
     Route rt;
-    const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
+    const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1),
+                        ry1 = static_cast<std::uint32_t>(r.y1);
     const std::uint32_t tw = c.tme ? texture_extent(c.tw, c.wms, c.minu, c.maxu) : 1, th = c.tme ? texture_extent(c.th, c.wmt, c.minv, c.maxv) : 1;
     const bool scratch = A.tid && color.id == A.tid;
     const bool z32 = c.zte && c.zpsm == PSMZ32;
@@ -437,7 +445,8 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
                     if (indexed(c.tpsm))
                         for (std::uint32_t i = clo; i < clo + cn && !rd; ++i) {
                             const Draws::ClutEntry &e = D.clut[i & 511u];
-                            rd = e.src >= 0 && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != A.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 && D.def_w.any_run(e.v >> 8, 1);
+                            rd = e.src >= 0 && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != A.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 &&
+                                 D.def_w.any_run(e.v >> 8, 1);
                         }
                 }
                 if (rd) why = "read of deferred";
@@ -445,13 +454,14 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
         }
         if (!why && A.dirty.any()) {
             const PageSet tp = c.tme ? hwpages::pages_of(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1) : PageSet{};
-            if (scratch ? tp.intersects(A.dirty) : (color_pages.intersects(A.dirty) || (zt && !c.zmsk && z_pages.intersects(A.dirty)) || tp.intersects(A.dirty))) why = "scratch pages";
+            if (scratch ? tp.intersects(A.dirty) : (color_pages.intersects(A.dirty) || (zt && !c.zmsk && z_pages.intersects(A.dirty)) || tp.intersects(A.dirty)))
+                why = "scratch pages";
         }
         if (why) settle(why);
     }
     // The palette scratch: a small CT32 target, only its colour written, that is drawn over while palettes loaded from it are live (it was snapshotted before, every few draws).
-    const bool eligible = A.enabled && tight && !rt.strip && z_ok && c.fpsm == PSMCT32 && (c.fbmsk >> 24) == 0xFFu && !c.fba && !c.date && c.scanmsk < 2 && !(c.tme && c.mxl) && r.x0 >= 0 && r.y0 >= 0 &&
-                          r.x1 <= 63 && r.y1 <= 31;
+    const bool eligible = A.enabled && tight && !rt.strip && z_ok && c.fpsm == PSMCT32 && (c.fbmsk >> 24) == 0xFFu && !c.fba && !c.date && c.scanmsk < 2 && !(c.tme && c.mxl) &&
+                          r.x0 >= 0 && r.y0 >= 0 && r.x1 <= 63 && r.y1 <= 31;
     if (eligible && (scratch || color.clut_reads >= 8) && atlas_make()) {
         if (!scratch) {
             if (A.tid && A.dirty.any()) settle("scratch switch");
@@ -485,9 +495,9 @@ void batch_why(const Draws::Batch &B, id<MTLTexture> color, std::int32_t ox, std
                id<MTLTexture> tex, id<MTLRenderPipelineState> pso, id<MTLDepthStencilState> ds, std::uint32_t per, double mgx, double mgy, std::uint32_t sx, std::uint32_t sy,
                std::uint32_t sw, std::uint32_t sh, const TexPlan &plan, const DrawUniforms &va, bool pair, id<MTLRenderPipelineState> pso2, id<MTLDepthStencilState> ds2,
                const DrawUniforms &v2) {
-    static const char *const kDraw[37] = {"sx", "sy", "tw", "th", "ofx", "ofy", "zmul", "fogcol", "aref", "fix", "fbmsk", "scanmsk", "zmax", "texw", "texh", "minu",
-                                          "maxu", "minv", "maxv", "mx", "my", "prim", "fpsm", "atst", "abcd", "tfx", "wms", "wmt", "ztst", "flags", "blend", "mip",
-                                          "mipk", "sox", "soy", "dimx_lo", "dimx_hi"};
+    static const char *const kDraw[37] = {"sx",   "sy",   "tw",   "th",    "ofx",   "ofy",  "zmul", "fogcol", "aref", "fix",     "fbmsk",  "scanmsk", "zmax",
+                                          "texw", "texh", "minu", "maxu",  "minv",  "maxv", "mx",   "my",     "prim", "fpsm",    "atst",   "abcd",    "tfx",
+                                          "wms",  "wmt",  "ztst", "flags", "blend", "mip",  "mipk", "sox",    "soy",  "dimx_lo", "dimx_hi"};
     static const char *const kView[13] = {"tbp", "tbw", "tpsm", "cpsm", "csa", "ta0", "ta1", "aem", "tsrc", "clut_addr", "dx", "dy", "?"};
     std::vector<std::string> d;
     if (B.color != color || B.ox != ox || B.oy != oy || B.vw != vw || B.vh != vh) d.push_back("colour target");
@@ -523,8 +533,8 @@ void batch_why(const Draws::Batch &B, id<MTLTexture> color, std::int32_t ox, std
                 else d.push_back(std::string("view ") + kView[i - 43]);
             }
     }
-    if (B.has_clut != plan.has_clut || (plan.has_clut && (B.clut_lo != plan.clut_lo || B.clut_n != plan.clut_n ||
-                                                          std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) != 0)))
+    if (B.has_clut != plan.has_clut ||
+        (plan.has_clut && (B.clut_lo != plan.clut_lo || B.clut_n != plan.clut_n || std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) != 0)))
         d.push_back("clut");
     if (B.two != pair || (pair && (B.pso2 != pso2 || B.dstate2 != ds2 || std::memcmp(&B.v2, &v2, sizeof v2) != 0))) d.push_back("fail variant");
     std::sort(d.begin() + (d.empty() ? 0 : 1), d.end());
@@ -556,15 +566,20 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         HwVertex ring[3];
         for (int i = 0; i < nverts; ++i) {
             const Vertex &s = v[i];
-            ring[i] = HwVertex{s.x, s.y, s.z, static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) |
-                                                   (static_cast<std::uint32_t>(s.a) << 24),
-                               s.f, s.q, s.s, s.t, s.u, s.v};
+            ring[i] = HwVertex{
+                s.x, s.y,
+                s.z, static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) | (static_cast<std::uint32_t>(s.a) << 24),
+                s.f, s.q,
+                s.s, s.t,
+                s.u, s.v};
         }
         static const char *const trace_env = std::getenv("PS2_HW_TRACE");  // (getenv walks the environment: it was 3.7% of a game run's samples when called per primitive, #99)
         if (const char *t = trace_env; t && std::strtoull(t, nullptr, 10) == T.draws - 1) {
-            std::fprintf(stderr, "[hw] trace draw %llu: prim %u fba %d pabe %d colclamp %d fix %02X fogcol %06X fge %d fbmsk %08X fpsm %02X aref %02X atst %d afail %d\n", static_cast<unsigned long long>(T.draws - 1), c.prim, c.fba, c.pabe, c.colclamp, c.fix, c.fogcol, c.fge, c.fbmsk, c.fpsm, c.aref, c.atst, c.afail);
+            std::fprintf(stderr, "[hw] trace draw %llu: prim %u fba %d pabe %d colclamp %d fix %02X fogcol %06X fge %d fbmsk %08X fpsm %02X aref %02X atst %d afail %d\n",
+                         static_cast<unsigned long long>(T.draws - 1), c.prim, c.fba, c.pabe, c.colclamp, c.fix, c.fogcol, c.fge, c.fbmsk, c.fpsm, c.aref, c.atst, c.afail);
             for (int i = 0; i < nverts; ++i)
-                std::fprintf(stderr, "[hw]   v%d x %.4f y %.4f z %08X rgba %02X%02X%02X%02X f %02X\n", i, (v[i].x - c.ofx) / 16.0, (v[i].y - c.ofy) / 16.0, v[i].z, v[i].r, v[i].g, v[i].b, v[i].a, v[i].f);
+                std::fprintf(stderr, "[hw]   v%d x %.4f y %.4f z %08X rgba %02X%02X%02X%02X f %02X\n", i, (v[i].x - c.ofx) / 16.0, (v[i].y - c.ofy) / 16.0, v[i].z, v[i].r, v[i].g,
+                             v[i].b, v[i].a, v[i].f);
         }
         Rect r = draw_rect(c, v, nverts);
         if (r.empty()) return false;
@@ -576,12 +591,14 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // covers exactly [x0, x1) x [y0, y1) (the rectangle above, a pixel wider on every side, would claim the neighbouring tiles' pages as well).
         const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare;
         bool tight = false;
-        const Rect r_margin = r;  // what ensure() loads: a scaled sprite spills half a GS pixel past its rectangle, onto pages the margin covers (they must be loaded before it is drawn)
+        const Rect r_margin =
+            r;  // what ensure() loads: a scaled sprite spills half a GS pixel past its rectangle, onto pages the margin covers (they must be loaded before it is drawn)
         if (sched && c.prim == 6) {
             const std::int32_t x0 = static_cast<std::int32_t>(v[0].x) - c.ofx, x1 = static_cast<std::int32_t>(v[1].x) - c.ofx, y0 = static_cast<std::int32_t>(v[0].y) - c.ofy,
                                y1 = static_cast<std::int32_t>(v[1].y) - c.ofy;
             if (((x0 | x1 | y0 | y1) & 15) == 0) {
-                const Rect t{std::max(std::min(x0, x1) / 16, r.x0), std::max(std::min(y0, y1) / 16, r.y0), std::min(std::max(x0, x1) / 16 - 1, r.x1), std::min(std::max(y0, y1) / 16 - 1, r.y1)};
+                const Rect t{std::max(std::min(x0, x1) / 16, r.x0), std::max(std::min(y0, y1) / 16, r.y0), std::min(std::max(x0, x1) / 16 - 1, r.x1),
+                             std::min(std::max(y0, y1) / 16 - 1, r.y1)};
                 if (!t.empty() && std::min(x0, x1) >= 0 && std::min(y0, y1) >= 0) r = t, tight = true;
             }
         }
@@ -602,10 +619,15 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // Page loads and conversions for this draw join its pass: they draw with its depth attachment.
         D.hint_depth = depth ? zt->tex : nil;
         D.hint_color = color.tex;
-        struct HintGuard { ~HintGuard() { g->hint_depth = nil, g->hint_color = nil, g->hint_atlas = false, g->defer_z = false; } } hint_guard;
+        struct HintGuard {
+            ~HintGuard() { g->hint_depth = nil, g->hint_color = nil, g->hint_atlas = false, g->defer_z = false; }
+        } hint_guard;
         // The pages the draw touches, loaded from GS memory where the targets do not hold them (#80).
-        const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1));
-        const PageSet z_pages = zt ? hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1)) : PageSet{};
+        const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1),
+                                                      static_cast<std::uint32_t>(r.y1));
+        const PageSet z_pages = zt ? hwpages::pages_of(c.zpsm, c.zbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1),
+                                                       static_cast<std::uint32_t>(r.y1))
+                                   : PageSet{};
         // The schedule of the colour-tile loop (#90, step 3): the work waiting that this draw conflicts with is recorded; the draw is a strip (it and the conversions it needs wait),
         // a draw of the palette scratch (it goes into a slot of the atlas), or neither.
         Route rt;
@@ -614,7 +636,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         D.defer_ctx = rt.strip;
         D.hint_atlas = rt.atlas;
         const auto pages_m = [&](std::uint32_t psm, std::uint32_t bp) {
-            return hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1));
+            return hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1),
+                                     static_cast<std::uint32_t>(r_margin.y1));
         };
         ensure(color, tight ? pages_m(c.fpsm, c.fbp) : color_pages);
         D.defer_ctx = false;
@@ -659,8 +682,12 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             tex = plan.tex;
             if (p.checked) {
                 char b[160];
-                std::snprintf(b, sizeof b, " [texels %u, sources %u/%u (bp %X bw %u), %u, CLUT %s kind %u, %zu copies]", plan.tsrc, plan.view.src[0].kind, plan.view.src[1].kind, plan.view.src[0].bp, plan.view.src[0].bw,
-                              plan.srcs[1] ? 2u : plan.srcs[0] ? 1u : 0u, plan.view.clut_addr ? "addresses" : "values", plan.view.src[2].kind, plan.copies.size());
+                std::snprintf(b, sizeof b, " [texels %u, sources %u/%u (bp %X bw %u), %u, CLUT %s kind %u, %zu copies]", plan.tsrc, plan.view.src[0].kind, plan.view.src[1].kind,
+                              plan.view.src[0].bp, plan.view.src[0].bw,
+                              plan.srcs[1]   ? 2u
+                              : plan.srcs[0] ? 1u
+                                             : 0u,
+                              plan.view.clut_addr ? "addresses" : "values", plan.view.src[2].kind, plan.copies.size());
                 p.plan = b;
             }
             p.reads = plan.reads;
@@ -696,10 +723,16 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             id<MTLCommandBuffer> rb = [D.queue commandBuffer];
             id<MTLBlitCommandEncoder> blit = [rb blitCommandEncoder];
             [blit copyFromTexture:color.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                         toBuffer:scratch(D.back, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                                toBuffer:scratch(D.back, npx * 4)
+                       destinationOffset:0
+                  destinationBytesPerRow:r.w() * 4
+                destinationBytesPerImage:npx * 4];
             if (zt)
                 [blit copyFromTexture:zt->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                             toBuffer:scratch(D.back_z, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                                    toBuffer:scratch(D.back_z, npx * 4)
+                           destinationOffset:0
+                      destinationBytesPerRow:r.w() * 4
+                    destinationBytesPerImage:npx * 4];
             [blit endEncoding];
             g_wait_reason = "checked draw (targets)";
             wait(rb);
@@ -733,7 +766,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             T.k_px_bad += bad;
             if (bad) {
                 ++T.k_draws_bad;
-                if (D.table_samples.size() < 40) D.table_samples.push_back("draw " + std::to_string(T.draws - 1) + ": " + std::to_string(bad) + " target pixels differ from GS memory before it");
+                if (D.table_samples.size() < 40)
+                    D.table_samples.push_back("draw " + std::to_string(T.draws - 1) + ": " + std::to_string(bad) + " target pixels differ from GS memory before it");
             }
         }
         if (p.checked) {
@@ -764,17 +798,23 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // The staged rectangle into the targets (a draw can be run twice on the same input: the A/B check).
         const auto blit_stage = [&]() {
             id<MTLBlitCommandEncoder> blit = blit_enc("staged rectangle (checked)");
-            [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                       toTexture:color.tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
+            [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1) toTexture:color.tex
+                   destinationSlice:0
+                   destinationLevel:0
+                  destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
             if (zt)
-                [blit copyFromBuffer:D.stage_z sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                           toTexture:zt->tex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
+                [blit copyFromBuffer:D.stage_z sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1) toTexture:zt->tex
+                       destinationSlice:0
+                       destinationLevel:0
+                      destinationOrigin:MTLOriginMake(r.x0, r.y0, 0)];
             wrote(color.tex);
             if (zt) wrote(zt->tex);
         };
 
         // The draws: one, or two when an alpha test fail still writes something.
-        struct Variant { bool fail_draw, color, zwrite, rgb_only; };
+        struct Variant {
+            bool fail_draw, color, zwrite, rgb_only;
+        };
         std::vector<Variant> variants;
         const bool zwrite_ok = c.zte && !c.zmsk;
         variants.push_back({false, true, zwrite_ok, false});
@@ -791,17 +831,20 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         if (rt.strip && !defer_this) settle("strip fallback");
         // What a deferred strip writes (its frame) and reads (Z, a texture read from the targets), marked in the hazard sets when it is queued.
         const auto mark_strip = [&] {
-            const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
+            const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1),
+                                ry1 = static_cast<std::uint32_t>(r.y1);
             rect_mark(D.def_w, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
             if (zt) rect_mark(D.def_r, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-            if (plan.tsrc >= 2 && plan.tsrc != kTsrcReplace) rect_mark(D.def_r, c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
+            if (plan.tsrc >= 2 && plan.tsrc != kTsrcReplace)
+                rect_mark(D.def_r, c.tpsm, c.tbp, c.tbw, 0, 0, texture_extent(c.tw, c.wms, c.minu, c.maxu) - 1, texture_extent(c.th, c.wmt, c.minv, c.maxv) - 1);
         };
 
         const double sx = D.options.scale_x, sy = D.options.scale_y;
         // The viewport reaches past the target by a margin (GS vertices lie anywhere in +-2048 and a triangle half off the screen is common: UI quads, floors). The rasteriser clips
         // a triangle that leaves its viewport and rebuilds edges and attributes in float on the cut, which moves an edge pixel and the Z (by thousands of units on a long thin one).
         // With the margin those triangles stay whole. Metal's limit is 16384 a side.
-        const double mgx = std::max(0.0, std::min(std::ceil(1024 * sx), std::floor((16384.0 - color.tex.width) / 2))), mgy = std::max(0.0, std::min(std::ceil(1024 * sy), std::floor((16384.0 - color.tex.height) / 2)));
+        const double mgx = std::max(0.0, std::min(std::ceil(1024 * sx), std::floor((16384.0 - color.tex.width) / 2))),
+                     mgy = std::max(0.0, std::min(std::ceil(1024 * sy), std::floor((16384.0 - color.tex.height) / 2)));
         const std::uint32_t sc_x0 = static_cast<std::uint32_t>(std::floor(c.scax0 * sx)), sc_y0 = static_cast<std::uint32_t>(std::floor(c.scay0 * sy));
         std::uint32_t sc_x1 = std::min<std::uint32_t>(static_cast<std::uint32_t>(color.tex.width), static_cast<std::uint32_t>(std::ceil((c.scax1 + 1) * sx)));
         std::uint32_t sc_y1 = std::min<std::uint32_t>(static_cast<std::uint32_t>(color.tex.height), static_cast<std::uint32_t>(std::ceil((c.scay1 + 1) * sy)));
@@ -837,7 +880,10 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             k.zwrite = z32 ? var.zwrite : false;
             k.rgb_only = var.rgb_only;
             // Whole-channel masks are the colour write mask; bits of a channel (and CT16, which packs to 5 bits in the shader) need the destination, so the framebuffer fetch.
-            const auto byte_ok = [&](int sh) { const std::uint32_t m = (c.fbmsk >> sh) & 255u; return m == 0 || m == 255u; };
+            const auto byte_ok = [&](int sh) {
+                const std::uint32_t m = (c.fbmsk >> sh) & 255u;
+                return m == 0 || m == 255u;
+            };
             const bool mask_ok = fclass == 2 ? c.fbmsk == 0 : (byte_ok(0) && byte_ok(8) && byte_ok(16) && (fclass == 1 || byte_ok(24)));
             // The blend is the pipeline's when the equation is exact there: no C = Ad, no PABE, no wrap, not CT16, and As / FIX within 0x80.
             FixedBlend fb;
@@ -853,7 +899,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             if (var.color && c.abe && !other_fetch && !k.fixed)
                 ++D.totals.why[c.c == 1 ? 0 : c.pabe ? 1 : !c.colclamp ? 2 : fclass == 2 ? 3 : !fixed_blend(c.a, c.b, c.d).ok ? 4 : 5];
             if (var.color && mask_ok && !k.fetch) {
-                std::uint32_t wm = ((c.fbmsk & 0xFFu) ? 0u : 1u) | ((c.fbmsk & 0xFF00u) ? 0u : 2u) | ((c.fbmsk & 0xFF0000u) ? 0u : 4u) | ((c.fbmsk & 0xFF000000u) || var.rgb_only ? 0u : 8u);
+                std::uint32_t wm =
+                    ((c.fbmsk & 0xFFu) ? 0u : 1u) | ((c.fbmsk & 0xFF00u) ? 0u : 2u) | ((c.fbmsk & 0xFF0000u) ? 0u : 4u) | ((c.fbmsk & 0xFF000000u) || var.rgb_only ? 0u : 8u);
                 if (fclass == 1) wm &= ~8u;  // CT24 keeps the byte above the pixel (#81)
                 k.wmask = wm;
             }
@@ -896,7 +943,9 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 id<MTLBlitCommandEncoder> blit = blit_enc("region copy (render to texture)");
                 for (const TexPlan::Copy &cp : plan.copies)
                     [blit copyFromTexture:cp.from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(cp.x, cp.y, 0) sourceSize:MTLSizeMake(cp.w, cp.h, 1) toTexture:cp.to
-                         destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                         destinationSlice:0
+                         destinationLevel:0
+                        destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
             bool ok = true;
             // Two variants are one batch entry (#124), except in checked runs, which read every draw back.
@@ -931,12 +980,13 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 const bool scaled_in_place = c.tme && plan.tsrc == 3u && (D.options.scale_x != 1.0 || D.options.scale_y != 1.0);
                 v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = static_cast<std::uint32_t>(c.atst);
                 v.abcd = static_cast<std::uint32_t>(c.a | (c.b << 2) | (c.c << 4) | (c.d << 6));
-                v.tfx = static_cast<std::uint32_t>(c.tfx), v.wms = static_cast<std::uint32_t>(c.wms), v.wmt = static_cast<std::uint32_t>(c.wmt), v.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
-                v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) | (c.ate ? kFlagAte : 0u) |
-                          (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
-                          (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
-                          (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) |
-                          (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
+                v.tfx = static_cast<std::uint32_t>(c.tfx), v.wms = static_cast<std::uint32_t>(c.wms), v.wmt = static_cast<std::uint32_t>(c.wmt),
+                v.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
+                v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) |
+                          (c.ate ? kFlagAte : 0u) | (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) |
+                          (z32 && var.zwrite ? kFlagZwrite : 0u) | (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) |
+                          (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) | (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) |
+                          ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
@@ -955,16 +1005,17 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 id<MTLTexture> bcolor = rt.atlas ? D.atlas.tex : color.tex;
                 const double vw = color.tex.width, vh = color.tex.height;
                 const bool same = B.prims && B.color == bcolor && B.ox == rt.ox && B.oy == rt.oy && B.vw == vw && B.vh == vh && B.defer == defer_this &&
-                                  B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso_a && B.dstate == ds_a && B.per == per &&
-                                  B.mgx == mgx && B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 &&
-                                  B.srcs[0] == plan.srcs[0] && B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &va, sizeof va) == 0 &&
+                                  B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso_a && B.dstate == ds_a && B.per == per && B.mgx == mgx &&
+                                  B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 && B.srcs[0] == plan.srcs[0] &&
+                                  B.srcs[1] == plan.srcs[1] && B.srcs[2] == plan.srcs[2] && std::memcmp(&B.v, &va, sizeof va) == 0 &&
                                   std::memcmp(&B.view, &plan.view, sizeof plan.view) == 0 && B.has_clut == plan.has_clut &&
-                                  (!plan.has_clut || (B.clut_lo == plan.clut_lo && B.clut_n == plan.clut_n &&
-                                                      std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0)) &&
+                                  (!plan.has_clut ||
+                                   (B.clut_lo == plan.clut_lo && B.clut_n == plan.clut_n && std::memcmp(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4) == 0)) &&
                                   B.two == pair && (!pair || (B.pso2 == pso && B.dstate2 == ds && std::memcmp(&B.v2, &v, sizeof v) == 0));
                 if (!same) {
-                    if (g_batch_census && B.prims) batch_why(B, bcolor, rt.ox, rt.oy, vw, vh, defer_this, depth ? zt->tex : nil, zsrc, ttex, pso_a, ds_a, per, mgx, mgy,
-                                                      sc_x0, sc_y0, sc_x1 - sc_x0, sc_y1 - sc_y0, plan, va, pair, pso, ds, v);
+                    if (g_batch_census && B.prims)
+                        batch_why(B, bcolor, rt.ox, rt.oy, vw, vh, defer_this, depth ? zt->tex : nil, zsrc, ttex, pso_a, ds_a, per, mgx, mgy, sc_x0, sc_y0, sc_x1 - sc_x0,
+                                  sc_y1 - sc_y0, plan, va, pair, pso, ds, v);
                     flush_batch("state");
                     B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso_a, B.dstate = ds_a, B.per = per;
                     B.two = pair, B.pso2 = pair ? pso : nil, B.dstate2 = pair ? ds : nil;
@@ -984,7 +1035,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 if (pair) ++D.cur.draws, px_note(c, r);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
-                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536) flush_batch("checked, unpaired variant, region copy or full");
+                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
+                    flush_batch("checked, unpaired variant, region copy or full");
                 if (D.early_calls && D.since_commit >= D.early_calls) {
                     if (g_batch_census) ++D.flushes["early commit"];
                     submit(false);
@@ -1001,10 +1053,16 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 id<MTLCommandBuffer> rb = [D.queue commandBuffer];
                 id<MTLBlitCommandEncoder> blit = [rb blitCommandEncoder];
                 [blit copyFromTexture:color.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                             toBuffer:scratch(D.back, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                                    toBuffer:scratch(D.back, npx * 4)
+                           destinationOffset:0
+                      destinationBytesPerRow:r.w() * 4
+                    destinationBytesPerImage:npx * 4];
                 if (zt)
                     [blit copyFromTexture:zt->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                                 toBuffer:scratch(D.back_z, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                                        toBuffer:scratch(D.back_z, npx * 4)
+                               destinationOffset:0
+                          destinationBytesPerRow:r.w() * 4
+                        destinationBytesPerImage:npx * 4];
                 [blit endEncoding];
                 wait(rb);
                 col.assign(static_cast<const std::uint32_t *>(D.back.contents), static_cast<const std::uint32_t *>(D.back.contents) + npx);
@@ -1045,8 +1103,9 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         Draws::Run &R = D.run;
         const bool zwrite = zt && !c.zmsk;
         // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
-        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) && plan.copies.empty() && !plan.uv_box && !plan.by_uv && plan.tsrc != 4u && !rt.strip &&
-                      !defer_this && D.batch.prims && (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) &&
+                      plan.copies.empty() && !plan.uv_box && !plan.by_uv && plan.tsrc != 4u && !rt.strip && !defer_this && D.batch.prims &&
+                      (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
         // before_write is a no-op on any page only while no CLUT entry lives in these targets.
         for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);
         if (!simple) {
@@ -1058,8 +1117,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             R.cpages = PageSet{}, R.zpages = PageSet{}, R.tex = PageSet{};
             if (c.tme) {
                 const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-                for (std::uint32_t n = 0; n <= c.mxl; ++n)
-                    R.tex |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
+                for (std::uint32_t n = 0; n <= c.mxl; ++n) R.tex |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
             }
         }
         R.cpages |= color_pages;
@@ -1069,7 +1127,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             R.live = false;
             return true;
         }
-        R.live = true, R.setup = g_setup_generation, R.epoch = D.epoch, R.c = c, R.color = &color, R.zt = zt, R.nverts = nverts, R.sched = sched, R.zwrite = zwrite, R.atlas = rt.atlas;
+        R.live = true, R.setup = g_setup_generation, R.epoch = D.epoch, R.c = c, R.color = &color, R.zt = zt, R.nverts = nverts, R.sched = sched, R.zwrite = zwrite,
+        R.atlas = rt.atlas;
         R.alpha_key = c.abe && !c.pabe && c.colclamp && fclass != 2 && c.c == 0 && fixed_blend(c.a, c.b, c.d).ok;
         R.tex_alpha = tex ? tex->max_alpha : c.tme ? 255u : 0u;
         R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
@@ -1093,7 +1152,8 @@ bool draw_fast(const Vertex *v, int count) {
         const std::int32_t x0 = static_cast<std::int32_t>(v[0].x) - c.ofx, x1 = static_cast<std::int32_t>(v[1].x) - c.ofx, y0 = static_cast<std::int32_t>(v[0].y) - c.ofy,
                            y1 = static_cast<std::int32_t>(v[1].y) - c.ofy;
         if (((x0 | x1 | y0 | y1) & 15) == 0) {
-            const Rect t{std::max(std::min(x0, x1) / 16, r.x0), std::max(std::min(y0, y1) / 16, r.y0), std::min(std::max(x0, x1) / 16 - 1, r.x1), std::min(std::max(y0, y1) / 16 - 1, r.y1)};
+            const Rect t{std::max(std::min(x0, x1) / 16, r.x0), std::max(std::min(y0, y1) / 16, r.y0), std::min(std::max(x0, x1) / 16 - 1, r.x1),
+                         std::min(std::max(y0, y1) / 16 - 1, r.y1)};
             if (!t.empty() && std::min(x0, x1) >= 0 && std::min(y0, y1) >= 0) r = t, tight = true;
         }
     }
@@ -1107,7 +1167,8 @@ bool draw_fast(const Vertex *v, int count) {
         return std::min<std::uint32_t>((rows + ph - 1) / ph * ph, 4096) <= t.h1;
     };
     if (!fits(color) || (zt && !fits(*zt))) return false;
-    const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1), ry1 = static_cast<std::uint32_t>(r.y1);
+    const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1),
+                        ry1 = static_cast<std::uint32_t>(r.y1);
     const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
     // Pages the run has not drawn yet are drawn the full way below (owner, the other targets' copies), unless the run's texture reads them (planned differently then).
     const PageSet new_color = color_pages.without(R.cpages);
@@ -1123,8 +1184,8 @@ bool draw_fast(const Vertex *v, int count) {
         if (zt && !R.zwrite && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1)) return false;
     }
     const auto held = [&](const Target &t, std::uint32_t psm, std::uint32_t bp, const PageSet &pages) {  // ensure() would load nothing
-        const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1),
-                                                          static_cast<std::uint32_t>(r_margin.y1))
+        const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0),
+                                                          static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1))
                                       : pages;
         return !(touched & t.pages).without(t.valid).any();
     };
@@ -1142,8 +1203,10 @@ bool draw_fast(const Vertex *v, int count) {
     Draws::Batch &B = D.batch;
     for (int i = 0; i < nverts; ++i) {
         const Vertex &s = v[i];
-        B.verts.push_back(HwVertex{s.x, s.y, s.z, static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) | (static_cast<std::uint32_t>(s.a) << 24),
-                                   s.f, s.q, s.s, s.t, s.u, s.v});
+        B.verts.push_back(
+            HwVertex{s.x, s.y, s.z,
+                     static_cast<std::uint32_t>(s.r) | (static_cast<std::uint32_t>(s.g) << 8) | (static_cast<std::uint32_t>(s.b) << 16) | (static_cast<std::uint32_t>(s.a) << 24),
+                     s.f, s.q, s.s, s.t, s.u, s.v});
     }
     ++B.prims;
     ++D.cur.draws;

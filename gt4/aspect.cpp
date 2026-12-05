@@ -112,9 +112,7 @@ float wanted_ratio() {
     return std::fabs(r / kGame - 1.0f) <= kSnap ? kGame : r;
 }
 
-bool filled_now() {
-    return g_fill_ratio.load(std::memory_order_relaxed) > 0.0f && ps2::frame_count() <= g_fill_until.load(std::memory_order_relaxed);
-}
+bool filled_now() { return g_fill_ratio.load(std::memory_order_relaxed) > 0.0f && ps2::frame_count() <= g_fill_until.load(std::memory_order_relaxed); }
 
 void note_fill(bool on) {
     if (on == g_filled_logged) return;
@@ -248,8 +246,7 @@ bool aspect_camera(ps2::Cpu &c) {
     g_photo = false;
     new_request();
     const std::uint32_t sp = c.r[29].w[0];
-    if (log_on())
-        std::fprintf(stderr, "[aspect] frame %llu: race camera set up for %.4f\n", static_cast<unsigned long long>(ps2::frame_count()), static_cast<double>(g_ratio));
+    if (log_on()) std::fprintf(stderr, "[aspect] frame %llu: race camera set up for %.4f\n", static_cast<unsigned long long>(ps2::frame_count()), static_cast<double>(g_ratio));
     if (g_ratio == kGame) return false;
     const bool narrower = g_ratio < kGame;
     const float k = narrower ? g_ratio / kGame : kGame / g_ratio;

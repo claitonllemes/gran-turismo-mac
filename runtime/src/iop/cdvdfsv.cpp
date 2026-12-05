@@ -80,7 +80,10 @@ void install_cdvdfsv() {
         }
         case 0x03: set_ee32(ret, 0x14); break;
         case 0x04: set_ee32(ret, 0); break;
-        case 0x05: set_ee32(ret, 1); set_ee32(ret + 4, 0); break;
+        case 0x05:
+            set_ee32(ret, 1);
+            set_ee32(ret + 4, 0);
+            break;
         case 0x0C: set_ee32(ret, g_streaming ? 0x12u : 0x0Au); break;
         case 0x16: set_ee32(ret, 1); break;
         case 0x22: set_ee32(ret, 1); break;
@@ -108,14 +111,16 @@ void install_cdvdfsv() {
             return false;
         case 0x04: set_ee32(ret, 1); return true;
         case 0x05: return true;
-        case 0x08:
-            schedule(now() + delay(0), Job{kJobFsvComplete});
-            return false;
+        case 0x08: schedule(now() + delay(0), Job{kJobFsvComplete}); return false;
         case 0x09: {
             const std::uint32_t cmd = ee32(args + 12);
             if (g_trace_hle) std::fprintf(stderr, "[cdvdfsv] stream cmd %u (pos %u)\n", cmd, g_stream_pos);
             switch (cmd) {
-            case 1: g_stream_pos = sector; g_streaming = true; set_ee32(ret, 1); return true;
+            case 1:
+                g_stream_pos = sector;
+                g_streaming = true;
+                set_ee32(ret, 1);
+                return true;
             case 2: {
                 const std::uint32_t pos = g_stream_pos;
                 g_stream_pos += count;
@@ -124,8 +129,15 @@ void install_cdvdfsv() {
                 schedule(now() + delay(count), Job{kJobFsvRead, pos, count, dst});
                 return false;
             }
-            case 3: g_streaming = false; set_ee32(ret, 1); return true;
-            case 4: case 9: g_stream_pos = sector; set_ee32(ret, 1); return true;
+            case 3:
+                g_streaming = false;
+                set_ee32(ret, 1);
+                return true;
+            case 4:
+            case 9:
+                g_stream_pos = sector;
+                set_ee32(ret, 1);
+                return true;
             case 5: set_ee32(ret, 1); return true;
             case 6: set_ee32(ret, sector); return true;
             default: set_ee32(ret, 1); return true;
@@ -143,9 +155,7 @@ void install_cdvdfsv() {
             return true;
         }
     });
-    sif::register_hle_server(0x80000596u, [](std::uint32_t method, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
-        return method != 0x01;
-    });
+    sif::register_hle_server(0x80000596u, [](std::uint32_t method, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) { return method != 0x01; });
     sif::register_hle_server(0x80000597u, [](std::uint32_t, std::uint32_t args, std::uint32_t size, std::uint32_t ret, std::uint32_t) {
         const std::uint32_t offset = size == 0x124 ? 0x20u : 0x24u;
         const std::string path(reinterpret_cast<const char *>(ps2::g_ram + (args & (ps2::kRamSize - 1)) + offset));

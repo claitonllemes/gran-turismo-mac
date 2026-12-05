@@ -21,7 +21,10 @@ std::vector<std::uint32_t> read_addresses(const std::string &path) {
     std::ifstream file(path);
     std::string token;
     while (file >> token) {
-        if (token[0] == '#') { std::getline(file, token); continue; }
+        if (token[0] == '#') {
+            std::getline(file, token);
+            continue;
+        }
         addresses.push_back(static_cast<std::uint32_t>(std::stoul(token, nullptr, 16)));
     }
     return addresses;
@@ -43,11 +46,9 @@ std::map<std::uint32_t, std::string> read_hooks(const std::string &path, const I
         std::istringstream fields(text);
         std::string address_text, word_text, name;
         if (!(fields >> address_text)) continue;
-        if (!(fields >> word_text >> name))
-            throw std::runtime_error(path + ":" + std::to_string(number) + ": expected <address> <word> <name>");
+        if (!(fields >> word_text >> name)) throw std::runtime_error(path + ":" + std::to_string(number) + ": expected <address> <word> <name>");
         for (char ch : name)
-            if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_')
-                throw std::runtime_error(path + ":" + std::to_string(number) + ": bad hook name " + name);
+            if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_') throw std::runtime_error(path + ":" + std::to_string(number) + ": bad hook name " + name);
         const auto address = static_cast<std::uint32_t>(std::stoul(address_text, nullptr, 16));
         const auto word = static_cast<std::uint32_t>(std::stoul(word_text, nullptr, 16));
         const auto found = image.word(address);
@@ -101,8 +102,8 @@ int main(int argc, char **argv) {
         for (std::uint32_t pc = program.base; pc < program.end; pc += 4)
             if (program.is_code(pc)) ++histogram[decode(*image.word(pc), pc).op];
         const std::size_t code = code_size(program);
-        std::printf("code %zu instructions (%zu KiB), functions %zu, entries %zu, rejected seeds %zu\n",
-                    code, code * 4 / 1024, program.functions.size(), program.entries.size(), program.rejected.size());
+        std::printf("code %zu instructions (%zu KiB), functions %zu, entries %zu, rejected seeds %zu\n", code, code * 4 / 1024, program.functions.size(), program.entries.size(),
+                    program.rejected.size());
         if (stats)
             for (const auto &[op, count] : histogram) std::printf("%10zu %s\n", count, name(op));
 

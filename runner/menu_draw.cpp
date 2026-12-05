@@ -56,8 +56,8 @@ constexpr Rgba hex(std::uint32_t c, double a = 1.0) { return {((c >> 16) & 255) 
 constexpr Rgba with_alpha(Rgba c, double a) { return {c.r, c.g, c.b, a}; }
 
 // The launcher's studio palette (launcher/src/theme.rs).
-constexpr Rgba kBackdrop = hex(0xf1f1f1), kPanel = hex(0xffffff), kLine = hex(0xe4e4e4), kInk = hex(0x161616), kMuted = hex(0x7c7c7c),
-               kAccent = hex(0xd52b1e), kAccentOnInk = hex(0xff6b5f), kWhite = hex(0xffffff), kSwitchOff = hex(0xd6d6d6);
+constexpr Rgba kBackdrop = hex(0xf1f1f1), kPanel = hex(0xffffff), kLine = hex(0xe4e4e4), kInk = hex(0x161616), kMuted = hex(0x7c7c7c), kAccent = hex(0xd52b1e),
+               kAccentOnInk = hex(0xff6b5f), kWhite = hex(0xffffff), kSwitchOff = hex(0xd6d6d6);
 // The notice banners: background, border and the dot's colour for ok, warn, error, info.
 constexpr Rgba kNotes[4][3] = {
     {hex(0xeef7f1), hex(0xc4e3d1), hex(0x00c853)},
@@ -93,16 +93,14 @@ class Text {
 public:
     Text(const std::string &text, Weight weight, double size, Rgba color, double kern = 0) {
         font_ = font(weight, size);
-        CFStringRef string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(text.data()), static_cast<CFIndex>(text.size()),
-                                                     kCFStringEncodingUTF8, false);
+        CFStringRef string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(text.data()), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8, false);
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         const CGFloat components[4] = {color.r, color.g, color.b, color.a};
         CGColorRef cg_color = CGColorCreate(space, components);
         CFNumberRef kerning = CFNumberCreate(nullptr, kCFNumberDoubleType, &kern);
         const void *keys[] = {kCTFontAttributeName, kCTForegroundColorAttributeName, kCTKernAttributeName};
         const void *values[] = {font_, cg_color, kerning};
-        CFDictionaryRef attributes =
-            CFDictionaryCreate(nullptr, keys, values, kern != 0 ? 3 : 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFDictionaryRef attributes = CFDictionaryCreate(nullptr, keys, values, kern != 0 ? 3 : 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         CFAttributedStringRef attributed = CFAttributedStringCreate(nullptr, string ? string : CFSTR(""), attributes);
         line_ = CTLineCreateWithAttributedString(attributed);
         width_ = CTLineGetTypographicBounds(line_, nullptr, nullptr, nullptr);
@@ -180,8 +178,7 @@ std::vector<CTLineRef> wrap(const std::string &text, Weight weight, double size,
     std::vector<CTLineRef> lines;
     if (text.empty()) return lines;
     CTFontRef face = font(weight, size);
-    CFStringRef string =
-        CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(text.data()), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8, false);
+    CFStringRef string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8 *>(text.data()), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8, false);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     const CGFloat components[4] = {color.r, color.g, color.b, color.a};
     CGColorRef cg_color = CGColorCreate(space, components);
@@ -220,8 +217,7 @@ std::vector<CTLineRef> wrap(const std::string &text, Weight weight, double size,
 void keys(CGContextRef ctx, double u, double centre, double middle, const std::vector<std::pair<std::string, std::string>> &list) {
     const double cap_pad = 6 * u, cap_h = 18 * u, after_cap = 6 * u, between = 18 * u;
     double total = 0;
-    for (const auto &[key, action] : list)
-        total += Text(key, kMedium, 11 * u, kInk).width() + 2 * cap_pad + after_cap + Text(action, kRegular, 12 * u, kMuted).width() + between;
+    for (const auto &[key, action] : list) total += Text(key, kMedium, 11 * u, kInk).width() + 2 * cap_pad + after_cap + Text(action, kRegular, 12 * u, kMuted).width() + between;
     double x = centre - (total - between) / 2;
     for (const auto &[key, action] : list) {
         const Text cap(key, kMedium, 11 * u, kInk), what(action, kRegular, 12 * u, kMuted);
@@ -285,8 +281,7 @@ void option(CGContextRef ctx, double u, const Row &row, bool selected, double x,
 }
 
 // The panel's measures, in units of a 600-line picture. The size is fixed, so switching sections does not move anything.
-constexpr double kPanelW = 820, kPanelH = 500, kPad = 14, kInset = 10, kSidebarW = 204, kFooterH = 46, kItemH = 38, kItemGap = 4, kRowH = 34,
-                 kCardHeader = 62, kHintH = 66;
+constexpr double kPanelW = 820, kPanelH = 500, kPad = 14, kInset = 10, kSidebarW = 204, kFooterH = 46, kItemH = 38, kItemGap = 4, kRowH = 34, kCardHeader = 62, kHintH = 66;
 
 void panel(CGContextRef ctx, const View &view, double width, double height, double u) {
     const double pw = std::min(kPanelW * u, width - 40 * u), ph = std::min(kPanelH * u, height - 24 * u);
@@ -321,15 +316,13 @@ void panel(CGContextRef ctx, const View &view, double width, double height, doub
 
     // The chosen section's options, straight on the grey backdrop like the launcher's screens.
     const double cx = sx + sw + 14 * u, cy = py + kPad * u, cw = px + pw - kPad * u - cx, ch = ph - kPad * u - kFooterH * u;
-    if (view.section >= 0 && view.section < static_cast<int>(view.sections.size()))
-        Text(view.sections[view.section], kSemiBold, 20 * u, kInk).draw(ctx, cx + 12 * u, cy + 26 * u);
+    if (view.section >= 0 && view.section < static_cast<int>(view.sections.size())) Text(view.sections[view.section], kSemiBold, 20 * u, kInk).draw(ctx, cx + 12 * u, cy + 26 * u);
 
     // The rows, scrolled so the chosen one stays in view when a section holds more than the space.
     const double rows_top = cy + kCardHeader * u - 8 * u, rows_h = ch - (kCardHeader - 8) * u - kHintH * u - 6 * u;
     const int count = static_cast<int>(view.rows.size()), visible = std::max(1, static_cast<int>(rows_h / (kRowH * u)));
     const int first = std::clamp(view.selected - visible + 1, 0, std::max(0, count - visible));
-    for (int i = first; i < count && i < first + visible; ++i)
-        option(ctx, u, view.rows[i], i == view.selected, cx, rows_top + (i - first) * kRowH * u, cw, kRowH * u - 2 * u);
+    for (int i = first; i < count && i < first + visible; ++i) option(ctx, u, view.rows[i], i == view.selected, cx, rows_top + (i - first) * kRowH * u, cw, kRowH * u - 2 * u);
     if (first > 0) chevron_up(ctx, cx + cw - 20 * u, cy + 26 * u, 9 * u, true, 1.6 * u, kMuted);
     if (first + visible < count) chevron_up(ctx, cx + cw - 20 * u, cy + 26 * u + (first > 0 ? 10 * u : 0), 9 * u, false, 1.6 * u, kMuted);
 
@@ -378,8 +371,7 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     std::memset(rgba, 0, static_cast<std::size_t>(width) * height * 4);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     // Bytes R, G, B, A in memory: R lands in the low byte of each 32-bit pixel.
-    CGContextRef ctx = CGBitmapContextCreate(rgba, static_cast<std::size_t>(width), static_cast<std::size_t>(height), 8,
-                                             static_cast<std::size_t>(width) * 4, space,
+    CGContextRef ctx = CGBitmapContextCreate(rgba, static_cast<std::size_t>(width), static_cast<std::size_t>(height), 8, static_cast<std::size_t>(width) * 4, space,
                                              static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
     if (!ctx) return;

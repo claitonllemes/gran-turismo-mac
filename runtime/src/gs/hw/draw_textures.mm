@@ -52,7 +52,8 @@ std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std
 bool mip_supported(const Cfg &c) {
     const std::uint32_t w0 = texture_extent(c.tw, c.wms, c.minu, c.maxu), h0 = texture_extent(c.th, c.wmt, c.minv, c.maxv);
     for (std::uint32_t n = 1; n <= c.mxl; ++n) {
-        const std::uint32_t wn = texture_extent(c.tw > n ? c.tw - n : 0u, c.wms, c.minu >> n, c.maxu >> n), hn = texture_extent(c.th > n ? c.th - n : 0u, c.wmt, c.minv >> n, c.maxv >> n);
+        const std::uint32_t wn = texture_extent(c.tw > n ? c.tw - n : 0u, c.wms, c.minu >> n, c.maxu >> n),
+                            hn = texture_extent(c.th > n ? c.th - n : 0u, c.wmt, c.minv >> n, c.maxv >> n);
         if (wn != std::max(w0 >> n, 1u) || hn != std::max(h0 >> n, 1u)) return false;
     }
     std::uint32_t natural = 1;
@@ -62,7 +63,8 @@ bool mip_supported(const Cfg &c) {
 
 // Level n of a texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory; `max_alpha` takes the largest texel alpha. `clut` is the
 // CLUT's 512 values. With `indices` an indexed format keeps the CLUT index (CSA applied) in the red byte: the palette is read on the GPU (#82).
-std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint32_t n, std::uint32_t lw, std::uint32_t lh, std::uint32_t &max_alpha, const std::uint32_t *clut, bool indices) {
+std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint32_t n, std::uint32_t lw, std::uint32_t lh, std::uint32_t &max_alpha, const std::uint32_t *clut,
+                                                         bool indices) {
     const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
     const std::uint32_t tbp = c.lvtbp[n], tbw = c.lvtbw[n];
     auto pixels = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(lw) * lh);
@@ -71,15 +73,23 @@ std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint
             const std::uint32_t raw = read_pixel(c.tpsm, tbp, tbw, x, y);
             std::uint32_t out;
             switch (c.tpsm) {
-            case PSMCT32: case PSMZ32: out = raw; break;
-            case PSMCT24: case PSMZ24: out = (raw & 0xFFFFFFu) | (((c.aem && !(raw & 0xFFFFFFu)) ? 0u : c.ta0) << 24); break;
-            case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: out = expand16(raw, c.ta0, c.ta1, c.aem); break;
-            case PSMT8: case PSMT8H: {
+            case PSMCT32:
+            case PSMZ32: out = raw; break;
+            case PSMCT24:
+            case PSMZ24: out = (raw & 0xFFFFFFu) | (((c.aem && !(raw & 0xFFFFFFu)) ? 0u : c.ta0) << 24); break;
+            case PSMCT16:
+            case PSMCT16S:
+            case PSMZ16:
+            case PSMZ16S: out = expand16(raw, c.ta0, c.ta1, c.aem); break;
+            case PSMT8:
+            case PSMT8H: {
                 const std::uint32_t i = raw & 255u;
                 out = indices ? i : clut16 ? expand16(clut[i], c.ta0, c.ta1, c.aem) : clut[i];
                 break;
             }
-            case PSMT4: case PSMT4HL: case PSMT4HH: {
+            case PSMT4:
+            case PSMT4HL:
+            case PSMT4HH: {
                 const std::uint32_t i = ((c.csa & 15u) * 16u + (raw & 15u)) & 511u;
                 out = indices ? i : clut16 ? expand16(clut[i], c.ta0, c.ta1, c.aem) : clut[i];
                 break;
@@ -153,7 +163,8 @@ const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t 
             hwreplace::request(r);
             return r;
         }
-        if (!r->said_miss) std::fprintf(stderr, "[hw] replacement %s: the CLUT matches, the region key is %016llx (TBP %X)\n", r->e.file.c_str(), static_cast<unsigned long long>(key), c.tbp);
+        if (!r->said_miss)
+            std::fprintf(stderr, "[hw] replacement %s: the CLUT matches, the region key is %016llx (TBP %X)\n", r->e.file.c_str(), static_cast<unsigned long long>(key), c.tbp);
         r->said_miss = true;
     }
     return nullptr;
@@ -216,7 +227,8 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
             if (*decode_level(c, 0, level_w(0), level_h(0), unused, clut, indices) != *it->second.pixels) {
                 ++D.totals.k_stale;
                 if (D.table_samples.size() < 40)
-                    D.table_samples.push_back("stale texture hit: TBP " + std::to_string(c.tbp) + " PSM " + std::to_string(c.tpsm) + " " + std::to_string(w) + "x" + std::to_string(h));
+                    D.table_samples.push_back("stale texture hit: TBP " + std::to_string(c.tbp) + " PSM " + std::to_string(c.tpsm) + " " + std::to_string(w) + "x" +
+                                              std::to_string(h));
             }
         }
         return &it->second;
@@ -249,7 +261,10 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         std::memcpy(up.ptr, level_pixels[n]->data(), level_pixels[n]->size() * 4);
         id<MTLBlitCommandEncoder> blit = upload_enc();
         [blit copyFromBuffer:up.buf sourceOffset:up.off sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
-                    toTexture:t destinationSlice:0 destinationLevel:n destinationOrigin:MTLOriginMake(0, 0, 0)];
+                      toTexture:t
+               destinationSlice:0
+               destinationLevel:n
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
     if (!t) {
         std::fprintf(stderr, "[hw] texture upload: no texture\n");
@@ -288,7 +303,8 @@ std::uint32_t pixel_address(std::uint32_t psm, std::uint32_t bp, std::uint32_t b
     case PSMCT16S: a = page(64, 64) + T[8192 + (y & 63) * 64 + (x & 63)]; break;
     case PSMZ16: a = page(64, 64) + T[12288 + (y & 63) * 64 + (x & 63)]; break;
     case PSMZ16S: a = page(64, 64) + T[16384 + (y & 63) * 64 + (x & 63)]; break;
-    case PSMZ32: case PSMZ24: a = page(64, 32) + T[2048 + (y & 31) * 64 + (x & 63)]; break;
+    case PSMZ32:
+    case PSMZ24: a = page(64, 32) + T[2048 + (y & 31) * 64 + (x & 63)]; break;
     default: a = page(64, 32) + T[(y & 31) * 64 + (x & 63)]; break;
     }
     return a & (kMemorySize - 1);
@@ -306,8 +322,8 @@ void snapshot_clut(int which, bool all) {
         // Entries read from pages that deferred work writes: that work is recorded first.
         bool read = false;
         for (const Draws::ClutEntry &e : D.clut)
-            read = read || (e.src >= 0 && (all || e.src == which) && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != D.atlas.tex && D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 &&
-                            D.def_w.any_run(e.v >> 8, 1));
+            read = read || (e.src >= 0 && (all || e.src == which) && D.clut_srcs[static_cast<std::size_t>(e.src)].tex != D.atlas.tex &&
+                            D.clut_srcs[static_cast<std::size_t>(e.src)].kind != 7 && D.def_w.any_run(e.v >> 8, 1));
         if (read) settle("snapshot");
     }
     @autoreleasepool {
@@ -339,8 +355,15 @@ void snapshot_clut(int which, bool all) {
             if (!srcs.empty()) {
                 const Draws::ClutSrc &cs = D.clut_srcs[static_cast<std::size_t>(srcs[n])];
                 const bool one = cs.kind == 7;
-                w.src[2] = {cs.bp, cs.bw, cs.kind, static_cast<std::uint32_t>(cs.tex.width), static_cast<std::uint32_t>(cs.tex.height),
-                            one ? 1.0f : static_cast<float>(D.options.scale_x), one ? 1.0f : static_cast<float>(D.options.scale_y), cs.ox, cs.oy};
+                w.src[2] = {cs.bp,
+                            cs.bw,
+                            cs.kind,
+                            static_cast<std::uint32_t>(cs.tex.width),
+                            static_cast<std::uint32_t>(cs.tex.height),
+                            one ? 1.0f : static_cast<float>(D.options.scale_x),
+                            one ? 1.0f : static_cast<float>(D.options.scale_y),
+                            cs.ox,
+                            cs.oy};
                 tex[2] = cs.tex;
             }
             [enc setFragmentBytes:&w length:sizeof w atIndex:2];
@@ -462,7 +485,8 @@ bool sprite_point(const Cfg &c) {
 // as GS draws it, u = x + 0.5 at the pixel centre, has d = 0), and the texel is target pixel floor(u * s + s / 256) = floor(X + 0.5 + snap + d * s + s / 256). It is X
 // when 0 <= 0.5 + snap + d * s + s / 256 < 1, which depends on the scale: the 12.4 offsets are coarse, and above 1x half a GS texel off is a neighbouring target pixel,
 // so the test runs on the scaled grid, GS pixel by GS pixel. The texel the GS reads, p, must also be one the wrap mode leaves where it is.
-bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, std::uint32_t limit) {
+bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx,
+              std::uint32_t limit) {
     if (static_cast<std::int64_t>(t0) - a0 != static_cast<std::int64_t>(t1) - a1 || a0 == a1 || wrap == 3) return false;
     const double d = (static_cast<double>(static_cast<std::int64_t>(t0) - a0) - 8.0) / 16.0;
     // Target pixels whose centre lies in the sprite, ties on both edges included: a superset of what the rasteriser covers. The vertex shader puts the edges where it does:
@@ -524,8 +548,15 @@ bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt)
     const Draws::ClutSrc &cs = D.clut_srcs[static_cast<std::size_t>(src)];
     const bool one = cs.kind == 7;
     pl.view.clut_addr = 1;
-    pl.view.src[2] = {cs.bp, cs.bw, cs.kind, static_cast<std::uint32_t>(cs.tex.width), static_cast<std::uint32_t>(cs.tex.height), one ? 1.0f : static_cast<float>(D.options.scale_x),
-                      one ? 1.0f : static_cast<float>(D.options.scale_y), cs.ox, cs.oy};
+    pl.view.src[2] = {cs.bp,
+                      cs.bw,
+                      cs.kind,
+                      static_cast<std::uint32_t>(cs.tex.width),
+                      static_cast<std::uint32_t>(cs.tex.height),
+                      one ? 1.0f : static_cast<float>(D.options.scale_x),
+                      one ? 1.0f : static_cast<float>(D.options.scale_y),
+                      cs.ox,
+                      cs.oy};
     pl.srcs[2] = cs.tex;
     for (std::uint32_t i = lo; i < lo + n; ++i) pl.clut[i] = D.clut[i].src == src ? D.clut[i].v | (D.clut[i].half ? 0x80000000u : 0u) | (D.clut[i].rgb ? 0x40000000u : 0u) : 0u;
     return true;
@@ -538,7 +569,8 @@ id<MTLTexture> copy_texture(id<MTLTexture> like, std::uint32_t w, std::uint32_t 
     __strong id<MTLTexture> &t = D.copies[k];
     if (!t || t.width < w || t.height < h) {
         MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:like.pixelFormat width:std::max<NSUInteger>(w, t ? t.width : 0)
-                                                                                     height:std::max<NSUInteger>(h, t ? t.height : 0) mipmapped:false];
+                                                                                     height:std::max<NSUInteger>(h, t ? t.height : 0)
+                                                                                  mipmapped:false];
         td.usage = MTLTextureUsageShaderRead;
         td.storageMode = MTLStorageModePrivate;
         t = [D.device newTextureWithDescriptor:td];
@@ -552,8 +584,8 @@ void note_left(const char *why, const Cfg &c, const PageSet &tp) {
     if (!on) return;
     static int n = 0;
     if (n++ >= 40) return;
-    std::fprintf(stderr, "[hw] draw %llu left to the CPU renderer: %s (texture bp %X bw %u psm %02X %ux%u, %u pages)\n", static_cast<unsigned long long>(g->totals.draws - 1), why, c.tbp, c.tbw, c.tpsm,
-                 1u << c.tw, 1u << c.th, tp.count());
+    std::fprintf(stderr, "[hw] draw %llu left to the CPU renderer: %s (texture bp %X bw %u psm %02X %ux%u, %u pages)\n", static_cast<unsigned long long>(g->totals.draws - 1), why,
+                 c.tbp, c.tbw, c.tpsm, 1u << c.tw, 1u << c.th, tp.count());
 }
 
 // The pages of a draw's texture its vertices' UVs reach (#98): the texels a point sample (floor(u)) or a bilinear one (floor(u - 0.5) and the next) can read from the UV range,
@@ -566,8 +598,7 @@ bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std:
     double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
     double slack = 0.0;
     if (c.fst) {
-        for (int k = 0; k < nverts; ++k)
-            u0 = std::min(u0, v[k].u / 16.0), u1 = std::max(u1, v[k].u / 16.0), v0 = std::min(v0, v[k].v / 16.0), v1 = std::max(v1, v[k].v / 16.0);
+        for (int k = 0; k < nverts; ++k) u0 = std::min(u0, v[k].u / 16.0), u1 = std::max(u1, v[k].u / 16.0), v0 = std::min(v0, v[k].v / 16.0), v1 = std::max(v1, v[k].v / 16.0);
     } else {
         double s0 = 1e30, s1 = -1e30, t0 = 1e30, t1 = -1e30, q0 = 1e30, q1 = -1e30;
         for (int k = 0; k < nverts; ++k) {
@@ -581,7 +612,9 @@ bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std:
         v0 = std::min({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H, v1 = std::max({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H;
         slack = 1.0;
     }
-    struct Range { long lo, hi; };
+    struct Range {
+        long lo, hi;
+    };
     // The texel ranges of one axis, inside [0, size).
     const auto ranges = [&](double a, double b, int mode, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, Range out_r[2], int &n) {
         if (!(a > -1e9 && b < 1e9)) return false;
@@ -778,7 +811,9 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     if (checked) {
         for (Target *o : owners) {
             PageSet own;
-            tp.each([&](std::uint32_t p) { if (D.owner[p] == o) own.set(p); });
+            tp.each([&](std::uint32_t p) {
+                if (D.owner[p] == o) own.set(p);
+            });
             seed(*o, own, false);
         }
     }
@@ -801,7 +836,8 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             long xr[2][2], yr[2][2];
             int nx = 0, ny = 0;
             if (!direct && uv_texels(c, v, nverts, tw, th, xr, nx, yr, ny) && nx == 1 && ny == 1 && xr[0][0] >= 0 && yr[0][0] >= 0) {
-                direct = static_cast<std::uint32_t>(w.dx) + static_cast<std::uint32_t>(xr[0][1]) < pr * pw && static_cast<std::uint32_t>(w.dy) + static_cast<std::uint32_t>(yr[0][1]) < s0->h1;
+                direct = static_cast<std::uint32_t>(w.dx) + static_cast<std::uint32_t>(xr[0][1]) < pr * pw &&
+                         static_cast<std::uint32_t>(w.dy) + static_cast<std::uint32_t>(yr[0][1]) < s0->h1;
                 pl.by_uv = pl.by_uv || direct;
             }
         }
@@ -810,8 +846,10 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     // A 1:1 point-sampled sprite over the target it draws into reads every pixel at the pixel itself: the framebuffer fetch is the texel (kTsrc 4, #129), no region copy.
     // GT4's depth pass over the scene (FBMSK all ones, the alpha test of the frame's own alpha decides the Z write: 20 strips of 32 x 448 per frame) is one.
     if (direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.bilinear &&
-        own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu, s0->w1) &&
-        own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv, s0->h1)) {
+        own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu,
+                 s0->w1) &&
+        own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv,
+                 s0->h1)) {
         w.src[0] = src_of(*s0);
         pl.srcs[0] = nil;   // an attachment of the pass: never bound as a texture
         pl.tsrc = 4u;
@@ -862,8 +900,10 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         if (x1 < x0 || y1 < y0) x0 = y0 = x1 = y1 = 0;
         const double sx = D.options.scale_x, sy = D.options.scale_y;
         const std::uint32_t W = static_cast<std::uint32_t>(s->tex.width), H = static_cast<std::uint32_t>(s->tex.height);
-        const std::uint32_t X0 = std::min<std::uint32_t>(W - 1, static_cast<std::uint32_t>(std::floor(x0 * sx))), Y0 = std::min<std::uint32_t>(H - 1, static_cast<std::uint32_t>(std::floor(y0 * sy)));
-        const std::uint32_t X1 = std::min<std::uint32_t>(W, static_cast<std::uint32_t>(std::ceil((x1 + 1) * sx))), Y1 = std::min<std::uint32_t>(H, static_cast<std::uint32_t>(std::ceil((y1 + 1) * sy)));
+        const std::uint32_t X0 = std::min<std::uint32_t>(W - 1, static_cast<std::uint32_t>(std::floor(x0 * sx))),
+                            Y0 = std::min<std::uint32_t>(H - 1, static_cast<std::uint32_t>(std::floor(y0 * sy)));
+        const std::uint32_t X1 = std::min<std::uint32_t>(W, static_cast<std::uint32_t>(std::ceil((x1 + 1) * sx))),
+                            Y1 = std::min<std::uint32_t>(H, static_cast<std::uint32_t>(std::ceil((y1 + 1) * sy)));
         TexPlan::Copy cp;
         cp.from = s->tex, cp.x = X0, cp.y = Y0, cp.w = std::max<std::uint32_t>(X1 - X0, 1), cp.h = std::max<std::uint32_t>(Y1 - Y0, 1);
         cp.to = copy_texture(s->tex, cp.w, cp.h);
@@ -892,7 +932,8 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
 Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut) {
     Draws &D = *g;
     const std::uint32_t cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu, psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
-    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u,
+                        csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
     const std::uint32_t cformat = cpsm == 0 ? PSMCT32 : cpsm;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t tc = static_cast<std::uint32_t>(texclut), cbw = tc & 0x3Fu, cou = (tc >> 6) & 0x3Fu, cov = (tc >> 12) & 0x3FFu;
@@ -1031,7 +1072,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
 }
 
 TexDump *texdump() {
-    static TexDump *d = [] () -> TexDump * {
+    static TexDump *d = []() -> TexDump * {
         const char *e = std::getenv("PS2_HW_DUMP_TEXTURES");
         if (!e || !*e) return nullptr;
         auto *t = new TexDump;
@@ -1103,7 +1144,8 @@ void write_png(const std::string &path, std::uint32_t w, std::uint32_t h, bool g
     for (std::size_t at = 0; at < raw.size() || at == 0; at += 65535) {
         const std::size_t n = std::min<std::size_t>(65535, raw.size() - at);
         const bool last = at + n >= raw.size();
-        z.insert(z.end(), {static_cast<std::uint8_t>(last), static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(n >> 8), static_cast<std::uint8_t>(~n), static_cast<std::uint8_t>(~n >> 8)});
+        z.insert(z.end(), {static_cast<std::uint8_t>(last), static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(n >> 8), static_cast<std::uint8_t>(~n),
+                           static_cast<std::uint8_t>(~n >> 8)});
         z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(at), raw.begin() + static_cast<std::ptrdiff_t>(at + n));
         if (last) break;
     }
@@ -1141,8 +1183,8 @@ bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count) {
         if (owner) {
             s.id = mix(mix(0xD7A47ull, owner->bp | (static_cast<std::uint64_t>(owner->psm) << 16)), tkey);
             if (T.ids.insert(s.id).second)
-                std::fprintf(T.textures, "%016llx\ttarget\t%llu\t%X\t%u\t%02X\t%u\t%u\t%X\t%02X\t%u\t%u\n", static_cast<unsigned long long>(s.id), static_cast<unsigned long long>(D.frame), c.tbp,
-                             c.tbw, c.tpsm, w, h, owner->bp, owner->psm, owner->w1, owner->h1);
+                std::fprintf(T.textures, "%016llx\ttarget\t%llu\t%X\t%u\t%02X\t%u\t%u\t%X\t%02X\t%u\t%u\n", static_cast<unsigned long long>(s.id),
+                             static_cast<unsigned long long>(D.frame), c.tbp, c.tbw, c.tpsm, w, h, owner->bp, owner->psm, owner->w1, owner->h1);
         } else {
             std::vector<std::uint32_t> raw(static_cast<std::size_t>(w) * h);
             std::uint64_t id = mix(c.tpsm, w | (static_cast<std::uint64_t>(h) << 16));
@@ -1186,8 +1228,8 @@ bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count) {
         for (std::uint32_t i = 0; i < n; ++i) clut = mix(clut, st.clut[(lo + i) & 511u]);
         if (T.variants.insert(mix(s.id, clut)).second && T.variants.size() < 20000) {
             const Context &cx = st.ctx[(((st.prmodecont & 1u) ? st.prim : st.prmode) >> 9) & 1u];
-            std::fprintf(T.cluts, "%016llx\t%016llx\t%llu\t%02X\t%u\t%X\t", static_cast<unsigned long long>(s.id), static_cast<unsigned long long>(clut), static_cast<unsigned long long>(D.frame), c.cpsm,
-                         c.csa, static_cast<std::uint32_t>(cx.tex0 >> 37) & 0x3FFFu);
+            std::fprintf(T.cluts, "%016llx\t%016llx\t%llu\t%02X\t%u\t%X\t", static_cast<unsigned long long>(s.id), static_cast<unsigned long long>(clut),
+                         static_cast<unsigned long long>(D.frame), c.cpsm, c.csa, static_cast<std::uint32_t>(cx.tex0 >> 37) & 0x3FFFu);
             for (std::uint32_t i = 0; i < n; ++i) std::fprintf(T.cluts, "%s%08X", i ? "," : "", st.clut[(lo + i) & 511u]);
             std::fputc('\n', T.cluts);
             // The colour picture of this variant, for looking at.
@@ -1232,8 +1274,8 @@ bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count) {
 void texdump_vblank(TexDump &T) {
     for (const auto &[k, a] : T.frame)
         std::fprintf(T.areas, "%llu\t%X\t%016llx\t%016llx\t%u\t%llu\t%.0f\t%d\t%d\t%d\t%d\n", static_cast<unsigned long long>(g->frame), std::get<0>(k),
-                     static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)), std::get<3>(k), static_cast<unsigned long long>(a.prims), a.px,
-                     a.x0, a.y0, a.x1, a.y1);
+                     static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)), std::get<3>(k), static_cast<unsigned long long>(a.prims),
+                     a.px, a.x0, a.y0, a.x1, a.y1);
     T.frame.clear();
     for (std::FILE *f : {T.textures, T.cluts, T.areas, T.uploads}) std::fflush(f);
 }

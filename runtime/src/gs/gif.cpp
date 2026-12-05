@@ -283,9 +283,8 @@ bool busy(int path) { return g_paths[path].active; }
 
 void stats() {
     for (int p = 1; p < 4; ++p)
-        std::fprintf(stderr, "[gif] path %d tags: packed %llu reglist %llu image %llu\n", p,
-                     static_cast<unsigned long long>(g_tags[p][0]), static_cast<unsigned long long>(g_tags[p][1]),
-                     static_cast<unsigned long long>(g_tags[p][2] + g_tags[p][3]));
+        std::fprintf(stderr, "[gif] path %d tags: packed %llu reglist %llu image %llu\n", p, static_cast<unsigned long long>(g_tags[p][0]),
+                     static_cast<unsigned long long>(g_tags[p][1]), static_cast<unsigned long long>(g_tags[p][2] + g_tags[p][3]));
 }
 
 std::uint32_t read(std::uint32_t a) {

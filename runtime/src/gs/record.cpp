@@ -175,12 +175,10 @@ bool read_snapshot(const std::string &path, Snapshot &s) {
     if (!f) return false;
     char magic[8];
     std::uint64_t memory_bytes = 0;
-    bool ok = std::fread(magic, 1, sizeof magic, f) == sizeof magic && std::memcmp(magic, kSnapshotMagic, sizeof magic) == 0 &&
-              std::fread(&s.step, sizeof s.step, 1, f) == 1 && std::fread(&s.steps, sizeof s.steps, 1, f) == 1 &&
-              std::fread(&s.frame, sizeof s.frame, 1, f) == 1 && std::fread(&s.primitives, sizeof s.primitives, 1, f) == 1 &&
-              std::fread(&s.kind, sizeof s.kind, 1, f) == 1 &&
-              std::fread(&s.state, sizeof s.state, 1, f) == 1 &&
-              std::fread(&memory_bytes, sizeof memory_bytes, 1, f) == 1 && memory_bytes == kMemorySize;
+    bool ok = std::fread(magic, 1, sizeof magic, f) == sizeof magic && std::memcmp(magic, kSnapshotMagic, sizeof magic) == 0 && std::fread(&s.step, sizeof s.step, 1, f) == 1 &&
+              std::fread(&s.steps, sizeof s.steps, 1, f) == 1 && std::fread(&s.frame, sizeof s.frame, 1, f) == 1 && std::fread(&s.primitives, sizeof s.primitives, 1, f) == 1 &&
+              std::fread(&s.kind, sizeof s.kind, 1, f) == 1 && std::fread(&s.state, sizeof s.state, 1, f) == 1 && std::fread(&memory_bytes, sizeof memory_bytes, 1, f) == 1 &&
+              memory_bytes == kMemorySize;
     if (ok) {
         s.memory.resize(memory_bytes);
         ok = std::fread(s.memory.data(), 1, s.memory.size(), f) == s.memory.size();
@@ -206,8 +204,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     std::fclose(g_out);
     g_out = nullptr;
     g_done = true;
-    std::fprintf(stderr, "[record] frames %llu-%llu written to %s\n", static_cast<unsigned long long>(g_from),
-                 static_cast<unsigned long long>(g_from + g_frames), g_path.c_str());
+    std::fprintf(stderr, "[record] frames %llu-%llu written to %s\n", static_cast<unsigned long long>(g_from), static_cast<unsigned long long>(g_from + g_frames), g_path.c_str());
 }
 
 }
@@ -471,9 +468,8 @@ int replay_gs(const GsReplay &options) {
         return hwproto::run(o);
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() - dump_ms;
-    std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n",
-                 static_cast<unsigned long long>(first), static_cast<unsigned long long>(frame), static_cast<unsigned long long>(messages), ms,
-                 frames ? ms / static_cast<double>(frames) : 0.0);
+    std::fprintf(stderr, "[replay] frames %llu-%llu, %llu messages: %.1f ms, %.2f ms per frame (frame dumps not counted)\n", static_cast<unsigned long long>(first),
+                 static_cast<unsigned long long>(frame), static_cast<unsigned long long>(messages), ms, frames ? ms / static_cast<double>(frames) : 0.0);
     stats();
     return 0;
 }

@@ -56,7 +56,11 @@ void walk(std::uint32_t base, std::uint32_t lba, std::uint32_t size, const std::
 
 void index_layer(std::uint32_t pvd_sector, std::uint32_t base) {
     std::uint8_t pvd[kSector];
-    if (!read(pvd_sector, 1, pvd) || std::memcmp(pvd, "\x01" "CD001", 6) != 0) return;
+    if (!read(pvd_sector, 1, pvd) || std::memcmp(pvd,
+                                                 "\x01"
+                                                 "CD001",
+                                                 6) != 0)
+        return;
     walk(base, u32(pvd + 158), u32(pvd + 166), "", 0);
 }
 
@@ -85,14 +89,16 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     const std::uint32_t layer0 = u32(pvd + 80);
     for (std::uint32_t s = layer0; s < layer0 + 64 && static_cast<std::uint64_t>(s) * kSector < g_size; ++s) {
         std::uint8_t probe[kSector];
-        if (read(s, 1, probe) && std::memcmp(probe, "\x01" "CD001", 6) == 0) {
+        if (read(s, 1, probe) && std::memcmp(probe,
+                                             "\x01"
+                                             "CD001",
+                                             6) == 0) {
             g_layer1 = s - 16;
             index_layer(s, g_layer1);
             break;
         }
     }
-    std::fprintf(stderr, "[disc] %s: %zu files, %llu sectors, layer 1 at %u\n", name.c_str(), g_index.size(),
-                 static_cast<unsigned long long>(g_size / kSector), g_layer1);
+    std::fprintf(stderr, "[disc] %s: %zu files, %llu sectors, layer 1 at %u\n", name.c_str(), g_index.size(), static_cast<unsigned long long>(g_size / kSector), g_layer1);
     return true;
 }
 
@@ -106,9 +112,7 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     return got > 0 || !count;
 }
 
-bool ready(std::uint32_t sector, std::uint32_t count) {
-    return !g_probe || g_probe(static_cast<std::uint64_t>(sector) * kSector, static_cast<std::size_t>(count) * kSector);
-}
+bool ready(std::uint32_t sector, std::uint32_t count) { return !g_probe || g_probe(static_cast<std::uint64_t>(sector) * kSector, static_cast<std::size_t>(count) * kSector); }
 
 std::optional<Entry> find(const std::string &raw) {
     std::string path = raw;

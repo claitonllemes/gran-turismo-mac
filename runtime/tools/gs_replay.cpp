@@ -92,8 +92,7 @@ int main(int argc, char **argv) {
                 return 64;
             }
             options.hw = true;
-        }
-        else if (a == "--hw-scale" && i + 1 < argc) {
+        } else if (a == "--hw-scale" && i + 1 < argc) {
             // 2.5 or 6x5 (horizontal x vertical)
             char *end;
             options.hw_scale_x = options.hw_scale_y = std::strtod(argv[++i], &end);
@@ -102,8 +101,7 @@ int main(int argc, char **argv) {
                 std::fputs(kUsage, stderr);
                 return 64;
             }
-        }
-        else if (a == "--hw-out" && i + 1 < argc) options.hw_out = argv[++i];
+        } else if (a == "--hw-out" && i + 1 < argc) options.hw_out = argv[++i];
         else if (a == "--hw-pipelines" && i + 1 < argc) options.hw_pipelines = argv[++i];
         else if (a == "--hw-keys" && i + 1 < argc) options.hw_keys = argv[++i];
         else if (a == "--hw-game") options.hw_game = true;
@@ -120,8 +118,7 @@ int main(int argc, char **argv) {
                 options.metal_scales.push_back(v);
                 p = *end == ',' ? end + 1 : end;
             }
-        }
-        else if (options.capture.empty() && a[0] != '-') options.capture = a;
+        } else if (options.capture.empty() && a[0] != '-') options.capture = a;
         else {
             std::fputs(kUsage, stderr);
             return 64;

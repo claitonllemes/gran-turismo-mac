@@ -49,6 +49,6 @@ void set_display_effects(const DisplayEffects &effects);
 // overlay. `lines` is the display's height in GS lines (the CRT's scanlines) and `frame` the grain's seed. With `passes` above 1 the
 // pass runs that many times and `gpu_ms`, when given, gets the GPU time of one (their span over their number). Needs PS2_GS_RENDERER=hw; waits for the
 // pipelines and the GPU.
-bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
-                 std::vector<std::uint32_t> &out, std::uint32_t lines = 448, std::uint32_t frame = 0, int passes = 1, double *gpu_ms = nullptr);
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::vector<std::uint32_t> &out,
+                 std::uint32_t lines = 448, std::uint32_t frame = 0, int passes = 1, double *gpu_ms = nullptr);
 }

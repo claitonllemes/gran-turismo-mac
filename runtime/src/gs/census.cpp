@@ -89,8 +89,12 @@ std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
 
 std::uint32_t bits(std::uint32_t psm) {
     switch (psm) {
-    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: return 16;
-    case PSMCT24: case PSMZ24: return 24;
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S: return 16;
+    case PSMCT24:
+    case PSMZ24: return 24;
     case PSMT8: return 8;
     case PSMT4: return 4;
     default: return 32;
@@ -104,7 +108,8 @@ int layout(std::uint32_t psm) {
     case PSMCT16S: return 2;
     case PSMT8: return 3;
     case PSMT4: return 4;
-    case PSMZ32: case PSMZ24: return 5;
+    case PSMZ32:
+    case PSMZ24: return 5;
     case PSMZ16: return 6;
     case PSMZ16S: return 7;
     default: return 0;
@@ -159,8 +164,8 @@ struct Open {
 
 struct BatchState {
     bool open = false;
-    std::uint64_t prim = 0, frame = 0, zbuf = 0, tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0, fba = 0, texa = 0, colclamp = 0, pabe = 0,
-                  dthe = 0, scissor = 0, miptbp1 = 0, miptbp2 = 0, clut = 0;
+    std::uint64_t prim = 0, frame = 0, zbuf = 0, tex0 = 0, tex1 = 0, clamp = 0, alpha = 0, test = 0, fba = 0, texa = 0, colclamp = 0, pabe = 0, dthe = 0, scissor = 0, miptbp1 = 0,
+                  miptbp2 = 0, clut = 0;
     int ctx = 0;
     std::uint32_t count = 0;
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0, u0 = 0, v0 = 0, u1 = 0, v1 = 0;
@@ -517,9 +522,7 @@ void flush() {
 
 // With renaming, a pass that overwrites pages an earlier event read gets a fresh texture, so only
 // read-after-write and write-after-write order events.
-bool depends(const Event &later, const Pages &r, const Pages &w, bool renaming) {
-    return w.meets(later.r) || w.meets(later.w) || (!renaming && later.pass && r.meets(later.w));
-}
+bool depends(const Event &later, const Pages &r, const Pages &w, bool renaming) { return w.meets(later.r) || w.meets(later.w) || (!renaming && later.pass && r.meets(later.w)); }
 
 struct Group {
     std::uint32_t color, z;
@@ -532,8 +535,7 @@ std::uint32_t bytes_per_pixel(std::uint32_t psm) { return bits(psm) == 16 ? 2 : 
 
 // Load and store of a pass's attachments: the whole target (FBW x rows drawn this frame), and only
 // the rectangle the pass drew (a renderer that sizes textures and render areas tightly).
-void pass_bytes(std::uint32_t color, std::uint32_t z, int x0, int y0, int x1, int y1, const std::map<std::uint32_t, int> &rows, std::uint64_t &full,
-                std::uint64_t &box) {
+void pass_bytes(std::uint32_t color, std::uint32_t z, int x0, int y0, int x1, int y1, const std::map<std::uint32_t, int> &rows, std::uint64_t &full, std::uint64_t &box) {
     const auto it = rows.find(color);
     const std::uint64_t area = static_cast<std::uint64_t>(std::max(1u, (color >> 9) & 0x3Fu)) * 64u * static_cast<std::uint64_t>(it == rows.end() ? 0 : it->second);
     const std::uint64_t drawn = static_cast<std::uint64_t>(std::max(0, x1 - x0 + 1)) * static_cast<std::uint64_t>(std::max(0, y1 - y0 + 1));
@@ -613,20 +615,21 @@ void finish_frame() {
             if (!e.pass) continue;
             std::string sources;
             for (std::uint32_t k : e.sources) sources += (sources.empty() ? "" : " ") + ((k >> 31) ? z_name(k) : target_name(k));
-            std::fprintf(g_detail, "%llu\t%zu\t%s\t%s\t%u\t%u\t%d,%d-%d,%d\t%s\t%s\t%d\t%d\n", static_cast<unsigned long long>(g_frame), i,
-                         target_name(e.color).c_str(), z_name(e.z).c_str(), e.batches, e.prims, e.x0, e.y0, e.x1, e.y1, kReasonNames[e.reason],
-                         sources.empty() ? "-" : sources.c_str(), reordered_of[i], renamed_of[i]);
+            std::fprintf(g_detail, "%llu\t%zu\t%s\t%s\t%u\t%u\t%d,%d-%d,%d\t%s\t%s\t%d\t%d\n", static_cast<unsigned long long>(g_frame), i, target_name(e.color).c_str(),
+                         z_name(e.z).c_str(), e.batches, e.prims, e.x0, e.y0, e.x1, e.y1, kReasonNames[e.reason], sources.empty() ? "-" : sources.c_str(), reordered_of[i],
+                         renamed_of[i]);
         }
     std::uint64_t full_reordered = 0, box_reordered = 0, full_renamed = 0, box_renamed = 0;
     for (const Group &g : reordered) pass_bytes(g.color, g.z, g.x0, g.y0, g.x1, g.y1, f.target_rows, full_reordered, box_reordered);
     for (const Group &g : renamed) pass_bytes(g.color, g.z, g.x0, g.y0, g.x1, g.y1, f.target_rows, full_renamed, box_renamed);
 
-    std::fprintf(g_out, "{\"frame\":%llu,\"prims\":%llu,\"batches\":%llu,\"passes\":%llu,\"passes_reordered\":%zu,\"passes_renamed\":%zu,\"targets\":%zu,"
-                        "\"tex_keys\":%zu,\"rendered_clut_tex_keys\":%zu,\"rendered_tex_keys\":%zu,\"miptbp_distinct\":%zu,"
-                        "\"bytes_full\":%llu,\"bytes_box\":%llu,\"bytes_full_reordered\":%llu,\"bytes_box_reordered\":%llu,\"bytes_full_renamed\":%llu,\"bytes_box_renamed\":%llu",
+    std::fprintf(g_out,
+                 "{\"frame\":%llu,\"prims\":%llu,\"batches\":%llu,\"passes\":%llu,\"passes_reordered\":%zu,\"passes_renamed\":%zu,\"targets\":%zu,"
+                 "\"tex_keys\":%zu,\"rendered_clut_tex_keys\":%zu,\"rendered_tex_keys\":%zu,\"miptbp_distinct\":%zu,"
+                 "\"bytes_full\":%llu,\"bytes_box\":%llu,\"bytes_full_reordered\":%llu,\"bytes_box_reordered\":%llu,\"bytes_full_renamed\":%llu,\"bytes_box_renamed\":%llu",
                  static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(f.prims), static_cast<unsigned long long>(f.batches),
-                 static_cast<unsigned long long>(passes), reordered.size(), renamed.size(), targets.size(), f.keys.size(), f.rendered_clut_keys.size(), f.rendered_keys.size(), f.miptbp.size(),
-                 static_cast<unsigned long long>(full), static_cast<unsigned long long>(box), static_cast<unsigned long long>(full_reordered),
+                 static_cast<unsigned long long>(passes), reordered.size(), renamed.size(), targets.size(), f.keys.size(), f.rendered_clut_keys.size(), f.rendered_keys.size(),
+                 f.miptbp.size(), static_cast<unsigned long long>(full), static_cast<unsigned long long>(box), static_cast<unsigned long long>(full_reordered),
                  static_cast<unsigned long long>(box_reordered), static_cast<unsigned long long>(full_renamed), static_cast<unsigned long long>(box_renamed));
     std::sort(f.rt_distance.begin(), f.rt_distance.end());
     if (!f.rt_distance.empty())
@@ -654,9 +657,9 @@ void draw(const State &s, const Vertex *v, int n) {
     const Context &x = s.ctx[c];
     BatchState &b = g_batch;
     ++g_f.prims;
-    if (!b.open || b.prim != (prim & 0x7FFu) || b.ctx != c || b.frame != x.frame || b.zbuf != x.zbuf || b.tex0 != x.tex0 || b.tex1 != x.tex1 ||
-        b.clamp != x.clamp || b.alpha != x.alpha || b.test != x.test || b.fba != x.fba || b.texa != s.texa || b.colclamp != s.colclamp ||
-        b.pabe != s.pabe || b.dthe != s.dthe || b.scissor != x.scissor || b.miptbp1 != x.miptbp1 || b.miptbp2 != x.miptbp2 || b.clut != g_clut_serial) {
+    if (!b.open || b.prim != (prim & 0x7FFu) || b.ctx != c || b.frame != x.frame || b.zbuf != x.zbuf || b.tex0 != x.tex0 || b.tex1 != x.tex1 || b.clamp != x.clamp ||
+        b.alpha != x.alpha || b.test != x.test || b.fba != x.fba || b.texa != s.texa || b.colclamp != s.colclamp || b.pabe != s.pabe || b.dthe != s.dthe ||
+        b.scissor != x.scissor || b.miptbp1 != x.miptbp1 || b.miptbp2 != x.miptbp2 || b.clut != g_clut_serial) {
         flush();
         b = BatchState{};
         b.open = true;
@@ -708,8 +711,10 @@ void transfer(const State &s, std::uint64_t trxdir) {
     if (dir == 3) return;
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
     const std::uint32_t sbp = static_cast<std::uint32_t>(buf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, spsm = static_cast<std::uint32_t>(buf >> 24) & 0x3Fu;
-    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
-    const int sx = static_cast<int>(pos & 0x7FFu), sy = static_cast<int>((pos >> 16) & 0x7FFu), dx = static_cast<int>((pos >> 32) & 0x7FFu), dy = static_cast<int>((pos >> 48) & 0x7FFu);
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu,
+                        dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const int sx = static_cast<int>(pos & 0x7FFu), sy = static_cast<int>((pos >> 16) & 0x7FFu), dx = static_cast<int>((pos >> 32) & 0x7FFu),
+              dy = static_cast<int>((pos >> 48) & 0x7FFu);
     const int w = static_cast<int>(reg & 0xFFFu), h = static_cast<int>((reg >> 32) & 0xFFFu);
     if (!w || !h) return;
     Event e;
@@ -747,12 +752,14 @@ void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     if (!g_started) return;
     flush();
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu, cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu;
-    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u,
+                        csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t cformat = cpsm == 0 ? PSMCT32 : cpsm;
     Pages src;
     if (csm) {
-        const std::uint32_t cbw = static_cast<std::uint32_t>(texclut) & 0x3Fu, cou = (static_cast<std::uint32_t>(texclut) >> 6) & 0x3Fu, cov = (static_cast<std::uint32_t>(texclut) >> 12) & 0x3FFu;
+        const std::uint32_t cbw = static_cast<std::uint32_t>(texclut) & 0x3Fu, cou = (static_cast<std::uint32_t>(texclut) >> 6) & 0x3Fu,
+                            cov = (static_cast<std::uint32_t>(texclut) >> 12) & 0x3FFu;
         src = pages(cbp, cbw, cformat, static_cast<int>(cou * 16), static_cast<int>(cov), static_cast<int>(cou * 16 + (eight ? 255 : 15)), static_cast<int>(cov));
     } else {
         src = pages(cbp, 1, cformat, 0, 0, eight ? 15 : 7, eight ? 15 : 1);

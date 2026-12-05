@@ -32,37 +32,67 @@ std::uint8_t read8(std::uint32_t a) {
 std::uint16_t read16(std::uint32_t a) {
     const std::uint32_t p = phys(a);
     std::uint16_t v;
-    if (is_ram(p)) { std::memcpy(&v, g_ram + (p & (kRamSize - 1)), 2); return v; }
-    if (is_scratchpad(p)) { std::memcpy(&v, g_scratchpad + (p & 0x3FEu), 2); return v; }
+    if (is_ram(p)) {
+        std::memcpy(&v, g_ram + (p & (kRamSize - 1)), 2);
+        return v;
+    }
+    if (is_scratchpad(p)) {
+        std::memcpy(&v, g_scratchpad + (p & 0x3FEu), 2);
+        return v;
+    }
     return static_cast<std::uint16_t>(hw::read(p, 2));
 }
 
 std::uint32_t read32(std::uint32_t a) {
     const std::uint32_t p = phys(a);
     std::uint32_t v;
-    if (is_ram(p)) { std::memcpy(&v, g_ram + (p & (kRamSize - 1)), 4); return v; }
-    if (is_scratchpad(p)) { std::memcpy(&v, g_scratchpad + (p & 0x3FCu), 4); return v; }
+    if (is_ram(p)) {
+        std::memcpy(&v, g_ram + (p & (kRamSize - 1)), 4);
+        return v;
+    }
+    if (is_scratchpad(p)) {
+        std::memcpy(&v, g_scratchpad + (p & 0x3FCu), 4);
+        return v;
+    }
     return hw::read(p, 4);
 }
 
 void write8(std::uint32_t a, std::uint8_t v) {
     const std::uint32_t p = phys(a);
-    if (is_ram(p)) { g_ram[p & (kRamSize - 1)] = v; return; }
-    if (is_scratchpad(p)) { g_scratchpad[p & 0x3FFu] = v; return; }
+    if (is_ram(p)) {
+        g_ram[p & (kRamSize - 1)] = v;
+        return;
+    }
+    if (is_scratchpad(p)) {
+        g_scratchpad[p & 0x3FFu] = v;
+        return;
+    }
     hw::write(p, v, 1);
 }
 
 void write16(std::uint32_t a, std::uint16_t v) {
     const std::uint32_t p = phys(a);
-    if (is_ram(p)) { std::memcpy(g_ram + (p & (kRamSize - 1)), &v, 2); return; }
-    if (is_scratchpad(p)) { std::memcpy(g_scratchpad + (p & 0x3FEu), &v, 2); return; }
+    if (is_ram(p)) {
+        std::memcpy(g_ram + (p & (kRamSize - 1)), &v, 2);
+        return;
+    }
+    if (is_scratchpad(p)) {
+        std::memcpy(g_scratchpad + (p & 0x3FEu), &v, 2);
+        return;
+    }
     hw::write(p, v, 2);
 }
 
 void write32(std::uint32_t a, std::uint32_t v) {
     const std::uint32_t p = phys(a);
-    if (is_ram(p)) { std::memcpy(g_ram + (p & (kRamSize - 1)), &v, 4); return; }
-    if (is_scratchpad(p)) { std::memcpy(g_scratchpad + (p & 0x3FCu), &v, 4); return; }
+    if (is_ram(p)) {
+        std::memcpy(g_ram + (p & (kRamSize - 1)), &v, 4);
+        return;
+    }
+    if (is_scratchpad(p)) {
+        std::memcpy(g_scratchpad + (p & 0x3FCu), &v, 4);
+        return;
+    }
     hw::write(p, v, 4);
 }
 
@@ -97,8 +127,7 @@ int dma_channel(std::uint32_t a, std::uint32_t &reg) {
 }
 
 void report(const char *what, std::uint32_t a, std::uint32_t v) {
-    if (g_reported.insert(a).second)
-        std::fprintf(stderr, "[iop-io] %s 0x%08X = 0x%X (pc 0x%08X)\n", what, a, v, g_cpu.pc);
+    if (g_reported.insert(a).second) std::fprintf(stderr, "[iop-io] %s 0x%08X = 0x%X (pc 0x%08X)\n", what, a, v, g_cpu.pc);
 }
 
 void start_dma(unsigned ch) {
@@ -238,12 +267,30 @@ std::uint32_t read(std::uint32_t a, unsigned size) {
 }
 
 void write(std::uint32_t a, std::uint32_t v, unsigned size) {
-    if (a >= 0x1F900000u && a < 0x1F900800u) { spu2::write(a, v, size); return; }
-    if (a >= 0x1F801600u && a < 0x1F801660u) { ohci_write(a, v); return; }
-    if (a >= 0x1F808200u && a < 0x1F808280u) { sio2::write(a, v); return; }
-    if (a == kIStat) { g_istat &= v; return; }
-    if (a == kIMask) { g_imask = v; return; }
-    if (a == kICtrl) { g_ictrl = v & 1u; return; }
+    if (a >= 0x1F900000u && a < 0x1F900800u) {
+        spu2::write(a, v, size);
+        return;
+    }
+    if (a >= 0x1F801600u && a < 0x1F801660u) {
+        ohci_write(a, v);
+        return;
+    }
+    if (a >= 0x1F808200u && a < 0x1F808280u) {
+        sio2::write(a, v);
+        return;
+    }
+    if (a == kIStat) {
+        g_istat &= v;
+        return;
+    }
+    if (a == kIMask) {
+        g_imask = v;
+        return;
+    }
+    if (a == kICtrl) {
+        g_ictrl = v & 1u;
+        return;
+    }
     if (a == kDicr) {
         g_dicr = (g_dicr & 0x7F000000u & ~(v & 0x7F000000u)) | (v & 0x00FFFFFFu);
         return;

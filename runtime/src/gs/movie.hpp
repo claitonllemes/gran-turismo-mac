@@ -41,7 +41,8 @@ void reset();
 
 // Counters for the replay's report.
 struct Stats {
-    std::uint64_t copies = 0, stale = 0, fields = 0, shown = 0, cancelled = 0, snapshots = 0;  // copies: 1:1 opaque copies seen; stale: new ones whose texture was not freshly uploaded
+    std::uint64_t copies = 0, stale = 0, fields = 0, shown = 0, cancelled = 0,
+                  snapshots = 0;  // copies: 1:1 opaque copies seen; stale: new ones whose texture was not freshly uploaded
 };
 Stats stats();
 

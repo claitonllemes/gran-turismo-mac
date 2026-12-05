@@ -20,6 +20,7 @@ struct Dct {
 
 inline constexpr std::uint8_t kEscape = 255;
 
+// clang-format off: the VLC, DCT and scan tables keep their hand-laid rows.
 constexpr Vlc kMbAddressIncrement[] = {
     {0x1, 1, 0x10001}, {0x3, 3, 0x30002}, {0x2, 3, 0x30003}, {0x3, 4, 0x40004}, {0x2, 4, 0x40005},
     {0x3, 5, 0x50006}, {0x2, 5, 0x50007}, {0x7, 7, 0x70008}, {0x6, 7, 0x70009}, {0xB, 8, 0x8000A},
@@ -141,5 +142,6 @@ constexpr std::uint8_t kAlternate[64] = {
     51, 59, 20, 28, 5, 13, 6, 14, 21, 29, 36, 44, 52, 60, 37, 45,
     53, 61, 22, 30, 7, 15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63,
 };
+// clang-format on
 
 }

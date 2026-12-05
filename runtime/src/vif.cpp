@@ -117,10 +117,22 @@ constexpr FastUnpack fast_pair(std::uint32_t components, bool usn) {
 }
 
 constexpr FastUnpack kFastUnpack[4][4][2] = {
-    {{fast_pair<32>(1, false), fast_pair<32>(1, true)}, {fast_pair<32>(2, false), fast_pair<32>(2, true)}, {fast_pair<32>(3, false), fast_pair<32>(3, true)}, {fast_pair<32>(4, false), fast_pair<32>(4, true)}},
-    {{fast_pair<16>(1, false), fast_pair<16>(1, true)}, {fast_pair<16>(2, false), fast_pair<16>(2, true)}, {fast_pair<16>(3, false), fast_pair<16>(3, true)}, {fast_pair<16>(4, false), fast_pair<16>(4, true)}},
-    {{fast_pair<8>(1, false), fast_pair<8>(1, true)}, {fast_pair<8>(2, false), fast_pair<8>(2, true)}, {fast_pair<8>(3, false), fast_pair<8>(3, true)}, {fast_pair<8>(4, false), fast_pair<8>(4, true)}},
-    {{fast_pair<16>(1, false), fast_pair<16>(1, true)}, {fast_pair<16>(2, false), fast_pair<16>(2, true)}, {fast_pair<16>(3, false), fast_pair<16>(3, true)}, {fast_pair<16>(4, false), fast_pair<16>(4, true)}},
+    {{fast_pair<32>(1, false), fast_pair<32>(1, true)},
+     {fast_pair<32>(2, false), fast_pair<32>(2, true)},
+     {fast_pair<32>(3, false), fast_pair<32>(3, true)},
+     {fast_pair<32>(4, false), fast_pair<32>(4, true)}},
+    {{fast_pair<16>(1, false), fast_pair<16>(1, true)},
+     {fast_pair<16>(2, false), fast_pair<16>(2, true)},
+     {fast_pair<16>(3, false), fast_pair<16>(3, true)},
+     {fast_pair<16>(4, false), fast_pair<16>(4, true)}},
+    {{fast_pair<8>(1, false), fast_pair<8>(1, true)},
+     {fast_pair<8>(2, false), fast_pair<8>(2, true)},
+     {fast_pair<8>(3, false), fast_pair<8>(3, true)},
+     {fast_pair<8>(4, false), fast_pair<8>(4, true)}},
+    {{fast_pair<16>(1, false), fast_pair<16>(1, true)},
+     {fast_pair<16>(2, false), fast_pair<16>(2, true)},
+     {fast_pair<16>(3, false), fast_pair<16>(3, true)},
+     {fast_pair<16>(4, false), fast_pair<16>(4, true)}},
 };
 
 void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data) {
@@ -171,7 +183,10 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data) {
             } else {
                 for (std::uint32_t j = 0; j < components; ++j) value[j] = read_element();
                 if (components == 1) value[1] = value[2] = value[3] = value[0];
-                else if (components == 2) { value[2] = value[0]; value[3] = value[1]; }
+                else if (components == 2) {
+                    value[2] = value[0];
+                    value[3] = value[1];
+                }
             }
         }
         std::uint8_t *q = mem + (addr % wrap) * 16;
@@ -184,8 +199,10 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data) {
             if (m == 1) out = u.row[j];
             else if (m == 2) out = u.col[mrow];
             else if (u.mode == 1) out = value[j] + u.row[j];
-            else if (u.mode == 2) { out = value[j] + u.row[j]; u.row[j] = out; }
-            else out = value[j];
+            else if (u.mode == 2) {
+                out = value[j] + u.row[j];
+                u.row[j] = out;
+            } else out = value[j];
             std::memcpy(q + j * 4, &out, 4);
         }
         ++addr;
@@ -208,9 +225,11 @@ std::uint32_t data_words(int unit, std::uint32_t cmd) {
     const std::uint32_t num = (cmd >> 16) & 0xFFu;
     switch (op) {
     case 0x20: return 1;
-    case 0x30: case 0x31: return 4;
+    case 0x30:
+    case 0x31: return 4;
     case 0x4A: return (num ? num : 256u) * 2u;
-    case 0x50: case 0x51: return ((cmd & 0xFFFFu) ? (cmd & 0xFFFFu) : 0x10000u) * 4u;
+    case 0x50:
+    case 0x51: return ((cmd & 0xFFFFu) ? (cmd & 0xFFFFu) : 0x10000u) * 4u;
     default:
         if ((op & 0x60u) == 0x60u) return unpack_words(cmd, u, num ? num : 256u);
         return 0;
@@ -225,14 +244,21 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data) {
     switch (op) {
     case 0x00: break;
     case 0x01: u.cycle = imm; break;
-    case 0x02: u.ofst = imm & 0x3FFu; u.dbf = false; u.tops = u.base; break;
+    case 0x02:
+        u.ofst = imm & 0x3FFu;
+        u.dbf = false;
+        u.tops = u.base;
+        break;
     case 0x03: u.base = imm & 0x3FFu; break;
     case 0x04: u.itops = imm & 0x3FFu; break;
     case 0x05: u.mode = imm & 3u; break;
     case 0x06: gif::set_path3_masked((imm >> 15) & 1u); break;
     case 0x07: u.mark = imm; break;
-    case 0x10: case 0x11: case 0x13: break;
-    case 0x14: case 0x15: run_vu(unit, imm * 8u); break;
+    case 0x10:
+    case 0x11:
+    case 0x13: break;
+    case 0x14:
+    case 0x15: run_vu(unit, imm * 8u); break;
     case 0x17: run_vu(unit, shadow(unit) ? 0u : vu::tpc(unit)); break;
     case 0x20: u.mask = data[0]; break;
     case 0x30: std::memcpy(u.row, data, 16); break;
@@ -252,7 +278,8 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data) {
         if (changed) vu::code_changed(unit);
         break;
     }
-    case 0x50: case 0x51:
+    case 0x50:
+    case 0x51:
         if (shadow(unit)) gif::scan_signals(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
         else gif::transfer(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
         break;

@@ -41,7 +41,8 @@ bool tone_scratch_like(const State &st) {
 }
 
 // The pixels of a sprite and the texel each samples, as raster.cpp's sprite() and sample() (point sampling) compute them: f(x, y, u, v) with u, v wrapped.
-template <typename F> void tone_sprite(const Cfg &c, const Vertex *v, F f) {
+template <typename F>
+void tone_sprite(const Cfg &c, const Vertex *v, F f) {
     const Vertex &p = v[0], &q = v[1];
     const float x0 = (static_cast<float>(p.x) - static_cast<float>(c.ofx)) / 16.0f, y0 = (static_cast<float>(p.y) - static_cast<float>(c.ofy)) / 16.0f;
     const float x1 = (static_cast<float>(q.x) - static_cast<float>(c.ofx)) / 16.0f, y1 = (static_cast<float>(q.y) - static_cast<float>(c.ofy)) / 16.0f;
@@ -175,7 +176,8 @@ bool tone_prove() {
         // A strip.
         if (!loaded) return fail("a strip before a CLUT load from the scratch");
         if (!strips) K.t_fbp = c.fbp, K.t_fbw = c.fbw, strips = true;
-        if (c.fbp != K.t_fbp || c.fbw != K.t_fbw || c.fpsm != PSMCT24 || (c.fbmsk & 0xFFFFFFu) || c.abe || c.tfx != 1) return fail("a strip that is not a CT24 decal into the scene");
+        if (c.fbp != K.t_fbp || c.fbw != K.t_fbw || c.fpsm != PSMCT24 || (c.fbmsk & 0xFFFFFFu) || c.abe || c.tfx != 1)
+            return fail("a strip that is not a CT24 decal into the scene");
         int x0, y0, x1, y1;
         tone_extent(c, it.v, x0, y0, x1, y1);
         if (x0 < c.scax0 || x1 > c.scax1 || y0 < c.scay0 || y1 > c.scay1) return fail("a strip the scissor cuts");
@@ -219,7 +221,8 @@ bool tone_prove() {
     if (!strips) return fail("no strip");
     if (written.size() != 2048 || bx1 - bx0 != 63 || by1 - by0 != 31 || bx0 % 64 || by0 % 32) return fail("the strips do not cover one 64 x 32 tile");
     if (K.t_fbw == 0) return fail("a scene of width 0");
-    const PageSet tile = hwpages::pages_of(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(bx0), static_cast<std::uint32_t>(by0), static_cast<std::uint32_t>(bx1), static_cast<std::uint32_t>(by1));
+    const PageSet tile = hwpages::pages_of(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(bx0), static_cast<std::uint32_t>(by0), static_cast<std::uint32_t>(bx1),
+                                           static_cast<std::uint32_t>(by1));
     if (tile.intersects(K.scratch_pages)) return fail("the scratch in the scene's pages");
     if (wrap < 0) return fail("no blended scratch sprite");
     K.tx0 = bx0, K.ty0 = by0;
@@ -323,7 +326,9 @@ void tone_emit() {
     // Boxes of GS pixels: tiles merged into runs along a row, then rows with the same runs merged.
     std::vector<Tone::Tile> ts = K.tiles;
     std::sort(ts.begin(), ts.end(), [](const Tone::Tile &a, const Tone::Tile &b) { return a.ty != b.ty ? a.ty < b.ty : a.tx < b.tx; });
-    struct Box { int x0, y0, x1, y1; };  // inclusive
+    struct Box {
+        int x0, y0, x1, y1;
+    };  // inclusive
     std::vector<Box> rows;
     for (const Tone::Tile &a : ts) {
         if (!rows.empty() && rows.back().y0 == a.ty && rows.back().x1 + 1 == a.tx) rows.back().x1 = a.tx + 63;
@@ -346,7 +351,8 @@ void tone_emit() {
         // Target pixel X belongs to GS pixel floor((X + 0.5) / scale), as in load_pages.
         const auto lo_px = [](int v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
         const std::uint32_t X0 = lo_px(b.x0, sx), Y0 = lo_px(b.y0, sy);
-        const std::uint32_t X1 = std::min<std::uint32_t>(lo_px(b.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo_px(b.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+        const std::uint32_t X1 = std::min<std::uint32_t>(lo_px(b.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
+                            Y1 = std::min<std::uint32_t>(lo_px(b.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
         if (X1 <= X0 || Y1 <= Y0) continue;
         [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -438,7 +444,8 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
                         K.phase = Tone::Phase::Idle;
                         return false;
                     }
-                    K.scratch_pages |= hwpages::pages_of(PSMCT32, it.c.fbp, it.c.fbw, static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0), static_cast<std::uint32_t>(x1), static_cast<std::uint32_t>(y1));
+                    K.scratch_pages |= hwpages::pages_of(PSMCT32, it.c.fbp, it.c.fbw, static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0),
+                                                         static_cast<std::uint32_t>(x1), static_cast<std::uint32_t>(y1));
                 }
             } else {
                 if (!scratch_load) {  // a palette load among the scratch sprites

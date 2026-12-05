@@ -30,8 +30,7 @@ constexpr std::uint8_t kDefaultIntra[64] = {
     22, 26, 27, 29, 32, 35, 40, 48, 26, 27, 29, 32, 35, 40, 48, 58, 26, 27, 29, 34, 38, 46, 56, 69, 27, 29, 35, 38, 46, 56, 69, 83,
 };
 
-constexpr std::uint8_t kNonLinearScale[32] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  10, 12, 14, 16, 18, 20, 22,
-                                              24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
+constexpr std::uint8_t kNonLinearScale[32] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112};
 
 struct Entry {
     std::uint8_t length = 0;
@@ -87,8 +86,7 @@ struct Tables {
 
     Tables() {
         for (int x = 0; x < 8; ++x)
-            for (int u = 0; u < 8; ++u)
-                cosines[x][u] = (u ? 0.5 : 0.5 / std::sqrt(2.0)) * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16.0);
+            for (int u = 0; u < 8; ++u) cosines[x][u] = (u ? 0.5 : 0.5 / std::sqrt(2.0)) * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16.0);
     }
 };
 
@@ -427,9 +425,7 @@ bool run_idec() {
                 }
             });
             break;
-        default:
-            g_ctrl |= kScd;
-            return true;
+        default: g_ctrl |= kScd; return true;
         }
         if (!ok) return false;
         commit();
@@ -443,8 +439,7 @@ bool run_command() {
         g_in.clear();
         g_bit = cmd & 0x7Fu;
         return true;
-    case kIdec:
-        return run_idec();
+    case kIdec: return run_idec();
     case kBdec: {
         const bool ok = atomic([&] {
             skip(cmd & 0x3Fu);
@@ -529,9 +524,7 @@ bool run_command() {
         g_th0 = static_cast<std::uint16_t>(cmd & 0x1FFu);
         g_th1 = static_cast<std::uint16_t>((cmd >> 16) & 0x1FFu);
         return true;
-    default:
-        std::fprintf(stderr, "[ipu] command 0x%08X is not implemented\n", cmd);
-        return true;
+    default: std::fprintf(stderr, "[ipu] command 0x%08X is not implemented\n", cmd); return true;
     }
 }
 
@@ -584,10 +577,8 @@ void reset() {
 
 std::uint32_t read32(std::uint32_t a) {
     switch (a & 0xFFFFFFFCu) {
-    case 0x10002000u:
-        return g_last == kVdec || g_last == kFdec ? g_result : peek_now();
-    case 0x10002004u:
-        return g_busy ? 0x80000000u : 0u;
+    case 0x10002000u: return g_last == kVdec || g_last == kFdec ? g_result : peek_now();
+    case 0x10002004u: return g_busy ? 0x80000000u : 0u;
     case 0x10002010u: {
         const std::uint32_t ifc = g_starved ? 0u : static_cast<std::uint32_t>(std::min<std::size_t>(8, g_in.size() / 16));
         const std::uint32_t ofc = static_cast<std::uint32_t>(std::min<std::size_t>(8, (g_out.size() - g_out_pos) / 16));
@@ -604,12 +595,9 @@ std::uint32_t read32(std::uint32_t a) {
         }
         return (fp << 16) | (std::min<std::uint32_t>(ifc, 8) << 8) | bp;
     }
-    case 0x10002030u:
-        return g_busy ? 0u : peek_now();
-    case 0x10002034u:
-        return g_busy || available() < 32 ? 0x80000000u : 0u;
-    default:
-        return 0;
+    case 0x10002030u: return g_busy ? 0u : peek_now();
+    case 0x10002034u: return g_busy || available() < 32 ? 0x80000000u : 0u;
+    default: return 0;
     }
 }
 
@@ -632,8 +620,7 @@ void write32(std::uint32_t a, std::uint32_t v) {
             static const char *trace = std::getenv("PS2_TRACE_IPU");
             static std::uint64_t traced = 0, from = trace ? std::strtoull(trace, nullptr, 10) : 0;
             if (trace && ++traced >= from && traced < from + 200000)
-                std::fprintf(stderr, "[ipu] cmd 0x%08X -> result %08X ctrl %08X bit %zu next %08X%08X\n", v, g_result, g_ctrl, g_bit,
-                             bits_at(g_bit, 32), bits_at(g_bit + 32, 32));
+                std::fprintf(stderr, "[ipu] cmd 0x%08X -> result %08X ctrl %08X bit %zu next %08X%08X\n", v, g_result, g_ctrl, g_bit, bits_at(g_bit, 32), bits_at(g_bit + 32, 32));
         }
         break;
     case 0x10002010u:
@@ -678,9 +665,8 @@ void stats() {
     std::fprintf(stderr, "[ipu] commands:");
     for (int i = 0; i < 16; ++i)
         if (g_commands[i]) std::fprintf(stderr, " %X:%llu", i, static_cast<unsigned long long>(g_commands[i]));
-    std::fprintf(stderr, " stalls %llu out %llu qwords, busy %d decoding %d cmd 0x%08X in %zu bytes bit %zu out %zu\n",
-                 static_cast<unsigned long long>(g_stalls), static_cast<unsigned long long>(g_out_qwords), g_busy, g_decoding, g_command,
-                 g_in.size(), g_bit, g_out.size() - g_out_pos);
+    std::fprintf(stderr, " stalls %llu out %llu qwords, busy %d decoding %d cmd 0x%08X in %zu bytes bit %zu out %zu\n", static_cast<unsigned long long>(g_stalls),
+                 static_cast<unsigned long long>(g_out_qwords), g_busy, g_decoding, g_command, g_in.size(), g_bit, g_out.size() - g_out_pos);
 }
 
 }

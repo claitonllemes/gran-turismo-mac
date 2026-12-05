@@ -9,6 +9,7 @@ namespace {
 
 using enum Op;
 
+// clang-format off: the decode tables keep eight entries per row, as the opcode fields count them.
 constexpr std::array<Op, 64> kPrimary = {
     Invalid, Invalid, J, Jal, Beq, Bne, Blez, Bgtz,
     Addi, Addiu, Slti, Sltiu, Andi, Ori, Xori, Lui,
@@ -117,6 +118,7 @@ constexpr std::array<std::array<Op, 32>, 4> kVectorX = {{
      Vrxor, Invalid, Invalid, Invalid, Invalid, Invalid, Invalid, Invalid,
      Invalid, Invalid, Invalid, Invalid, Invalid, Invalid, Invalid, Invalid},
 }};
+// clang-format on
 
 Op decode_mmi(std::uint32_t word) {
     const std::uint32_t funct = word & 63u, sub = (word >> 6) & 31u;
@@ -215,27 +217,46 @@ Insn decode(std::uint32_t word, std::uint32_t pc) {
     return insn;
 }
 
-std::uint32_t Insn::branch_target_of() const {
-    return op == J || op == Jal ? jump_target() : branch_target();
-}
+std::uint32_t Insn::branch_target_of() const { return op == J || op == Jal ? jump_target() : branch_target(); }
 
 const char *name(Op op) { return kNames[static_cast<std::size_t>(op)]; }
 
 Flow flow(Op op) {
     switch (op) {
-    case Beq: case Bne: case Blez: case Bgtz: case Bltz: case Bgez:
-    case Bc0f: case Bc0t: case Bc1f: case Bc1t: case Bc2f: case Bc2t:
-        return Flow::Branch;
-    case Beql: case Bnel: case Blezl: case Bgtzl: case Bltzl: case Bgezl:
-    case Bc0fl: case Bc0tl: case Bc1fl: case Bc1tl: case Bc2fl: case Bc2tl:
-        return Flow::BranchLikely;
-    case Bltzal: case Bgezal: case Bltzall: case Bgezall:
-    case Jal:
-        return Flow::Call;
+    case Beq:
+    case Bne:
+    case Blez:
+    case Bgtz:
+    case Bltz:
+    case Bgez:
+    case Bc0f:
+    case Bc0t:
+    case Bc1f:
+    case Bc1t:
+    case Bc2f:
+    case Bc2t: return Flow::Branch;
+    case Beql:
+    case Bnel:
+    case Blezl:
+    case Bgtzl:
+    case Bltzl:
+    case Bgezl:
+    case Bc0fl:
+    case Bc0tl:
+    case Bc1fl:
+    case Bc1tl:
+    case Bc2fl:
+    case Bc2tl: return Flow::BranchLikely;
+    case Bltzal:
+    case Bgezal:
+    case Bltzall:
+    case Bgezall:
+    case Jal: return Flow::Call;
     case J: return Flow::Jump;
     case Jr: return Flow::JumpRegister;
     case Jalr: return Flow::CallRegister;
-    case Eret: case Invalid: return Flow::Stop;
+    case Eret:
+    case Invalid: return Flow::Stop;
     default: return Flow::None;
     }
 }

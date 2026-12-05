@@ -70,9 +70,8 @@ inline std::uint32_t mul(std::uint32_t a, std::uint32_t b) {
 
 inline double to_double(std::uint32_t x) {
     if (!exponent(x)) return (x & kSign) ? -0.0 : 0.0;
-    const std::uint64_t bits = (static_cast<std::uint64_t>(x & kSign) << 32) |
-                               (static_cast<std::uint64_t>(exponent(x) + 1023 - 127) << 52) |
-                               (static_cast<std::uint64_t>(x & 0x7FFFFFu) << 29);
+    const std::uint64_t bits =
+        (static_cast<std::uint64_t>(x & kSign) << 32) | (static_cast<std::uint64_t>(exponent(x) + 1023 - 127) << 52) | (static_cast<std::uint64_t>(x & 0x7FFFFFu) << 29);
     return std::bit_cast<double>(bits);
 }
 
@@ -146,8 +145,7 @@ inline void full_add(std::uint64_t a, std::uint64_t b, std::uint64_t c, std::uin
     k = ((a & b) | (a & c) | (b & c)) << 1;
 }
 
-inline void compress42(std::uint64_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d, std::uint64_t &s,
-                       std::uint64_t &k) {
+inline void compress42(std::uint64_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d, std::uint64_t &s, std::uint64_t &k) {
     std::uint64_t s1, c1;
     full_add(b, c, d, s1, c1);
     full_add(s1, a, c1, s, k);
@@ -257,8 +255,7 @@ inline std::uint32_t ee_mul(std::uint32_t a, std::uint32_t b) {
     // A multiplier (b, the Booth-recoded operand) whose low 16 bits are zero puts nothing in those columns, so its product
     // is exact: that covers the round constants (0.5, 2, 10, ...) that make most of the low remainders (all 256 x 2^23
     // such pairs checked against the tree). The same does not hold for a round multiplicand.
-    if ((y & 0xFFFFu) && (p & ((std::uint64_t{1} << (23 + hi)) - 1)) < (std::uint64_t{1} << 16))
-        p = ee_detail::booth_tree_product(x, y);
+    if ((y & 0xFFFFu) && (p & ((std::uint64_t{1} << (23 + hi)) - 1)) < (std::uint64_t{1} << 16)) p = ee_detail::booth_tree_product(x, y);
     const int top = static_cast<int>(p >> 47) & 1;
     return pack(sign, ea + eb - 127 + top, static_cast<std::uint32_t>(p >> (23 + top)));
 }
@@ -303,9 +300,7 @@ inline std::uint32_t to_fixed(std::uint32_t x, int fraction) {
     return negative ? 0u - v : v;
 }
 
-inline std::uint32_t from_fixed(std::int32_t v, int fraction) {
-    return from_double(static_cast<double>(v) / static_cast<double>(1u << fraction));
-}
+inline std::uint32_t from_fixed(std::int32_t v, int fraction) { return from_double(static_cast<double>(v) / static_cast<double>(1u << fraction)); }
 
 inline std::uint32_t cvt_w_s(std::uint32_t x) { return to_fixed(x, 0); }
 inline std::uint32_t cvt_s_w(std::uint32_t v) { return from_fixed(static_cast<std::int32_t>(v), 0); }

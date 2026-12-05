@@ -58,8 +58,8 @@ bool camera_turn(ps2::Cpu &c) {
     // PS2_CAMERA_LOG=1: each car's heading, its chase camera's heading and the stick's tilt, once a second.
     static const bool log = std::getenv("PS2_CAMERA_LOG") != nullptr;
     if (log && ps2::frame_count() % 60 == 0)
-        std::fprintf(stderr, "[camera] frame %llu: car %.3f camera %.3f tilt %.3f\n", static_cast<unsigned long long>(ps2::frame_count()),
-                     std::bit_cast<float>(c.f[12]), std::bit_cast<float>(c.f[13]), tilt);
+        std::fprintf(stderr, "[camera] frame %llu: car %.3f camera %.3f tilt %.3f\n", static_cast<unsigned long long>(ps2::frame_count()), std::bit_cast<float>(c.f[12]),
+                     std::bit_cast<float>(c.f[13]), tilt);
     if (tilt == 0.0f) return false;
     c.f[13] = ps2::fp::add(c.f[13], std::bit_cast<std::uint32_t>(kPi * tilt));
     return false;

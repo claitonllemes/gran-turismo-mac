@@ -45,8 +45,8 @@ void watch_hit(std::uint32_t a, std::uint32_t v, const char *via) {
     const std::uint8_t *at = (a < kRamSize) ? g_ram + a : ((a >> 14) == (kScratchpadBase >> 14) ? g_spr + (a & (kScratchpadSize - 1)) : nullptr);
     std::uint32_t was = 0;
     if (at) std::memcpy(&was, at, 4);
-    std::fprintf(stderr, "[watch] write %08X = %08X (was %08X) via %s, pc 0x%08X ra 0x%08X thread %d%s\n", a, v, was, via, g_cpu.pc,
-                 g_cpu.r[31].w[0], kernel::current_thread(), kernel::in_handler() ? " handler" : "");
+    std::fprintf(stderr, "[watch] write %08X = %08X (was %08X) via %s, pc 0x%08X ra 0x%08X thread %d%s\n", a, v, was, via, g_cpu.pc, g_cpu.r[31].w[0], kernel::current_thread(),
+                 kernel::in_handler() ? " handler" : "");
 }
 
 void watch_span(std::uint32_t a, std::uint32_t n, const char *via) {
@@ -57,8 +57,8 @@ void watch_span(std::uint32_t a, std::uint32_t n, const char *via) {
         if (k < g_watch_base || k + 4 > g_watch_end) continue;
         std::uint32_t v;
         std::memcpy(&v, g_ram + k, 4);
-        std::fprintf(stderr, "[watch] span from %08X: word %08X = %08X via %s, pc 0x%08X thread %d%s\n", a, k, v, via, g_cpu.pc,
-                     kernel::current_thread(), kernel::in_handler() ? " handler" : "");
+        std::fprintf(stderr, "[watch] span from %08X: word %08X = %08X via %s, pc 0x%08X thread %d%s\n", a, k, v, via, g_cpu.pc, kernel::current_thread(),
+                     kernel::in_handler() ? " handler" : "");
     }
 }
 
@@ -74,8 +74,14 @@ std::uint8_t *vu_memory(std::uint32_t p) {
     switch ((p >> 12) & 0xFu) {
     case 0x0: return g_vu0_code + (p & 0xFFFu);
     case 0x4: return g_vu0_mem + (p & 0xFFFu);
-    case 0x8: case 0x9: case 0xA: case 0xB: return g_vu1_code + (p & 0x3FFFu);
-    case 0xC: case 0xD: case 0xE: case 0xF: return g_vu1_mem + (p & 0x3FFFu);
+    case 0x8:
+    case 0x9:
+    case 0xA:
+    case 0xB: return g_vu1_code + (p & 0x3FFFu);
+    case 0xC:
+    case 0xD:
+    case 0xE:
+    case 0xF: return g_vu1_mem + (p & 0x3FFFu);
     default: return nullptr;
     }
 }
@@ -92,9 +98,7 @@ Target resolve(std::uint32_t a) {
     return {Region::None, nullptr, p};
 }
 
-void unmapped(const char *what, std::uint32_t a) {
-    std::fprintf(stderr, "[mem] %s at unmapped 0x%08X (pc 0x%08X)\n", what, a, g_cpu.pc);
-}
+void unmapped(const char *what, std::uint32_t a) { std::fprintf(stderr, "[mem] %s at unmapped 0x%08X (pc 0x%08X)\n", what, a, g_cpu.pc); }
 
 template <typename T>
 T read_slow(std::uint32_t a) {

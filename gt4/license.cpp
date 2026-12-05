@@ -81,13 +81,11 @@ bool license_demo(ps2::Cpu &c) {
     if (buffer >= ps2::kRamSize - 16u) return false;
     const std::uint32_t offset = ps2::ld32(buffer), size = ps2::ld32(buffer + 4u), key = ps2::ld32(buffer + 12u);
     if (offset != kBodyOffset || body != buffer + offset || size > kMaxBodySize || body + size > ps2::kRamSize) {
-        std::fprintf(stderr, "[license] demo at 0x%08X: unexpected header (offset 0x%X, size 0x%X), left alone\n", buffer,
-                     offset, size);
+        std::fprintf(stderr, "[license] demo at 0x%08X: unexpected header (offset 0x%X, size 0x%X), left alone\n", buffer, offset, size);
         return false;
     }
     if (crc_ok(body, size, key) || layout_ok(body, size)) return false;
-    std::fprintf(stderr, "[license] demo at 0x%08X did not decrypt (record count 0x%08X): played without its inputs\n",
-                 buffer, ps2::ld32(body + kManager));
+    std::fprintf(stderr, "[license] demo at 0x%08X did not decrypt (record count 0x%08X): played without its inputs\n", buffer, ps2::ld32(body + kManager));
     ps2::st32(body + kManager, kSkip);
     return false;
 }

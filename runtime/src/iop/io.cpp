@@ -154,20 +154,21 @@ void install_io() {
         if (arg(c, 0) == 1 || arg(c, 0) == 2) std::fprintf(stderr, "[iop-tty] %s", ram_string(arg(c, 1), arg(c, 2)).c_str());
         c.r[2] = static_cast<std::uint32_t>(io::write(static_cast<int>(arg(c, 0)), nullptr, arg(c, 2)));
     });
-    def("ioman", 8, "lseek", [](Cpu &c) {
-        c.r[2] = static_cast<std::uint32_t>(io::seek(static_cast<int>(arg(c, 0)), static_cast<std::int32_t>(arg(c, 1)), static_cast<int>(arg(c, 2))));
-    });
+    def("ioman", 8, "lseek",
+        [](Cpu &c) { c.r[2] = static_cast<std::uint32_t>(io::seek(static_cast<int>(arg(c, 0)), static_cast<std::int32_t>(arg(c, 1)), static_cast<int>(arg(c, 2)))); });
     def("ioman", 16, "getstat", [](Cpu &c) {
         std::uint32_t mode = 0, size = 0;
-        if (!io::stat(ram_string(arg(c, 0)), mode, size)) { c.r[2] = static_cast<std::uint32_t>(-2); return; }
+        if (!io::stat(ram_string(arg(c, 0)), mode, size)) {
+            c.r[2] = static_cast<std::uint32_t>(-2);
+            return;
+        }
         const std::uint32_t p = arg(c, 1);
         std::memset(ram_ptr(p), 0, 40);
         write32(p, mode);
         write32(p + 8, size);
         c.r[2] = 0;
     });
-    for (std::uint32_t i : {9u, 10u, 11u, 12u, 13u, 14u, 15u, 17u, 20u, 21u, 25u, 27u, 31u})
-        def("ioman", i, "ioman", [](Cpu &c) { c.r[2] = static_cast<std::uint32_t>(-1); });
+    for (std::uint32_t i : {9u, 10u, 11u, 12u, 13u, 14u, 15u, 17u, 20u, 21u, 25u, 27u, 31u}) def("ioman", i, "ioman", [](Cpu &c) { c.r[2] = static_cast<std::uint32_t>(-1); });
 }
 
 }

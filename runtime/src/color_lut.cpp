@@ -133,12 +133,10 @@ void set_color_lut_amount(float amount) { gs::hwmetal::set_color_lut_amount(std:
 
 void set_color_saturation(float saturation) { gs::hwmetal::set_color_saturation(std::clamp(saturation, 0.5f, 1.5f)); }
 
-void set_display_effects(const DisplayEffects &effects) {
-    gs::hwmetal::set_display_effects(effects.sharpen, effects.vignette, effects.grain, effects.crt);
-}
+void set_display_effects(const DisplayEffects &effects) { gs::hwmetal::set_display_effects(effects.sharpen, effects.vignette, effects.grain, effects.crt); }
 
-bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded,
-                 std::vector<std::uint32_t> &out, std::uint32_t lines, std::uint32_t frame, int passes, double *gpu_ms) {
+bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::vector<std::uint32_t> &out,
+                 std::uint32_t lines, std::uint32_t frame, int passes, double *gpu_ms) {
     if (!gs::hwmetal::init()) return false;
     return gs::hwmetal::window_pass(rgba, width, height, out_w, out_h, graded, lines, frame, out, passes, gpu_ms);
 }

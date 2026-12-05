@@ -28,9 +28,7 @@ std::uint32_t cfc2(Cpu &c, std::uint32_t reg) {
     case 26: return v.tpc;
     case 27: return v.cmsar0;
     case 29: return 0;
-    default:
-        std::fprintf(stderr, "[vu0] cfc2 %u\n", reg);
-        return 0;
+    default: std::fprintf(stderr, "[vu0] cfc2 %u\n", reg); return 0;
     }
 }
 
@@ -45,12 +43,8 @@ void ctc2(Cpu &c, std::uint32_t reg, std::uint32_t value) {
     case 22: v.q = value; break;
     case 27: v.cmsar0 = value & 0xFFFFu; break;
     case 28: break;
-    case 31:
-        std::fprintf(stderr, "[vu1] start at 0x%X through CMSAR1 (not implemented)\n", value);
-        break;
-    default:
-        std::fprintf(stderr, "[vu0] ctc2 %u = 0x%08X\n", reg, value);
-        break;
+    case 31: std::fprintf(stderr, "[vu1] start at 0x%X through CMSAR1 (not implemented)\n", value); break;
+    default: std::fprintf(stderr, "[vu0] ctc2 %u = 0x%08X\n", reg, value); break;
     }
 }
 

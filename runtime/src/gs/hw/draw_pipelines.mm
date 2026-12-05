@@ -43,8 +43,8 @@ MTLRenderPipelineDescriptor *pipeline_descriptor(const PipeKey &k, NSError **err
     d.fragmentFunction = fs;
     d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     d.colorAttachments[0].writeMask = k.color_write ? static_cast<MTLColorWriteMask>(((k.wmask & 1) ? MTLColorWriteMaskRed : 0) | ((k.wmask & 2) ? MTLColorWriteMaskGreen : 0) |
-                                                                                       ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
-                                                      : MTLColorWriteMaskNone;
+                                                                                     ((k.wmask & 4) ? MTLColorWriteMaskBlue : 0) | ((k.wmask & 8) ? MTLColorWriteMaskAlpha : 0))
+                                                    : MTLColorWriteMaskNone;
     if (k.fixed) {
         // (A - B) * C + D as source * sf (+|-) destination * df; C is the shader's second output. The alpha channel is the source alpha as it is.
         const MTLBlendFactor factors[4] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSource1Color, MTLBlendFactorOneMinusSource1Color};
@@ -308,11 +308,12 @@ void save_archive() {
 void pipeline_report() {
     if (!g) return;
     const Totals &T = g->totals;
-    std::fprintf(stderr, "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
+    std::fprintf(stderr,
+                 "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
                  static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
     if (g->replace)
-        std::fprintf(stderr, "[hw] replacements (#240): %llu texture regions hashed, %llu textures matched, %llu draws read a replacement\n", static_cast<unsigned long long>(T.repl_hashed),
-                     static_cast<unsigned long long>(T.repl_matched), static_cast<unsigned long long>(T.repl_draws));
+        std::fprintf(stderr, "[hw] replacements (#240): %llu texture regions hashed, %llu textures matched, %llu draws read a replacement\n",
+                     static_cast<unsigned long long>(T.repl_hashed), static_cast<unsigned long long>(T.repl_matched), static_cast<unsigned long long>(T.repl_draws));
 }
 
 // Where the pipelines' binary archive lives (Caches/GT4/hw-draw-<hash of the MSL source>.archive), or nil without a caches folder.
@@ -351,11 +352,13 @@ void write_keys(const char *path) {
         const double ms = it != g->specs.end() ? it->second.ms : 0.0;
         const bool hit = it != g->specs.end() && it->second.archive_hit;
         const char *kind = k.fixed ? "dual-source blend" : k.fetch ? "fetch" : "plain";
-        std::fprintf(f, "%016llx\t%llu\t%.1f\t%s\t%s prim %u fpsm %u iip %d fge %d abe %d pabe %d colclamp %d ate %d atst %u fail_draw %d date %d datm %d fba %d abcd %02X z32 %d ztst %u zwrite %d rgb_only %d "
-                     "depth %d color_write %d wmask %X tme %d tcc %d bilinear %d fst %d tfx %u wms %u wmt %u blend op %u sf %u df %u\n",
-                     static_cast<unsigned long long>(key), static_cast<unsigned long long>(seen->draws), ms, hit ? "hit" : "compiled", kind, k.prim, k.fpsm, k.iip, k.fge, k.abe, k.pabe, k.colclamp,
-                     k.ate, k.atst, k.fail_draw, k.date, k.datm, k.fba, k.abcd, k.z32, k.ztst, k.zwrite, k.rgb_only, k.depth, k.color_write, k.wmask, k.tme, k.tcc, k.bilinear, k.fst, k.tfx, k.wms, k.wmt,
-                     k.bop, k.bsf, k.bdf);
+        std::fprintf(
+            f,
+            "%016llx\t%llu\t%.1f\t%s\t%s prim %u fpsm %u iip %d fge %d abe %d pabe %d colclamp %d ate %d atst %u fail_draw %d date %d datm %d fba %d abcd %02X z32 %d ztst %u zwrite %d rgb_only %d "
+            "depth %d color_write %d wmask %X tme %d tcc %d bilinear %d fst %d tfx %u wms %u wmt %u blend op %u sf %u df %u\n",
+            static_cast<unsigned long long>(key), static_cast<unsigned long long>(seen->draws), ms, hit ? "hit" : "compiled", kind, k.prim, k.fpsm, k.iip, k.fge, k.abe, k.pabe,
+            k.colclamp, k.ate, k.atst, k.fail_draw, k.date, k.datm, k.fba, k.abcd, k.z32, k.ztst, k.zwrite, k.rgb_only, k.depth, k.color_write, k.wmask, k.tme, k.tcc, k.bilinear,
+            k.fst, k.tfx, k.wms, k.wmt, k.bop, k.bsf, k.bdf);
     }
     std::fclose(f);
 }

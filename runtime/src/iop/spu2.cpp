@@ -103,8 +103,9 @@ void check_irq(std::uint32_t address, std::uint32_t words) {
         if (((k.irqa - address) & kRamMask) >= words) continue;
         k.irq = true;
         static const bool trace = std::getenv("PS2_TRACE_SPU2") != nullptr;
-        if (trace) std::fprintf(stderr, "[spu2] core %d irq at 0x%05X (access 0x%05X+%u) time %llu\n", static_cast<int>(&k - g_cores), k.irqa, address, words,
-                                static_cast<unsigned long long>(kernel::now()));
+        if (trace)
+            std::fprintf(stderr, "[spu2] core %d irq at 0x%05X (access 0x%05X+%u) time %llu\n", static_cast<int>(&k - g_cores), k.irqa, address, words,
+                         static_cast<unsigned long long>(kernel::now()));
         hw::raise_interrupt(kSpuLine);
     }
 }
@@ -162,15 +163,12 @@ void update_envelope(Voice &v) {
         e.step(((v.adsr1 >> 4) & 0xF) << 2, true, true);
         if (e.level <= ((v.adsr1 & 0xF) + 1) * 0x800) v.phase = kSustain;
         break;
-    case kSustain:
-        e.step((v.adsr2 >> 6) & 0x7F, v.adsr2 & 0x4000u, v.adsr2 & 0x8000u);
-        break;
+    case kSustain: e.step((v.adsr2 >> 6) & 0x7F, v.adsr2 & 0x4000u, v.adsr2 & 0x8000u); break;
     case kRelease:
         e.step((v.adsr2 & 0x1F) << 2, true, v.adsr2 & 0x20u);
         if (e.level <= 0) v.phase = kOff;
         break;
-    default:
-        break;
+    default: break;
     }
 }
 
@@ -296,8 +294,7 @@ void tick() {
             rings[c][5][n] = clamp16(sum[c][n][1]);
         }
         std::int16_t unused[2];
-        for (unsigned n = 0; n < kBatch; ++n)
-            render_input(c, sum[c][n][0], sum[c][n][1], c ? unused[0] : rings[0][0][n], c ? unused[1] : rings[0][1][n]);
+        for (unsigned n = 0; n < kBatch; ++n) render_input(c, sum[c][n][0], sum[c][n][1], c ? unused[0] : rings[0][0][n], c ? unused[1] : rings[0][1][n]);
         for (unsigned n = 0; n < kBatch; ++n)
             for (int s = 0; s < 2; ++s) {
                 const std::int32_t music = sum[c][n][s] - voices[c][n][s], scale = master(g_cores[c].mvol[s]);
@@ -334,7 +331,8 @@ void tick() {
     write_rings(1, rings[1]);
     if (count && ++ticks % 15000 == 0)
         std::fprintf(stderr, "[spu2] %.1f voices per batch (attack %.1f decay %.1f sustain %.1f release %.1f)\n", static_cast<double>(active) / ticks,
-                     static_cast<double>(phases[1]) / ticks, static_cast<double>(phases[2]) / ticks, static_cast<double>(phases[3]) / ticks, static_cast<double>(phases[4]) / ticks);
+                     static_cast<double>(phases[1]) / ticks, static_cast<double>(phases[2]) / ticks, static_cast<double>(phases[3]) / ticks,
+                     static_cast<double>(phases[4]) / ticks);
     if (g_record) g_audio.insert(g_audio.end(), out, out + kBatch * 2);
     if (g_sink) g_sink(out, kBatch);
     feed_input(0);
@@ -403,8 +401,14 @@ void write_voice(Core &k, std::uint32_t off, std::uint32_t value) {
     switch ((off - 0x1C0u) % 12) {
     case 0: v.ssa = set_hi(v.ssa, value); break;
     case 2: v.ssa = set_lo(v.ssa, value); break;
-    case 4: v.lsax = set_hi(v.lsax, value); v.lsax_written = true; break;
-    case 6: v.lsax = set_lo(v.lsax, value); v.lsax_written = true; break;
+    case 4:
+        v.lsax = set_hi(v.lsax, value);
+        v.lsax_written = true;
+        break;
+    case 6:
+        v.lsax = set_lo(v.lsax, value);
+        v.lsax_written = true;
+        break;
     case 8: v.next = set_hi(v.next, value); break;
     default: v.next = set_lo(v.next, value); break;
     }
@@ -450,8 +454,7 @@ std::uint32_t read_core(int core, std::uint32_t off) {
 void write_core(int core, std::uint32_t off, std::uint32_t value) {
     Core &k = g_cores[core];
     static const bool trace = std::getenv("PS2_TRACE_SPU2") != nullptr;
-    if (trace && off >= 0x180u && !(off >= 0x1C0u && off < 0x2E0u) && off != 0x1AC)
-        std::fprintf(stderr, "[spu2] core %d reg 0x%03X = 0x%04X\n", core, off, value);
+    if (trace && off >= 0x180u && !(off >= 0x1C0u && off < 0x2E0u) && off != 0x1AC) std::fprintf(stderr, "[spu2] core %d reg 0x%03X = 0x%04X\n", core, off, value);
     if (off < 0x180u || (off >= 0x1C0u && off < 0x2E0u)) {
         write_voice(k, off, value);
         return;
@@ -606,8 +609,7 @@ void dump_audio(const char *path) {
     std::FILE *f = std::fopen(path, "wb");
     if (!f) return;
     const std::uint32_t bytes = static_cast<std::uint32_t>(g_audio.size() * 2);
-    const std::uint32_t header[] = {0x46464952u, 36 + bytes, 0x45564157u, 0x20746D66u, 16,         0x00020001u,
-                                    48000,       48000 * 4,  0x00100004u, 0x61746164u, bytes};
+    const std::uint32_t header[] = {0x46464952u, 36 + bytes, 0x45564157u, 0x20746D66u, 16, 0x00020001u, 48000, 48000 * 4, 0x00100004u, 0x61746164u, bytes};
     std::fwrite(header, 4, sizeof header / 4, f);
     std::fwrite(g_audio.data(), 2, g_audio.size(), f);
     std::fclose(f);

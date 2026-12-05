@@ -30,8 +30,7 @@ struct Channel {
 Channel g_ch[10];
 std::uint32_t g_ctrl = 0, g_pcr = 0, g_sqwc = 0, g_rbsr = 0, g_rbor = 0, g_stadr = 0, g_enable = 0;
 
-constexpr std::uint32_t kBase[10] = {0x10008000u, 0x10009000u, 0x1000A000u, 0x1000B000u, 0x1000B400u,
-                                     0x1000C000u, 0x1000C400u, 0x1000C800u, 0x1000D000u, 0x1000D400u};
+constexpr std::uint32_t kBase[10] = {0x10008000u, 0x10009000u, 0x1000A000u, 0x1000B000u, 0x1000B400u, 0x1000C000u, 0x1000C400u, 0x1000C800u, 0x1000D000u, 0x1000D400u};
 
 std::uint64_t g_starts[10];
 bool g_mfifo_waiting = false;
@@ -72,13 +71,10 @@ void deliver(int ch, std::uint32_t address, std::uint32_t qwc) {
     case 1: vif::transfer(1, data, qwc); break;
     case 2: gif::transfer(3, data, qwc); break;
     case 9:
-        for (std::uint32_t i = 0; i < qwc; ++i)
-            std::memcpy(g_spr + ((g_ch[9].sadr + i * 16) & (kScratchpadSize - 1)), data + i * 16, 16);
+        for (std::uint32_t i = 0; i < qwc; ++i) std::memcpy(g_spr + ((g_ch[9].sadr + i * 16) & (kScratchpadSize - 1)), data + i * 16, 16);
         g_ch[9].sadr = (g_ch[9].sadr + qwc * 16) & (kScratchpadSize - 1);
         break;
-    default:
-        std::fprintf(stderr, "[dma] channel %d data (%u qwords) not handled\n", ch, qwc);
-        break;
+    default: std::fprintf(stderr, "[dma] channel %d data (%u qwords) not handled\n", ch, qwc); break;
     }
 }
 
@@ -124,9 +120,7 @@ void spr_to_ram(Channel &c, std::uint32_t qwc) {
     c.sadr = (c.sadr + qwc * 16) & (kScratchpadSize - 1);
 }
 
-std::uint32_t spr_advance(std::uint32_t madr, std::uint32_t qwc) {
-    return mfifo_vif1() ? ring(madr + qwc * 16) : madr + qwc * 16;
-}
+std::uint32_t spr_advance(std::uint32_t madr, std::uint32_t qwc) { return mfifo_vif1() ? ring(madr + qwc * 16) : madr + qwc * 16; }
 
 void run_from_spr_chain() {
     Channel &c = g_ch[8];
@@ -255,10 +249,18 @@ void run_chain(int ch) {
         const std::uint32_t tag_at = c.tadr;
         std::uint32_t data = c.tadr + 16;
         switch (id) {
-        case 0: data = addr_full; c.tadr += 16; end = true; break;
+        case 0:
+            data = addr_full;
+            c.tadr += 16;
+            end = true;
+            break;
         case 1: c.tadr = data + qwc * 16; break;
         case 2: c.tadr = addr_full; break;
-        case 3: case 4: data = addr_full; c.tadr += 16; break;
+        case 3:
+        case 4:
+            data = addr_full;
+            c.tadr += 16;
+            break;
         case 5: {
             const std::uint32_t asp = (c.chcr >> 4) & 3u;
             if (asp < 2) c.asr[asp] = data + qwc * 16;
@@ -312,8 +314,9 @@ void start(int ch) {
     c.tag_end = c.qwc && chain_ends_after_current(c);
     ++g_starts[ch];
     static const bool trace = std::getenv("PS2_TRACE_DMA") != nullptr;
-    if (trace) std::fprintf(stderr, "[dma] ch%d chcr 0x%08X madr 0x%08X qwc %u tadr 0x%08X thread %d%s\n", ch, c.chcr, c.madr, c.qwc, c.tadr,
-                            kernel::current_thread(), kernel::in_handler() ? " (handler)" : "");
+    if (trace)
+        std::fprintf(stderr, "[dma] ch%d chcr 0x%08X madr 0x%08X qwc %u tadr 0x%08X thread %d%s\n", ch, c.chcr, c.madr, c.qwc, c.tadr, kernel::current_thread(),
+                     kernel::in_handler() ? " (handler)" : "");
     if (ch == 5 || ch == 6 || ch == 7) {
         finish(ch);
         return;
@@ -361,10 +364,18 @@ bool ipu_pull(std::uint8_t *qword) {
         const bool irq = (tag >> 31) & 1u, tie = c.chcr & 0x80u;
         std::uint32_t data = c.tadr + 16;
         switch (id) {
-        case 0: data = addr; c.tadr += 16; c.tag_end = true; break;
+        case 0:
+            data = addr;
+            c.tadr += 16;
+            c.tag_end = true;
+            break;
         case 1: c.tadr = data + qwc * 16; break;
         case 2: c.tadr = addr; break;
-        case 3: case 4: data = addr; c.tadr += 16; break;
+        case 3:
+        case 4:
+            data = addr;
+            c.tadr += 16;
+            break;
         default: c.tag_end = true; break;
         }
         if (tie && irq) c.tag_end = true;
@@ -421,8 +432,7 @@ std::uint32_t read(std::uint32_t a) {
         if (a < kBase[ch] || a >= kBase[ch] + 0x100u) continue;
         const Channel &c = g_ch[ch];
         static const bool trace = std::getenv("PS2_TRACE_DMA") != nullptr;
-        if (trace && ch == 4)
-            std::fprintf(stderr, "[dma] ch4 read 0x%02X chcr 0x%08X madr 0x%08X qwc %u tadr 0x%08X\n", a - kBase[ch], c.chcr, c.madr, c.qwc, c.tadr);
+        if (trace && ch == 4) std::fprintf(stderr, "[dma] ch4 read 0x%02X chcr 0x%08X madr 0x%08X qwc %u tadr 0x%08X\n", a - kBase[ch], c.chcr, c.madr, c.qwc, c.tadr);
         switch (a - kBase[ch]) {
         case 0x00: return c.chcr;
         case 0x10: return c.madr;

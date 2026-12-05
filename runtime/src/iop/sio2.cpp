@@ -110,11 +110,24 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
     };
     switch (cmd) {
     case 0x40:
-        put(3, 0); put(4, 0); put(5, 2); put(6, 0); put(7, 0); put(8, 0x5A);
+        put(3, 0);
+        put(4, 0);
+        put(5, 2);
+        put(6, 0);
+        put(7, 0);
+        put(8, 0x5A);
         break;
     case 0x41:
-        if (p.mode == kDigital) for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0);
-        else { put(3, p.poll_mask[0]); put(4, p.poll_mask[1]); put(5, p.poll_mask[2]); put(6, 0); put(7, 0); put(8, 0x5A); }
+        if (p.mode == kDigital)
+            for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0);
+        else {
+            put(3, p.poll_mask[0]);
+            put(4, p.poll_mask[1]);
+            put(5, p.poll_mask[2]);
+            put(6, 0);
+            put(7, 0);
+            put(8, 0x5A);
+        }
         break;
     case 0x42: {
         data();
@@ -128,7 +141,8 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
     }
     case 0x43:
         if (!p.config) data();
-        else for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0);
+        else
+            for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0);
         if (in.size() > 3) p.config = in[3] == 1;
         break;
     case 0x44:
@@ -139,20 +153,52 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
         for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0);
         break;
     case 0x45:
-        put(3, 0x03); put(4, 0x02); put(5, p.mode == kDigital ? 0 : 1); put(6, 0x02); put(7, 0x01); put(8, 0x00);
+        put(3, 0x03);
+        put(4, 0x02);
+        put(5, p.mode == kDigital ? 0 : 1);
+        put(6, 0x02);
+        put(7, 0x01);
+        put(8, 0x00);
         break;
     case 0x46:
         put(3, 0);
-        if (in.size() > 3 && in[3] == 0) { put(4, 0x00); put(5, 0x01); put(6, 0x02); put(7, 0x00); put(8, 0x0A); }
-        else { put(4, 0x00); put(5, 0x01); put(6, 0x01); put(7, 0x01); put(8, 0x14); }
+        if (in.size() > 3 && in[3] == 0) {
+            put(4, 0x00);
+            put(5, 0x01);
+            put(6, 0x02);
+            put(7, 0x00);
+            put(8, 0x0A);
+        } else {
+            put(4, 0x00);
+            put(5, 0x01);
+            put(6, 0x01);
+            put(7, 0x01);
+            put(8, 0x14);
+        }
         break;
     case 0x47:
-        put(3, 0); put(4, 0x00); put(5, 0x02); put(6, 0x00); put(7, 0x01); put(8, 0x00);
+        put(3, 0);
+        put(4, 0x00);
+        put(5, 0x02);
+        put(6, 0x00);
+        put(7, 0x01);
+        put(8, 0x00);
         break;
     case 0x4C:
         put(3, 0);
-        if (in.size() > 3 && in[3] == 0) { put(4, 0); put(5, 0); put(6, 0x04); put(7, 0); put(8, 0); }
-        else { put(4, 0); put(5, 0); put(6, 0x07); put(7, 0); put(8, 0); }
+        if (in.size() > 3 && in[3] == 0) {
+            put(4, 0);
+            put(5, 0);
+            put(6, 0x04);
+            put(7, 0);
+            put(8, 0);
+        } else {
+            put(4, 0);
+            put(5, 0);
+            put(6, 0x07);
+            put(7, 0);
+            put(8, 0);
+        }
         break;
     case 0x4D:
         for (int i = 3; i < 9; ++i) put(static_cast<std::size_t>(i), 0xFF);
@@ -166,11 +212,14 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
             p.poll_mask[2] = in[5];
         }
         p.mode = kPressure;
-        put(3, 0); put(4, 0); put(5, 0); put(6, 0); put(7, 0); put(8, 0x5A);
+        put(3, 0);
+        put(4, 0);
+        put(5, 0);
+        put(6, 0);
+        put(7, 0);
+        put(8, 0x5A);
         break;
-    default:
-        data();
-        break;
+    default: data(); break;
     }
 }
 
@@ -209,7 +258,9 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
     static const bool trace = std::getenv("PS2_TRACE_MC") != nullptr;
     if (trace) std::fprintf(stderr, "[mc] cmd %02X in %zu out %zu page %zu\n", cmd, in.size(), n, c.address / kPageBytes);
     switch (cmd) {
-    case 0x21: case 0x22: case 0x23: {
+    case 0x21:
+    case 0x22:
+    case 0x23: {
         const std::uint32_t page = in.size() > 5 ? static_cast<std::uint32_t>(in[2] | (in[3] << 8) | (in[4] << 16) | (in[5] << 24)) : 0u;
         c.address = static_cast<std::size_t>(std::min(page, kPages - 1)) * kPageBytes;
         ack(2);
@@ -262,9 +313,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
         ack(2);
         break;
     }
-    default:
-        ack(2);
-        break;
+    default: ack(2); break;
     }
 }
 
@@ -403,7 +452,10 @@ std::uint32_t read(std::uint32_t a) {
 }
 
 void write(std::uint32_t a, std::uint32_t v) {
-    if (a >= 0x1F808200u && a < 0x1F808240u) { g_send3[(a - 0x1F808200u) / 4] = v; return; }
+    if (a >= 0x1F808200u && a < 0x1F808240u) {
+        g_send3[(a - 0x1F808200u) / 4] = v;
+        return;
+    }
     if (a >= 0x1F808240u && a < 0x1F808260u) {
         const std::uint32_t port = (a - 0x1F808240u) / 8;
         if (a & 4u) g_ctrl2[port] = v;
@@ -423,8 +475,7 @@ void write(std::uint32_t a, std::uint32_t v) {
         }
         if (v & 1u) run_transfer();
         break;
-    default:
-        break;
+    default: break;
     }
 }
 

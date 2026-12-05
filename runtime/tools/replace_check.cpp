@@ -36,12 +36,12 @@ void hashes() {
         std::size_t len;
         std::uint64_t key;
     } known[] = {
-        {0, 0x2d06800538d394c2ull},     {1, 0x13e608bc156defedull},     {2, 0x1c9074b93943b86cull},     {3, 0xa9088dda485b481cull},     {4, 0x6d9253b16c8b1ed3ull},
-        {5, 0x998620e10e3a4b37ull},     {8, 0x60539db630471163ull},     {9, 0xfeff668361d723a8ull},     {15, 0x9ec169f4a98231c1ull},    {16, 0xb8c859b0f030b585ull},
-        {17, 0x714a04408e79b80full},    {32, 0x19ff4ee1d6ba1a55ull},    {33, 0x3e44983ad21679c8ull},    {64, 0x287eb1fa9e4be2c1ull},    {65, 0x829218de4d798646ull},
-        {96, 0xf084e7cfbc624743ull},    {97, 0x1daa83271a8e7b7cull},    {128, 0x67425a03650261bfull},   {129, 0xc664bf3311c6abc4ull},   {200, 0x746cd0025327bf5bull},
-        {240, 0x64556dc6b462a6cfull},   {241, 0x8beadd3a8874fe17ull},   {255, 0xb67b6637a76e6c39ull},   {256, 0x3c38817f6d79c0daull},   {1000, 0x6c4f14bd97bd9e82ull},
-        {1024, 0x9b81661c641c72b1ull},  {1025, 0x806c2072ed713576ull},  {4096, 0xd7428746842be37eull},  {65536, 0x5d03b43b14c75500ull}, {100000, 0x0c056f6fcc340974ull},
+        {0, 0x2d06800538d394c2ull},    {1, 0x13e608bc156defedull},    {2, 0x1c9074b93943b86cull},    {3, 0xa9088dda485b481cull},     {4, 0x6d9253b16c8b1ed3ull},
+        {5, 0x998620e10e3a4b37ull},    {8, 0x60539db630471163ull},    {9, 0xfeff668361d723a8ull},    {15, 0x9ec169f4a98231c1ull},    {16, 0xb8c859b0f030b585ull},
+        {17, 0x714a04408e79b80full},   {32, 0x19ff4ee1d6ba1a55ull},   {33, 0x3e44983ad21679c8ull},   {64, 0x287eb1fa9e4be2c1ull},    {65, 0x829218de4d798646ull},
+        {96, 0xf084e7cfbc624743ull},   {97, 0x1daa83271a8e7b7cull},   {128, 0x67425a03650261bfull},  {129, 0xc664bf3311c6abc4ull},   {200, 0x746cd0025327bf5bull},
+        {240, 0x64556dc6b462a6cfull},  {241, 0x8beadd3a8874fe17ull},  {255, 0xb67b6637a76e6c39ull},  {256, 0x3c38817f6d79c0daull},   {1000, 0x6c4f14bd97bd9e82ull},
+        {1024, 0x9b81661c641c72b1ull}, {1025, 0x806c2072ed713576ull}, {4096, 0xd7428746842be37eull}, {65536, 0x5d03b43b14c75500ull}, {100000, 0x0c056f6fcc340974ull},
     };
     for (const auto &k : known) {
         std::vector<std::uint8_t> b(k.len);

@@ -103,25 +103,24 @@ void print_state(const gs::State &s, Step kind) {
     const int ctx = static_cast<int>(bits(attr, 9, 1));
     const gs::Context &c = s.ctx[ctx];
     static const char *kPrims[] = {"point", "line", "line strip", "triangle", "triangle strip", "triangle fan", "sprite", "?"};
-    printf("  PRIM      %03llX  %s  IIP %u TME %u FGE %u ABE %u AA1 %u FST %u CTXT %u FIX %u\n", static_cast<unsigned long long>(s.prim & 0x7FFu),
-           kPrims[s.prim & 7u], bits(attr, 3, 1), bits(attr, 4, 1), bits(attr, 5, 1), bits(attr, 6, 1), bits(attr, 7, 1), bits(attr, 8, 1), ctx, bits(attr, 10, 1));
+    printf("  PRIM      %03llX  %s  IIP %u TME %u FGE %u ABE %u AA1 %u FST %u CTXT %u FIX %u\n", static_cast<unsigned long long>(s.prim & 0x7FFu), kPrims[s.prim & 7u],
+           bits(attr, 3, 1), bits(attr, 4, 1), bits(attr, 5, 1), bits(attr, 6, 1), bits(attr, 7, 1), bits(attr, 8, 1), ctx, bits(attr, 10, 1));
     printf("  FRAME_%d   %016llX  FBP %03X FBW %u PSM %02X FBMSK %08X\n", ctx + 1, static_cast<unsigned long long>(c.frame), bits(c.frame, 0, 9), bits(c.frame, 16, 6),
            bits(c.frame, 24, 6), bits(c.frame, 32, 32));
     printf("  ZBUF_%d    %016llX  ZBP %03X PSM %02X ZMSK %u\n", ctx + 1, static_cast<unsigned long long>(c.zbuf), bits(c.zbuf, 0, 9), bits(c.zbuf, 24, 4) | 0x30u,
            bits(c.zbuf, 32, 1));
-    printf("  TEX0_%d    %016llX  TBP0 %04X TBW %u PSM %02X TW %u TH %u TCC %u TFX %u CBP %04X CPSM %02X CSM %u CSA %u CLD %u\n", ctx + 1,
-           static_cast<unsigned long long>(c.tex0), bits(c.tex0, 0, 14), bits(c.tex0, 14, 6), bits(c.tex0, 20, 6), bits(c.tex0, 26, 4), bits(c.tex0, 30, 4),
-           bits(c.tex0, 34, 1), bits(c.tex0, 35, 2), bits(c.tex0, 37, 14), bits(c.tex0, 51, 4), bits(c.tex0, 55, 1), bits(c.tex0, 56, 5), bits(c.tex0, 61, 3));
+    printf("  TEX0_%d    %016llX  TBP0 %04X TBW %u PSM %02X TW %u TH %u TCC %u TFX %u CBP %04X CPSM %02X CSM %u CSA %u CLD %u\n", ctx + 1, static_cast<unsigned long long>(c.tex0),
+           bits(c.tex0, 0, 14), bits(c.tex0, 14, 6), bits(c.tex0, 20, 6), bits(c.tex0, 26, 4), bits(c.tex0, 30, 4), bits(c.tex0, 34, 1), bits(c.tex0, 35, 2), bits(c.tex0, 37, 14),
+           bits(c.tex0, 51, 4), bits(c.tex0, 55, 1), bits(c.tex0, 56, 5), bits(c.tex0, 61, 3));
     printf("  TEX1_%d    %016llX  CLAMP_%d %016llX\n", ctx + 1, static_cast<unsigned long long>(c.tex1), ctx + 1, static_cast<unsigned long long>(c.clamp));
-    printf("  ALPHA_%d   %016llX  A %u B %u C %u D %u FIX %02X  PABE %u FBA %u\n", ctx + 1, static_cast<unsigned long long>(c.alpha), bits(c.alpha, 0, 2),
-           bits(c.alpha, 2, 2), bits(c.alpha, 4, 2), bits(c.alpha, 6, 2), bits(c.alpha, 32, 8), bits(s.pabe, 0, 1), bits(c.fba, 0, 1));
-    printf("  TEST_%d    %016llX  ATE %u ATST %u AREF %02X AFAIL %u DATE %u DATM %u ZTE %u ZTST %u\n", ctx + 1, static_cast<unsigned long long>(c.test),
-           bits(c.test, 0, 1), bits(c.test, 1, 3), bits(c.test, 4, 8), bits(c.test, 12, 2), bits(c.test, 14, 1), bits(c.test, 15, 1), bits(c.test, 16, 1),
-           bits(c.test, 17, 2));
-    printf("  SCISSOR_%d %u,%u-%u,%u  XYOFFSET_%d %.4f,%.4f\n", ctx + 1, bits(c.scissor, 0, 11), bits(c.scissor, 32, 11), bits(c.scissor, 16, 11),
-           bits(c.scissor, 48, 11), ctx + 1, bits(c.xyoffset, 0, 16) / 16.0, bits(c.xyoffset, 32, 16) / 16.0);
-    printf("  TEXA %016llX  TEXCLUT %016llX  FOGCOL %06X  DTHE %u COLCLAMP %u  DIMX %016llX\n", static_cast<unsigned long long>(s.texa),
-           static_cast<unsigned long long>(s.texclut), bits(s.fogcol, 0, 24), bits(s.dthe, 0, 1), bits(s.colclamp, 0, 1), static_cast<unsigned long long>(s.dimx));
+    printf("  ALPHA_%d   %016llX  A %u B %u C %u D %u FIX %02X  PABE %u FBA %u\n", ctx + 1, static_cast<unsigned long long>(c.alpha), bits(c.alpha, 0, 2), bits(c.alpha, 2, 2),
+           bits(c.alpha, 4, 2), bits(c.alpha, 6, 2), bits(c.alpha, 32, 8), bits(s.pabe, 0, 1), bits(c.fba, 0, 1));
+    printf("  TEST_%d    %016llX  ATE %u ATST %u AREF %02X AFAIL %u DATE %u DATM %u ZTE %u ZTST %u\n", ctx + 1, static_cast<unsigned long long>(c.test), bits(c.test, 0, 1),
+           bits(c.test, 1, 3), bits(c.test, 4, 8), bits(c.test, 12, 2), bits(c.test, 14, 1), bits(c.test, 15, 1), bits(c.test, 16, 1), bits(c.test, 17, 2));
+    printf("  SCISSOR_%d %u,%u-%u,%u  XYOFFSET_%d %.4f,%.4f\n", ctx + 1, bits(c.scissor, 0, 11), bits(c.scissor, 32, 11), bits(c.scissor, 16, 11), bits(c.scissor, 48, 11), ctx + 1,
+           bits(c.xyoffset, 0, 16) / 16.0, bits(c.xyoffset, 32, 16) / 16.0);
+    printf("  TEXA %016llX  TEXCLUT %016llX  FOGCOL %06X  DTHE %u COLCLAMP %u  DIMX %016llX\n", static_cast<unsigned long long>(s.texa), static_cast<unsigned long long>(s.texclut),
+           bits(s.fogcol, 0, 24), bits(s.dthe, 0, 1), bits(s.colclamp, 0, 1), static_cast<unsigned long long>(s.dimx));
     if (kind != Step::primitive) {
         printf("  BITBLTBUF %016llX  TRXPOS %016llX  TRXREG %016llX\n", static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos),
                static_cast<unsigned long long>(s.trxreg));
@@ -131,8 +130,8 @@ void print_state(const gs::State &s, Step kind) {
     const int n = p == 0 ? 1 : (p == 1 || p == 2 || p == 6) ? 2 : p == 7 ? 1 : 3;
     for (int i = 0; i < n; ++i) {
         const gs::Vertex &v = s.queue[i];
-        printf("  v%d  x %.4f y %.4f z %08X  rgba %02X%02X%02X%02X  stq %g %g %g  uv %.4f %.4f  fog %02X\n", i, v.x / 16.0, v.y / 16.0, v.z, v.r, v.g, v.b,
-               v.a, v.s, v.t, v.q, v.u / 16.0, v.v / 16.0, v.f);
+        printf("  v%d  x %.4f y %.4f z %08X  rgba %02X%02X%02X%02X  stq %g %g %g  uv %.4f %.4f  fog %02X\n", i, v.x / 16.0, v.y / 16.0, v.z, v.r, v.g, v.b, v.a, v.s, v.t, v.q,
+               v.u / 16.0, v.v / 16.0, v.f);
     }
 }
 
@@ -176,8 +175,8 @@ std::vector<std::uint32_t> read_rect(const std::vector<std::uint8_t> &memory, co
 }
 
 void report(const GsDiff &d, const Pair &p, std::uint64_t steps) {
-    std::printf("First differing step: %llu of %llu, a %s, frame %llu", static_cast<unsigned long long>(p.a.step), static_cast<unsigned long long>(steps),
-                kind_name(p.a.kind), static_cast<unsigned long long>(p.a.frame));
+    std::printf("First differing step: %llu of %llu, a %s, frame %llu", static_cast<unsigned long long>(p.a.step), static_cast<unsigned long long>(steps), kind_name(p.a.kind),
+                static_cast<unsigned long long>(p.a.frame));
     if (p.a.kind == Step::primitive) std::printf(", primitive %llu (as PS2_CAPTURE numbers them)", static_cast<unsigned long long>(p.a.primitives - 1));
     std::printf("\n");
     std::printf("GS state of that step (side A; B has the same input):\n");
@@ -205,8 +204,7 @@ void report(const GsDiff &d, const Pair &p, std::uint64_t steps) {
         }
         std::printf("In the %s (BP %04X BW %u PSM %02X, %u,%u-%u,%u): %zu of %zu pixels differ", t.what, t.bp, t.bw, t.psm, t.x0, t.y0, t.x1, t.y1, differ, a.size());
         if (differ) {
-            std::printf(", max %d per channel, box %u,%u-%u,%u; first at %u,%u: A %08X B %08X", worst, bx0, by0, bx1, by1, t.x0 + first % w, t.y0 + first / w, a[first],
-                        b[first]);
+            std::printf(", max %d per channel, box %u,%u-%u,%u; first at %u,%u: A %08X B %08X", worst, bx0, by0, bx1, by1, t.x0 + first % w, t.y0 + first / w, a[first], b[first]);
             const std::string base = d.work_dir + "/" + (n ? "z" : "target");
             write_crop(base + "_a.ppm", a, w, h);
             write_crop(base + "_b.ppm", b, w, h);

@@ -13,9 +13,7 @@ class Explorer {
 public:
     Explorer(const Image &image, Program &program) : image_(image), p_(program) {}
 
-    bool valid_target(std::uint32_t address) const {
-        return (address & 3u) == 0 && address >= p_.base && address < p_.end && image_.executable(address);
-    }
+    bool valid_target(std::uint32_t address) const { return (address & 3u) == 0 && address >= p_.base && address < p_.end && image_.executable(address); }
 
     void strong(std::uint32_t address, bool function) {
         if (!valid_target(address)) return;
@@ -47,7 +45,10 @@ public:
                 if (insn.op == Op::Invalid) return false;
                 const Flow f = flow(insn.op);
                 if (f == Flow::Stop) break;
-                if (f == Flow::None) { pc += 4; continue; }
+                if (f == Flow::None) {
+                    pc += 4;
+                    continue;
+                }
                 if (!valid_target(pc + 4) || decode(*image_.word(pc + 4), pc + 4).op == Op::Invalid) return false;
                 if (has_delay_slot(decode(*image_.word(pc + 4), pc + 4).op)) return false;
                 seen.insert(pc + 4);
@@ -77,27 +78,22 @@ private:
             const Flow f = flow(insn.op);
             if (f == Flow::Stop) return;
             if (insn.op == Op::Syscall) p_.entries.insert(pc + 4);
-            if (f == Flow::None) { pc += 4; continue; }
+            if (f == Flow::None) {
+                pc += 4;
+                continue;
+            }
             if (valid_target(pc + 4) && decode(*image_.word(pc + 4), pc + 4).op != Op::Invalid) mark(pc + 4);
             switch (f) {
             case Flow::Branch:
-            case Flow::BranchLikely:
-                local(insn.branch_target_of(), pc);
-                break;
-            case Flow::Jump:
-                local(insn.branch_target_of(), pc);
-                return;
+            case Flow::BranchLikely: local(insn.branch_target_of(), pc); break;
+            case Flow::Jump: local(insn.branch_target_of(), pc); return;
             case Flow::Call:
                 strong(insn.branch_target_of(), true);
                 p_.entries.insert(pc + 8);
                 break;
-            case Flow::CallRegister:
-                p_.entries.insert(pc + 8);
-                break;
-            case Flow::JumpRegister:
-                return;
-            default:
-                break;
+            case Flow::CallRegister: p_.entries.insert(pc + 8); break;
+            case Flow::JumpRegister: return;
+            default: break;
             }
             pc += 8;
         }
@@ -239,8 +235,7 @@ Program analyse(const Image &image, const std::vector<std::uint32_t> &extra_entr
         const std::vector<std::uint32_t> frames = frame_starts(image, text_begin, text_end);
         candidates.insert(candidates.end(), frames.begin(), frames.end());
         for (const auto &segment : image.segments())
-            for (std::size_t offset = 0; offset + 4 <= segment.bytes.size(); offset += 4)
-                candidates.push_back(*image.word(segment.address + static_cast<std::uint32_t>(offset)));
+            for (std::size_t offset = 0; offset + 4 <= segment.bytes.size(); offset += 4) candidates.push_back(*image.word(segment.address + static_cast<std::uint32_t>(offset)));
         std::sort(candidates.begin(), candidates.end());
         candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 

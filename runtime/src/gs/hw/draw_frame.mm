@@ -366,7 +366,10 @@ void et_report() {
         return;
     }
     const double ms_per_tick = ns_per_tick * 1e-6;
-    struct Agg { Draws::ETime::Kind kind = Draws::ETime::Draw; double n = 0, charge = 0, frag = 0, vert = 0; };
+    struct Agg {
+        Draws::ETime::Kind kind = Draws::ETime::Draw;
+        double n = 0, charge = 0, frag = 0, vert = 0;
+    };
     std::map<std::string, Agg> by_key;
     Agg by_kind[4];
     double frames = 0, window = 0;
@@ -396,16 +399,20 @@ void et_report() {
     }
     double cb_ms = 0, cb_span = 0, cb_n = 0;
     for (const Draws::ETime::Cb &c : D.et.cbs) cb_ms += c.cb_ms, cb_span += static_cast<double>(c.t1 - c.t0) * ms_per_tick, cb_n += 1;
-    std::fprintf(stderr, "[hw] encoder timestamps (#94): %.0f frames, first start to last end %.2f ms per frame; per command buffer GPUEndTime - GPUStartTime %.2f ms against first start to last end %.2f ms (%.0f command buffers); "
-                         "%llu encoders beyond the sample buffer; GPU clock %.3f ns per tick\n",
-                 frames, window / frames, cb_n ? cb_ms / cb_n : 0.0, cb_n ? cb_span / cb_n : 0.0, cb_n, static_cast<unsigned long long>(D.et.unsampled), ns_per_tick);
+    std::fprintf(
+        stderr,
+        "[hw] encoder timestamps (#94): %.0f frames, first start to last end %.2f ms per frame; per command buffer GPUEndTime - GPUStartTime %.2f ms against first start to last end %.2f ms (%.0f command buffers); "
+        "%llu encoders beyond the sample buffer; GPU clock %.3f ns per tick\n",
+        frames, window / frames, cb_n ? cb_ms / cb_n : 0.0, cb_n ? cb_span / cb_n : 0.0, cb_n, static_cast<unsigned long long>(D.et.unsampled), ns_per_tick);
     const char *kind_names[4] = {"draw passes", "other render passes", "compute", "blit encoders"};
     for (int k = 0; k < 4; ++k)
-        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms\n", kind_names[k], by_kind[k].n / frames, by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames);
+        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms\n", kind_names[k], by_kind[k].n / frames,
+                     by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames);
     std::vector<std::pair<std::string, Agg>> rows(by_key.begin(), by_key.end());
     std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
     for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
-        std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+        std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames,
+                     rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
 }
 
 void wait_totals(double &all_ms, double &semaphore_ms) {
@@ -416,22 +423,29 @@ void wait_totals(double &all_ms, double &semaphore_ms) {
 void waits_report() {
     if (!g) return;
     if (g_trace_waits)
-        std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n", static_cast<unsigned long long>(g->totals.drawn),
-                     static_cast<unsigned long long>(g->totals.fast));
+        std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n",
+                     static_cast<unsigned long long>(g->totals.drawn), static_cast<unsigned long long>(g->totals.fast));
     if (g_trace_waits)
-        std::fprintf(stderr, "[waits] write-backs (#105): %llu waited for all recorded work, %llu read on their own queue (%llu of them waited for the buffer that wrote the target: %.0f ms; the reads themselves %.0f ms), %llu read eager copies (%llu waited for the copy); %llu copies, %.1f MB per frame; %llu download refreshes put off to vblank (%llu waited there)\n",
-                     static_cast<unsigned long long>(g->totals.b_drained), static_cast<unsigned long long>(g->totals.b_own_queue), static_cast<unsigned long long>(g->totals.b_waited_writer), g->totals.b_writer_ns / 1e6, g->totals.b_own_ns / 1e6,
-                     static_cast<unsigned long long>(g->totals.b_from_copy), static_cast<unsigned long long>(g->totals.b_copy_waited), static_cast<unsigned long long>(g->totals.b_copies),
-                     g->totals.b_copy_bytes / 1048576.0 / std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size())),
-                     static_cast<unsigned long long>(g->totals.b_dl_deferred), static_cast<unsigned long long>(g->totals.b_dl_waited));
+        std::fprintf(
+            stderr,
+            "[waits] write-backs (#105): %llu waited for all recorded work, %llu read on their own queue (%llu of them waited for the buffer that wrote the target: %.0f ms; the reads themselves %.0f ms), %llu read eager copies (%llu waited for the copy); %llu copies, %.1f MB per frame; %llu download refreshes put off to vblank (%llu waited there)\n",
+            static_cast<unsigned long long>(g->totals.b_drained), static_cast<unsigned long long>(g->totals.b_own_queue),
+            static_cast<unsigned long long>(g->totals.b_waited_writer), g->totals.b_writer_ns / 1e6, g->totals.b_own_ns / 1e6,
+            static_cast<unsigned long long>(g->totals.b_from_copy), static_cast<unsigned long long>(g->totals.b_copy_waited), static_cast<unsigned long long>(g->totals.b_copies),
+            g->totals.b_copy_bytes / 1048576.0 / std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size())), static_cast<unsigned long long>(g->totals.b_dl_deferred),
+            static_cast<unsigned long long>(g->totals.b_dl_waited));
     if (g_trace_waits) {
         const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
-        std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());
+        std::fprintf(
+            stderr,
+            "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n",
+            g_wait_per_frame.size());
         std::vector<std::pair<std::string, WaitStat>> rows(g_wait_stats.begin(), g_wait_stats.end());
         std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.ns > b.second.ns; });
         double tn = 0, tms = 0;
         for (const auto &r : rows) {
-            std::fprintf(stderr, "[waits]   %-56s %7.2f  %7.3f ms  %7.3f ms  %6.3f ms   write_back in all %6.3f ms\n", r.first.c_str(), r.second.n / frames, r.second.ns / 1e6 / frames, r.second.own_ns / 1e6 / frames, r.second.gpu_ms / frames, r.second.wb_ns / 1e6 / frames);
+            std::fprintf(stderr, "[waits]   %-56s %7.2f  %7.3f ms  %7.3f ms  %6.3f ms   write_back in all %6.3f ms\n", r.first.c_str(), r.second.n / frames,
+                         r.second.ns / 1e6 / frames, r.second.own_ns / 1e6 / frames, r.second.gpu_ms / frames, r.second.wb_ns / 1e6 / frames);
             tn += r.second.n, tms += r.second.ns / 1e6;
         }
         std::fprintf(stderr, "[waits]   total %.2f waits and %.3f ms per frame\n", tn / frames, tms / frames);
@@ -450,8 +464,10 @@ void waits_report() {
                 end = std::max(end, iv.second);
                 last = std::max(last, iv.second);
             }
-            std::fprintf(stderr, "[waits]   GPU busy %.2f ms per frame in %.1f command buffers per frame (%.0f ms between the first start and the last end), plus %.2f ms per frame in the waited buffers\n", busy / frames, all.size() / frames,
-                         last - first, g->totals.gpu_ms / frames);
+            std::fprintf(
+                stderr,
+                "[waits]   GPU busy %.2f ms per frame in %.1f command buffers per frame (%.0f ms between the first start and the last end), plus %.2f ms per frame in the waited buffers\n",
+                busy / frames, all.size() / frames, last - first, g->totals.gpu_ms / frames);
         }
         std::vector<double> ms;
         for (const auto &f : g_wait_per_frame) ms.push_back(f.first);
@@ -468,16 +484,21 @@ void waits_report() {
             std::vector<std::pair<std::uint32_t, PxStat>> rows(g_px.begin(), g_px.end());
             std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.px > b.second.px; });
             const double sc = g->options.scale_x * g->options.scale_y;
-            std::fprintf(stderr, "[hw] primitive rectangles by frame buffer, per frame (GS pixels, bounding boxes; x%.2f at the scale): draws, Mpx, share that blends / textures / tests alpha / tests Z / tests DATE\n", sc);
+            std::fprintf(
+                stderr,
+                "[hw] primitive rectangles by frame buffer, per frame (GS pixels, bounding boxes; x%.2f at the scale): draws, Mpx, share that blends / textures / tests alpha / tests Z / tests DATE\n",
+                sc);
             for (std::size_t i = 0; i < rows.size() && i < 6; ++i) {
                 const PxStat &s = rows[i].second;
                 const double px = std::max<double>(1.0, static_cast<double>(s.px));
-                std::fprintf(stderr, "[hw]   fbp %03X  %7.0f draws  %7.2f Mpx   %3.0f%% %3.0f%% %3.0f%% %3.0f%% %3.0f%%\n", rows[i].first / 32, s.draws / n, s.px / n / 1e6, 100.0 * s.abe / px, 100.0 * s.tme / px,
-                             100.0 * s.ate / px, 100.0 * s.zte / px, 100.0 * s.date / px);
+                std::fprintf(stderr, "[hw]   fbp %03X  %7.0f draws  %7.2f Mpx   %3.0f%% %3.0f%% %3.0f%% %3.0f%% %3.0f%%\n", rows[i].first / 32, s.draws / n, s.px / n / 1e6,
+                             100.0 * s.abe / px, 100.0 * s.tme / px, 100.0 * s.ate / px, 100.0 * s.zte / px, 100.0 * s.date / px);
             }
         }
-        std::fprintf(stderr, "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n", n,
-                     g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
+        std::fprintf(
+            stderr,
+            "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n",
+            n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
     }
     if (g_batch_census) {
         if (!g->et.on) settle("exit"), submit(true);
@@ -486,7 +507,8 @@ void waits_report() {
         std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
         double calls = 0, draws = 0, cbs = 0;
         for (const Draws::FrameRec &f : g->frame_recs) calls += f.calls, draws += f.draws, cbs += f.cbs;
-        std::fprintf(stderr, "[hw] PS2_HW_BATCHES: draws %.1f, draw calls %.1f, command buffers %.1f per frame (%.0f frames); batches ended by, per frame:\n", draws / n, calls / n, cbs / n, n);
+        std::fprintf(stderr, "[hw] PS2_HW_BATCHES: draws %.1f, draw calls %.1f, command buffers %.1f per frame (%.0f frames); batches ended by, per frame:\n", draws / n, calls / n,
+                     cbs / n, n);
         std::size_t sets = 0;
         for (const auto &r : rows) {
             if (r.first.rfind("state set: ", 0) == 0 && ++sets > 25) continue;

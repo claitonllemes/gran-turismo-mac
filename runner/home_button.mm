@@ -36,8 +36,7 @@ void claim(GCController *controller, const char *when) {
     case HomeButton::system: setting = ", setting keeps it for macOS (System Settings, Game Controllers)"; break;
     case HomeButton::unknown: setting = ", no per-app setting"; break;
     }
-    std::fprintf(stderr, "[home] %s controller \"%s\": %d of %d system-gesture buttons claimed%s\n", when, controller.vendorName.UTF8String ?: "?",
-                 disabled, bound, setting);
+    std::fprintf(stderr, "[home] %s controller \"%s\": %d of %d system-gesture buttons claimed%s\n", when, controller.vendorName.UTF8String ?: "?", disabled, bound, setting);
 }
 
 } // namespace
@@ -47,12 +46,8 @@ void claim_home_button() {
     if (claimed) return;
     claimed = true;
     for (GCController *controller in GCController.controllers) claim(controller, "known");
-    [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification
-                                                    object:nil
-                                                     queue:NSOperationQueue.mainQueue
-                                                usingBlock:^(NSNotification *note) {
-                                                    claim(static_cast<GCController *>(note.object), "connected");
-                                                }];
+    [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) { claim(static_cast<GCController *>(note.object), "connected"); }];
 }
 
 HomeButton home_button() {

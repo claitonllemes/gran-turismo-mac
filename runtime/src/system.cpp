@@ -162,8 +162,7 @@ void write_record_line() {
     PadFrame f;
     f.in = iop::sio2::input(0);
     for (int a = 0; a < 4; ++a) f.tilt[a] = g_pad_tilt[0][a].load(std::memory_order_relaxed);
-    std::fprintf(g_record, "%llu %04x %02x%02x%02x%02x ", static_cast<unsigned long long>(g_frames), f.in.buttons, f.in.axes[0], f.in.axes[1],
-                 f.in.axes[2], f.in.axes[3]);
+    std::fprintf(g_record, "%llu %04x %02x%02x%02x%02x ", static_cast<unsigned long long>(g_frames), f.in.buttons, f.in.axes[0], f.in.axes[1], f.in.axes[2], f.in.axes[3]);
     for (std::uint8_t p : f.in.pressure) std::fprintf(g_record, "%02x", p);
     std::fprintf(g_record, " %.9g %.9g %.9g %.9g\n", static_cast<double>(f.tilt[0]), static_cast<double>(f.tilt[1]), static_cast<double>(f.tilt[2]),
                  static_cast<double>(f.tilt[3]));
@@ -220,8 +219,8 @@ void apply_input() {
         if (!g_replay_started) {
             g_replay_started = true;
             if (g_frames != g_replay_first)
-                std::fprintf(stderr, "[input] replay starts at frame %llu, the run at %llu: lines follow frame numbers\n",
-                             static_cast<unsigned long long>(g_replay_first), static_cast<unsigned long long>(g_frames));
+                std::fprintf(stderr, "[input] replay starts at frame %llu, the run at %llu: lines follow frame numbers\n", static_cast<unsigned long long>(g_replay_first),
+                             static_cast<unsigned long long>(g_frames));
         }
         if (g_frames >= g_replay_first && g_frames - g_replay_first < g_replay.size()) {
             put_pad(0, g_replay[g_frames - g_replay_first]);
@@ -248,7 +247,8 @@ void time_frames() {
         start = std::chrono::steady_clock::now();
     } else if (g_frames == from + count) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        std::fprintf(stderr, "[time] frames %llu-%llu: %.2f ms per frame\n", static_cast<unsigned long long>(from), static_cast<unsigned long long>(from + count), ms / static_cast<double>(count));
+        std::fprintf(stderr, "[time] frames %llu-%llu: %.2f ms per frame\n", static_cast<unsigned long long>(from), static_cast<unsigned long long>(from + count),
+                     ms / static_cast<double>(count));
     }
 }
 
@@ -271,7 +271,8 @@ void vblank() {
     apply_patches(false);
     if (g_options.on_vblank) g_options.on_vblank();
     iop::sio2::flush_cards();
-    if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
+    if (g_options.trace_iop_modules && g_frames % 25 == 0)
+        std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
     if (!g_options.frames_dir.empty() && g_options.frame_every && g_frames % g_options.frame_every == 0) dump_frame();
     hw::vblank_start();
     iop::vblank(true);
@@ -502,9 +503,21 @@ bool load_elf(const std::string &path, std::uint32_t &entry) {
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
     const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(file), {}};
-    if (data.size() < 52 || std::memcmp(data.data(), "\x7f" "ELF", 4) != 0) return false;
-    const auto u32 = [&](std::size_t o) { std::uint32_t v; std::memcpy(&v, data.data() + o, 4); return v; };
-    const auto u16 = [&](std::size_t o) { std::uint16_t v; std::memcpy(&v, data.data() + o, 2); return v; };
+    if (data.size() < 52 || std::memcmp(data.data(),
+                                        "\x7f"
+                                        "ELF",
+                                        4) != 0)
+        return false;
+    const auto u32 = [&](std::size_t o) {
+        std::uint32_t v;
+        std::memcpy(&v, data.data() + o, 4);
+        return v;
+    };
+    const auto u16 = [&](std::size_t o) {
+        std::uint16_t v;
+        std::memcpy(&v, data.data() + o, 2);
+        return v;
+    };
     entry = u32(24);
     const std::uint32_t phoff = u32(28);
     for (std::uint32_t i = 0; i < u16(44); ++i) {
@@ -545,8 +558,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     init_watch();
     hw::reset();
     kernel::reset();
-    if (!g_options.disc_path.empty() && !disc::open(g_options.disc_path))
-        std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
+    if (!g_options.disc_path.empty() && !disc::open(g_options.disc_path)) std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
     iop::set_trace(g_options.trace_iop_modules, g_options.trace_iop_hle);
     iop::reset();
     std::vector<std::string> guest_args = args;
@@ -626,8 +638,8 @@ int run() {
     dmac::stats();
     gif::stats();
     vif::stats();
-    std::fprintf(stderr, "[ee] stopped after %llu frames, %llu cycles: %s\n",
-                 static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()), g_halt_reason.c_str());
+    std::fprintf(stderr, "[ee] stopped after %llu frames, %llu cycles: %s\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()),
+                 g_halt_reason.c_str());
     return 0;
 }
 
@@ -701,18 +713,20 @@ void run_vu_thread() {
 }
 void post_present() { gs::post_present(); }
 
-Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> &copy,
-                        const std::function<void()> &before_present, double budget_ms) {
+Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> &copy, const std::function<void()> &before_present,
+                        double budget_ms) {
     static std::vector<std::uint32_t> frame;
-    return gs::render_pending([&](const gs::DisplayRegs &regs) {
-        if (before_present) before_present();
-        if (surface) {
-            gs::present(regs);
-            if (!copy) return;
-        }
-        std::uint32_t width = 0, height = 0;
-        if (copy && gs::copy_frame(regs, frame, width, height)) copy(frame.data(), width, height);
-    }, budget_ms);
+    return gs::render_pending(
+        [&](const gs::DisplayRegs &regs) {
+            if (before_present) before_present();
+            if (surface) {
+                gs::present(regs);
+                if (!copy) return;
+            }
+            std::uint32_t width = 0, height = 0;
+            if (copy && gs::copy_frame(regs, frame, width, height)) copy(frame.data(), width, height);
+        },
+        budget_ms);
 }
 
 void wait_render_work(int timeout_ms) { gs::queue::render().wait_for_work(timeout_ms); }
@@ -720,8 +734,7 @@ void wake_render_thread() { gs::queue::render().wake(); }
 bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::copy_frame(rgba, width, height); }
 
 bool parse_press(const std::string &spec, Press &press) {
-    static const char *const kNames[16] = {"select", "l3", "r3", "start", "up", "right", "down", "left",
-                                           "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
+    static const char *const kNames[16] = {"select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
     const auto colon = spec.find(':');
     if (colon == std::string::npos) return false;
     press.frame = std::strtoull(spec.c_str(), nullptr, 10);
@@ -883,8 +896,8 @@ bool play_input(const std::string &path) {
         unsigned buttons = 0, axes = 0;
         char pressure[33] = {};
         float tilt[4] = {};
-        if (std::sscanf(line, "%llu %x %x %32s %g %g %g %g", &frame, &buttons, &axes, pressure, &tilt[0], &tilt[1], &tilt[2], &tilt[3]) != 8 ||
-            std::strlen(pressure) != 32 || (expect && frame != expect)) {
+        if (std::sscanf(line, "%llu %x %x %32s %g %g %g %g", &frame, &buttons, &axes, pressure, &tilt[0], &tilt[1], &tilt[2], &tilt[3]) != 8 || std::strlen(pressure) != 32 ||
+            (expect && frame != expect)) {
             std::fprintf(stderr, "[input] %s: bad or out-of-sequence line at frame %llu\n", path.c_str(), frame);
             ok = false;
             break;

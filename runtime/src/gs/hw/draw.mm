@@ -123,7 +123,8 @@ bool start(const Options &o) {
                 pd.colorAttachments[0].writeMask = MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
                 pd.label = @"fs_tone";
                 d->tone.pso = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
-                if (!d->tone.pso) std::fprintf(stderr, "[hw] colour-tile pass pipeline: %s (the loop is drawn tile by tile)\n", error ? error.localizedDescription.UTF8String : "no function");
+                if (!d->tone.pso)
+                    std::fprintf(stderr, "[hw] colour-tile pass pipeline: %s (the loop is drawn tile by tile)\n", error ? error.localizedDescription.UTF8String : "no function");
                 d->tone.on = d->tone.pso && !std::getenv("PS2_HW_NO_TONE");
             }
             {
@@ -143,7 +144,8 @@ bool start(const Options &o) {
             {
                 id<MTLFunction> cf = [d->lib newFunctionWithName:@"cs_load_uint"];
                 d->load_cs = cf ? [d->device newComputePipelineStateWithFunction:cf error:&error] : nil;
-                if (!d->load_cs) std::fprintf(stderr, "[hw] compute load pipeline: %s (Z32 pages load with a render pass)\n", error ? error.localizedDescription.UTF8String : "no function");
+                if (!d->load_cs)
+                    std::fprintf(stderr, "[hw] compute load pipeline: %s (Z32 pages load with a render pass)\n", error ? error.localizedDescription.UTF8String : "no function");
             }
             {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
@@ -181,8 +183,11 @@ bool start(const Options &o) {
             // the CLUT snapshot pipeline, and the CLUT as GS memory has it.
             std::vector<std::uint32_t> t;
             swizzle_tables(t);
-            struct Layout { std::uint32_t at, w, h, unit; };
-            for (const Layout &l : {Layout{0, 64, 32, 4}, Layout{2048, 64, 32, 4}, Layout{4096, 64, 64, 2}, Layout{8192, 64, 64, 2}, Layout{12288, 64, 64, 2}, Layout{16384, 64, 64, 2}}) {
+            struct Layout {
+                std::uint32_t at, w, h, unit;
+            };
+            for (const Layout &l :
+                 {Layout{0, 64, 32, 4}, Layout{2048, 64, 32, 4}, Layout{4096, 64, 64, 2}, Layout{8192, 64, 64, 2}, Layout{12288, 64, 64, 2}, Layout{16384, 64, 64, 2}}) {
                 std::vector<std::uint32_t> inv(8192 / l.unit);
                 for (std::uint32_t y = 0; y < l.h; ++y)
                     for (std::uint32_t x = 0; x < l.w; ++x) inv[t[l.at + y * l.w + x] / l.unit] = x | (y << 8);
@@ -274,7 +279,8 @@ bool start(const Options &o) {
         if (!o.out.empty()) {
             d->tsv = std::fopen(o.out.c_str(), "w");
             if (d->tsv)
-                std::fputs("draw\tframe\tprim\tx0\ty0\tx1\ty1\tfpsm\tabe\tate\tzte\tchanged\tany\tnoise\tdefect\tline\tmax\tz_noise\tz_defect\tz_max\ttme\ttpsm\tuv_edge\n", d->tsv);
+                std::fputs("draw\tframe\tprim\tx0\ty0\tx1\ty1\tfpsm\tabe\tate\tzte\tchanged\tany\tnoise\tdefect\tline\tmax\tz_noise\tz_defect\tz_max\ttme\ttpsm\tuv_edge\n",
+                           d->tsv);
         }
         g = d;
         g_on = true;
@@ -344,7 +350,8 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
         const i64 area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
         if (area == 0) return m;
         const i64 px = static_cast<i64>(x) * 16, py = static_cast<i64>(y) * 16;
-        const i64 e[3] = {(X[1] - px) * (Y[2] - py) - (X[2] - px) * (Y[1] - py), (X[2] - px) * (Y[0] - py) - (X[0] - px) * (Y[2] - py), (X[0] - px) * (Y[1] - py) - (X[1] - px) * (Y[0] - py)};
+        const i64 e[3] = {(X[1] - px) * (Y[2] - py) - (X[2] - px) * (Y[1] - py), (X[2] - px) * (Y[0] - py) - (X[0] - px) * (Y[2] - py),
+                          (X[0] - px) * (Y[1] - py) - (X[1] - px) * (Y[0] - py)};
         const i64 sg = area > 0 ? 1 : -1;
         const auto edge_in = [](i64 v, i64 gx, i64 gy) { return v > 0 || (v == 0 && (gx > 0 || (gx == 0 && gy > 0))); };
         if (!edge_in(e[0] * sg, (Y[1] - Y[2]) * sg, (X[2] - X[1]) * sg) || !edge_in(e[1] * sg, (Y[2] - Y[0]) * sg, (X[0] - X[2]) * sg) ||
@@ -428,7 +435,8 @@ Model model(const Pending &p, int x, int y, std::uint32_t pre_color, std::uint32
             const double fu = std::floor(u), fv = std::floor(v);
             const double fx = u - fu, fy = v - fv;
             const std::uint32_t c00 = texel(static_cast<long long>(fu), static_cast<long long>(fv)), c10 = texel(static_cast<long long>(fu) + 1, static_cast<long long>(fv));
-            const std::uint32_t c01 = texel(static_cast<long long>(fu), static_cast<long long>(fv) + 1), c11 = texel(static_cast<long long>(fu) + 1, static_cast<long long>(fv) + 1);
+            const std::uint32_t c01 = texel(static_cast<long long>(fu), static_cast<long long>(fv) + 1),
+                                c11 = texel(static_cast<long long>(fu) + 1, static_cast<long long>(fv) + 1);
             t = 0;
             for (int ch = 0; ch < 32; ch += 8) {
                 const double ca = (c00 >> ch) & 0xFFu, cb = (c10 >> ch) & 0xFFu, cc = (c01 >> ch) & 0xFFu, cd = (c11 >> ch) & 0xFFu;
@@ -550,10 +558,16 @@ void after() {
         cb.label = @"Read back";
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
         [blit copyFromTexture:D.colors[p.color_key].tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                     toBuffer:scratch(D.back, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                            toBuffer:scratch(D.back, npx * 4)
+                   destinationOffset:0
+              destinationBytesPerRow:r.w() * 4
+            destinationBytesPerImage:npx * 4];
         if (p.has_z)
             [blit copyFromTexture:D.depths[p.z_key].tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(r.x0, r.y0, 0) sourceSize:MTLSizeMake(r.w(), r.h(), 1)
-                         toBuffer:scratch(D.back_z, npx * 4) destinationOffset:0 destinationBytesPerRow:r.w() * 4 destinationBytesPerImage:npx * 4];
+                                toBuffer:scratch(D.back_z, npx * 4)
+                       destinationOffset:0
+                  destinationBytesPerRow:r.w() * 4
+                destinationBytesPerImage:npx * 4];
         [blit endEncoding];
         wait(cb);
 
@@ -595,7 +609,8 @@ void after() {
         std::uint64_t mip_changed = 0, mip_over = 0, mip_aref = 0, mip_z_over = 0;
         int mip_worst = 0;
         std::uint64_t over = 0, self_loop = 0;
-        std::uint64_t interp_edge = 0, z_uv = 0, z_interp = 0, uv_edge = 0, changed = 0, any = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0, z_defect = 0, z_noise = 0, z_diff1 = 0, line_z = 0;
+        std::uint64_t interp_edge = 0, z_uv = 0, z_interp = 0, uv_edge = 0, changed = 0, any = 0, noise = 0, defect = 0, defect_cover = 0, defect_rgb = 0, line_bad = 0, zlsb = 0,
+                      z_defect = 0, z_noise = 0, z_diff1 = 0, line_z = 0;
         int worst = 0;
         std::uint32_t z_worst = 0;
         int bad_x = -1, bad_y = -1;
@@ -658,7 +673,8 @@ void after() {
                 }
                 if (use_z) {
                     const std::uint32_t zc = read_pixel(c.zpsm, c.zbp, c.fbw, x, y) & zmax;
-                    const std::uint32_t zh = z32 ? hzi[i] : std::min<std::uint32_t>(zmax, static_cast<std::uint32_t>(std::floor(static_cast<double>(hz[i]) * z_div(c.zpsm) + 0.001)));
+                    const std::uint32_t zh =
+                        z32 ? hzi[i] : std::min<std::uint32_t>(zmax, static_cast<std::uint32_t>(std::floor(static_cast<double>(hz[i]) * z_div(c.zpsm) + 0.001)));
                     const std::uint32_t dz = zc > zh ? zc - zh : zh - zc;
                     if (dz) ++z_diff1;
                     z_worst = std::max(z_worst, dz);
@@ -691,12 +707,17 @@ void after() {
                 }
             }
         Totals &T = D.totals;
-        if (mip_draw) ++T.mip_draws, T.mip_pixels += npx, T.mip_changed += mip_changed, T.mip_over += mip_over, T.mip_aref += mip_aref, T.mip_z_over += mip_z_over, T.mip_worst = std::max(T.mip_worst, mip_worst);
+        if (mip_draw)
+            ++T.mip_draws, T.mip_pixels += npx, T.mip_changed += mip_changed, T.mip_over += mip_over, T.mip_aref += mip_aref, T.mip_z_over += mip_z_over,
+                T.mip_worst = std::max(T.mip_worst, mip_worst);
         ++T.checked;
         T.pixels += npx;
-        T.changed += changed, T.any_diff += any, T.noise += noise, T.uv_edge += uv_edge, T.z_interp += z_interp, T.z_uv += z_uv, T.interp_edge += interp_edge, T.defect += defect, T.defect_cover += defect_cover, T.defect_rgb += defect_rgb, T.line_bad += line_bad, T.zlsb += zlsb;
+        T.changed += changed, T.any_diff += any, T.noise += noise, T.uv_edge += uv_edge, T.z_interp += z_interp, T.z_uv += z_uv, T.interp_edge += interp_edge, T.defect += defect,
+            T.defect_cover += defect_cover, T.defect_rgb += defect_rgb, T.line_bad += line_bad, T.zlsb += zlsb;
         T.worst = std::max(T.worst, worst);
-        if (use_z) T.z_pixels += npx, T.z_diff1 += z_diff1, T.z_defect += z_defect, T.z_noise += z_noise, T.line_z += line_z, T.zworst = std::max(T.zworst, z_worst), T.draws_z_bad += z_defect != 0;
+        if (use_z)
+            T.z_pixels += npx, T.z_diff1 += z_diff1, T.z_defect += z_defect, T.z_noise += z_noise, T.line_z += line_z, T.zworst = std::max(T.zworst, z_worst),
+                                                                                                                       T.draws_z_bad += z_defect != 0;
         T.draws_bad += defect != 0;
         if (p.reads || p.clut_drawn) {
             // Draws that read pages the GPU drew (#81) or a CLUT loaded from them (#82), counted apart as well.
@@ -705,24 +726,27 @@ void after() {
             T.x_loop_px += self_loop;
         }
         if (D.tsv)
-            std::fprintf(D.tsv, "%llu\t%llu\t%u\t%d\t%d\t%d\t%d\t%02X\t%d\t%d\t%d\t%llu\t%llu\t%llu\t%llu\t%llu\t%d\t%llu\t%llu\t%u\t%d\t%02X\t%llu\n", static_cast<unsigned long long>(p.index),
-                         static_cast<unsigned long long>(p.frame), c.prim, r.x0, r.y0, r.x1, r.y1, c.fpsm, c.abe, c.ate, c.zte, static_cast<unsigned long long>(changed),
-                         static_cast<unsigned long long>(any), static_cast<unsigned long long>(noise), static_cast<unsigned long long>(defect), static_cast<unsigned long long>(line_bad), worst,
-                         static_cast<unsigned long long>(z_noise), static_cast<unsigned long long>(z_defect), z_worst, c.tme, c.tme ? c.tpsm : 0u,
-                         static_cast<unsigned long long>(uv_edge));
+            std::fprintf(D.tsv, "%llu\t%llu\t%u\t%d\t%d\t%d\t%d\t%02X\t%d\t%d\t%d\t%llu\t%llu\t%llu\t%llu\t%llu\t%d\t%llu\t%llu\t%u\t%d\t%02X\t%llu\n",
+                         static_cast<unsigned long long>(p.index), static_cast<unsigned long long>(p.frame), c.prim, r.x0, r.y0, r.x1, r.y1, c.fpsm, c.abe, c.ate, c.zte,
+                         static_cast<unsigned long long>(changed), static_cast<unsigned long long>(any), static_cast<unsigned long long>(noise),
+                         static_cast<unsigned long long>(defect), static_cast<unsigned long long>(line_bad), worst, static_cast<unsigned long long>(z_noise),
+                         static_cast<unsigned long long>(z_defect), z_worst, c.tme, c.tme ? c.tpsm : 0u, static_cast<unsigned long long>(uv_edge));
         if ((defect || z_defect) && D.samples.size() < 40) {
             char text[800];
-            std::snprintf(text, sizeof text,
-                          "draw %llu frame %llu prim %u fpsm %02X tex %d (psm %02X tfx %d tcc %d bilinear %d fst %d wrap %d/%d) abe %d (A%d B%d C%d D%d) ate %d (ATST %d AFAIL %d) zte %d (ZTST %d zmsk %d psm %02X) fge %d date %d fbmsk %08X iip %d: %llu defects "
-                          "(%llu coverage, %llu colour), first at %d,%d cpu %08X hw %08X model %08X pre %08X; Z defects %llu (first at %d,%d cpu %08X hw %08X model %08X pre %08X)",
-                          static_cast<unsigned long long>(p.index), static_cast<unsigned long long>(p.frame), c.prim, c.fpsm, c.tme, c.tpsm, c.tfx, c.tcc, c.bilinear, c.fst, c.wms, c.wmt, c.abe, c.a, c.b, c.c, c.d, c.ate, c.atst, c.afail, c.zte, c.ztst, c.zmsk,
-                          c.zpsm, c.fge, c.date, c.fbmsk, c.iip, static_cast<unsigned long long>(defect), static_cast<unsigned long long>(defect_cover), static_cast<unsigned long long>(defect_rgb), bad_x,
-                          bad_y, bad_cpu, bad_hw, bad_model, bad_pre, static_cast<unsigned long long>(z_defect), zb_x, zb_y, zb_cpu, zb_hw, zb_model, zb_pre);
+            std::snprintf(
+                text, sizeof text,
+                "draw %llu frame %llu prim %u fpsm %02X tex %d (psm %02X tfx %d tcc %d bilinear %d fst %d wrap %d/%d) abe %d (A%d B%d C%d D%d) ate %d (ATST %d AFAIL %d) zte %d (ZTST %d zmsk %d psm %02X) fge %d date %d fbmsk %08X iip %d: %llu defects "
+                "(%llu coverage, %llu colour), first at %d,%d cpu %08X hw %08X model %08X pre %08X; Z defects %llu (first at %d,%d cpu %08X hw %08X model %08X pre %08X)",
+                static_cast<unsigned long long>(p.index), static_cast<unsigned long long>(p.frame), c.prim, c.fpsm, c.tme, c.tpsm, c.tfx, c.tcc, c.bilinear, c.fst, c.wms, c.wmt,
+                c.abe, c.a, c.b, c.c, c.d, c.ate, c.atst, c.afail, c.zte, c.ztst, c.zmsk, c.zpsm, c.fge, c.date, c.fbmsk, c.iip, static_cast<unsigned long long>(defect),
+                static_cast<unsigned long long>(defect_cover), static_cast<unsigned long long>(defect_rgb), bad_x, bad_y, bad_cpu, bad_hw, bad_model, bad_pre,
+                static_cast<unsigned long long>(z_defect), zb_x, zb_y, zb_cpu, zb_hw, zb_model, zb_pre);
             std::string line = text + p.plan;
             const int nv = c.prim == 0 ? 1 : (c.prim == 1 || c.prim == 2 || c.prim == 6) ? 2 : 3;
             for (int i = 0; i < nv; ++i) {
                 char vb[96];
-                std::snprintf(vb, sizeof vb, " v%d (%.4f, %.4f z %X)", i, (static_cast<double>(p.verts[i].x) - c.ofx) / 16.0, (static_cast<double>(p.verts[i].y) - c.ofy) / 16.0, p.verts[i].z);
+                std::snprintf(vb, sizeof vb, " v%d (%.4f, %.4f z %X)", i, (static_cast<double>(p.verts[i].x) - c.ofx) / 16.0, (static_cast<double>(p.verts[i].y) - c.ofy) / 16.0,
+                              p.verts[i].z);
                 line += vb;
             }
             D.samples.push_back(line);
@@ -806,7 +830,9 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if ((g->frame_no & 255u) == 0) {
         // Entries older than the buffers in flight are complete; a live target's stays (its eager copies are checked against it, #105).
         std::unordered_set<const void *> live;
-        each_target([&](Target &t) { if (t.tex) live.insert((__bridge const void *)t.tex); });
+        each_target([&](Target &t) {
+            if (t.tex) live.insert((__bridge const void *)t.tex);
+        });
         std::erase_if(g->wrote_at, [&](const auto &e) { return e.second + Draws::kSlots < g->cb_seq && !live.count(e.first); });
     }
     if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
@@ -855,7 +881,8 @@ void transfer(const State &s, std::uint64_t dir) {
     dir &= 3u;
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
     const std::uint32_t sbp = static_cast<std::uint32_t>(buf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, spsm = static_cast<std::uint32_t>(buf >> 24) & 0x3Fu;
-    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu,
+                        dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
     const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
     const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
     const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
@@ -988,7 +1015,9 @@ bool download_defer() {
             const Draws::DlPiece &c = D.dl_pieces[i];
             const std::uint32_t H = static_cast<std::uint32_t>(src[i].second);
             [blit copyFromTexture:src[i].first->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, H, 1) toBuffer:buf
-                destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * H * 4];
+                       destinationOffset:c.at
+                  destinationBytesPerRow:c.W * 4
+                destinationBytesPerImage:static_cast<NSUInteger>(c.W) * H * 4];
         }
         submit(false);
     }
@@ -1073,20 +1102,29 @@ int finish() {
             ready += kv.second.state == 1, failed += kv.second.state == 2, hits += kv.second.archive_hit;
             total_ms += kv.second.ms, max_ms = std::max(max_ms, kv.second.ms);
         }
-        const char *mode = g->options.pipelines == Options::Pipelines::Uber ? "uber" : g->options.pipelines == Options::Pipelines::Sync ? "sync" : g->options.pipelines == Options::Pipelines::Compare ? "compare" : "async";
-        std::fprintf(stderr, "[hw] pipelines (%s): ubershaders ready before the first draw in %.0f ms; %llu keys seen, %llu specialised pipelines built (%llu from the archive, %llu failed), %.0f ms of compile in all, "
-                             "longest %.0f ms\n",
-                     mode, T.uber_build_ms, static_cast<unsigned long long>(g->seen.size()), static_cast<unsigned long long>(ready), static_cast<unsigned long long>(hits), static_cast<unsigned long long>(failed),
-                     total_ms, max_ms);
-        std::fprintf(stderr, "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
-                     static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
+        const char *mode = g->options.pipelines == Options::Pipelines::Uber      ? "uber"
+                           : g->options.pipelines == Options::Pipelines::Sync    ? "sync"
+                           : g->options.pipelines == Options::Pipelines::Compare ? "compare"
+                                                                                 : "async";
+        std::fprintf(
+            stderr,
+            "[hw] pipelines (%s): ubershaders ready before the first draw in %.0f ms; %llu keys seen, %llu specialised pipelines built (%llu from the archive, %llu failed), %.0f ms of compile in all, "
+            "longest %.0f ms\n",
+            mode, T.uber_build_ms, static_cast<unsigned long long>(g->seen.size()), static_cast<unsigned long long>(ready), static_cast<unsigned long long>(hits),
+            static_cast<unsigned long long>(failed), total_ms, max_ms);
+        std::fprintf(
+            stderr,
+            "[hw] draws by pipeline: %llu specialised, %llu ubershader (the key's pipeline was not ready); %llu draws waited for a compile on the drawing thread (%.0f ms)\n",
+            static_cast<unsigned long long>(T.draws_spec), static_cast<unsigned long long>(T.draws_uber), static_cast<unsigned long long>(T.stalls), T.stall_ms);
         if (T.ab_draws) {
-            std::fprintf(stderr,
-                         "[hw] ubershader against the specialised pipeline, same input, %llu draws, %llu pixels: pipeline blends in the colour output: %llu pixels differ (%llu draws, worst %d per channel); "
-                         "pipeline blends in fixed function: %llu pixels differ (%llu draws, worst %d); Z values that differ: %llu (%llu draws)\n",
-                         static_cast<unsigned long long>(T.ab_draws), static_cast<unsigned long long>(T.ab_pixels), static_cast<unsigned long long>(T.ab_diff[0]), static_cast<unsigned long long>(T.ab_draws_diff[0]),
-                         T.ab_worst[0], static_cast<unsigned long long>(T.ab_diff[1]), static_cast<unsigned long long>(T.ab_draws_diff[1]), T.ab_worst[1], static_cast<unsigned long long>(T.ab_z_diff),
-                         static_cast<unsigned long long>(T.ab_draws_z_diff));
+            std::fprintf(
+                stderr,
+                "[hw] ubershader against the specialised pipeline, same input, %llu draws, %llu pixels: pipeline blends in the colour output: %llu pixels differ (%llu draws, worst %d per channel); "
+                "pipeline blends in fixed function: %llu pixels differ (%llu draws, worst %d); Z values that differ: %llu (%llu draws)\n",
+                static_cast<unsigned long long>(T.ab_draws), static_cast<unsigned long long>(T.ab_pixels), static_cast<unsigned long long>(T.ab_diff[0]),
+                static_cast<unsigned long long>(T.ab_draws_diff[0]), T.ab_worst[0], static_cast<unsigned long long>(T.ab_diff[1]),
+                static_cast<unsigned long long>(T.ab_draws_diff[1]), T.ab_worst[1], static_cast<unsigned long long>(T.ab_z_diff),
+                static_cast<unsigned long long>(T.ab_draws_z_diff));
         }
         save_archive();
         if (!g->options.keys_out.empty()) write_keys(g->options.keys_out.c_str());
@@ -1097,9 +1135,12 @@ int finish() {
                  static_cast<unsigned long long>(T.textured), static_cast<unsigned long long>(T.unsupported));
     {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
-        std::fprintf(stderr, "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
-                             "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98) (%llu after a second owner's pages of the same layout were converted into the first, #153); %llu decoded from GS memory after a write-back of their targets' pages (pages no target covers, #256); left to the CPU renderer: %llu mipmapped, %llu over more than two targets\n",
-                     u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_uv_merged), u(T.x_cover_back), u(T.x_left_mip), u(T.x_left_many));
+        std::fprintf(
+            stderr,
+            "[hw] textures from drawn pages (#81): %llu draws read one target in place (its layout), %llu through GS addresses from one target, %llu from two; %llu of them read the target they draw into "
+            "(a copy of the region first, %.1f Mpixels copied) and %llu their own pixels (framebuffer fetch, #129), %llu limited to their UV box (#98) (%llu after a second owner's pages of the same layout were converted into the first, #153); %llu decoded from GS memory after a write-back of their targets' pages (pages no target covers, #256); left to the CPU renderer: %llu mipmapped, %llu over more than two targets\n",
+            u(T.x_direct), u(T.x_view), u(T.x_view2), u(T.x_copy), T.x_copy_px / 1e6, u(T.x_self), u(T.x_uv_box), u(T.x_uv_merged), u(T.x_cover_back), u(T.x_left_mip),
+            u(T.x_left_many));
         // Printed by name, in name order.
         const auto named = [&](const std::unordered_map<std::uint32_t, std::uint64_t> &m, bool conv) {
             std::map<std::string, std::uint64_t> out;
@@ -1114,71 +1155,105 @@ int finish() {
             for (const auto &[k, n] : out) std::fprintf(stderr, "[hw]   %s: %llu\n", k.c_str(), u(n));
         };
         named(T.x_kinds, false);
-        std::fprintf(stderr, "[hw] pages a draw needs that another target owns (#81): %llu converted on the GPU in %llu passes, %llu of them from a target with the same layout (read at the scale); "
-                             "%llu converted from a Z24 target with GS memory's byte above its 24 bits (#101); %llu textures and %llu CLUT entries over a Z24 target's pages\n",
-                     u(T.x_conv_pages), u(T.x_conv_passes), u(T.x_conv_same), u(T.x_z24_pages), u(T.x_z24_tex), u(T.x_z24_clut));
+        std::fprintf(
+            stderr,
+            "[hw] pages a draw needs that another target owns (#81): %llu converted on the GPU in %llu passes, %llu of them from a target with the same layout (read at the scale); "
+            "%llu converted from a Z24 target with GS memory's byte above its 24 bits (#101); %llu textures and %llu CLUT entries over a Z24 target's pages\n",
+            u(T.x_conv_pages), u(T.x_conv_passes), u(T.x_conv_same), u(T.x_z24_pages), u(T.x_z24_tex), u(T.x_z24_clut));
         named(T.x_conv_kinds, true);
-        std::fprintf(stderr, "[hw] CLUTs (#82): %llu loads, %llu with entries in a target (read there by the shader); %llu snapshots (entries copied out before their target was drawn over, or gathered "
-                             "from several places); %llu draws with GS memory's indices and a palette from a target; %llu value entries read by checked draws DIFFER from the CPU renderer's CLUT\n",
-                     u(T.x_cluts), u(T.x_clut_from), u(T.x_snaps), u(T.x_indexed), u(T.x_clut_bad));
+        std::fprintf(
+            stderr,
+            "[hw] CLUTs (#82): %llu loads, %llu with entries in a target (read there by the shader); %llu snapshots (entries copied out before their target was drawn over, or gathered "
+            "from several places); %llu draws with GS memory's indices and a palette from a target; %llu value entries read by checked draws DIFFER from the CPU renderer's CLUT\n",
+            u(T.x_cluts), u(T.x_clut_from), u(T.x_snaps), u(T.x_indexed), u(T.x_clut_bad));
         if (g->options.scale_x == 1.0 && g->options.scale_y == 1.0)
-            std::fprintf(stderr, "[hw] checked runs reload the drawn pages a draw reads from GS memory first, so each is compared from the reference's input: %llu pages for textures, %llu for CLUT loads\n",
-                         u(T.x_seeded), u(T.x_clut_seeded));
+            std::fprintf(
+                stderr,
+                "[hw] checked runs reload the drawn pages a draw reads from GS memory first, so each is compared from the reference's input: %llu pages for textures, %llu for CLUT loads\n",
+                u(T.x_seeded), u(T.x_clut_seeded));
         const auto line = [&](const char *what, const Totals::Reads &R) {
             if (R.draws)
-                std::fprintf(stderr, "[hw]   %s: %llu checked draws, %llu pixels, %llu changed by the CPU renderer, %llu beyond the tolerance, %llu DEFECTS, %llu Z DEFECTS; worst %d\n", what, u(R.draws),
-                             u(R.pixels), u(R.changed), u(R.beyond), u(R.defects), u(R.z_defects), R.worst);
+                std::fprintf(stderr,
+                             "[hw]   %s: %llu checked draws, %llu pixels, %llu changed by the CPU renderer, %llu beyond the tolerance, %llu DEFECTS, %llu Z DEFECTS; worst %d\n",
+                             what, u(R.draws), u(R.pixels), u(R.changed), u(R.beyond), u(R.defects), u(R.z_defects), R.worst);
         };
-        std::fprintf(stderr, "[hw]   listed cause there: %llu pixels of draws whose texture is pages they write (the CPU renderer reads its own earlier pixels, the GPU the pages before the draw)\n",
-                     u(T.x_loop_px));
+        std::fprintf(
+            stderr,
+            "[hw]   listed cause there: %llu pixels of draws whose texture is pages they write (the CPU renderer reads its own earlier pixels, the GPU the pages before the draw)\n",
+            u(T.x_loop_px));
         line("textures from targets", T.r_tex);
         line("textures from the target drawn into", T.r_self);
         line("CLUT from a target", T.r_clut);
     }
     if (T.f_tex) {
-        std::fprintf(stderr, "[hw] textured draws drawn: %llu (bilinear %llu, UV %llu, TCC %llu); TFX modulate/decal/highlight/highlight2 %llu/%llu/%llu/%llu; CLAMP S repeat/clamp/region clamp/region repeat %llu/%llu/%llu/%llu, T %llu/%llu/%llu/%llu\n",
-                     static_cast<unsigned long long>(T.f_tex), static_cast<unsigned long long>(T.f_bilinear), static_cast<unsigned long long>(T.f_fst), static_cast<unsigned long long>(T.f_tcc),
-                     static_cast<unsigned long long>(T.f_tfx[0]), static_cast<unsigned long long>(T.f_tfx[1]), static_cast<unsigned long long>(T.f_tfx[2]), static_cast<unsigned long long>(T.f_tfx[3]),
-                     static_cast<unsigned long long>(T.f_wms[0]), static_cast<unsigned long long>(T.f_wms[1]), static_cast<unsigned long long>(T.f_wms[2]), static_cast<unsigned long long>(T.f_wms[3]),
-                     static_cast<unsigned long long>(T.f_wmt[0]), static_cast<unsigned long long>(T.f_wmt[1]), static_cast<unsigned long long>(T.f_wmt[2]), static_cast<unsigned long long>(T.f_wmt[3]));
+        std::fprintf(
+            stderr,
+            "[hw] textured draws drawn: %llu (bilinear %llu, UV %llu, TCC %llu); TFX modulate/decal/highlight/highlight2 %llu/%llu/%llu/%llu; CLAMP S repeat/clamp/region clamp/region repeat %llu/%llu/%llu/%llu, T %llu/%llu/%llu/%llu\n",
+            static_cast<unsigned long long>(T.f_tex), static_cast<unsigned long long>(T.f_bilinear), static_cast<unsigned long long>(T.f_fst),
+            static_cast<unsigned long long>(T.f_tcc), static_cast<unsigned long long>(T.f_tfx[0]), static_cast<unsigned long long>(T.f_tfx[1]),
+            static_cast<unsigned long long>(T.f_tfx[2]), static_cast<unsigned long long>(T.f_tfx[3]), static_cast<unsigned long long>(T.f_wms[0]),
+            static_cast<unsigned long long>(T.f_wms[1]), static_cast<unsigned long long>(T.f_wms[2]), static_cast<unsigned long long>(T.f_wms[3]),
+            static_cast<unsigned long long>(T.f_wmt[0]), static_cast<unsigned long long>(T.f_wmt[1]), static_cast<unsigned long long>(T.f_wmt[2]),
+            static_cast<unsigned long long>(T.f_wmt[3]));
         std::string formats;
-        for (const auto &kv : T.by_tpsm) formats += (formats.empty() ? "" : ", ") + std::string("PSM ") + [&] { char b[16]; std::snprintf(b, sizeof b, "%02X", kv.first); return std::string(b); }() + " " + std::to_string(kv.second);
+        for (const auto &kv : T.by_tpsm)
+            formats += (formats.empty() ? "" : ", ") + std::string("PSM ") + [&] {
+                char b[16];
+                std::snprintf(b, sizeof b, "%02X", kv.first);
+                return std::string(b);
+            }() + " " + std::to_string(kv.second);
         std::fprintf(stderr, "[hw] texture formats: %s\n", formats.c_str());
-        std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits), static_cast<unsigned long long>(T.tex_misses),
-                     T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
+        std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits),
+                     static_cast<unsigned long long>(T.tex_misses), T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
     }
     if (!T.tex_frames.empty()) {
-        std::fprintf(stderr, "[hw] texture time on the drawing thread per frame (#74), cumulative counters differenced: key (CLUT and page versions, #80; a hash of the pages on every draw before it) / decode loops / upload+wait, ms; hits, decodes, Mpixels decoded\n");
+        std::fprintf(
+            stderr,
+            "[hw] texture time on the drawing thread per frame (#74), cumulative counters differenced: key (CLUT and page versions, #80; a hash of the pages on every draw before it) / decode loops / upload+wait, ms; hits, decodes, Mpixels decoded\n");
         Totals::TexFrame prev{};
         for (const auto &f : T.tex_frames) {
-            std::fprintf(stderr, "[hw]   frame %llu: key %.2f  loops %.2f  upload %.2f  hits %llu  decodes %llu  %.2f Mpx\n", static_cast<unsigned long long>(f.frame), (f.key_ns - prev.key_ns) / 1e6,
-                         (f.loop_ns - prev.loop_ns) / 1e6, (f.up_ns - prev.up_ns) / 1e6, static_cast<unsigned long long>(f.hits - prev.hits), static_cast<unsigned long long>(f.misses - prev.misses), (f.px - prev.px) / 1e6);
+            std::fprintf(stderr, "[hw]   frame %llu: key %.2f  loops %.2f  upload %.2f  hits %llu  decodes %llu  %.2f Mpx\n", static_cast<unsigned long long>(f.frame),
+                         (f.key_ns - prev.key_ns) / 1e6, (f.loop_ns - prev.loop_ns) / 1e6, (f.up_ns - prev.up_ns) / 1e6, static_cast<unsigned long long>(f.hits - prev.hits),
+                         static_cast<unsigned long long>(f.misses - prev.misses), (f.px - prev.px) / 1e6);
             prev = f;
         }
     }
     {
         // The target table (#80).
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
-        std::fprintf(stderr, "[hw] target table (#80): %llu targets made, %llu grown, %llu dropped, at most %llu at once; GPU draws wrote %llu pages and took %llu valid pages from other targets\n",
-                     u(T.t_made), u(T.t_grown), u(T.t_dropped), u(T.t_max), u(T.t_draw_pages), u(T.t_taken));
-        std::fprintf(stderr, "[hw] GS memory writes: %llu host uploads (%llu pages, %llu over a target), %llu local copies (%llu pages, %llu over a target), %llu draws left to the CPU renderer (%llu pages, %llu over a target); "
-                             "%llu valid target pages invalidated; %llu pages loaded from GS memory into targets in %llu passes (%llu whose newest contents were in another target: a GPU conversion in a real run, #81)\n",
-                     u(T.t_uploads), u(T.t_upload_pages), u(T.t_uploads_over), u(T.t_copies), u(T.t_copy_pages), u(T.t_copies_over), u(T.t_cpu_draws), u(T.t_cpu_pages), u(T.t_cpu_over),
-                     u(T.t_invalidated), u(T.t_loaded), u(T.t_loads), u(T.t_loaded_other));
-        std::fprintf(stderr, "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",
-                     u(T.t_copies_from), u(T.t_copies), u(T.t_downloads_from), u(T.t_downloads), u(T.t_tex_from), u(T.v_hashes), u(T.v_hash_pages), u(T.v_serials));
-        std::fprintf(stderr, "[hw] written back from the targets into GS memory (#84, #88): %llu downloads (%llu pages), %llu state saves (%llu pages), %llu reads for the CPU (#97: Z24 pages, local copies, transfers over drawn pages, draws left to the CPU renderer; %llu pages), %.1f ms in all with "
-                             "%llu comparisons (%llu pages)\n",
-                     u(T.b_downloads), u(T.b_download_pages), u(T.b_states), u(T.b_state_pages), u(T.b_reads), u(T.b_read_pages), T.b_ns / 1e6, u(T.b_compares), u(T.b_compare_pages));
+        std::fprintf(
+            stderr,
+            "[hw] target table (#80): %llu targets made, %llu grown, %llu dropped, at most %llu at once; GPU draws wrote %llu pages and took %llu valid pages from other targets\n",
+            u(T.t_made), u(T.t_grown), u(T.t_dropped), u(T.t_max), u(T.t_draw_pages), u(T.t_taken));
+        std::fprintf(
+            stderr,
+            "[hw] GS memory writes: %llu host uploads (%llu pages, %llu over a target), %llu local copies (%llu pages, %llu over a target), %llu draws left to the CPU renderer (%llu pages, %llu over a target); "
+            "%llu valid target pages invalidated; %llu pages loaded from GS memory into targets in %llu passes (%llu whose newest contents were in another target: a GPU conversion in a real run, #81)\n",
+            u(T.t_uploads), u(T.t_upload_pages), u(T.t_uploads_over), u(T.t_copies), u(T.t_copy_pages), u(T.t_copies_over), u(T.t_cpu_draws), u(T.t_cpu_pages), u(T.t_cpu_over),
+            u(T.t_invalidated), u(T.t_loaded), u(T.t_loads), u(T.t_loaded_other));
+        std::fprintf(
+            stderr,
+            "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",
+            u(T.t_copies_from), u(T.t_copies), u(T.t_downloads_from), u(T.t_downloads), u(T.t_tex_from), u(T.v_hashes), u(T.v_hash_pages), u(T.v_serials));
+        std::fprintf(
+            stderr,
+            "[hw] written back from the targets into GS memory (#84, #88): %llu downloads (%llu pages), %llu state saves (%llu pages), %llu reads for the CPU (#97: Z24 pages, local copies, transfers over drawn pages, draws left to the CPU renderer; %llu pages), %.1f ms in all with "
+            "%llu comparisons (%llu pages)\n",
+            u(T.b_downloads), u(T.b_download_pages), u(T.b_states), u(T.b_state_pages), u(T.b_reads), u(T.b_read_pages), T.b_ns / 1e6, u(T.b_compares), u(T.b_compare_pages));
         if (T.b_compares)
-            std::fprintf(stderr, "[hw] written-back pages against the CPU renderer's memory: colour %llu pixels, %llu exact, %llu within the tolerance, %llu beyond (worst %d per channel); "
-                                 "Z %llu values, %llu exact, %llu within the tolerance, %llu beyond\n",
-                         u(T.b_px), u(T.b_exact), u(T.b_near), u(T.b_far), T.b_worst, u(T.b_z_px), u(T.b_z_exact), u(T.b_z_near), u(T.b_z_far));
+            std::fprintf(
+                stderr,
+                "[hw] written-back pages against the CPU renderer's memory: colour %llu pixels, %llu exact, %llu within the tolerance, %llu beyond (worst %d per channel); "
+                "Z %llu values, %llu exact, %llu within the tolerance, %llu beyond\n",
+                u(T.b_px), u(T.b_exact), u(T.b_near), u(T.b_far), T.b_worst, u(T.b_z_px), u(T.b_z_exact), u(T.b_z_near), u(T.b_z_far));
         Totals::TableFrame prev{};
         for (const auto &f : T.table_frames) {
-            std::fprintf(stderr, "[hw]   frame %llu: %llu targets, %llu pages drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",
-                         u(f.frame), u(f.targets), u(f.draw_pages - prev.draw_pages), u(f.uploads - prev.uploads), u(f.uploads_over - prev.uploads_over), u(f.invalidated - prev.invalidated),
-                         u(f.loaded - prev.loaded), u(f.cpu_pages - prev.cpu_pages), u(f.hashes - prev.hashes), u(f.serials - prev.serials), u(f.tex_from - prev.tex_from));
+            std::fprintf(
+                stderr,
+                "[hw]   frame %llu: %llu targets, %llu pages drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",
+                u(f.frame), u(f.targets), u(f.draw_pages - prev.draw_pages), u(f.uploads - prev.uploads), u(f.uploads_over - prev.uploads_over),
+                u(f.invalidated - prev.invalidated), u(f.loaded - prev.loaded), u(f.cpu_pages - prev.cpu_pages), u(f.hashes - prev.hashes), u(f.serials - prev.serials),
+                u(f.tex_from - prev.tex_from));
             prev = f;
         }
         std::vector<const Target *> live;
@@ -1188,22 +1263,27 @@ int finish() {
         for (const Target *t : live) {
             std::uint32_t owned = 0;
             for (std::uint32_t p = 0; p < kPages; ++p) owned += g->owner[p] == t;
-            std::fprintf(stderr, "[hw]   %u %s %03X %u %02X %ux%u %u/%u/%u %llu\n", t->id, t->depth ? "Z" : "colour", t->bp / 32, t->bw, t->psm, t->w1, t->h1, t->pages.count(), t->valid.count(), owned,
-                         u(t->used));
+            std::fprintf(stderr, "[hw]   %u %s %03X %u %02X %ux%u %u/%u/%u %llu\n", t->id, t->depth ? "Z" : "colour", t->bp / 32, t->bw, t->psm, t->w1, t->h1, t->pages.count(),
+                         t->valid.count(), owned, u(t->used));
         }
         if (g->options.check_targets) {
             checkpoint();
-            std::fprintf(stderr, "[hw] target table against the reference (--hw-check-targets): %llu checks, %llu pages changed in GS memory, %llu MISSED by the table, %llu marked but unchanged, %llu with the WRONG OWNER; "
-                                 "%llu target pixels compared with GS memory before 1x draws, %llu DIFFER (%llu draws); %llu texture cache hits decoded again, %llu STALE\n",
-                         u(T.k_points), u(T.k_changed), u(T.k_missed), u(T.k_over), u(T.k_owner), u(T.k_px), u(T.k_px_bad), u(T.k_draws_bad), u(T.k_hits), u(T.k_stale));
+            std::fprintf(
+                stderr,
+                "[hw] target table against the reference (--hw-check-targets): %llu checks, %llu pages changed in GS memory, %llu MISSED by the table, %llu marked but unchanged, %llu with the WRONG OWNER; "
+                "%llu target pixels compared with GS memory before 1x draws, %llu DIFFER (%llu draws); %llu texture cache hits decoded again, %llu STALE\n",
+                u(T.k_points), u(T.k_changed), u(T.k_missed), u(T.k_over), u(T.k_owner), u(T.k_px), u(T.k_px_bad), u(T.k_draws_bad), u(T.k_hits), u(T.k_stale));
             for (const std::string &line : g->table_samples) std::fprintf(stderr, "[hw]   %s\n", line.c_str());
         }
     }
     if (T.mip_draws || T.mip_left)
-        std::fprintf(stderr, "[hw] mipmapped draws (#73): %llu drawn, %llu left to the CPU renderer (levels that are not an MTLTexture's); of %llu pixels in their rectangles the CPU renderer changed %llu, "
-                             "%llu differ by more than the tolerance, all but %llu of them at the alpha test's threshold (listed cause); worst %d; %llu Z values differ by more than 1 away from it\n",
-                     static_cast<unsigned long long>(T.mip_draws), static_cast<unsigned long long>(T.mip_left), static_cast<unsigned long long>(T.mip_pixels), static_cast<unsigned long long>(T.mip_changed),
-                     static_cast<unsigned long long>(T.mip_over + T.mip_aref), static_cast<unsigned long long>(T.mip_over), T.mip_worst, static_cast<unsigned long long>(T.mip_z_over));
+        std::fprintf(
+            stderr,
+            "[hw] mipmapped draws (#73): %llu drawn, %llu left to the CPU renderer (levels that are not an MTLTexture's); of %llu pixels in their rectangles the CPU renderer changed %llu, "
+            "%llu differ by more than the tolerance, all but %llu of them at the alpha test's threshold (listed cause); worst %d; %llu Z values differ by more than 1 away from it\n",
+            static_cast<unsigned long long>(T.mip_draws), static_cast<unsigned long long>(T.mip_left), static_cast<unsigned long long>(T.mip_pixels),
+            static_cast<unsigned long long>(T.mip_changed), static_cast<unsigned long long>(T.mip_over + T.mip_aref), static_cast<unsigned long long>(T.mip_over), T.mip_worst,
+            static_cast<unsigned long long>(T.mip_z_over));
     {
         settle("finish");
         submit(true);
@@ -1224,78 +1304,103 @@ int finish() {
         double passes = 0, other = 0, blits = 0, draws = 0, cbs = 0, calls = 0, dld = 0, dst = 0, old = 0, ost = 0;
         for (const Draws::FrameRec &f : g->frame_recs) {
             if (f.draws < 50) continue;  // frames that drew almost nothing are not the scene
-            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls, dld += f.draw_ld, dst += f.draw_st, old += f.other_ld, ost += f.other_st;
+            ms.push_back(f.gpu_ms), passes += f.draw_passes, other += f.other_passes, blits += f.blits, draws += f.draws, cbs += f.cbs, calls += f.calls, dld += f.draw_ld,
+                dst += f.draw_st, old += f.other_ld, ost += f.other_st;
         }
         et_report();
-        std::fprintf(stderr, "[hw] Z32 page rectangles (#92): %llu written inside a draw pass with the strips, %llu by a compute dispatch\n", static_cast<unsigned long long>(g->totals.z_inpass), static_cast<unsigned long long>(g->totals.z_compute));
+        std::fprintf(stderr, "[hw] Z32 page rectangles (#92): %llu written inside a draw pass with the strips, %llu by a compute dispatch\n",
+                     static_cast<unsigned long long>(g->totals.z_inpass), static_cast<unsigned long long>(g->totals.z_compute));
         if (!ms.empty()) {
             std::sort(ms.begin(), ms.end());
             double sum = 0;
             for (double v : ms) sum += v;
             const double n = static_cast<double>(ms.size());
-            std::fprintf(stderr, "[hw] frame recording (#86, #91): %zu frames with 50+ draws, per frame %.0f draws in %.0f draw calls, %.0f draw passes + %.0f other passes + %.0f blit encoders, %.2f command buffers; "
-                                 "draw passes ended by: target switch %.0f, depth change %.0f, blit %.0f, other pass %.0f per frame; GPU time per frame mean %.2f ms, median %.2f, p95 %.2f, max %.2f (scale %.2gx%.2g)%s\n",
-                         ms.size(), draws / n, calls / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2], ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x,
-                         g->options.scale_y, g->failed || g->async_failed ? ", WITH ERRORS" : "");
-            std::fprintf(stderr, "[hw] attachment traffic per frame (#92): draw passes load %.0f MB / store %.0f MB, other passes load %.0f MB / store %.0f MB; %.0f MB in all\n", dld / n / 1e6, dst / n / 1e6, old / n / 1e6, ost / n / 1e6,
-                         (dld + dst + old + ost) / n / 1e6);
+            std::fprintf(
+                stderr,
+                "[hw] frame recording (#86, #91): %zu frames with 50+ draws, per frame %.0f draws in %.0f draw calls, %.0f draw passes + %.0f other passes + %.0f blit encoders, %.2f command buffers; "
+                "draw passes ended by: target switch %.0f, depth change %.0f, blit %.0f, other pass %.0f per frame; GPU time per frame mean %.2f ms, median %.2f, p95 %.2f, max %.2f (scale %.2gx%.2g)%s\n",
+                ms.size(), draws / n, calls / n, passes / n, other / n, blits / n, cbs / n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, sum / n, ms[ms.size() / 2],
+                ms[static_cast<std::size_t>((ms.size() - 1) * 0.95)], ms.back(), g->options.scale_x, g->options.scale_y, g->failed || g->async_failed ? ", WITH ERRORS" : "");
+            std::fprintf(stderr, "[hw] attachment traffic per frame (#92): draw passes load %.0f MB / store %.0f MB, other passes load %.0f MB / store %.0f MB; %.0f MB in all\n",
+                         dld / n / 1e6, dst / n / 1e6, old / n / 1e6, ost / n / 1e6, (dld + dst + old + ost) / n / 1e6);
             std::vector<std::pair<std::string, std::pair<std::uint64_t, std::uint64_t>>> rows(g->traffic.begin(), g->traffic.end());
             std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.second > b.second.second; });
             double tot_frames = static_cast<double>(g->frame_recs.size());
             for (std::size_t i = 0; i < rows.size() && i < 8; ++i)
-                std::fprintf(stderr, "[hw]   %-60s %7.1f passes, %8.1f MB per frame\n", rows[i].first.c_str(), rows[i].second.first / tot_frames, rows[i].second.second / tot_frames / 1e6);
+                std::fprintf(stderr, "[hw]   %-60s %7.1f passes, %8.1f MB per frame\n", rows[i].first.c_str(), rows[i].second.first / tot_frames,
+                             rows[i].second.second / tot_frames / 1e6);
         }
         {
             const Draws::Atlas &A = g->atlas;
             const double nf = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
             std::string why;
             for (const auto &kv : A.why) why += " " + kv.first + " " + std::to_string(kv.second) + ",";
-            std::fprintf(stderr, "[hw] colour-tile loop schedule (#90, step 3)%s: %llu scratch slots in %llu epochs (%llu laps of the atlas), %llu strips and %llu conversions deferred, %llu scratch draws left "
-                                 "out of the atlas, %llu pixels read before a draw covered them; %llu settles (%.1f per frame) by:%s %llu copies of the atlas slot back into the scratch\n",
-                         A.enabled ? "" : " OFF", static_cast<unsigned long long>(A.slots), static_cast<unsigned long long>(A.epochs), static_cast<unsigned long long>(A.wraps),
-                         static_cast<unsigned long long>(A.strips), static_cast<unsigned long long>(A.convs), static_cast<unsigned long long>(A.ineligible), static_cast<unsigned long long>(A.uncovered),
-                         static_cast<unsigned long long>(A.settles), static_cast<double>(A.settles) / nf, why.c_str(), static_cast<unsigned long long>(A.copy_backs));
+            std::fprintf(
+                stderr,
+                "[hw] colour-tile loop schedule (#90, step 3)%s: %llu scratch slots in %llu epochs (%llu laps of the atlas), %llu strips and %llu conversions deferred, %llu scratch draws left "
+                "out of the atlas, %llu pixels read before a draw covered them; %llu settles (%.1f per frame) by:%s %llu copies of the atlas slot back into the scratch\n",
+                A.enabled ? "" : " OFF", static_cast<unsigned long long>(A.slots), static_cast<unsigned long long>(A.epochs), static_cast<unsigned long long>(A.wraps),
+                static_cast<unsigned long long>(A.strips), static_cast<unsigned long long>(A.convs), static_cast<unsigned long long>(A.ineligible),
+                static_cast<unsigned long long>(A.uncovered), static_cast<unsigned long long>(A.settles), static_cast<double>(A.settles) / nf, why.c_str(),
+                static_cast<unsigned long long>(A.copy_backs));
         }
         {
             const Draws::Tone &K = g->tone;
             std::string why;
             for (const auto &kv : K.why) why += " " + kv.first + " " + std::to_string(kv.second) + ",";
-            std::fprintf(stderr, "[hw] colour-tile loop as one pass (#128)%s: %llu runs, %llu tiles in %llu passes (%llu events not drawn), %llu runs ended half way through a tile, %llu draws "
-                                 "replayed (%llu lost); %llu first tiles rejected:%s\n",
-                         K.on ? "" : " OFF", static_cast<unsigned long long>(K.runs), static_cast<unsigned long long>(K.done), static_cast<unsigned long long>(K.passes),
-                         static_cast<unsigned long long>(K.events), static_cast<unsigned long long>(K.breaks), static_cast<unsigned long long>(K.replayed), static_cast<unsigned long long>(K.lost),
-                         static_cast<unsigned long long>(K.rejects), why.c_str());
+            std::fprintf(
+                stderr,
+                "[hw] colour-tile loop as one pass (#128)%s: %llu runs, %llu tiles in %llu passes (%llu events not drawn), %llu runs ended half way through a tile, %llu draws "
+                "replayed (%llu lost); %llu first tiles rejected:%s\n",
+                K.on ? "" : " OFF", static_cast<unsigned long long>(K.runs), static_cast<unsigned long long>(K.done), static_cast<unsigned long long>(K.passes),
+                static_cast<unsigned long long>(K.events), static_cast<unsigned long long>(K.breaks), static_cast<unsigned long long>(K.replayed),
+                static_cast<unsigned long long>(K.lost), static_cast<unsigned long long>(K.rejects), why.c_str());
         }
-        std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in command buffers that were waited for (checks, readbacks)%s\n", static_cast<unsigned long long>(T.pipelines), T.gpu_ms,
-                     g->failed || g->async_failed ? ", WITH ERRORS" : "");
+        std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in command buffers that were waited for (checks, readbacks)%s\n", static_cast<unsigned long long>(T.pipelines),
+                     T.gpu_ms, g->failed || g->async_failed ? ", WITH ERRORS" : "");
     }
-    std::fprintf(stderr,
-                 "[hw] state in the drawn primitives: blend %llu (PABE %llu), fog %llu, alpha test %llu (write on fail %llu), DATE %llu, frame mask %llu, Z test %llu (Z32 %llu, Z written %llu), "
-                 "CT16 %llu, CT24 %llu, FBA %llu, no colour clamp %llu, SCANMSK %llu, flat shading %llu\n",
-                 static_cast<unsigned long long>(T.f_abe), static_cast<unsigned long long>(T.f_pabe), static_cast<unsigned long long>(T.f_fog), static_cast<unsigned long long>(T.f_ate),
-                 static_cast<unsigned long long>(T.f_afail), static_cast<unsigned long long>(T.f_date), static_cast<unsigned long long>(T.f_mask), static_cast<unsigned long long>(T.f_z),
-                 static_cast<unsigned long long>(T.f_z32), static_cast<unsigned long long>(T.f_zlt), static_cast<unsigned long long>(T.f_ct16), static_cast<unsigned long long>(T.f_ct24),
-                 static_cast<unsigned long long>(T.f_fba), static_cast<unsigned long long>(T.f_noclamp), static_cast<unsigned long long>(T.f_scanmsk), static_cast<unsigned long long>(T.f_flat));
-    std::fprintf(stderr, "[hw] blends left to framebuffer fetch, by first cause (no DATE or frame mask): C = Ad %llu, PABE %llu, wrap %llu, CT16 %llu, equation with 1 + C %llu, As or FIX above 0x80 %llu\n",
-                 static_cast<unsigned long long>(T.why[0]), static_cast<unsigned long long>(T.why[1]), static_cast<unsigned long long>(T.why[2]), static_cast<unsigned long long>(T.why[3]),
-                 static_cast<unsigned long long>(T.why[4]), static_cast<unsigned long long>(T.why[5]));
+    std::fprintf(
+        stderr,
+        "[hw] state in the drawn primitives: blend %llu (PABE %llu), fog %llu, alpha test %llu (write on fail %llu), DATE %llu, frame mask %llu, Z test %llu (Z32 %llu, Z written %llu), "
+        "CT16 %llu, CT24 %llu, FBA %llu, no colour clamp %llu, SCANMSK %llu, flat shading %llu\n",
+        static_cast<unsigned long long>(T.f_abe), static_cast<unsigned long long>(T.f_pabe), static_cast<unsigned long long>(T.f_fog), static_cast<unsigned long long>(T.f_ate),
+        static_cast<unsigned long long>(T.f_afail), static_cast<unsigned long long>(T.f_date), static_cast<unsigned long long>(T.f_mask), static_cast<unsigned long long>(T.f_z),
+        static_cast<unsigned long long>(T.f_z32), static_cast<unsigned long long>(T.f_zlt), static_cast<unsigned long long>(T.f_ct16), static_cast<unsigned long long>(T.f_ct24),
+        static_cast<unsigned long long>(T.f_fba), static_cast<unsigned long long>(T.f_noclamp), static_cast<unsigned long long>(T.f_scanmsk),
+        static_cast<unsigned long long>(T.f_flat));
+    std::fprintf(
+        stderr,
+        "[hw] blends left to framebuffer fetch, by first cause (no DATE or frame mask): C = Ad %llu, PABE %llu, wrap %llu, CT16 %llu, equation with 1 + C %llu, As or FIX above 0x80 %llu\n",
+        static_cast<unsigned long long>(T.why[0]), static_cast<unsigned long long>(T.why[1]), static_cast<unsigned long long>(T.why[2]), static_cast<unsigned long long>(T.why[3]),
+        static_cast<unsigned long long>(T.why[4]), static_cast<unsigned long long>(T.why[5]));
     for (const auto &[key, n] : T.mask_fetch)
-        if (n * 20 >= T.v_fetch_mask) std::fprintf(stderr, "[hw] frame mask with fetch: PSM %02X FBMSK %08X: %llu draws\n", static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xFFFFFFFFu), static_cast<unsigned long long>(n));
-    std::fprintf(stderr, "[hw] colour draws: %llu blend in the pipeline (dual-source), %llu with framebuffer fetch (%llu for DATE, %llu for a frame mask the colour write mask cannot do, %llu for a blend it cannot do), %llu with neither; %llu use a colour write mask for a whole-channel FBMSK or RGB_ONLY\n",
-                 static_cast<unsigned long long>(T.v_fixed), static_cast<unsigned long long>(T.v_fetch), static_cast<unsigned long long>(T.v_fetch_date), static_cast<unsigned long long>(T.v_fetch_mask),
-                 static_cast<unsigned long long>(T.v_fetch_blend), static_cast<unsigned long long>(T.v_plain), static_cast<unsigned long long>(T.v_wmask));
+        if (n * 20 >= T.v_fetch_mask)
+            std::fprintf(stderr, "[hw] frame mask with fetch: PSM %02X FBMSK %08X: %llu draws\n", static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xFFFFFFFFu),
+                         static_cast<unsigned long long>(n));
+    std::fprintf(
+        stderr,
+        "[hw] colour draws: %llu blend in the pipeline (dual-source), %llu with framebuffer fetch (%llu for DATE, %llu for a frame mask the colour write mask cannot do, %llu for a blend it cannot do), %llu with neither; %llu use a colour write mask for a whole-channel FBMSK or RGB_ONLY\n",
+        static_cast<unsigned long long>(T.v_fixed), static_cast<unsigned long long>(T.v_fetch), static_cast<unsigned long long>(T.v_fetch_date),
+        static_cast<unsigned long long>(T.v_fetch_mask), static_cast<unsigned long long>(T.v_fetch_blend), static_cast<unsigned long long>(T.v_plain),
+        static_cast<unsigned long long>(T.v_wmask));
     if (T.checked) {
-        std::fprintf(stderr,
-                     "[hw] checked %llu draws at 1x: %llu pixels in the rectangles, %llu changed by the CPU renderer; %llu pixels differ at all, %llu beyond 2 per channel (8 on CT16): "
-                     "%llu where the hardware path agrees with the exact integer model (the CPU renderer's float rounding), %llu where the Z test is decided by a unit of Z (listed cause), %llu where a point-sampled texel is decided within 1/64 texel of its boundary, or the alpha test by a value within 1 of its threshold (listed cause), %llu where an interpolated colour, alpha or fog value sits within a thousandth under an integer and the shader's rounding takes the next one (listed cause), %llu DEFECTS (%llu coverage, %llu colour) in %llu draws; worst %d\n",
-                     static_cast<unsigned long long>(T.checked), static_cast<unsigned long long>(T.pixels), static_cast<unsigned long long>(T.changed), static_cast<unsigned long long>(T.any_diff),
-                     static_cast<unsigned long long>(T.noise + T.zlsb + T.uv_edge + T.interp_edge + T.defect), static_cast<unsigned long long>(T.noise), static_cast<unsigned long long>(T.zlsb), static_cast<unsigned long long>(T.uv_edge), static_cast<unsigned long long>(T.interp_edge), static_cast<unsigned long long>(T.defect),
-                     static_cast<unsigned long long>(T.defect_cover), static_cast<unsigned long long>(T.defect_rgb), static_cast<unsigned long long>(T.draws_bad), T.worst);
-        std::fprintf(stderr, "[hw] lines (a quad per line against the CPU renderer's DDA, no model): %llu pixels beyond the tolerance, %llu Z values\n", static_cast<unsigned long long>(T.line_bad),
-                     static_cast<unsigned long long>(T.line_z));
-        std::fprintf(stderr, "[hw] Z: %llu draws with the Z buffer on the frame, not compared; %llu pixels compared, %llu differ from the CPU renderer, beyond the tolerance (1; 512 for Z32): %llu agree with the model, %llu within 4 units, or a thousandth of the Z span of the triangle (rasteriser Z precision on slivers, listed cause), %llu decided by a texel at its boundary or the alpha test at its threshold (listed cause), %llu DEFECTS in %llu draws; worst %u\n",
-                     static_cast<unsigned long long>(T.z_aliased), static_cast<unsigned long long>(T.z_pixels), static_cast<unsigned long long>(T.z_diff1), static_cast<unsigned long long>(T.z_noise),
-                     static_cast<unsigned long long>(T.z_interp), static_cast<unsigned long long>(T.z_uv), static_cast<unsigned long long>(T.z_defect), static_cast<unsigned long long>(T.draws_z_bad), T.zworst);
+        std::fprintf(
+            stderr,
+            "[hw] checked %llu draws at 1x: %llu pixels in the rectangles, %llu changed by the CPU renderer; %llu pixels differ at all, %llu beyond 2 per channel (8 on CT16): "
+            "%llu where the hardware path agrees with the exact integer model (the CPU renderer's float rounding), %llu where the Z test is decided by a unit of Z (listed cause), %llu where a point-sampled texel is decided within 1/64 texel of its boundary, or the alpha test by a value within 1 of its threshold (listed cause), %llu where an interpolated colour, alpha or fog value sits within a thousandth under an integer and the shader's rounding takes the next one (listed cause), %llu DEFECTS (%llu coverage, %llu colour) in %llu draws; worst %d\n",
+            static_cast<unsigned long long>(T.checked), static_cast<unsigned long long>(T.pixels), static_cast<unsigned long long>(T.changed),
+            static_cast<unsigned long long>(T.any_diff), static_cast<unsigned long long>(T.noise + T.zlsb + T.uv_edge + T.interp_edge + T.defect),
+            static_cast<unsigned long long>(T.noise), static_cast<unsigned long long>(T.zlsb), static_cast<unsigned long long>(T.uv_edge),
+            static_cast<unsigned long long>(T.interp_edge), static_cast<unsigned long long>(T.defect), static_cast<unsigned long long>(T.defect_cover),
+            static_cast<unsigned long long>(T.defect_rgb), static_cast<unsigned long long>(T.draws_bad), T.worst);
+        std::fprintf(stderr, "[hw] lines (a quad per line against the CPU renderer's DDA, no model): %llu pixels beyond the tolerance, %llu Z values\n",
+                     static_cast<unsigned long long>(T.line_bad), static_cast<unsigned long long>(T.line_z));
+        std::fprintf(
+            stderr,
+            "[hw] Z: %llu draws with the Z buffer on the frame, not compared; %llu pixels compared, %llu differ from the CPU renderer, beyond the tolerance (1; 512 for Z32): %llu agree with the model, %llu within 4 units, or a thousandth of the Z span of the triangle (rasteriser Z precision on slivers, listed cause), %llu decided by a texel at its boundary or the alpha test at its threshold (listed cause), %llu DEFECTS in %llu draws; worst %u\n",
+            static_cast<unsigned long long>(T.z_aliased), static_cast<unsigned long long>(T.z_pixels), static_cast<unsigned long long>(T.z_diff1),
+            static_cast<unsigned long long>(T.z_noise), static_cast<unsigned long long>(T.z_interp), static_cast<unsigned long long>(T.z_uv),
+            static_cast<unsigned long long>(T.z_defect), static_cast<unsigned long long>(T.draws_z_bad), T.zworst);
         for (const std::string &s : g->samples) std::fprintf(stderr, "[hw]   %s\n", s.c_str());
     } else {
         std::fprintf(stderr, "[hw] scale %gx%g: no comparison (the targets are not synced from GS memory off 1x)\n", g->options.scale_x, g->options.scale_y);
@@ -1333,9 +1438,9 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
         gs::write(0x40, 0ull | (static_cast<std::uint64_t>(kWidth - 1) << 16) | (0ull << 32) | (static_cast<std::uint64_t>(kRows - 1) << 48));
         gs::write(0x18, 0);
         const std::uint32_t ztst = pick(4), atst = pick(8), afail = pick(4);
-        const std::uint64_t test = (pick(3) != 0 ? 1ull : 0ull) | (static_cast<std::uint64_t>(atst) << 1) | (static_cast<std::uint64_t>(pick(256)) << 4) | (static_cast<std::uint64_t>(afail) << 12) |
-                                   (static_cast<std::uint64_t>(pick(5) == 0) << 14) | (static_cast<std::uint64_t>(pick(2)) << 15) | (static_cast<std::uint64_t>(pick(4) != 0) << 16) |
-                                   (static_cast<std::uint64_t>(ztst) << 17);
+        const std::uint64_t test = (pick(3) != 0 ? 1ull : 0ull) | (static_cast<std::uint64_t>(atst) << 1) | (static_cast<std::uint64_t>(pick(256)) << 4) |
+                                   (static_cast<std::uint64_t>(afail) << 12) | (static_cast<std::uint64_t>(pick(5) == 0) << 14) | (static_cast<std::uint64_t>(pick(2)) << 15) |
+                                   (static_cast<std::uint64_t>(pick(4) != 0) << 16) | (static_cast<std::uint64_t>(ztst) << 17);
         gs::write(0x47, test);
         gs::write(0x42, pick(3) | (static_cast<std::uint64_t>(pick(3)) << 2) | (static_cast<std::uint64_t>(pick(3)) << 4) | (static_cast<std::uint64_t>(pick(3)) << 6) |
                             (static_cast<std::uint64_t>(pick(256)) << 32));
@@ -1357,9 +1462,10 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
             // A third of the textures read pages the draws wrote (#81): the frame's (at 0) or the Z buffer's (page 256), at a page or not.
             const std::uint32_t where = pick(6);
             const std::uint64_t tbp = where == 0 ? pick(15) * 32 + (pick(3) == 0 ? pick(32) : 0) : where == 1 ? 8192 + pick(15) * 32 : 1024 + pick(4096);
-            const std::uint64_t tex0 = tbp | (static_cast<std::uint64_t>(1 + pick(8)) << 14) | (static_cast<std::uint64_t>(tpsm) << 20) | (static_cast<std::uint64_t>(tw_log) << 26) |
-                                       (static_cast<std::uint64_t>(th_log) << 30) | (static_cast<std::uint64_t>(pick(2)) << 34) | (static_cast<std::uint64_t>(pick(4)) << 35) |
-                                       (static_cast<std::uint64_t>(cpsms[pick(4)]) << 51) | (static_cast<std::uint64_t>(pick(32)) << 56);
+            const std::uint64_t tex0 = tbp | (static_cast<std::uint64_t>(1 + pick(8)) << 14) | (static_cast<std::uint64_t>(tpsm) << 20) |
+                                       (static_cast<std::uint64_t>(tw_log) << 26) | (static_cast<std::uint64_t>(th_log) << 30) | (static_cast<std::uint64_t>(pick(2)) << 34) |
+                                       (static_cast<std::uint64_t>(pick(4)) << 35) | (static_cast<std::uint64_t>(cpsms[pick(4)]) << 51) |
+                                       (static_cast<std::uint64_t>(pick(32)) << 56);
             gs::write(0x06, tex0);
             const std::uint32_t wms = pick(4), wmt = pick(4);
             const auto region = [&](std::uint32_t mode, std::uint32_t log2, std::uint64_t &mn, std::uint64_t &mx) {
@@ -1382,8 +1488,8 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
                 // A CLUT load (#82) from the frame's pages, which draws may have written: CSM1 or CSM2, a 32- or 16-bit CLUT, through TEX2 (the CLUT fields of TEX0 only).
                 gs::write(0x1C, pick(5) | (static_cast<std::uint64_t>(pick(16)) << 6) | (static_cast<std::uint64_t>(pick(90)) << 12));
                 const std::uint64_t cbp = pick(15) * 32 + pick(32) * (pick(2) ? 1 : 0), cpsm = cpsms[pick(4)];
-                gs::write(0x16, (static_cast<std::uint64_t>(tpsm) << 20) | (cbp << 37) | (cpsm << 51) |
-                                    (static_cast<std::uint64_t>(pick(2)) << 55) | (static_cast<std::uint64_t>(pick(32)) << 56) | (1ull << 61));
+                gs::write(0x16, (static_cast<std::uint64_t>(tpsm) << 20) | (cbp << 37) | (cpsm << 51) | (static_cast<std::uint64_t>(pick(2)) << 55) |
+                                    (static_cast<std::uint64_t>(pick(32)) << 56) | (1ull << 61));
             }
         }
         gs::write(0x00, prim | (iip ? 0x8u : 0u) | (tme ? 0x10u : 0u) | (fge ? 0x20u : 0u) | (abe ? 0x40u : 0u) | (fst ? 0x100u : 0u));
@@ -1392,7 +1498,8 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
         const std::uint32_t zmax = zfmt == 0 ? 0xFFFFFFFFu : zfmt == 1 ? 0xFFFFFFu : 0xFFFFu;
         const std::uint64_t zbase = next() % (static_cast<std::uint64_t>(zmax) + 1);
         const std::uint32_t margin = pick(4) == 0 ? 24 : 0;
-        const std::uint32_t span_x = prim == 6 || prim == 1 || pick(2) ? 40 + pick(kWidth) : 8 + pick(30), span_y = prim == 6 || prim == 1 || pick(2) ? 20 + pick(kRows - 16) : 8 + pick(20);
+        const std::uint32_t span_x = prim == 6 || prim == 1 || pick(2) ? 40 + pick(kWidth) : 8 + pick(30),
+                            span_y = prim == 6 || prim == 1 || pick(2) ? 20 + pick(kRows - 16) : 8 + pick(20);
         const std::uint32_t ox = pick(kWidth - 20), oy = pick(kRows - 8);
         for (int i = 0; i < sends; ++i) {
             // RGBAQ: a random colour, and Q a float in [0.25, 4) (the divisor of S and T).
@@ -1420,4 +1527,3 @@ int selftest(unsigned count, std::uint32_t seed, const Options &o) {
 }
 
 }
-

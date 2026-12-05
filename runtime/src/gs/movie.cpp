@@ -159,9 +159,9 @@ void draw(const State &s, int needed) {
     double a = 0, b = 0, cc = 0, d = 0;
     float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
     double area = 0;
-    if ((type >= 3 && type <= 6) && tme && !fge && (tpsm == PSMCT32 || tpsm == PSMCT24) && (fpsm == PSMCT32 || fpsm == PSMCT24) && (tfx == 0 || tfx == 1) &&
-        (tex1 & 0x1E0u) == 0 && (!abe || (alpha & 0xFFu) == 0x44u) && !(s.pabe & 1u) && (!(test & 1u) || ((test >> 1) & 7u) == 1u) && !((test >> 14) & 1u) &&
-        (!((test >> 16) & 1u) || ztst == 1u) && ((static_cast<std::uint32_t>(c.clamp) & 3u) != 3u) && ((static_cast<std::uint32_t>(c.clamp >> 2) & 3u) != 3u)) {
+    if ((type >= 3 && type <= 6) && tme && !fge && (tpsm == PSMCT32 || tpsm == PSMCT24) && (fpsm == PSMCT32 || fpsm == PSMCT24) && (tfx == 0 || tfx == 1) && (tex1 & 0x1E0u) == 0 &&
+        (!abe || (alpha & 0xFFu) == 0x44u) && !(s.pabe & 1u) && (!(test & 1u) || ((test >> 1) & 7u) == 1u) && !((test >> 14) & 1u) && (!((test >> 16) & 1u) || ztst == 1u) &&
+        ((static_cast<std::uint32_t>(c.clamp) & 3u) != 3u) && ((static_cast<std::uint32_t>(c.clamp >> 2) & 3u) != 3u)) {
         const std::uint32_t ofx = static_cast<std::uint32_t>(c.xyoffset) & 0xFFFFu, ofy = static_cast<std::uint32_t>(c.xyoffset >> 32) & 0xFFFFu;
         const double tw = static_cast<double>(1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 26) & 0xFu));
         const double th = static_cast<double>(1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 30) & 0xFu));
@@ -201,8 +201,8 @@ void draw(const State &s, int needed) {
     Buffer *buf = nullptr;
     for (Buffer &e : g_buf)
         if (e.used && e.fbp == fbp) buf = &e;
-    const bool same = buf && buf->period == g_period && buf->tex0 == tex0 && buf->fbw == fbw && buf->psm == fpsm &&
-                      std::abs(buf->b - b) < 1.0 / 16 && std::abs(buf->d - d) < 1.0 / 16;
+    const bool same =
+        buf && buf->period == g_period && buf->tex0 == tex0 && buf->fbw == fbw && buf->psm == fpsm && std::abs(buf->b - b) < 1.0 / 16 && std::abs(buf->d - d) < 1.0 / 16;
     if (!same) {
         // A new copy into this buffer: its texture must have been uploaded since the last movie field read it.
         if (buf) buf->used = buf->complete = false;  // its earlier field is replaced, not cancelled
@@ -219,7 +219,8 @@ void draw(const State &s, int needed) {
             return static_cast<double>(wrap_coord(static_cast<int>(std::floor(t)), wm, size, lo, hi));
         };
         // A repeat that wraps inside the range would read the whole texture: not a field copy worth the check.
-        const bool wraps = (wms == 0 && std::floor(a * scx1 + b) - std::floor(a * scx0 + b) >= tw) || (wmt == 0 && std::floor(cc * (scy1 + 1) + d) - std::floor(cc * scy0 + d) >= th);
+        const bool wraps =
+            (wms == 0 && std::floor(a * scx1 + b) - std::floor(a * scx0 + b) >= tw) || (wmt == 0 && std::floor(cc * (scy1 + 1) + d) - std::floor(cc * scy0 + d) >= th);
         const double u0 = texel(a * scx0 + b, wms, tw, minu, maxu), u1 = texel(a * scx1 + b, wms, tw, minu, maxu);
         const double v0 = texel(cc * scy0 + d, wmt, th, minv, maxv), v1 = texel(cc * (scy1 + 1) + d, wmt, th, minv, maxv);
         if (!up || wraps || u0 > u1 || v0 > v1 || u1 >= 1024 || v1 >= 1024 ||
@@ -231,7 +232,10 @@ void draw(const State &s, int needed) {
         if (!buf) {
             buf = &g_buf[0];
             for (Buffer &e : g_buf)
-                if (!e.used) { buf = &e; break; }
+                if (!e.used) {
+                    buf = &e;
+                    break;
+                }
             // All four in use: the oldest period goes.
             if (buf->used)
                 for (Buffer &e : g_buf)
@@ -258,7 +262,8 @@ void draw(const State &s, int needed) {
     // Complete once the copy covers the scissor (pixel centres at whole coordinates, the top-left rule) and its primitives fill their bounding box
     // (a strip's first triangle alone has the whole quad as its box).
     const double box = (static_cast<double>(buf->x1) - buf->x0) * (static_cast<double>(buf->y1) - buf->y0);
-    const bool covers = buf->area >= box * 0.999 && buf->x0 <= static_cast<float>(scx0) && buf->x1 > static_cast<float>(scx1) && buf->y0 <= static_cast<float>(scy0) && buf->y1 > static_cast<float>(scy1);
+    const bool covers = buf->area >= box * 0.999 && buf->x0 <= static_cast<float>(scx0) && buf->x1 > static_cast<float>(scx1) && buf->y0 <= static_cast<float>(scy0) &&
+                        buf->y1 > static_cast<float>(scy1);
     if (covers) {
         if (!snapshot(*buf, c, abe)) {
             cancel(*buf);
@@ -308,8 +313,8 @@ int fields(const DisplaySource &src, Field (&out)[4]) {
     const std::uint32_t h = (src.height + 1) / 2;
     if (src.halved && src.bp % 32 == 0)
         for (const Buffer &b : g_buf)
-            if (b.used && b.complete && b.fbp == src.bp / 32 && b.fbw == src.bw && b.psm == src.psm && src.dbx >= b.sx0 && src.dby >= b.sy0 &&
-                src.dbx + src.width <= b.w && src.dby + h <= b.h)
+            if (b.used && b.complete && b.fbp == src.bp / 32 && b.fbw == src.bw && b.psm == src.psm && src.dbx >= b.sx0 && src.dby >= b.sy0 && src.dbx + src.width <= b.w &&
+                src.dby + h <= b.h)
                 shown = &b;
     if (!shown) {
         g_hist_n = 0;  // the movie is over, or something was drawn over it
@@ -324,8 +329,7 @@ int fields(const DisplaySource &src, Field (&out)[4]) {
         g_hist_n = std::min(4, g_hist_n + 1);
         Hist &e = g_hist[g_hist_at];
         e.px.resize(static_cast<std::size_t>(w) * h);
-        for (std::uint32_t y = 0; y < h; ++y)
-            std::memcpy(&e.px[static_cast<std::size_t>(y) * w], &shown->px[static_cast<std::size_t>(src.dby + y) * shown->w + src.dbx], w * 4u);
+        for (std::uint32_t y = 0; y < h; ++y) std::memcpy(&e.px[static_cast<std::size_t>(y) * w], &shown->px[static_cast<std::size_t>(src.dby + y) * shown->w + src.dbx], w * 4u);
         e.f = Field{shown->serial, parity, w, h, e.px.data()};
         ++g_stats.fields;
     }

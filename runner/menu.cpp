@@ -74,8 +74,7 @@ bool detect_portuguese() {
     bool pt = false;
     for (CFIndex i = 0, n = languages ? CFArrayGetCount(languages) : 0; i < n && !found; ++i) {
         char tag[64] = {};
-        if (CFStringGetCString(static_cast<CFStringRef>(CFArrayGetValueAtIndex(languages, i)), tag, sizeof tag, kCFStringEncodingUTF8))
-            pt = portuguese_tag(tag, found);
+        if (CFStringGetCString(static_cast<CFStringRef>(CFArrayGetValueAtIndex(languages, i)), tag, sizeof tag, kCFStringEncodingUTF8)) pt = portuguese_tag(tag, found);
     }
     if (languages) CFRelease(languages);
     return pt;
@@ -98,7 +97,7 @@ enum class Slot { empty, other, ready };
 
 Slot slot_state(int slot, std::string *when = nullptr) {
     if (!states_enabled()) return Slot::empty;
-    struct stat info {};
+    struct stat info{};
     if (stat(slot_file(slot, ".state").c_str(), &info) != 0) return Slot::empty;
     std::ifstream stamp(slot_file(slot, ".stamp"));
     const std::string saved((std::istreambuf_iterator<char>(stamp)), std::istreambuf_iterator<char>());
@@ -227,8 +226,7 @@ void load() {
     g_operation_slot.store(g_slot);
     g_operation_final = slot_file(g_slot, ".state");
     g_open.store(false);
-    if (ps2::request_state_operation(true, g_operation_final.c_str(), on_complete))
-        say(t("Carregando o slot ", "Loading slot ") + std::to_string(g_slot + 1));
+    if (ps2::request_state_operation(true, g_operation_final.c_str(), on_complete)) say(t("Carregando o slot ", "Loading slot ") + std::to_string(g_slot + 1));
     else say(t("Ocupado, tente de novo", "Busy, try again"), draw::Tone::warn);
     render();
 }
@@ -260,10 +258,11 @@ std::string effect_value(int value) { return value ? percent(value) : std::strin
 // One step of an effect's intensity, applied to the window pass at once with the other three.
 void step_effect(int &value, int step) {
     value = std::clamp(value + step * 10, 0, 100);
-    ps2::set_display_effects({static_cast<float>(g_sharpen) / 100.0f, static_cast<float>(g_vignette) / 100.0f, static_cast<float>(g_grain) / 100.0f,
-                              static_cast<float>(g_crt) / 100.0f});
+    ps2::set_display_effects(
+        {static_cast<float>(g_sharpen) / 100.0f, static_cast<float>(g_vignette) / 100.0f, static_cast<float>(g_grain) / 100.0f, static_cast<float>(g_crt) / 100.0f});
 }
 
+// clang-format off: the options table keeps one line per field group and its lambdas inline.
 const Option kOptions[] = {
     // Home: what a pause is usually for.
     {.section = kHome, .label_pt = "Continuar", .label_en = "Resume", .hint_pt = "Volta ao jogo de onde parou.",
@@ -460,6 +459,7 @@ const Option kOptions[] = {
      },
      .control_now = [] { return g_home_button == 1 ? draw::Control::accent : draw::Control::text; }},
 };
+// clang-format on
 
 const char *section_name(int section) {
     switch (section) {
@@ -543,8 +543,7 @@ void render() {
         // The keys of what the player holds: the controller's when one is connected.
         if (g_actions.pad_connected && g_actions.pad_connected())
             view.keys = {{"LB RB", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"A", "OK"}, {"B", t("Fechar", "Close")}};
-        else
-            view.keys = {{"Q E", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
+        else view.keys = {{"Q E", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
     }
     g_pixels.resize(static_cast<std::size_t>(width) * height);
     draw::render(view, width, height, g_pixels.data());
@@ -584,8 +583,9 @@ void show_wait_notice(int elapsed_seconds) {
     view.notice = true;
     view.brand = "GRAN TURISMO 4";
     view.title = t("Preparando os gráficos", "Preparing the graphics");
-    view.body = t("Este é o primeiro início com estes shaders, e o Mac está compilando os da GPU. Leva alguns minutos e só acontece desta vez: os próximos inícios abrem em segundos.",
-                  "This is the first start with these shaders, and the Mac is compiling the GPU's. It takes a few minutes and happens only this once: later starts open in seconds.");
+    view.body =
+        t("Este é o primeiro início com estes shaders, e o Mac está compilando os da GPU. Leva alguns minutos e só acontece desta vez: os próximos inícios abrem em segundos.",
+          "This is the first start with these shaders, and the Mac is compiling the GPU's. It takes a few minutes and happens only this once: later starts open in seconds.");
     char spent[64];
     std::snprintf(spent, sizeof spent, "%s %d:%02d", t("Tempo decorrido", "Time so far"), elapsed_seconds / 60, elapsed_seconds % 60);
     view.detail = spent;
@@ -630,7 +630,9 @@ void key(SDL_Scancode scancode) {
 void pad(SDL_GameControllerButton button) {
     switch (button) {
     case SDL_CONTROLLER_BUTTON_GUIDE: toggle(); return;
-    case SDL_CONTROLLER_BUTTON_B: if (g_open.load()) close(); return;
+    case SDL_CONTROLLER_BUTTON_B:
+        if (g_open.load()) close();
+        return;
     case SDL_CONTROLLER_BUTTON_A: key(SDL_SCANCODE_RETURN); return;
     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: key(SDL_SCANCODE_Q); return;
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: key(SDL_SCANCODE_E); return;

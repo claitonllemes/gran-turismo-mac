@@ -102,19 +102,29 @@ PS2_UNARY(pexeh, h, 8, t.h[(i & 4) | ((i & 3) == 0 ? 2 : (i & 3) == 2 ? 0 : (i &
 PS2_UNARY(pexew, w, 4, t.w[i == 0 ? 2 : i == 2 ? 0 : i])
 PS2_UNARY(prevh, h, 8, t.h[(i & 4) | (3 - (i & 3))])
 PS2_UNARY(prot3w, w, 4, t.w[i == 0 ? 1 : i == 1 ? 2 : i == 2 ? 0 : 3])
-PS2_UNARY(pext5, w, 4, ((t.w[i] & 0x1Fu) << 3) | (((t.w[i] >> 5) & 0x1Fu) << 11) |
-                           (((t.w[i] >> 10) & 0x1Fu) << 19) | (((t.w[i] >> 15) & 1u) << 31))
-PS2_UNARY(ppac5, w, 4, ((t.w[i] >> 3) & 0x1Fu) | (((t.w[i] >> 11) & 0x1Fu) << 5) |
-                           (((t.w[i] >> 19) & 0x1Fu) << 10) | (((t.w[i] >> 31) & 1u) << 15))
+PS2_UNARY(pext5, w, 4, ((t.w[i] & 0x1Fu) << 3) | (((t.w[i] >> 5) & 0x1Fu) << 11) | (((t.w[i] >> 10) & 0x1Fu) << 19) | (((t.w[i] >> 15) & 1u) << 31))
+PS2_UNARY(ppac5, w, 4, ((t.w[i] >> 3) & 0x1Fu) | (((t.w[i] >> 11) & 0x1Fu) << 5) | (((t.w[i] >> 19) & 0x1Fu) << 10) | (((t.w[i] >> 31) & 1u) << 15))
 
 #undef PS2_UNARY
 
-inline void psllh(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 8; ++i) d.h[i] = static_cast<std::uint16_t>(t.h[i] << (sa & 15)); }
-inline void psrlh(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 8; ++i) d.h[i] = static_cast<std::uint16_t>(t.h[i] >> (sa & 15)); }
-inline void psrah(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 8; ++i) d.sh[i] = static_cast<std::int16_t>(t.sh[i] >> (sa & 15)); }
-inline void psllw(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 4; ++i) d.w[i] = t.w[i] << (sa & 31); }
-inline void psrlw(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 4; ++i) d.w[i] = t.w[i] >> (sa & 31); }
-inline void psraw(Reg128 &d, const Reg128 &t, unsigned sa) { for (int i = 0; i < 4; ++i) d.sw[i] = t.sw[i] >> (sa & 31); }
+inline void psllh(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 8; ++i) d.h[i] = static_cast<std::uint16_t>(t.h[i] << (sa & 15));
+}
+inline void psrlh(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 8; ++i) d.h[i] = static_cast<std::uint16_t>(t.h[i] >> (sa & 15));
+}
+inline void psrah(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 8; ++i) d.sh[i] = static_cast<std::int16_t>(t.sh[i] >> (sa & 15));
+}
+inline void psllw(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 4; ++i) d.w[i] = t.w[i] << (sa & 31);
+}
+inline void psrlw(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 4; ++i) d.w[i] = t.w[i] >> (sa & 31);
+}
+inline void psraw(Reg128 &d, const Reg128 &t, unsigned sa) {
+    for (int i = 0; i < 4; ++i) d.sw[i] = t.sw[i] >> (sa & 31);
+}
 
 inline void psllvw(Reg128 &d, const Reg128 &s, const Reg128 &t) {
     const std::int64_t a = static_cast<std::int32_t>(t.w[0] << (s.w[0] & 31)), b = static_cast<std::int32_t>(t.w[2] << (s.w[2] & 31));
@@ -134,9 +144,7 @@ inline void psravw(Reg128 &d, const Reg128 &s, const Reg128 &t) {
     d.sd[1] = b;
 }
 
-inline std::uint32_t leading_sign_bits(std::uint32_t x) {
-    return static_cast<std::uint32_t>(std::countl_zero(static_cast<std::int32_t>(x) < 0 ? ~x : x)) - 1u;
-}
+inline std::uint32_t leading_sign_bits(std::uint32_t x) { return static_cast<std::uint32_t>(std::countl_zero(static_cast<std::int32_t>(x) < 0 ? ~x : x)) - 1u; }
 
 inline void plzcw(Reg128 &d, const Reg128 &s) {
     const std::uint32_t a = leading_sign_bits(s.w[0]), b = leading_sign_bits(s.w[1]);
@@ -160,25 +168,19 @@ inline void set_hilo(Cpu &c, int pipe, std::uint64_t value) {
     c.hi.sd[pipe] = sext32(static_cast<std::uint32_t>(value >> 32));
 }
 
-inline std::uint64_t hilo(const Cpu &c, int pipe) {
-    return (static_cast<std::uint64_t>(c.hi.w[pipe * 2]) << 32) | c.lo.w[pipe * 2];
-}
+inline std::uint64_t hilo(const Cpu &c, int pipe) { return (static_cast<std::uint64_t>(c.hi.w[pipe * 2]) << 32) | c.lo.w[pipe * 2]; }
 
 inline void mult(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) {
     set_hilo(c, pipe, static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(s)) * static_cast<std::int32_t>(t)));
 }
 
-inline void multu(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) {
-    set_hilo(c, pipe, static_cast<std::uint64_t>(s) * t);
-}
+inline void multu(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) { set_hilo(c, pipe, static_cast<std::uint64_t>(s) * t); }
 
 inline void madd(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) {
     set_hilo(c, pipe, hilo(c, pipe) + static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(s)) * static_cast<std::int32_t>(t)));
 }
 
-inline void maddu(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) {
-    set_hilo(c, pipe, hilo(c, pipe) + static_cast<std::uint64_t>(s) * t);
-}
+inline void maddu(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) { set_hilo(c, pipe, hilo(c, pipe) + static_cast<std::uint64_t>(s) * t); }
 
 inline void div(Cpu &c, int pipe, std::uint32_t s, std::uint32_t t) {
     const auto n = static_cast<std::int32_t>(s), m = static_cast<std::int32_t>(t);
@@ -310,35 +312,48 @@ inline void phmadh(Cpu &c, Reg128 &d, const Reg128 &s, const Reg128 &t, bool sub
     d = r;
 }
 
-inline std::int32_t sat32(std::int64_t v) {
-    return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(v);
-}
+inline std::int32_t sat32(std::int64_t v) { return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : static_cast<std::int32_t>(v); }
 
-inline std::int16_t sat16(std::int32_t v) {
-    return v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : static_cast<std::int16_t>(v);
-}
+inline std::int16_t sat16(std::int32_t v) { return v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : static_cast<std::int16_t>(v); }
 
 inline void pmfhl(const Cpu &c, Reg128 &d, unsigned mode) {
     Reg128 r = d;
     const Reg128 &lo = c.lo, &hi = c.hi;
     switch (mode) {
     case 0:
-        r.w[0] = lo.w[0]; r.w[1] = hi.w[0]; r.w[2] = lo.w[2]; r.w[3] = hi.w[2];
+        r.w[0] = lo.w[0];
+        r.w[1] = hi.w[0];
+        r.w[2] = lo.w[2];
+        r.w[3] = hi.w[2];
         break;
     case 1:
-        r.w[0] = lo.w[1]; r.w[1] = hi.w[1]; r.w[2] = lo.w[3]; r.w[3] = hi.w[3];
+        r.w[0] = lo.w[1];
+        r.w[1] = hi.w[1];
+        r.w[2] = lo.w[3];
+        r.w[3] = hi.w[3];
         break;
     case 2:
-        for (int i = 0; i < 2; ++i)
-            r.sd[i] = sat32(static_cast<std::int64_t>((static_cast<std::uint64_t>(hi.w[i * 2]) << 32) | lo.w[i * 2]));
+        for (int i = 0; i < 2; ++i) r.sd[i] = sat32(static_cast<std::int64_t>((static_cast<std::uint64_t>(hi.w[i * 2]) << 32) | lo.w[i * 2]));
         break;
     case 3:
-        r.h[0] = lo.h[0]; r.h[1] = lo.h[2]; r.h[2] = hi.h[0]; r.h[3] = hi.h[2];
-        r.h[4] = lo.h[4]; r.h[5] = lo.h[6]; r.h[6] = hi.h[4]; r.h[7] = hi.h[6];
+        r.h[0] = lo.h[0];
+        r.h[1] = lo.h[2];
+        r.h[2] = hi.h[0];
+        r.h[3] = hi.h[2];
+        r.h[4] = lo.h[4];
+        r.h[5] = lo.h[6];
+        r.h[6] = hi.h[4];
+        r.h[7] = hi.h[6];
         break;
     default:
-        r.sh[0] = sat16(lo.sw[0]); r.sh[1] = sat16(lo.sw[1]); r.sh[2] = sat16(hi.sw[0]); r.sh[3] = sat16(hi.sw[1]);
-        r.sh[4] = sat16(lo.sw[2]); r.sh[5] = sat16(lo.sw[3]); r.sh[6] = sat16(hi.sw[2]); r.sh[7] = sat16(hi.sw[3]);
+        r.sh[0] = sat16(lo.sw[0]);
+        r.sh[1] = sat16(lo.sw[1]);
+        r.sh[2] = sat16(hi.sw[0]);
+        r.sh[3] = sat16(hi.sw[1]);
+        r.sh[4] = sat16(lo.sw[2]);
+        r.sh[5] = sat16(lo.sw[3]);
+        r.sh[6] = sat16(hi.sw[2]);
+        r.sh[7] = sat16(hi.sw[3]);
         break;
     }
     d = r;

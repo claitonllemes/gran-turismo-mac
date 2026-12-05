@@ -31,10 +31,22 @@
 namespace {
 
 enum Button : std::uint16_t {
-    kSelect = 1u << 0, kL3 = 1u << 1, kR3 = 1u << 2, kStart = 1u << 3,
-    kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7,
-    kL2 = 1u << 8, kR2 = 1u << 9, kL1 = 1u << 10, kR1 = 1u << 11,
-    kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15,
+    kSelect = 1u << 0,
+    kL3 = 1u << 1,
+    kR3 = 1u << 2,
+    kStart = 1u << 3,
+    kUp = 1u << 4,
+    kRight = 1u << 5,
+    kDown = 1u << 6,
+    kLeft = 1u << 7,
+    kL2 = 1u << 8,
+    kR2 = 1u << 9,
+    kL1 = 1u << 10,
+    kR1 = 1u << 11,
+    kTriangle = 1u << 12,
+    kCircle = 1u << 13,
+    kCross = 1u << 14,
+    kSquare = 1u << 15,
 };
 
 struct KeyBinding {
@@ -50,11 +62,9 @@ struct PadBinding {
 };
 
 std::vector<KeyBinding> g_keys = {
-    {SDL_SCANCODE_UP, kUp},         {SDL_SCANCODE_DOWN, kDown},     {SDL_SCANCODE_LEFT, kLeft},
-    {SDL_SCANCODE_RIGHT, kRight},   {SDL_SCANCODE_Z, kCross},       {SDL_SCANCODE_X, kCircle},
-    {SDL_SCANCODE_A, kSquare},      {SDL_SCANCODE_S, kTriangle},    {SDL_SCANCODE_Q, kL1},
-    {SDL_SCANCODE_W, kR1},          {SDL_SCANCODE_1, kL2},          {SDL_SCANCODE_2, kR2},
-    {SDL_SCANCODE_RETURN, kStart},  {SDL_SCANCODE_BACKSPACE, kSelect},
+    {SDL_SCANCODE_UP, kUp},        {SDL_SCANCODE_DOWN, kDown},        {SDL_SCANCODE_LEFT, kLeft}, {SDL_SCANCODE_RIGHT, kRight}, {SDL_SCANCODE_Z, kCross}, {SDL_SCANCODE_X, kCircle},
+    {SDL_SCANCODE_A, kSquare},     {SDL_SCANCODE_S, kTriangle},       {SDL_SCANCODE_Q, kL1},      {SDL_SCANCODE_W, kR1},        {SDL_SCANCODE_1, kL2},    {SDL_SCANCODE_2, kR2},
+    {SDL_SCANCODE_RETURN, kStart}, {SDL_SCANCODE_BACKSPACE, kSelect},
 };
 
 constexpr SDL_GameControllerAxis kNoAxis = SDL_CONTROLLER_AXIS_INVALID;
@@ -65,23 +75,30 @@ constexpr SDL_GameControllerButton kNoButton = SDL_CONTROLLER_BUTTON_INVALID;
 // (#167). Outside a race the triggers are R2 and L2 whatever they are bound to (#168, poll_port). The launcher's
 // defaults (launcher/src/settings.rs, BUTTONS) are the same.
 std::vector<PadBinding> g_pad_buttons = {
-    {SDL_CONTROLLER_BUTTON_A, kNoAxis, kCross},          {SDL_CONTROLLER_BUTTON_B, kNoAxis, kCircle},
-    {SDL_CONTROLLER_BUTTON_X, kNoAxis, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kNoAxis, kTriangle},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kNoAxis, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kNoAxis, kR1},
-    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kCross}, {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERLEFT, kSquare},
-    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kNoAxis, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kNoAxis, kR3},
-    {SDL_CONTROLLER_BUTTON_BACK, kNoAxis, kSelect},      {SDL_CONTROLLER_BUTTON_START, kNoAxis, kStart},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, kNoAxis, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kNoAxis, kDown},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kNoAxis, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kNoAxis, kRight},
+    {SDL_CONTROLLER_BUTTON_A, kNoAxis, kCross},
+    {SDL_CONTROLLER_BUTTON_B, kNoAxis, kCircle},
+    {SDL_CONTROLLER_BUTTON_X, kNoAxis, kSquare},
+    {SDL_CONTROLLER_BUTTON_Y, kNoAxis, kTriangle},
+    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kNoAxis, kL1},
+    {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kNoAxis, kR1},
+    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kCross},
+    {kNoButton, SDL_CONTROLLER_AXIS_TRIGGERLEFT, kSquare},
+    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kNoAxis, kL3},
+    {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kNoAxis, kR3},
+    {SDL_CONTROLLER_BUTTON_BACK, kNoAxis, kSelect},
+    {SDL_CONTROLLER_BUTTON_START, kNoAxis, kStart},
+    {SDL_CONTROLLER_BUTTON_DPAD_UP, kNoAxis, kUp},
+    {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kNoAxis, kDown},
+    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kNoAxis, kLeft},
+    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kNoAxis, kRight},
 };
 
 constexpr struct {
     const char *name;
     std::uint16_t mask;
 } kButtonNames[] = {
-    {"select", kSelect}, {"l3", kL3},     {"r3", kR3},       {"start", kStart},       {"up", kUp},         {"right", kRight},
-    {"down", kDown},     {"left", kLeft}, {"l2", kL2},       {"r2", kR2},             {"l1", kL1},         {"r1", kR1},
-    {"triangle", kTriangle}, {"circle", kCircle}, {"cross", kCross}, {"square", kSquare},
+    {"select", kSelect}, {"l3", kL3}, {"r3", kR3}, {"start", kStart},       {"up", kUp},         {"right", kRight}, {"down", kDown},     {"left", kLeft}, {"l2", kL2},
+    {"r2", kR2},         {"l1", kL1}, {"r1", kR1}, {"triangle", kTriangle}, {"circle", kCircle}, {"cross", kCross}, {"square", kSquare},
 };
 
 std::string trim(const std::string &text) {
@@ -351,7 +368,7 @@ void poll() {
                                : e.window.event == SDL_WINDOWEVENT_HIDDEN       ? "hidden"
                                : e.window.event == SDL_WINDOWEVENT_SHOWN        ? "shown"
                                : e.window.event == SDL_WINDOWEVENT_CLOSE        ? "close requested"
-                                                                                 : nullptr;
+                                                                                : nullptr;
             if (what) std::fprintf(stderr, "[window] %s at %u ms, frontmost app %s\n", what, SDL_GetTicks(), runner::frontmost_app().c_str());
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) menu::refocus();
         }
@@ -493,8 +510,8 @@ struct SpeedTotals {
     ps2::PresentPacing pacing;
     ps2::RenderProfile render;
     static SpeedTotals now() {
-        return {process_cpu_seconds(), ps2::gpu_busy_ms(), ps2::thread_waited_ms(0), ps2::vu_thread_idle_ms(), ps2::thread_waited_ms(2),
-                g_paced_ms.load(), ps2::emulation_waits(), ps2::vu1_interpreted_calls(), ps2::present_pacing(), ps2::render_profile()};
+        return {process_cpu_seconds(), ps2::gpu_busy_ms(),     ps2::thread_waited_ms(0),     ps2::vu_thread_idle_ms(), ps2::thread_waited_ms(2),
+                g_paced_ms.load(),     ps2::emulation_waits(), ps2::vu1_interpreted_calls(), ps2::present_pacing(),    ps2::render_profile()};
     }
 };
 
@@ -522,8 +539,7 @@ void show_speed() {
     static std::uint64_t empty_before = 0;
     const std::uint64_t empty_now = g_audio_empty.load(std::memory_order_relaxed);
     char title[1024];
-    int used = std::snprintf(title, sizeof title,
-                             "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
+    int used = std::snprintf(title, sizeof title, "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
                              static_cast<double>(frames) / seconds, (after.cpu - before.cpu) / seconds * 100.0, pct(before.gpu, after.gpu),
                              pct(before.emu + before.paced, after.emu + after.paced), pct(w0.present_ms, w1.present_ms), pct(before.paced, after.paced),
                              pct(w0.vu_fence_ms, w1.vu_fence_ms), pct(w0.download_ms, w1.download_ms), pct(w0.ring_ms, w1.ring_ms));
@@ -531,9 +547,9 @@ void show_speed() {
         if (used > 0 && static_cast<std::size_t>(used) < sizeof title) used += std::snprintf(title + used, sizeof title - used, format, args...);
     };
     if (w1.state_ms > w0.state_ms) append(" state %.0f", pct(w0.state_ms, w1.state_ms));
-    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms (min %.0f empty %llu)", pct(before.vu, after.vu), pct(before.gs, after.gs),
-           rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(), queued, queued_min,
-           static_cast<unsigned long long>(empty_now - empty_before));
+    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms (min %.0f empty %llu)", pct(before.vu, after.vu),
+           pct(before.gs, after.gs), rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(),
+           queued, queued_min, static_cast<unsigned long long>(empty_now - empty_before));
     empty_before = empty_now;
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
     append("  clock %s", g_tick_locked.load(std::memory_order_relaxed) ? "display" : "audio");
@@ -644,8 +660,8 @@ void keep_awake() {
 
 }
 
-bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file,
-                 const std::string &options_path, const runner::Options &options, const ColorGrade &grade) {
+bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file, const std::string &options_path,
+                 const runner::Options &options, const ColorGrade &grade) {
     g_options_path = options_path;
     g_player_options = options;
     g_volume.store(options.volume);
@@ -657,7 +673,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     keep_awake();
     if (!controls.empty() && !load_controls(controls)) return false;
     const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
-    g_window = SDL_CreateWindow("Gran Turismo 4",SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
+    g_window = SDL_CreateWindow("Gran Turismo 4", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
