@@ -1,0 +1,498 @@
+// Frame recording (#86): command buffers, encoders, the staging arena, waits, and the per-encoder timing and wait reports.
+// Part of hwdraw (draw.hpp); what the draw_*.mm files share is in draw_state.hpp (#261).
+
+#include "draw_state.hpp"
+
+namespace ps2::gs::hwdraw::detail {
+
+id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
+    if (!buf || buf.length < bytes) buf = [g->device newBufferWithLength:std::max<std::size_t>(bytes, 1 << 20) options:MTLResourceStorageModeShared];
+    return buf;
+}
+
+// ---- Frame recording (#86) ----
+constexpr std::size_t kArenaBytes = 48u << 20;
+
+void end_encoders() {
+    Draws &D = *g;
+    if (D.rec_enc) [D.rec_enc endEncoding], D.rec_enc = nil;
+    if (D.rec_blit) [D.rec_blit endEncoding], D.rec_blit = nil;
+    if (D.rec_comp) [D.rec_comp endEncoding], D.rec_comp = nil;
+    D.rec_color = nil, D.rec_depth = nil;
+}
+
+// Running totals in microseconds for the speed line (`wait_totals`), read from another thread.
+std::atomic<std::uint64_t> g_wait_total_us{0}, g_sema_total_us{0};
+void add_wait(double ms) {
+    g_wait_frame_ms += ms;
+    g_wait_total_us.fetch_add(static_cast<std::uint64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
+
+// The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
+id<MTLCommandBuffer> cmd() {
+    Draws &D = *g;
+    if (!D.rec_cb) {
+        if (g_trace_waits) {
+            const auto t0 = std::chrono::steady_clock::now();
+            dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+            WaitStat &w = g_wait_stats["semaphore: 3 command buffers in flight"];
+            ++w.n;
+            w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            const double waited_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            add_wait(waited_ms);
+            g_sema_total_us.fetch_add(static_cast<std::uint64_t>(waited_ms * 1000.0), std::memory_order_relaxed);
+        } else {
+            dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+        }
+        D.slot = (D.slot + 1) % Draws::kSlots;
+        D.arena_off = 0;
+        D.rec_cb = [D.queue commandBuffer];
+        D.rec_cb.label = @"GS frame";
+        ++D.cb_seq;
+        D.et.encs[D.slot].clear();
+        ++D.cur.cbs;
+    }
+    return D.rec_cb;
+}
+
+// ---- Per-encoder timestamps (#94) ----
+// Reserves four samples (vertex start and end, fragment start and end) for the encoder about to be made in the current command buffer; -1 when sampling is off or the buffer is full.
+int et_next(Draws::ETime::Kind kind, std::string key) {
+    Draws &D = *g;
+    if (!D.et.on) return -1;
+    auto &v = D.et.encs[D.slot];
+    if (v.size() >= Draws::ETime::kCap) return ++D.et.unsampled, -1;
+    v.push_back({kind, std::move(key)});
+    return static_cast<int>((v.size() - 1) * 4);
+}
+
+void et_render(MTLRenderPassDescriptor *pass, Draws::ETime::Kind kind, std::string key) {
+    const int i = et_next(kind, std::move(key));
+    if (i < 0) return;
+    MTLRenderPassSampleBufferAttachmentDescriptor *a = pass.sampleBufferAttachments[0];
+    a.sampleBuffer = g->et.buf[g->slot];
+    a.startOfVertexSampleIndex = static_cast<NSUInteger>(i);
+    a.endOfVertexSampleIndex = static_cast<NSUInteger>(i + 1);
+    a.startOfFragmentSampleIndex = static_cast<NSUInteger>(i + 2);
+    a.endOfFragmentSampleIndex = static_cast<NSUInteger>(i + 3);
+}
+
+// Commits what is recorded. `wait_done`: the CPU needs the results.
+void submit(bool wait_done) {
+    Draws &D = *g;
+    flush_batch("submit");
+    D.brk[4] += D.rec_color != nil;
+    end_encoders();
+    D.since_commit = 0;
+    if (D.up_cb) {
+        // Ahead of the frame's own command buffer: the queue runs them in commit order.
+        if (D.up_blit) [D.up_blit endEncoding], D.up_blit = nil;
+        id<MTLCommandBuffer> ucb = D.up_cb;
+        D.up_cb = nil;
+        Draws *d = &D;
+        const std::uint64_t uno = D.frame_no;
+        [ucb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+            std::lock_guard<std::mutex> lock(d->rec_mutex);
+            if (b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
+            if (b.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] upload command buffer: %s\n", b.error.localizedDescription.UTF8String);
+                d->async_failed = true;
+            }
+        }];
+        [ucb commit];
+    }
+    if (!D.rec_cb) return;
+    eager_copies();
+    id<MTLCommandBuffer> cb = D.rec_cb;
+    D.rec_cb = nil;
+    Draws *d = &D;
+    const std::uint64_t no = D.frame_no;
+    std::vector<Draws::ETime::Enc> encs;
+    id<MTLCounterSampleBuffer> sbuf = nil;
+    if (D.et.on) encs = std::move(D.et.encs[D.slot]), D.et.encs[D.slot].clear(), sbuf = D.et.buf[D.slot];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        {
+            std::lock_guard<std::mutex> lock(d->rec_mutex);
+            const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
+            if (ms > 0) d->gpu_by_frame[no] += ms, d->gpu_iv[no].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
+            if (!encs.empty() && sbuf) {
+                // Resolved here, before the slot's semaphore is signalled, so the next command buffer of the slot cannot overwrite the samples.
+                NSData *data = [sbuf resolveCounterRange:NSMakeRange(0, encs.size() * 4)];
+                const auto *ts = data ? static_cast<const MTLCounterResultTimestamp *>(data.bytes) : nullptr;
+                auto &out = d->et.frames[no];
+                std::uint64_t lo = ~0ull, hi = 0;
+                const auto bad = [](std::uint64_t v) { return v == MTLCounterErrorValue || v == 0; };
+                for (std::size_t i = 0; ts && i < encs.size(); ++i) {
+                    std::uint64_t t[4] = {ts[4 * i].timestamp, ts[4 * i + 1].timestamp, ts[4 * i + 2].timestamp, ts[4 * i + 3].timestamp};
+                    if (bad(t[0]) || bad(t[3]) || t[3] < t[0]) continue;
+                    if (encs[i].kind == Draws::ETime::Draw || encs[i].kind == Draws::ETime::Pass) {
+                        if (bad(t[1])) t[1] = t[0];
+                        if (bad(t[2])) t[2] = t[0];
+                    } else {
+                        t[1] = t[0], t[2] = t[0];
+                    }
+                    out.push_back({encs[i].kind, encs[i].key, {t[0], t[1], t[2], t[3]}});
+                    lo = std::min(lo, t[0]), hi = std::max(hi, t[3]);
+                }
+                if (hi) d->et.cbs.push_back({no, ms, lo, hi, encs.size()});
+            }
+            if (b.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] command buffer: %s\n", b.error.localizedDescription.UTF8String);
+                d->async_failed = true;
+            }
+        }
+        dispatch_semaphore_signal(d->inflight);
+    }];
+    [cb commit];
+    D.recent.push_back({D.cb_seq, cb});
+    while (D.recent.size() > static_cast<std::size_t>(Draws::kSlots)) D.recent.pop_front();
+    if (wait_done) [cb waitUntilCompleted];
+}
+
+// The open command buffer records a write into `tex` (#105).
+void wrote(id<MTLTexture> tex) {
+    if (tex) g->wrote_at[(__bridge const void *)tex] = g->cb_seq;
+}
+
+// CPU-written bytes for a blit or a draw of the frame's command buffer.
+Staged stage_alloc(std::size_t bytes, bool flush) {
+    Draws &D = *g;
+    if (flush) flush_batch("staging copy");  // (a full arena submits, which flushes the batch itself)
+    cmd();
+    bytes = (bytes + 255) & ~static_cast<std::size_t>(255);
+    Staged s;
+    if (bytes <= kArenaBytes) {
+        if (D.arena_off + bytes > kArenaBytes) {
+            // Full: what is recorded goes now, and the next command buffer takes another slot.
+            submit(false);
+            cmd();
+        }
+        __strong id<MTLBuffer> &a = D.arena[D.slot];
+        if (!a) a = [D.device newBufferWithLength:kArenaBytes options:MTLResourceStorageModeShared];
+        s.buf = D.arena[D.slot], s.off = D.arena_off;
+        D.arena_off += bytes;
+    } else {
+        s.buf = [D.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+    }
+    s.ptr = static_cast<std::uint8_t *>(s.buf.contents) + s.off;
+    return s;
+}
+
+id<MTLBlitCommandEncoder> blit_enc(const char *why) {
+    Draws &D = *g;
+    flush_batch(why);
+    if (D.rec_blit) return D.rec_blit;
+    D.brk[2] += D.rec_color != nil;
+    end_encoders();
+    id<MTLCommandBuffer> cb = cmd();
+    if (const int i = et_next(Draws::ETime::Blit, std::string("blit: ") + why); i >= 0) {
+        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.rec_blit = [cb blitCommandEncoderWithDescriptor:bp];
+    } else {
+        D.rec_blit = [cb blitCommandEncoder];
+    }
+    ++D.cur.blits;
+    return D.rec_blit;
+}
+
+// The blit encoder of the frame's upload command buffer (#95): it does not end the open pass and is closed and committed by `submit`, ahead of the frame's command buffer. `cmd()` is
+// called first so the sample slot of the timestamps is the frame's.
+id<MTLBlitCommandEncoder> upload_enc() {
+    Draws &D = *g;
+    if (D.up_blit) return D.up_blit;
+    cmd();
+    if (!D.up_cb) {
+        D.up_cb = [D.queue commandBuffer];
+        D.up_cb.label = @"GS texture uploads";
+        ++D.cur.cbs;
+    }
+    if (const int i = et_next(Draws::ETime::Blit, "blit: texture upload (own command buffer)"); i >= 0) {
+        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.up_blit = [D.up_cb blitCommandEncoderWithDescriptor:bp];
+    } else {
+        D.up_blit = [D.up_cb blitCommandEncoder];
+    }
+    ++D.cur.blits;
+    return D.up_blit;
+}
+
+// Bytes of the attachments a pass loads (`load`) or stores (every format of the targets is 4 bytes a pixel): Metal moves the whole attachment, scissor or not (#92).
+std::uint64_t attachment_bytes(MTLRenderPassDescriptor *pass, bool load) {
+    std::uint64_t n = 0;
+    const auto add = [&](MTLRenderPassAttachmentDescriptor *a) {
+        if (!a.texture) return;
+        const bool hit = load ? a.loadAction == MTLLoadActionLoad : a.storeAction == MTLStoreActionStore;
+        if (hit) n += static_cast<std::uint64_t>(a.texture.width) * a.texture.height * 4;
+    };
+    add(pass.colorAttachments[0]);
+    add(pass.depthAttachment);
+    return n;
+}
+
+std::string pass_key(MTLRenderPassDescriptor *pass, const std::string &label) {
+    id<MTLTexture> c = pass.colorAttachments[0].texture, z = pass.depthAttachment.texture;
+    std::string k = label + ": ";
+    if (c) k += "colour " + std::to_string(c.width) + "x" + std::to_string(c.height);
+    if (c && z) k += " + ";
+    if (z) k += "depth " + std::to_string(z.width) + "x" + std::to_string(z.height);
+    return k;
+}
+
+void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::uint64_t bytes) {
+    const std::string k = pass_key(pass, label);
+    auto &e = g->traffic[k];
+    ++e.first, e.second += bytes;
+}
+
+// A compute encoder (page loads that write a region of a target without a pass over it); a later encoder ends it.
+id<MTLComputeCommandEncoder> comp_enc() {
+    Draws &D = *g;
+    flush_batch("compute");
+    if (D.rec_comp) return D.rec_comp;
+    D.brk[3] += D.rec_color != nil;
+    end_encoders();
+    id<MTLCommandBuffer> cb = cmd();
+    if (const int i = et_next(Draws::ETime::Compute, "compute: Z32 pages from GS memory"); i >= 0) {
+        MTLComputePassDescriptor *cp = [MTLComputePassDescriptor computePassDescriptor];
+        cp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+        cp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+        cp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+        D.rec_comp = [cb computeCommandEncoderWithDescriptor:cp];
+    } else {
+        D.rec_comp = [cb computeCommandEncoder];
+    }
+    D.rec_comp.label = @"Z32 pages from GS memory";
+    ++D.cur.other_passes;
+    return D.rec_comp;
+}
+
+// A render pass other than a draw pass (clears, page loads, conversions, snapshots); a later pass ends it.
+id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
+    Draws &D = *g;
+    flush_batch("other pass");
+    D.brk[3] += D.rec_color != nil;
+    end_encoders();
+    id<MTLCommandBuffer> cb = cmd();
+    if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
+    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
+    D.rec_enc.label = label;
+    wrote(pass.colorAttachments[0].texture), wrote(pass.depthAttachment.texture);
+    ++D.cur.other_passes;
+    D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
+    note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    return D.rec_enc;
+}
+
+// The pass draws go into: the same encoder while the attachments stay the same.
+id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth) {
+    Draws &D = *g;
+    if (D.rec_enc && D.rec_color == color && D.rec_depth == depth) return D.rec_enc;
+    if (D.rec_color) ++D.brk[D.rec_color != color ? 0 : 1];
+    end_encoders();
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = color;
+    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    if (depth) {
+        pass.depthAttachment.texture = depth;
+        pass.depthAttachment.loadAction = MTLLoadActionLoad;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+    }
+    id<MTLCommandBuffer> cb = cmd();
+    if (D.et.on) et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass"));
+    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
+    D.rec_enc.label = @"GS draws";
+    wrote(color), wrote(depth);
+    D.rec_color = color, D.rec_depth = depth;
+    ++D.cur.draw_passes;
+    D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
+    note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    return D.rec_enc;
+}
+
+// Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
+    flush_batch("page load or conversion");
+    return draw_enc_raw(color, depth);
+}
+
+void wait(id<MTLCommandBuffer> cb) {
+    const auto t0 = std::chrono::steady_clock::now();
+    submit(false);  // what is recorded goes first
+    const auto t1 = std::chrono::steady_clock::now();
+    [cb commit];
+    [cb waitUntilCompleted];
+    if (g_trace_waits) {
+        const auto t2 = std::chrono::steady_clock::now();
+        WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+        ++w.n;
+        w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count();
+        w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+        w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+        add_wait(std::chrono::duration<double, std::milli>(t2 - t0).count());
+        ++g_wait_frame_n;
+    }
+    if (cb.status == MTLCommandBufferStatusError) {
+        std::fprintf(stderr, "[hw] command buffer: %s\n", cb.error.localizedDescription.UTF8String);
+        g->failed = true;
+    }
+    const double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+    if (ms > 0) g->totals.gpu_ms += ms;
+}
+
+}  // namespace ps2::gs::hwdraw::detail
+
+namespace ps2::gs::hwdraw {
+
+// ---- Per-encoder timestamps report (#94) ----
+// Per frame with 50+ draws: the encoders are sorted by the end of their last stage, and each is charged the time from the previous encoder's end (or the frame's first start) to its own
+// end, so the charges add up to the frame's GPU time exactly. Apple GPUs overlap the vertex work of later passes with the fragment work of earlier ones, so a span from the start of
+// the vertex stage to the end of the fragment stage includes waiting; the fragment span (start to end of the fragment stage) is the nearest to the pass's own cost, and is printed apart.
+void et_report() {
+    Draws &D = *g;
+    if (!D.et.on) return;
+    MTLTimestamp cpu1 = 0, gpu1 = 0;
+    [D.device sampleTimestamps:&cpu1 gpuTimestamp:&gpu1];
+    // The CPU timestamp of sampleTimestamps is already in nanoseconds on this GPU (not mach ticks): checked against GPUEndTime - GPUStartTime below.
+    const double ns_per_tick = gpu1 > D.et.gpu0 ? static_cast<double>(cpu1 - D.et.cpu0) / static_cast<double>(gpu1 - D.et.gpu0) : 0.0;
+    if (ns_per_tick <= 0) {
+        std::fprintf(stderr, "[hw] encoder timestamps (#94): the GPU clock did not advance, no report\n");
+        return;
+    }
+    const double ms_per_tick = ns_per_tick * 1e-6;
+    struct Agg { Draws::ETime::Kind kind = Draws::ETime::Draw; double n = 0, charge = 0, frag = 0, vert = 0; };
+    std::map<std::string, Agg> by_key;
+    Agg by_kind[4];
+    double frames = 0, window = 0;
+    std::lock_guard<std::mutex> lock(D.rec_mutex);
+    for (const Draws::FrameRec &f : D.frame_recs) {
+        if (f.draws < 50) continue;
+        const auto it = D.et.frames.find(f.no);
+        if (it == D.et.frames.end() || it->second.empty()) continue;
+        std::vector<const Draws::ETime::Rec *> recs;
+        std::uint64_t first = ~0ull;
+        for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
+        std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[3] < b->t[3]; });
+        std::uint64_t prev = first;
+        for (const Draws::ETime::Rec *r : recs) {
+            const double charge = r->t[3] > prev ? static_cast<double>(r->t[3] - prev) * ms_per_tick : 0.0;
+            const double frag = static_cast<double>(r->t[3] - r->t[2]) * ms_per_tick, vert = static_cast<double>(r->t[1] - r->t[0]) * ms_per_tick;
+            for (Agg *a : {&by_key[r->key], &by_kind[r->kind]}) a->n += 1, a->charge += charge, a->frag += frag, a->vert += vert;
+            by_key[r->key].kind = r->kind;
+            prev = std::max(prev, r->t[3]);
+        }
+        window += static_cast<double>(prev - first) * ms_per_tick;
+        frames += 1;
+    }
+    if (frames == 0) {
+        std::fprintf(stderr, "[hw] encoder timestamps (#94): no frame with 50+ draws was sampled\n");
+        return;
+    }
+    double cb_ms = 0, cb_span = 0, cb_n = 0;
+    for (const Draws::ETime::Cb &c : D.et.cbs) cb_ms += c.cb_ms, cb_span += static_cast<double>(c.t1 - c.t0) * ms_per_tick, cb_n += 1;
+    std::fprintf(stderr, "[hw] encoder timestamps (#94): %.0f frames, first start to last end %.2f ms per frame; per command buffer GPUEndTime - GPUStartTime %.2f ms against first start to last end %.2f ms (%.0f command buffers); "
+                         "%llu encoders beyond the sample buffer; GPU clock %.3f ns per tick\n",
+                 frames, window / frames, cb_n ? cb_ms / cb_n : 0.0, cb_n ? cb_span / cb_n : 0.0, cb_n, static_cast<unsigned long long>(D.et.unsampled), ns_per_tick);
+    const char *kind_names[4] = {"draw passes", "other render passes", "compute", "blit encoders"};
+    for (int k = 0; k < 4; ++k)
+        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms\n", kind_names[k], by_kind[k].n / frames, by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames);
+    std::vector<std::pair<std::string, Agg>> rows(by_key.begin(), by_key.end());
+    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
+    for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
+        std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+}
+
+void wait_totals(double &all_ms, double &semaphore_ms) {
+    all_ms = static_cast<double>(g_wait_total_us.load(std::memory_order_relaxed)) / 1000.0;
+    semaphore_ms = static_cast<double>(g_sema_total_us.load(std::memory_order_relaxed)) / 1000.0;
+}
+
+void waits_report() {
+    if (!g) return;
+    if (g_trace_waits)
+        std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n", static_cast<unsigned long long>(g->totals.drawn),
+                     static_cast<unsigned long long>(g->totals.fast));
+    if (g_trace_waits)
+        std::fprintf(stderr, "[waits] write-backs (#105): %llu waited for all recorded work, %llu read on their own queue (%llu of them waited for the buffer that wrote the target: %.0f ms; the reads themselves %.0f ms), %llu read eager copies (%llu waited for the copy); %llu copies, %.1f MB per frame; %llu download refreshes put off to vblank (%llu waited there)\n",
+                     static_cast<unsigned long long>(g->totals.b_drained), static_cast<unsigned long long>(g->totals.b_own_queue), static_cast<unsigned long long>(g->totals.b_waited_writer), g->totals.b_writer_ns / 1e6, g->totals.b_own_ns / 1e6,
+                     static_cast<unsigned long long>(g->totals.b_from_copy), static_cast<unsigned long long>(g->totals.b_copy_waited), static_cast<unsigned long long>(g->totals.b_copies),
+                     g->totals.b_copy_bytes / 1048576.0 / std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size())),
+                     static_cast<unsigned long long>(g->totals.b_dl_deferred), static_cast<unsigned long long>(g->totals.b_dl_waited));
+    if (g_trace_waits) {
+        const double frames = std::max<double>(1.0, static_cast<double>(g_wait_per_frame.size()));
+        std::fprintf(stderr, "[waits] drawing thread waits on the GPU, per reason (%zu frames): count/frame, wall ms/frame (all of wait(): commit what is recorded, then the buffer), ms/frame after the commit, GPU ms/frame of the waited buffer itself\n", g_wait_per_frame.size());
+        std::vector<std::pair<std::string, WaitStat>> rows(g_wait_stats.begin(), g_wait_stats.end());
+        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.ns > b.second.ns; });
+        double tn = 0, tms = 0;
+        for (const auto &r : rows) {
+            std::fprintf(stderr, "[waits]   %-56s %7.2f  %7.3f ms  %7.3f ms  %6.3f ms   write_back in all %6.3f ms\n", r.first.c_str(), r.second.n / frames, r.second.ns / 1e6 / frames, r.second.own_ns / 1e6 / frames, r.second.gpu_ms / frames, r.second.wb_ns / 1e6 / frames);
+            tn += r.second.n, tms += r.second.ns / 1e6;
+        }
+        std::fprintf(stderr, "[waits]   total %.2f waits and %.3f ms per frame\n", tn / frames, tms / frames);
+        {
+            // The GPU's busy time: the union of the command buffers' intervals (the frames' and the uploads'), plus the waited buffers' own time.
+            submit(true);
+            std::vector<std::pair<double, double>> all;
+            {
+                std::lock_guard<std::mutex> lock(g->rec_mutex);
+                for (const auto &kv : g->gpu_iv) all.insert(all.end(), kv.second.begin(), kv.second.end());
+            }
+            std::sort(all.begin(), all.end());
+            double busy = 0, end = -1, first = all.empty() ? 0 : all.front().first, last = 0;
+            for (const auto &iv : all) {
+                busy += iv.second - std::max(iv.first, end) > 0 ? iv.second - std::max(iv.first, end) : 0;
+                end = std::max(end, iv.second);
+                last = std::max(last, iv.second);
+            }
+            std::fprintf(stderr, "[waits]   GPU busy %.2f ms per frame in %.1f command buffers per frame (%.0f ms between the first start and the last end), plus %.2f ms per frame in the waited buffers\n", busy / frames, all.size() / frames,
+                         last - first, g->totals.gpu_ms / frames);
+        }
+        std::vector<double> ms;
+        for (const auto &f : g_wait_per_frame) ms.push_back(f.first);
+        std::sort(ms.begin(), ms.end());
+        if (!ms.empty()) std::fprintf(stderr, "[waits]   wait ms per frame: p50 %.2f p90 %.2f max %.2f\n", ms[ms.size() / 2], ms[ms.size() * 9 / 10], ms.back());
+    }
+    // PS2_HW_ETIME=1 in a game run (#108): the per-encoder table of the frames drawn, as gs-replay prints it (`gs-replay --hw-game` matches the game's GPU time since #117).
+    if (g->et.on) {
+        settle("exit");
+        submit(true);
+        et_report();
+        const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
+        {
+            std::vector<std::pair<std::uint32_t, PxStat>> rows(g_px.begin(), g_px.end());
+            std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.px > b.second.px; });
+            const double sc = g->options.scale_x * g->options.scale_y;
+            std::fprintf(stderr, "[hw] primitive rectangles by frame buffer, per frame (GS pixels, bounding boxes; x%.2f at the scale): draws, Mpx, share that blends / textures / tests alpha / tests Z / tests DATE\n", sc);
+            for (std::size_t i = 0; i < rows.size() && i < 6; ++i) {
+                const PxStat &s = rows[i].second;
+                const double px = std::max<double>(1.0, static_cast<double>(s.px));
+                std::fprintf(stderr, "[hw]   fbp %03X  %7.0f draws  %7.2f Mpx   %3.0f%% %3.0f%% %3.0f%% %3.0f%% %3.0f%%\n", rows[i].first / 32, s.draws / n, s.px / n / 1e6, 100.0 * s.abe / px, 100.0 * s.tme / px,
+                             100.0 * s.ate / px, 100.0 * s.zte / px, 100.0 * s.date / px);
+            }
+        }
+        std::fprintf(stderr, "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n", n,
+                     g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
+    }
+    if (g_batch_census) {
+        if (!g->et.on) settle("exit"), submit(true);
+        const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
+        std::vector<std::pair<std::string, std::uint64_t>> rows(g->flushes.begin(), g->flushes.end());
+        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        double calls = 0, draws = 0, cbs = 0;
+        for (const Draws::FrameRec &f : g->frame_recs) calls += f.calls, draws += f.draws, cbs += f.cbs;
+        std::fprintf(stderr, "[hw] PS2_HW_BATCHES: draws %.1f, draw calls %.1f, command buffers %.1f per frame (%.0f frames); batches ended by, per frame:\n", draws / n, calls / n, cbs / n, n);
+        std::size_t sets = 0;
+        for (const auto &r : rows) {
+            if (r.first.rfind("state set: ", 0) == 0 && ++sets > 25) continue;
+            std::fprintf(stderr, "[hw]   %8.1f  %s\n", r.second / n, r.first.c_str());
+        }
+    }
+}
+
+}  // namespace ps2::gs::hwdraw

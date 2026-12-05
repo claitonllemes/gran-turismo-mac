@@ -5,6 +5,21 @@ must keep and what was already tried. Measurements, verification runs and the re
 issue named in each entry (`gh issue view <n>`); the long version of this file, with every number inline, is in git
 history before the commit that shortened it (#259).
 
+## Files (#261)
+
+- `draw.hpp` is hwdraw's interface; `draw_state.hpp` is private to the `draw*.mm` files: uniform layouts, `Cfg`, `PipeKey`,
+  `Target`, `Draws` and `g`, and the functions one file defines for the others. File-local code is in `hwdraw::detail`.
+- `draw.mm`: entry points (`start`, `before`/`after` with the checked runs' exact model, `vblank`, `transfer`,
+  downloads, `finish`, `selftest`). `draw_batch.mm`: `draw_metal`, `draw_fast`, batches, `pair_groups`, the atlas
+  schedule and `settle`. `draw_textures.mm`: texture decode and keys, `plan_texture`, `plan_clut`, CLUT loads, the
+  texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
+  `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
+  `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
+  loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto.mm` is the
+  `gs-replay --metal` prototype (#56) and colour LUT loop check.
+- A function another `draw*.mm` file calls is declared in `draw_state.hpp` under its file's heading; everything else
+  stays in its file.
+
 ## Platform decisions
 
 - Metal 3 floor (M1+/Apple7, macOS 14), its own `MTLDevice`, queue and `CAMetalLayer`. Metal 4 was rejected: its gains
@@ -17,7 +32,7 @@ history before the commit that shortened it (#259).
 - MSL is compiled at run time (`newLibraryWithSource`, worker thread) and pipelines are cached in a `MTLBinaryArchive`
   keyed by the source hash: the player's Mac has only the Command Line Tools, which have no `metal` compiler, so there
   is no offline `.metallib`. MSL stays in raw strings in the `.mm` files; `.metal` files embedded by CMake were judged
-  an editing convenience only (revisit for `draw.mm` if its MSL keeps growing).
+  an editing convenience only (revisit for `draw_shaders.mm` if its MSL keeps growing).
 - Design: ubershader plus specialised pipelines (no stutter), raw GS vertices in a shared ring converted in the vertex
   shader, per-axis internal scale (`PS2_SCALE` up to 6 or `6x5`).
 - GT4 runs 640x224 interlaced fields in menus and 640x448 progressive in races (`--progressive`); those are the game's

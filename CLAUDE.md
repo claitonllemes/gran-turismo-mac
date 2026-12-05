@@ -17,7 +17,7 @@ numbers, #17 and #45 hold the speed numbers.
 - Link sub-issues only through the API (`gh api repos/{owner}/{repo}/issues/<epic>/sub_issues`). Never write a
   "Sub-issues" list in the body of an epic or issue: GitHub already shows it.
 - A change that touches a file another session is editing waits for that session to commit. Check `git status` for
-  unknown modifications before editing shared files such as `runtime/src/gs/hw/draw.mm`.
+  unknown modifications before editing shared files such as `runtime/src/gs/hw/draw_state.hpp`.
 - The user verifies every change themself. Do not launch the launcher or the game, drive their UI or take
   screenshots to check a change unless the user asks for it: build it (and run the unit tests it touches), then hand
   it over saying it is not checked in the app.

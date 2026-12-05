@@ -1,0 +1,969 @@
+// Targets and pages: the target table, page loads from GS memory, conversions between targets, write-backs and the eager copies.
+// Part of hwdraw (draw.hpp); what the draw_*.mm files share is in draw_state.hpp (#261).
+
+#include "draw_state.hpp"
+
+namespace ps2::gs::hwdraw::detail {
+
+std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil(n * s))); }
+
+// A render target at the scale, private and without ShaderWrite or PixelFormatView: the GPU keeps it
+// compressed. Cleared when made; a larger one copies the old contents.
+id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_t h1, id<MTLTexture> old, std::uint32_t old_w1, std::uint32_t old_h1, bool z32) {
+    if (old) settle("grow");  // work waiting for the old texture is recorded before its contents are copied
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y) mipmapped:false];
+    // Colour and depth targets are also read by a shader: presenting reads the picture out of them (#87), textures and CLUTs are read from them (#81, #82). ShaderRead keeps the
+    // lossless compression; ShaderWrite would not.
+    d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> t = [g->device newTextureWithDescriptor:d];
+    MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+    if (format == MTLPixelFormatDepth32Float) {
+        p.depthAttachment.texture = t;
+        p.depthAttachment.loadAction = MTLLoadActionClear;
+        p.depthAttachment.clearDepth = 0.0;
+        p.depthAttachment.storeAction = MTLStoreActionStore;
+    } else {
+        p.colorAttachments[0].texture = t;
+        p.colorAttachments[0].loadAction = MTLLoadActionClear;
+        p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    }
+    pass_enc(p, @"Target clear");
+    if (old) {
+        id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
+        [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1)
+                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        wrote(t);
+    }
+    (void)old_w1;
+    (void)old_h1;
+    return t;
+}
+
+// The target for (base, width, format) with at least `rows` rows: made on first use, grown (the old contents copied) when a draw reaches past it.
+Target &target_for(std::unordered_map<std::uint64_t, Target> &map, std::uint64_t key, MTLPixelFormat format, bool depth, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
+                   std::uint32_t rows, bool z32) {
+    Draws &D = *g;
+    Target &t = map[key];
+    const std::uint32_t w1 = bw * 64;
+    // Whole pages of the format (64 rows for the 16-bit ones): a page the target holds is all in its texture, where textures read it (#81).
+    std::uint32_t pw, ph;
+    hwpages::page_dims(psm, pw, ph);
+    rows = std::min<std::uint32_t>((rows + ph - 1) / ph * ph, 4096);
+    if (!t.tex || t.h1 < rows) {
+        if (!t.tex) {
+            t.id = D.next_target++;
+            D.all_stale = true;
+            t.depth = depth, t.bp = bp, t.bw = bw, t.psm = psm;
+            ++D.totals.t_made;
+            D.totals.t_max = std::max<std::uint64_t>(D.totals.t_max, D.colors.size() + D.depths.size());
+        } else {
+            ++D.totals.t_grown;
+        }
+        t.tex = make_target(format, w1, std::max(rows, t.h1), t.tex, t.w1, t.h1, z32);
+        t.w1 = w1;
+        t.h1 = std::max(rows, t.h1);
+        t.pages = hwpages::pages_of(psm, bp, bw, 0, 0, t.w1 - 1, t.h1 - 1);
+    }
+    t.used = D.frame;
+    return t;
+}
+
+id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write) {
+    const int key = static_cast<int>(fn) * 2 + write;
+    __strong id<MTLDepthStencilState> &s = g->depth_states[key];
+    if (!s) {
+        MTLDepthStencilDescriptor *d = [[MTLDepthStencilDescriptor alloc] init];
+        d.depthCompareFunction = fn;
+        d.depthWriteEnabled = write;
+        s = [g->device newDepthStencilStateWithDescriptor:d];
+    }
+    return s;
+}
+
+// ---- The target table (#80) ----
+
+// The open command buffer's last work (#105): the eager targets it wrote are copied into their buffer of its arena slot. A slot's buffer is written again only by a command
+// buffer that waited, through the in-flight semaphore, for the one before it in that slot.
+constexpr std::size_t kEagerBytes = 4u << 20;
+void eager_copies() {
+    Draws &D = *g;
+    id<MTLBlitCommandEncoder> blit = nil;
+    each_target([&](Target &t) {
+        if (!t.eager || !t.tex) return;
+        const auto it = D.wrote_at.find((__bridge const void *)t.tex);
+        if (it == D.wrote_at.end() || it->second != D.cb_seq) return;
+        const NSUInteger w = t.tex.width, h = t.tex.height, bytes = w * h * 4;
+        Target::Copy &c = t.copies[D.slot];
+        if (!c.buf || c.buf.length < bytes) c.buf = [D.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+        if (!blit) blit = [D.rec_cb blitCommandEncoder], blit.label = @"Write-back copies";
+        [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:c.buf destinationOffset:0
+            destinationBytesPerRow:w * 4 destinationBytesPerImage:bytes];
+        c.tex = t.tex, c.seq = D.cb_seq;
+        ++D.totals.b_copies, D.totals.b_copy_bytes += bytes;
+    });
+    if (blit) [blit endEncoding];
+}
+
+void bump(const PageSet &pages) {
+    Draws &D = *g;
+    pages.each([&](std::uint32_t p) { D.serial[p] = ++D.clock; });
+}
+
+// GS memory and the shadow copy compared page by page (--hw-check-targets): every page that changed since the last check must have been marked by the event in between (one per
+// interval: a primitive, a transfer, a vblank), and its owner must be what that event made it.
+void checkpoint() {
+    Draws &D = *g;
+    if (!D.options.check_targets || D.shadow.empty()) return;
+    Totals &T = D.totals;
+    const std::uint8_t *m = memory();
+    PageSet changed;
+    for (std::uint32_t p = 0; p < kPages; ++p) {
+        const std::size_t at = static_cast<std::size_t>(p) * 8192;
+        if (std::memcmp(m + at, D.shadow.data() + at, 8192) != 0) {
+            changed.set(p);
+            std::memcpy(D.shadow.data() + at, m + at, 8192);
+        }
+    }
+    ++T.k_points;
+    T.k_changed += changed.count();
+    T.k_over += D.marked.without(changed).count();
+    const PageSet missed = changed.without(D.marked);
+    T.k_missed += missed.count();
+    if (missed.any() && D.table_samples.size() < 40) {
+        std::string pages;
+        missed.each([&](std::uint32_t p) { if (pages.size() < 80) pages += " " + std::to_string(p); });
+        D.table_samples.push_back("pages changed by " + D.event + " that no event marked:" + pages);
+    }
+    (changed & D.marked).each([&](std::uint32_t p) {
+        bool ok;
+        if (D.marked_gpu.test(p)) {
+            const Target *e = D.expect[p];
+            ok = e && D.owner[p] == e && e->valid.test(p) && e->pages.test(p);
+        } else {
+            ok = !D.owner[p];
+            each_target([&](Target &t) { ok = ok && !t.valid.test(p); });
+        }
+        if (!ok) {
+            ++T.k_owner;
+            if (D.table_samples.size() < 40) D.table_samples.push_back("page " + std::to_string(p) + " changed by " + D.event + " has the wrong owner afterwards");
+        }
+    });
+    D.marked = PageSet{};
+    D.marked_gpu = PageSet{};
+}
+
+// A draw on the GPU wrote `pages` in `t`: they are its now, and every other target loses them.
+void drawn(Target &t, const PageSet &pages) {
+    Draws &D = *g;
+    std::uint64_t taken = 0;
+    each_target([&](Target &u) {
+        if (&u == &t) return;
+        for (std::uint32_t i = 0; i < kPages / 64; ++i) {
+            const std::uint64_t x = u.valid.w[i] & pages.w[i];
+            taken += static_cast<std::uint64_t>(std::popcount(x));
+            u.valid.w[i] &= ~x;
+        }
+    });
+    D.totals.t_taken += taken;
+    t.valid |= pages;
+    pages.each([&](std::uint32_t p) { D.owner[p] = &t; });
+    D.synced.remove(pages);
+    bump(pages);
+    D.totals.t_draw_pages += pages.count();
+    if (D.options.check_targets) {
+        D.marked |= pages;
+        D.marked_gpu |= pages;
+        pages.each([&](std::uint32_t p) { D.expect[p] = &t; });
+    }
+}
+
+// GS memory took a write the targets do not have (a host upload, a local copy, a draw left to the CPU renderer): the pages are GS memory's again and no target holds them.
+// Returns how many valid target pages that invalidated.
+std::uint64_t memory_write(const PageSet &pages) {
+    Draws &D = *g;
+    std::uint64_t lost = 0;
+    each_target([&](Target &u) {
+        for (std::uint32_t i = 0; i < kPages / 64; ++i) {
+            const std::uint64_t x = u.valid.w[i] & pages.w[i];
+            lost += static_cast<std::uint64_t>(std::popcount(x));
+            u.valid.w[i] &= ~x;
+        }
+    });
+    pages.each([&](std::uint32_t p) { D.owner[p] = nullptr; });
+    D.synced.remove(pages);
+    bump(pages);
+    D.totals.t_invalidated += lost;
+    if (D.options.check_targets) {
+        D.marked |= pages;
+        D.marked_gpu.remove(pages);
+    }
+    return lost;
+}
+
+struct LoadArgs {
+    float sx, sy;
+    std::uint32_t ox, oy;
+    std::uint32_t stride, pad;
+};
+
+struct ConvArgs {
+    float sx, sy;
+    std::uint32_t bp, bw, psm, same, hi, pad;  // hi: the MSL's Conv::hi (#101)
+};
+
+void convert_pages(Target &t, const PageSet &pages);
+
+// A Z24 target does not keep GS memory's byte above its 24 bits (Depth32Float), which GT4 reads back through other formats (the Z buffer at page 0 as Z32, CT32 and CT16 in the
+// race: 0x80 and 0x84 there). Its pages are read from GS memory as before #81 (current while the CPU renderer draws too), not from the target; counted.
+bool keeps_no_high_byte(const Target *t) { return t && t->depth && t->psm == PSMZ24; }
+
+// With the CPU rasteriser out of the game path (#97) GS memory holds a page a target owns only as of the last write-back. The pages of `pages` that a Z24 target owns and GS memory
+// does not have are written back first (a GPU round trip, once: they are `synced` until a draw writes them again), so the CPU read that follows sees the Z the target drew and the
+// byte above it that GS memory kept. A replay with the CPU rasteriser has them already.
+// PS2_HW_STALE=1 (#97): a read of GS memory for pages a target owns and GS memory does not have (other than `self`, which loads them) is logged, the first 60 with their owner.
+void check_stale(const PageSet &pages, const char *what, const Target *self) {
+    static const bool on = std::getenv("PS2_HW_STALE") != nullptr;
+    if (!on) return;
+    Draws &D = *g;
+    static int logged = 0;
+    pages.each([&](std::uint32_t p) {
+        const Target *o = D.owner[p];
+        if (!o || o == self || D.synced.test(p)) return;
+        ++D.totals.stale_reads;
+        if (logged++ < 60)
+            std::fprintf(stderr, "[hw] STALE read of page %u (%s): owned by a %s target bp %X bw %u psm %02X, frame %llu draw %llu\n", p, what, o->depth ? "depth" : "colour", o->bp, o->bw, o->psm,
+                         static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws));
+    });
+}
+
+// `all` false: only the pages a Z24 target owns (the others a draw converts on the GPU). A texture that has one Z24 page is decoded whole from GS memory, so it takes all (#97).
+void z24_to_memory(const PageSet &pages, bool all) {
+    Draws &D = *g;
+    if (!D.options.cpu_off) return;
+    PageSet need;
+    std::vector<const Target *> z24s;
+    pages.each([&](std::uint32_t p) {
+        const Target *o = D.owner[p];
+        if (!o || !(all || keeps_no_high_byte(o)) || D.synced.test(p)) return;
+        need.set(p);
+        if (keeps_no_high_byte(o) && std::find(z24s.begin(), z24s.end(), o) == z24s.end()) z24s.push_back(o);
+    });
+    if (!need.any()) return;
+    // The colour-tile loop and its like read a Z24 target's pages one draw at a time, hundreds a frame, and each write-back is a wait for the GPU: the target's other pages that
+    // GS memory lacks come along (one wait; the Z buffer is not drawn again until the next scene).
+    if (!z24s.empty())
+        for (std::uint32_t p = 0; p < kPages; ++p)
+            if (!D.synced.test(p) && std::find(z24s.begin(), z24s.end(), D.owner[p]) != z24s.end()) need.set(p);
+    const bool own = !*D.why_read;
+    if (own) D.why_read = "Z24 pages of a texture or palette";
+    write_back(need, Back::Read);
+    if (own) D.why_read = "";
+}
+
+// Loads `want` (pages of `t` it does not hold) from GS memory into its texture at the scale: their pixels are decoded at 1x the way a checked draw stages them (frame_rgba, Z as
+// the depth attachment holds it) into a staging texture, and one pass draws each page under its own scissor, every target pixel reading the GS pixel it belongs to.
+// `count` false: a checked run's reseed (seed), not the table's load.
+void load_pages(Target &t, const PageSet &all, bool count) {
+    Draws &D = *g;
+    before_write(t, all);
+    // Pages another target owns are converted from it on the GPU (#81); GS memory's are loaded from it.
+    PageSet want, other;
+    all.each([&](std::uint32_t p) {
+        const Target *o = D.owner[p];
+        // A Z24 owner's pages go across on the GPU too: into a Z24 destination as they are (#99), into one that keeps the byte above its 24 bits with GS memory's (#101).
+        (o && o != &t ? other : want).set(p);
+    });
+    if (other.any()) convert_pages(t, other);
+    if (!want.any()) return;
+    {
+        // The destination is named only for PS2_HW_STALE's log (the waits report cuts the reason at " into "): no string is formatted per load otherwise (#100).
+        static const bool stale_log = std::getenv("PS2_HW_STALE") != nullptr;
+        char why[96] = "Z24 pages for a load";
+        if (stale_log) std::snprintf(why, sizeof why, "Z24 pages for a load into %s bp %X psm %02X", t.depth ? "depth" : "colour", t.bp, t.psm);
+        g->why_read = why;
+        z24_to_memory(want);
+        g->why_read = "";
+    }
+    check_stale(want, "page load", &t);
+    if (!D.deferred.empty() || D.atlas.dirty.any()) {
+        // Pages loaded from GS memory are written now: not over pages that waiting work reads or writes, nor the scratch the atlas holds.
+        if (pages_hit(D.def_w, want) || pages_hit(D.def_r, want) || pages_hit(D.def_cw, want) || want.intersects(D.atlas.dirty)) settle("load");
+    }
+    const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
+    std::uint32_t pw, ph;
+    page_dims(t.psm, pw, ph);
+    const std::uint32_t pr = hwpages::per_row(t.bw, pw);
+    struct R { std::uint32_t x0, y0, x1, y1; };
+    std::vector<R> rects;
+    std::uint32_t bx0 = ~0u, by0 = ~0u, bx1 = 0, by1 = 0;
+    hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+        if (!want.test(p)) return;
+        const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph;
+        const R r{x0, y0, std::min(x0 + pw, t.w1) - 1, std::min(y0 + ph, t.h1) - 1};
+        rects.push_back(r);
+        bx0 = std::min(bx0, r.x0), by0 = std::min(by0, r.y0), bx1 = std::max(bx1, r.x1), by1 = std::max(by1, r.y1);
+    });
+    if (rects.empty()) return;
+    const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas) {
+        // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
+        // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
+        struct ZR { std::uint32_t gx, gy, gw, off, X0, Y0, W, H; };
+        auto data = std::make_shared<std::vector<std::uint32_t>>();
+        auto zr = std::make_shared<std::vector<ZR>>();
+        const double dsx = D.options.scale_x, dsy = D.options.scale_y;
+        const std::uint32_t dzmax = z_max(t.psm);
+        for (const R &r : rects) {
+            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+            const std::uint32_t X0 = lo(r.x0, dsx), Y0 = lo(r.y0, dsy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, dsx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, dsy), static_cast<std::uint32_t>(t.tex.height));
+            if (X1 <= X0 || Y1 <= Y0) continue;
+            const std::uint32_t gw = r.x1 - r.x0 + 1;
+            zr->push_back({r.x0, r.y0, gw, static_cast<std::uint32_t>(data->size()), X0, Y0, X1 - X0, Y1 - Y0});
+            for (std::uint32_t y = r.y0; y <= r.y1; ++y)
+                for (std::uint32_t x = r.x0; x <= r.x1; ++x) data->push_back(read_pixel(t.psm, t.bp, t.bw, x, y) & dzmax);
+        }
+        want.each([&](std::uint32_t p) { D.def_w.set_run(p * 32u, 32); });  // whoever reads or writes these Z pages before the strips are recorded settles first
+        id<MTLTexture> ttex = t.tex, colour = D.hint_color;
+        D.deferred.push_back([data, zr, ttex, colour] {
+            Draws &D = *g;
+            @autoreleasepool {
+                const std::size_t words = data->size();
+                const Staged st = stage_alloc(words * 4);  // may submit: nothing is open yet
+                std::memcpy(st.ptr, data->data(), words * 4);
+                const double sx = D.options.scale_x, sy = D.options.scale_y;
+                const std::uint32_t cw = static_cast<std::uint32_t>(colour.width), ch = static_cast<std::uint32_t>(colour.height);
+                id<MTLRenderCommandEncoder> enc = nil;
+                std::vector<const ZR *> outside;
+                for (const ZR &z : *zr) {
+                    if (z.X0 + z.W > cw || z.Y0 + z.H > ch) {
+                        outside.push_back(&z);
+                        continue;
+                    }
+                    if (!enc) {
+                        enc = draw_enc(colour, nil);
+                        [enc setViewport:MTLViewport{0.0, 0.0, double(cw), double(ch), 0.0, 1.0}];
+                        [enc setDepthClipMode:MTLDepthClipModeClamp];
+                        [enc setRenderPipelineState:D.load_pso_zi];
+                        [enc setFragmentTexture:ttex atIndex:0];
+                        wrote(ttex);  // written by the shader (#105)
+                    }
+                    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
+                    [enc setFragmentBytes:&args length:sizeof args atIndex:0];
+                    [enc setFragmentBuffer:st.buf offset:st.off + static_cast<std::size_t>(z.off) * 4 atIndex:1];
+                    [enc setScissorRect:MTLScissorRect{z.X0, z.Y0, z.W, z.H}];
+                    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                    ++D.totals.z_inpass;
+                }
+                // The rectangles no pass of the strips can reach (copies of a page elsewhere in the target) are written at the end of this settle, all in one compute encoder.
+                if (!outside.empty()) {
+                    std::vector<ZR> out;
+                    for (const ZR *z : outside) out.push_back(*z);
+                    D.tail.push_back([data, out, ttex] {
+                        Draws &D = *g;
+                        @autoreleasepool {
+                            const Staged st = stage_alloc(data->size() * 4);
+                            std::memcpy(st.ptr, data->data(), data->size() * 4);
+                            const double sx = D.options.scale_x, sy = D.options.scale_y;
+                            id<MTLComputeCommandEncoder> ce = comp_enc();
+                            [ce setComputePipelineState:D.load_cs];
+                            [ce setTexture:ttex atIndex:0];
+                            wrote(ttex);
+                            for (const ZR &z : out) {
+                                const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), z.gx, z.gy, z.gw, 0};
+                                [ce setBytes:&args length:sizeof args atIndex:0];
+                                [ce setBuffer:st.buf offset:st.off + static_cast<std::size_t>(z.off) * 4 atIndex:1];
+                                const std::uint32_t rect[4] = {z.X0, z.Y0, z.W, z.H};
+                                [ce setBytes:rect length:sizeof rect atIndex:2];
+                                [ce dispatchThreads:MTLSizeMake(z.W, z.H, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+                                ++D.totals.z_compute;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        if (count) ++D.totals.t_loads, D.totals.t_loaded += want.count();
+        return;
+    }
+    const Staged load = stage_alloc(static_cast<std::size_t>(bw) * bh * 4);
+    std::uint32_t *dst = reinterpret_cast<std::uint32_t *>(load.ptr);
+    const std::uint32_t zmax = z_max(t.psm);
+    const double zdiv = z_div(t.psm);
+    for (const R &r : rects)
+        for (std::uint32_t y = r.y0; y <= r.y1; ++y)
+            for (std::uint32_t x = r.x0; x <= r.x1; ++x) {
+                std::uint32_t v;
+                if (kind == 0) v = target_rgba(t.psm, t.bp, t.bw, x, y);
+                else {
+                    const std::uint32_t z = read_pixel(t.psm, t.bp, t.bw, x, y) & zmax;
+                    if (kind == 1) v = z;
+                    else {
+                        const float f = static_cast<float>(z / zdiv);
+                        std::memcpy(&v, &f, 4);
+                    }
+                }
+                dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
+            }
+    if (kind == 1 && D.load_cs) {
+        D.totals.z_compute += rects.size();
+        id<MTLComputeCommandEncoder> ce = comp_enc();
+        [ce setComputePipelineState:D.load_cs];
+        const double csx = D.options.scale_x, csy = D.options.scale_y;
+        const LoadArgs cargs{static_cast<float>(csx), static_cast<float>(csy), bx0, by0, bw, 0};
+        [ce setBytes:&cargs length:sizeof cargs atIndex:0];
+        [ce setBuffer:load.buf offset:load.off atIndex:1];
+        [ce setTexture:t.tex atIndex:0];
+        wrote(t.tex);
+        for (const R &r : rects) {
+            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+            const std::uint32_t X0 = lo(r.x0, csx), Y0 = lo(r.y0, csy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, csx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, csy), static_cast<std::uint32_t>(t.tex.height));
+            if (X1 <= X0 || Y1 <= Y0) continue;
+            const std::uint32_t rect[4] = {X0, Y0, X1 - X0, Y1 - Y0};
+            [ce setBytes:rect length:sizeof rect atIndex:2];
+            [ce dispatchThreads:MTLSizeMake(X1 - X0, Y1 - Y0, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+        }
+        if (!count) return;
+        ++D.totals.t_loads;
+        D.totals.t_loaded += want.count();
+        return;
+    }
+    // A colour target's loads join the draw pass that follows them (same attachments); the others are passes of their own.
+    id<MTLRenderCommandEncoder> enc;
+    id<MTLRenderPipelineState> pso = D.load_pso[kind];
+    if (kind == 0) {
+        enc = draw_enc(t.tex, D.hint_depth);
+        if (D.hint_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
+    } else if (kind == 2 && D.hint_depth == t.tex && D.hint_color) {
+        enc = draw_enc(D.hint_color, t.tex);  // the draw's own depth target: its pass has both attachments
+        pso = D.load_pso_z;
+    } else {
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (kind == 2) {
+            pass.depthAttachment.texture = t.tex;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+        } else {
+            pass.colorAttachments[0].texture = t.tex;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        }
+        enc = pass_enc(pass, @"Pages from GS memory");
+    }
+    [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
+    [enc setDepthClipMode:MTLDepthClipModeClamp];
+    [enc setRenderPipelineState:pso];
+    if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
+    [enc setFragmentBuffer:load.buf offset:load.off atIndex:1];
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), bx0, by0, bw, 0};
+    [enc setFragmentBytes:&args length:sizeof args atIndex:0];
+    for (const R &r : rects) {
+        // Target pixel X belongs to GS pixel floor((X + 0.5) / scale).
+        const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+        const std::uint32_t X0 = lo(r.x0, sx), Y0 = lo(r.y0, sy);
+        const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+        if (X1 <= X0 || Y1 <= Y0) continue;
+        [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
+    if (!count) return;
+    ++D.totals.t_loads;
+    D.totals.t_loaded += want.count();
+}
+
+// Before a draw touches `touched` in `t`: the pages it does not hold are loaded from GS memory. Where another target owns one, the newest contents are that target's: GS memory
+// has them in a replay (the CPU renderer drew them too), a real run converts them on the GPU (#81); counted.
+void ensure(Target &t, const PageSet &touched) {
+    Draws &D = *g;
+    const PageSet need = (touched & t.pages).without(t.valid);
+    if (!need.any()) return;
+    need.each([&](std::uint32_t p) { D.totals.t_loaded_other += D.owner[p] && D.owner[p] != &t; });
+    load_pages(t, need);
+    t.valid |= need;
+}
+
+// ---- Pages back into GS memory (#84, #88) ----
+
+// The target pixel GS pixel x is read back from at scale s: the one at its centre, floor((x + 0.5) * s). load_pages maps that pixel back to x, so a page loaded from GS memory
+// and written back unchanged comes out the same at any scale. At 1x and odd scales it is the GS pixel's own sample; at 2x and 2.5x no target pixel samples the centre, so
+// textures and edges differ from what the GS draws at 1x whatever is read back (gs-replay --hw-states, pixels beyond the tolerance: menu 2x 41%, 2.5x 21%, 3x 0.9%; a bilinear
+// value at the centre gave 31%, 20% and 0.9% on the menu but 13% against 12% on the race at 2.5x, and the average of the pixels 30% at 3x, so neither was kept).
+std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) {
+    return std::min<std::uint32_t>(size - 1, static_cast<std::uint32_t>(std::floor((x + 0.5) * s)));
+}
+
+// The value GS memory holds for a target texel, as write_pixel takes it: the inverse of target_rgba (CT24 is the whole word: the target keeps GS memory's byte above the pixel
+// as its alpha, #81, and write_back writes it with PSMCT32; CT16 packs the 5-bit values) and of load_pages's Z (Depth32Float is Z / z_div, rounded down the way after()
+// compares it; Z32 is the integer itself).
+std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
+    if (!t.depth) {
+        switch (t.psm) {
+        case PSMCT16: case PSMCT16S:
+            return ((texel >> 3) & 0x1Fu) | (((texel >> 11) & 0x1Fu) << 5) | (((texel >> 19) & 0x1Fu) << 10) | ((texel & 0x80000000u) ? 0x8000u : 0u);
+        default: return texel;
+        }
+    }
+    if (t.psm == PSMZ32) return texel;
+    float f;
+    std::memcpy(&f, &texel, 4);
+    return std::min<std::uint32_t>(z_max(t.psm), static_cast<std::uint32_t>(std::max(0.0, std::floor(static_cast<double>(f) * z_div(t.psm) + 0.001))));
+}
+
+// Writes the pages of `want` that a target owns, and that GS memory does not have yet, back into GS memory at 1x. One blit per page from the target's texture at the scale into a
+// shared buffer, one wait, then each GS pixel takes the target pixel at its centre (back_at) through write_pixel. The owner keeps the pages (its texture still has them at the
+// scale; #81/#83 read them there) and they become `synced`: the next download of them reads GS memory with no GPU wait until a draw writes them again. Compare writes nothing and
+// counts how the pixels differ from GS memory (in gs-replay the CPU renderer keeps it current). Returns the pages read back.
+std::uint32_t write_back(const PageSet &want, Back why) {
+    Draws &D = *g;
+    Totals &T = D.totals;
+    settle("write back");
+    std::vector<Target *> owners;
+    want.each([&](std::uint32_t p) {
+        Target *t = D.owner[p];
+        if (t && !D.synced.test(p) && std::find(owners.begin(), owners.end(), t) == owners.end()) owners.push_back(t);
+    });
+    if (owners.empty()) return 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    struct Piece {
+        Target *t;
+        std::uint32_t x0, y0, x1, y1;  // GS pixels, inclusive
+        std::uint32_t X0, Y0, W, H;    // the texture's rectangle
+        std::size_t at;
+        std::uint32_t page;
+        const std::uint32_t *src = nullptr;  // the rectangle's first texel and the row stride in texels: in the read-back buffer, or in the target's eager copy (#105)
+        std::uint32_t stride = 0;
+    };
+    std::vector<Piece> pieces;
+    std::size_t bytes = 0;
+    PageSet done;
+    for (Target *t : owners) {
+        std::uint32_t pw, ph;
+        page_dims(t->psm, pw, ph);
+        const std::uint32_t pr = hwpages::per_row(t->bw, pw), tw = static_cast<std::uint32_t>(t->tex.width), th = static_cast<std::uint32_t>(t->tex.height);
+        hwpages::each_logical(t->psm, t->bw, t->bp, 0, 0, t->w1 - 1, t->h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+            if (!want.test(p) || D.owner[p] != t || D.synced.test(p)) return;
+            Piece c{t, (logical % pr) * pw, (logical / pr) * ph, 0, 0, 0, 0, 0, 0, bytes, p};
+            c.x1 = std::min(c.x0 + pw, t->w1) - 1, c.y1 = std::min(c.y0 + ph, t->h1) - 1;
+            c.X0 = back_at(c.x0, sx, tw), c.Y0 = back_at(c.y0, sy, th);
+            c.W = back_at(c.x1, sx, tw) - c.X0 + 1, c.H = back_at(c.y1, sy, th) - c.Y0 + 1;
+            bytes += static_cast<std::size_t>(c.W) * c.H * 4;
+            pieces.push_back(c);
+            done.set(p);
+        });
+    }
+    if (pieces.empty()) return 0;
+    @autoreleasepool {
+        id<MTLBuffer> buf = scratch(D.back_pages, bytes);
+        if (g_trace_waits) {
+            g_wait_reason = why == Back::Read ? std::string("read: ") + std::string(D.why_read, std::strstr(D.why_read, " into ") ? std::strstr(D.why_read, " into ") - D.why_read : std::strlen(D.why_read))
+                                              : why == Back::Download ? "download" : why == Back::State ? "state" : "compare";
+        }
+        // (#105) The newest frame command buffer that wrote a texture read here. Written in the open one: what is recorded is committed and the read waits for all of it, as
+        // before. Written in a committed one: only that buffer is waited for (none if it is done), and the read goes on its own queue, so the work after it keeps running.
+        std::uint64_t need = 0;
+        for (const Piece &c : pieces)
+            if (const auto it = D.wrote_at.find((__bridge const void *)c.t->tex); it != D.wrote_at.end()) need = std::max(need, it->second);
+        const bool open = D.rec_cb && need == D.cb_seq;
+        // Every target read has an eager copy made after its last write: wait for the newest of those copies (if not done) and read them, no GPU work.
+        std::uint64_t copied = 0;
+        bool from_copies = !open;
+        for (Piece &c : pieces) {
+            if (!from_copies) break;
+            const auto it = D.wrote_at.find((__bridge const void *)c.t->tex);
+            const std::uint64_t last = it == D.wrote_at.end() ? 0 : it->second;
+            const Target::Copy *best = nullptr;
+            for (const Target::Copy &k : c.t->copies)
+                if (k.buf && k.tex == c.t->tex && k.seq >= last && (!best || k.seq < best->seq)) best = &k;
+            if (!best) {
+                from_copies = false;
+                break;
+            }
+            const std::uint32_t tw = static_cast<std::uint32_t>(c.t->tex.width);
+            c.src = static_cast<const std::uint32_t *>(best->buf.contents) + static_cast<std::size_t>(c.Y0) * tw + c.X0, c.stride = tw;
+            copied = std::max(copied, best->seq);
+        }
+        for (Target *t : owners)
+            if (why == Back::Read || why == Back::Download) t->eager = t->eager || static_cast<std::size_t>(t->tex.width) * t->tex.height * 4 <= kEagerBytes;
+        const auto record = [&](id<MTLCommandBuffer> cb) {
+            cb.label = @"Write back";
+            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+            for (const Piece &c : pieces)
+                [blit copyFromTexture:c.t->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.X0, c.Y0, 0) sourceSize:MTLSizeMake(c.W, c.H, 1) toBuffer:buf
+                    destinationOffset:c.at destinationBytesPerRow:c.W * 4 destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
+            [blit endEncoding];
+        };
+        if (from_copies) {
+            const auto w0 = std::chrono::steady_clock::now();
+            for (const auto &r : D.recent)
+                if (r.first >= copied) {
+                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_copy_waited;
+                    break;
+                }
+            ++T.b_from_copy;
+            if (g_trace_waits) {
+                const auto w1 = std::chrono::steady_clock::now();
+                WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+                ++w.n;
+                w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
+                ++g_wait_frame_n;
+            }
+        } else if (open) {
+            id<MTLCommandBuffer> cb = [D.queue commandBuffer];
+            record(cb);
+            wait(cb);
+            ++T.b_drained;
+        } else {
+            const auto w0 = std::chrono::steady_clock::now();
+            for (const auto &r : D.recent)
+                if (r.first >= need) {
+                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_waited_writer;
+                    break;
+                }
+            const auto wm = std::chrono::steady_clock::now();
+            T.b_writer_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(wm - w0).count();
+            id<MTLCommandBuffer> cb = [D.back_queue commandBuffer];
+            record(cb);
+            [cb commit];
+            [cb waitUntilCompleted];
+            ++T.b_own_queue;
+            T.b_own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wm).count();
+            if (cb.status == MTLCommandBufferStatusError) {
+                std::fprintf(stderr, "[hw] write-back command buffer: %s\n", cb.error.localizedDescription.UTF8String);
+                D.failed = true;
+            }
+            if (g_trace_waits) {
+                const auto w1 = std::chrono::steady_clock::now();
+                WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
+                ++w.n;
+                w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(w1 - w0).count();
+                w.gpu_ms += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+                add_wait(std::chrono::duration<double, std::milli>(w1 - w0).count());
+                ++g_wait_frame_n;
+            }
+        }
+    }
+    const std::uint8_t *base = static_cast<const std::uint8_t *>(D.back_pages.contents);
+    for (Piece &c : pieces)
+        if (!c.src) c.src = reinterpret_cast<const std::uint32_t *>(base + c.at), c.stride = c.W;
+    for (const Piece &c : pieces) {
+        const Target &t = *c.t;
+        const std::uint32_t tw = static_cast<std::uint32_t>(t.tex.width), th = static_cast<std::uint32_t>(t.tex.height);
+        const bool ct16 = !t.depth && (t.psm == PSMCT16 || t.psm == PSMCT16S), z32 = t.depth && t.psm == PSMZ32;
+        std::uint32_t page_far = 0, page_diff = 0;
+        int page_worst = 0;
+        for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
+            const std::uint32_t *row = c.src + static_cast<std::size_t>(back_at(y, sy, th) - c.Y0) * c.stride;
+            for (std::uint32_t x = c.x0; x <= c.x1; ++x) {
+                const std::uint32_t texel = row[back_at(x, sx, tw) - c.X0];
+                if (why != Back::Compare) {
+                    write_pixel(!t.depth && t.psm == PSMCT24 ? PSMCT32 : t.psm, t.bp, t.bw, x, y, memory_value(t, texel));
+                    continue;
+                }
+                // Against the CPU renderer's GS memory, with after()'s tolerances: 2 per channel (8 for CT16's 5-bit channels, alpha not for CT24), Z within 1 (512 for Z32).
+                int d = 0;
+                if (!t.depth) {
+                    const std::uint32_t ref = frame_rgba(t.psm, t.bp, t.bw, x, y);
+                    for (int ch = 0; ch < (t.psm == PSMCT24 ? 24 : 32); ch += 8)
+                        d = std::max(d, std::abs(static_cast<int>((texel >> ch) & 255u) - static_cast<int>((ref >> ch) & 255u)));
+                    ++T.b_px;
+                    T.b_exact += d == 0, T.b_near += d > 0 && d <= (ct16 ? 8 : 2), T.b_far += d > (ct16 ? 8 : 2);
+                    T.b_worst = std::max(T.b_worst, d);
+                    page_diff += d != 0, page_far += d > (ct16 ? 8 : 2), page_worst = std::max(page_worst, d);
+                } else {
+                    const std::uint32_t ref = read_pixel(t.psm, t.bp, t.bw, x, y) & z_max(t.psm), v = memory_value(t, texel);
+                    const std::uint32_t dz = v > ref ? v - ref : ref - v;
+                    ++T.b_z_px;
+                    T.b_z_exact += dz == 0, T.b_z_near += dz && dz <= (z32 ? 512u : 1u), T.b_z_far += dz > (z32 ? 512u : 1u);
+                    page_diff += dz != 0, page_far += dz > (z32 ? 512u : 1u), page_worst = std::max<int>(page_worst, static_cast<int>(std::min<std::uint32_t>(dz, 1u << 30)));
+                }
+            }
+        }
+        if (why == Back::Compare && page_diff && std::getenv("PS2_HW_COMPARE_LOG"))
+            std::fprintf(stderr, "[hw] frame %llu page %u (%s bp %X bw %u psm %02X): %u pixels differ, %u beyond the tolerance, worst %d\n", static_cast<unsigned long long>(g->frame), c.page,
+                         t.depth ? "depth" : "colour", t.bp, t.bw, t.psm, page_diff, page_far, page_worst);
+    }
+    const std::uint32_t n = done.count();
+    T.b_ns += static_cast<std::uint64_t>(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count());
+    if (why == Back::Compare) {
+        ++T.b_compares, T.b_compare_pages += n;
+        return n;
+    }
+    D.synced |= done;
+    if (g_trace_waits) g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason].wb_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (why == Back::Download) ++T.b_downloads, T.b_download_pages += n;
+    else if (why == Back::Read) {
+        ++T.b_reads, T.b_read_pages += n;
+        static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
+        if (log) {
+            std::string list;
+            done.each([&](std::uint32_t p) { if (list.size() < 90) list += " " + std::to_string(p); });
+            std::fprintf(stderr, "[hw] write-back for a CPU read, frame %llu draw %llu: %u pages%s (%s)\n", static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(T.draws), n, list.c_str(), D.why_read);
+        }
+    }
+    else ++T.b_states, T.b_state_pages += n;
+    g_readbacks.fetch_add(1, std::memory_order_relaxed);
+    // The pages changed by the write-back (the GPU's pixels where they differ from the CPU renderer's) are no event's for --hw-check-targets.
+    if (D.options.check_targets && !D.shadow.empty()) done.each([&](std::uint32_t p) { std::memcpy(D.shadow.data() + static_cast<std::size_t>(p) * 8192, memory() + static_cast<std::size_t>(p) * 8192, 8192); });
+    return n;
+}
+
+// At vblank: targets whose pages all went elsewhere (page overlap) and that were not drawn in the frame, and targets that own no page (GS memory has all they hold) and were not
+// drawn for a second, are dropped.
+void drop_targets() {
+    Draws &D = *g;
+    for (auto *map : {&D.colors, &D.depths})
+        for (auto it = map->begin(); it != map->end();) {
+            Target &t = it->second;
+            bool owns = false;
+            for (std::uint32_t p = 0; p < kPages && !owns; ++p) owns = D.owner[p] == &t;
+            if (t.used != D.frame && (!t.valid.any() || (!owns && t.used + 60 < D.frame))) {
+                ++D.totals.t_dropped;
+                it = map->erase(it);
+                D.all_stale = true;
+            } else {
+                ++it;
+            }
+        }
+}
+
+// ---- Textures and CLUTs from pages the GPU drew (#81, #82) ----
+//
+// The texels and CLUT entries of a draw are read where their newest contents are. Pages GS memory has (uploads) are decoded on the CPU as before; pages a target owns are read in
+// that target by the shader, through GS addresses (the texture's swizzle, then the inverse swizzle of the target's format), at the scale, with the conversions of the texture's
+// format (32 to 16 bits, the bytes and nibbles of T8/T4/T8H/T4HL/T4HH, TEXA) and the palette in the same pass: no decode pass, no copy, no CPU round trip (the #75 spike's design,
+// which the pass count favours over a compute decode into a staging texture). A CLUT load from pages a target owns keeps each entry's GS address in that target, and the shader
+// reads the entry there; only when the target is about to be drawn over while those entries are live are they copied into a 512 x 1 snapshot (before_write). A draw that reads
+// the target it draws into reads a copy of the region it reads, made in its command buffer before the pass.
+
+// The MSL's source kind of a target.
+std::uint32_t src_kind(const Target &t) {
+    if (!t.depth) return t.psm == PSMCT16 ? 1u : t.psm == PSMCT16S ? 2u : 0u;
+    switch (t.psm) {
+    case PSMZ32: return 3u;
+    case PSMZ24: return 4u;
+    case PSMZ16: return 5u;
+    default: return 6u;
+    }
+}
+
+SrcUniforms src_of(const Target &t) {
+    return {t.bp, t.bw, src_kind(t), static_cast<std::uint32_t>(t.tex.width), static_cast<std::uint32_t>(t.tex.height), static_cast<float>(g->options.scale_x),
+            static_cast<float>(g->options.scale_y), 0, 0};
+}
+
+// The bindings of the three sources (the MSL's sf, su and sd arrays): each texture in the array of its kind, dummies elsewhere.
+void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const __strong id<MTLTexture> *tex) {
+    Draws &D = *g;
+    for (int i = 0; i < 3; ++i) {
+        const std::uint32_t k = src[i].kind;
+        const bool z = k >= 4 && k <= 6;
+        [enc setFragmentTexture:(tex[i] && k != 3 && !z) ? tex[i] : D.dummy_f atIndex:2 + i];
+        [enc setFragmentTexture:(tex[i] && k == 3) ? tex[i] : D.dummy_tex atIndex:5 + i];
+        [enc setFragmentTexture:(tex[i] && z) ? tex[i] : D.dummy_d atIndex:8 + i];
+    }
+}
+
+// The pixel layout class of a target: targets of one class at the same base and width hold each GS pixel at the same place.
+int layout_class(const Target &t) {
+    switch (t.psm) {
+    case PSMCT16: return 1;
+    case PSMCT16S: return 2;
+    case PSMZ32: case PSMZ24: return 3;
+    case PSMZ16: return 4;
+    case PSMZ16S: return 5;
+    default: return 0;
+    }
+}
+
+// Pages that other targets own, converted into `t` from them on the GPU (#81): one pass, a draw per page under its scissor, each target pixel reading its GS pixel's address in
+// the owner. In a checked run the owners' pages are loaded again from GS memory first, so that --hw-check-targets compares the conversion itself.
+// One owner's part of a page conversion (#81): its source binding, the scissor rectangles in the destination, and for a Z24 owner GS memory's bytes above (#101).
+struct ConvPer {
+    ViewUniforms w{};
+    ConvArgs a{};
+    __strong id<MTLTexture> tex = nil;
+    std::vector<MTLScissorRect> rects;
+    std::shared_ptr<std::vector<std::uint32_t>> hb;  // the MSL's high-byte buffer (Conv::hi)
+};
+
+// Records a conversion: into `ttex` in a pass of its own or the draw pass being prepared (hint_depth / hint_color), or (`strip_pass`, a Z32 destination) inside the strips' pass
+// over `hint_color`, writing the integer Z from the fragment as fs_load_z32 does.
+void record_conv(const std::vector<ConvPer> &per, int kind, id<MTLTexture> ttex, id<MTLTexture> hint_depth, id<MTLTexture> hint_color, bool strip_pass) {
+    Draws &D = *g;
+    @autoreleasepool {
+        // The high bytes go into the arena first: staging may submit, and nothing is open yet.
+        std::vector<Staged> st(per.size());
+        for (std::size_t i = 0; i < per.size(); ++i)
+            if (per[i].hb) {
+                st[i] = stage_alloc(per[i].hb->size() * 4);
+                std::memcpy(st[i].ptr, per[i].hb->data(), per[i].hb->size() * 4);
+            }
+        id<MTLRenderCommandEncoder> enc;
+        id<MTLRenderPipelineState> pso = D.conv_pso[kind];
+        double vw = ttex.width, vh = ttex.height;
+        if (strip_pass) {
+            enc = draw_enc(hint_color, nil);
+            pso = D.conv_pso_zi;
+            vw = hint_color.width, vh = hint_color.height;
+            [enc setFragmentTexture:ttex atIndex:0];
+            wrote(ttex);  // written by the shader (#105)
+        } else if (kind == 0) {
+            enc = draw_enc(ttex, hint_depth);
+            if (hint_depth) pso = D.conv_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
+        } else if (kind == 2 && hint_depth == ttex && hint_color) {
+            enc = draw_enc(hint_color, ttex);
+            pso = D.conv_pso_z;
+        } else {
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (kind == 2) {
+                pass.depthAttachment.texture = ttex;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+            } else {
+                pass.colorAttachments[0].texture = ttex;
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            }
+            enc = pass_enc(pass, @"Pages from another target");
+        }
+        [enc setViewport:MTLViewport{0.0, 0.0, vw, vh, 0.0, 1.0}];
+        [enc setDepthClipMode:MTLDepthClipModeClamp];
+        [enc setRenderPipelineState:pso];
+        if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
+        [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
+        const std::uint32_t zero[4] = {};
+        [enc setFragmentBytes:zero length:sizeof zero atIndex:4];
+        for (std::size_t i = 0; i < per.size(); ++i) {
+            const ConvPer &u = per[i];
+            if (u.rects.empty()) continue;
+            ViewUniforms w = u.w;
+            __strong id<MTLTexture> tex[3] = {u.tex, nil, nil};
+            [enc setFragmentBytes:&w length:sizeof w atIndex:2];
+            [enc setFragmentBytes:&u.a length:sizeof u.a atIndex:0];
+            if (u.hb) [enc setFragmentBuffer:st[i].buf offset:st[i].off atIndex:6];
+            else [enc setFragmentBuffer:D.no_clut offset:0 atIndex:6];  // (any buffer: Conv::hi is 0, it is not read)
+            bind_sources(enc, w.src, tex);
+            for (const MTLScissorRect &rc : u.rects) {
+                [enc setScissorRect:rc];
+                [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                D.totals.z_inpass += strip_pass;
+            }
+        }
+    }
+}
+
+// Queues a conversion pass for the end of the settle; right after another one into the same texture it is added to that pass (the sources are other targets' textures and the
+// rectangles are drawn in the order they were queued, so the picture is the same).
+void tail_conv_add(std::vector<ConvPer> outside, id<MTLTexture> ttex) {
+    Draws &D = *g;
+    if (D.tail_conv && D.tail_conv_tex == ttex && !D.tail.empty() && D.tail_conv_idx == D.tail.size() - 1) {
+        auto v = std::static_pointer_cast<std::vector<ConvPer>>(D.tail_conv);
+        for (ConvPer &u : outside) v->push_back(std::move(u));
+        return;
+    }
+    auto v = std::make_shared<std::vector<ConvPer>>(std::move(outside));
+    D.tail_conv = v, D.tail_conv_tex = ttex, D.tail_conv_idx = D.tail.size();
+    D.tail.push_back([v, ttex] { record_conv(*v, 1, ttex, nil, nil, false); });
+}
+
+void convert_pages(Target &t, const PageSet &pages) {
+    Draws &D = *g;
+    Totals &T = D.totals;
+    std::vector<Target *> owners;
+    pages.each([&](std::uint32_t p) {
+        if (std::find(owners.begin(), owners.end(), D.owner[p]) == owners.end()) owners.push_back(D.owner[p]);
+    });
+    if (checked_run())
+        for (Target *o : owners) {
+            PageSet mine;
+            pages.each([&](std::uint32_t p) { if (D.owner[p] == o) mine.set(p); });
+            seed(*o, mine, false);
+        }
+    const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
+    if (!(D.defer_ctx && kind == 0 && !D.hint_depth) && (!D.deferred.empty() || D.atlas.dirty.any())) {
+        if (pages_hit(D.def_w, pages) || pages_hit(D.def_r, pages) || pages_hit(D.def_cw, pages) || pages.intersects(D.atlas.dirty)) settle("convert");
+    }
+    // The colour-tile loop's Z32 pages (a strip's integer Z, #92): converted inside the strips' pass when they wait for it, as loads are (#101).
+    const bool zpass = kind == 1 && D.defer_z && D.conv_pso_zi && D.hint_color && !D.hint_atlas;
+    std::uint32_t pw, ph;
+    page_dims(t.psm, pw, ph);
+    const std::uint32_t pr = hwpages::per_row(t.bw, pw);
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    const std::uint8_t *mem = memory();
+    // The pass is planned here, in the order of the stream (owners as they are now), and recorded now or, for the colour-tile loop's strips, with the work deferred behind them (#90).
+    std::vector<ConvPer> per, outside;  // outside: rectangles of an in-pass conversion that the strips' colour attachment does not reach
+    std::vector<std::uint32_t> runs;  // the first block of each logical page written (only a deferred conversion marks them)
+    const std::uint32_t cw = zpass ? static_cast<std::uint32_t>(D.hint_color.width) : 0, ch = zpass ? static_cast<std::uint32_t>(D.hint_color.height) : 0;
+    for (Target *o : owners) {
+        ConvPer u;
+        for (SrcUniforms &s : u.w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
+        u.w.src[0] = src_of(*o);
+        u.tex = o->tex;
+        // From a Z24 owner the pixels are read where the write-back would have taken them (the GS pixel's centre), so the result is what the load from GS memory made.
+        const bool same = layout_class(*o) == layout_class(t) && o->bp == t.bp && o->bw == t.bw && !keeps_no_high_byte(o);
+        // A Z24 owner has no byte above its 24 bits: a destination that keeps one takes GS memory's (#101), as GS memory has it now, which is what a write-back would have left.
+        const bool hi = keeps_no_high_byte(o) && !keeps_no_high_byte(&t);
+        u.a = ConvArgs{static_cast<float>(sx), static_cast<float>(sy), t.bp, t.bw, t.psm, same ? 1u : 0u, hi ? 1u : 0u, 0u};
+        if (hi) {
+            u.hb = std::make_shared<std::vector<std::uint32_t>>(512, 0u);
+            std::vector<std::uint32_t> &hb = *u.hb;
+            std::uint32_t slots = 0;
+            pages.each([&](std::uint32_t p) {
+                if (D.owner[p] != o) return;
+                hb[p] = ++slots;
+                const std::uint8_t *pg = mem + static_cast<std::size_t>(p) * 8192;
+                for (std::uint32_t w = 0; w < 2048; w += 4)
+                    hb.push_back(pg[w * 4 + 3] | (pg[w * 4 + 7] << 8) | (pg[w * 4 + 11] << 16) | (static_cast<std::uint32_t>(pg[w * 4 + 15]) << 24));
+            });
+            T.x_z24_pages += slots;
+        }
+        ConvPer away = u;
+        std::uint32_t n = 0;
+        hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+            if (!pages.test(p) || D.owner[p] != o) return;
+            const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph, x1 = std::min(x0 + pw, t.w1) - 1, y1 = std::min(y0 + ph, t.h1) - 1;
+            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
+            const std::uint32_t X0 = lo(x0, sx), Y0 = lo(y0, sy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(lo(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)), Y1 = std::min<std::uint32_t>(lo(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+            if (X1 <= X0 || Y1 <= Y0) return;
+            const MTLScissorRect rc{X0, Y0, X1 - X0, Y1 - Y0};
+            (zpass && (X1 > cw || Y1 > ch) ? away : u).rects.push_back(rc);
+            runs.push_back(t.bp + 32u * logical);
+            ++n;
+        });
+        T.x_conv_pages += n;
+        T.x_conv_same += same ? n : 0;
+        T.x_conv_kinds[t.psm | (o->psm << 8) | (t.depth ? 1u << 16 : 0u) | (o->depth ? 1u << 17 : 0u) | (same ? 1u << 18 : 0u)] += n;
+        if (!away.rects.empty()) outside.push_back(std::move(away));
+        per.push_back(std::move(u));
+    }
+    ++T.x_conv_passes;
+    id<MTLTexture> ttex = t.tex, hint_depth = D.hint_depth, hint_color = D.hint_color;
+    if (D.defer_ctx && kind == 0 && !hint_depth) {
+        // It reads the owners' pages and writes pages of `t` that no draw reads until the strips own them (they are drawn from the owner's texture until then).
+        for (const std::uint32_t b : runs) D.def_r.set_run(b, 32), D.def_cw.set_run(b, 32);
+        D.def_cw_tex = ttex;
+        ++D.atlas.convs;
+        D.deferred.push_back([per = std::move(per), ttex, hint_depth, hint_color] { record_conv(per, 0, ttex, hint_depth, hint_color, false); });
+    } else if (zpass) {
+        // Whoever reads or writes these Z pages before the strips are recorded settles first (as for a load, #92). Rectangles the strips' pass cannot reach (aliases of a page
+        // elsewhere in the target) are converted in a pass of their own at the end of the settle.
+        pages.each([&](std::uint32_t p) { D.def_w.set_run(p * 32u, 32); });
+        D.deferred.push_back([per = std::move(per), outside = std::move(outside), ttex, hint_color] {
+            record_conv(per, 1, ttex, nil, hint_color, true);
+            if (!outside.empty()) tail_conv_add(outside, ttex);
+        });
+    } else {
+        record_conv(per, kind, ttex, hint_depth, hint_color, false);
+    }
+}
+
+}  // namespace ps2::gs::hwdraw::detail

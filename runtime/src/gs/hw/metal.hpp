@@ -87,7 +87,7 @@ double busy_ms();
 void stats();
 
 #ifdef __OBJC__
-// The backend's device, queue and vertex ring, for the draw passes (hw/draw.mm).
+// The backend's device, queue and vertex ring, for the draw passes (hw/draw_*.mm).
 id<MTLDevice> device();
 id<MTLCommandQueue> queue();
 id<MTLBuffer> vertex_ring_buffer();

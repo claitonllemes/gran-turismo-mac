@@ -17,7 +17,7 @@
 // texture's indices over that region (one byte per texel, row by row), the XXH3-64 of the 16 (PSMT4) or 256 (PSMT8) CT32 CLUT entries the texture reads (u32 little endian), the replacement's
 // scale and its file: an RGBA PNG of the region at that scale, the CLUT applied, straight alpha with 255 for the GS's 0x80.
 //
-// The renderer hashes a texture it makes from GS memory when its PSM, TW, TH and CLUT key are an entry's, once per new texture key (draw.mm, `replacement_for`), and reads
+// The renderer hashes a texture it makes from GS memory when its PSM, TW, TH and CLUT key are an entry's, once per new texture key (draw_textures.mm, `replacement_for`), and reads
 // the replacement inside the region (kTsrc 5). The files are loaded at start on a thread of their own; a texture seen before its file is ready keeps the original until it is.
 namespace ps2::gs::hwreplace {
 
