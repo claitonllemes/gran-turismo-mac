@@ -11,7 +11,7 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
 - `draw.mm` entry points; `draw_batch.mm` batches, runs, atlas, `settle`; `draw_textures.mm` texture/CLUT planning;
   `draw_targets.mm` target table, page loads, conversions, write-backs; `draw_frame.mm` command buffers, encoders,
   `stage_alloc`, reports; `draw_pipelines.mm` pipelines and archive; `draw_tone.mm` colour-tile loop; `draw_shaders.mm`
-  MSL; `metal.mm` presents; `replace.mm` replacements; `proto.mm` the `gs-replay --metal` prototype (#56).
+  MSL; `metal.mm` presents; `replace.mm` replacements; `proto*.mm` the `gs-replay --metal` prototype (#56), shared state in `proto_state.hpp`.
 
 ## Invariants
 

@@ -24,8 +24,10 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
   `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
-  loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto.mm` is the
-  `gs-replay --metal` prototype (#56) and colour LUT loop check.
+  loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
+  `gs-replay --metal` prototype (#56) and colour LUT loop check: `proto_record.mm` records on the GS thread,
+  `proto_shader.mm`, `proto_pipelines.mm`, `proto_schedule.mm`, `proto_encode.mm` draw the recorded frames, `proto.mm`
+  times and checks them; what they share is in `proto_state.hpp` (#293).
 - A function another `draw*.mm` file calls is declared in `draw_state.hpp` under its file's heading; everything else
   stays in its file.
 
