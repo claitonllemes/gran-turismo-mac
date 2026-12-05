@@ -294,10 +294,9 @@ struct Backend {
     dispatch_semaphore_t in_flight = nullptr;
 
     // The display link (#61). The render thread never asks for a drawable: it publishes each finished picture in `mail`, and the display link's
-    // thread draws the next one in line into the drawable it is handed at every tick of the display. At most `mail_depth` pictures wait and one
-    // more drops the oldest. The default, 1, shows the newest picture: one late for its tick is repeated once and replaced by the next. With
-    // `PS2_PRESENT_QUEUE=2` (#115, opt-in) the late picture is shown at the next tick and the one after it waits, which avoids the drop but keeps
-    // a frame of latency from then on (the game clock on the ticks never lets the queue empty). The tick holds `mail_mutex` from taking a picture to committing its pass, and
+    // thread draws the waiting one into the drawable it is handed at every tick of the display. One picture waits and the next replaces it, so a tick shows the
+    // newest: one late for its tick is repeated once and replaced by the next. (A queue of two, which shows the late picture at the next tick instead, kept a frame of
+    // latency for the rest of the run and was removed, #115, #260.) The tick holds `mail_mutex` from taking a picture to committing its pass, and
     // `present` takes it before drawing into a slot, so a picture is never overwritten before its pass is on the queue. `last_tick_ns` says the
     // window is being displayed (an occluded or minimised window gets no ticks), and then the render thread skips the read-out altogether.
     GT4DisplayDelegate *delegate = nil;
@@ -307,8 +306,8 @@ struct Backend {
     int next_dslot = 0;
     dispatch_semaphore_t disp_inflight = nullptr;
     std::mutex mail_mutex;
-    Shown mail[2];
-    int mail_n = 0, mail_depth = 1;
+    Shown mail;
+    bool mail_full = false;
     std::uint64_t mail_seq = 0;
     Shown shown;  // the picture the last tick drew; the display link's thread only
     std::atomic<std::int64_t> last_tick_ns{0};
@@ -316,8 +315,7 @@ struct Backend {
     std::atomic<double> tick_ns{0.0};
     std::mutex tick_mutex;
     std::condition_variable tick_cv;
-    // `behind`: ticks that drew a picture while the next one already waited (the queue's extra frame of latency).
-    std::atomic<std::uint64_t> ticks{0}, repeats{0}, dropped{0}, skipped{0}, system_dropped{0}, behind{0};
+    std::atomic<std::uint64_t> ticks{0}, repeats{0}, dropped{0}, skipped{0}, system_dropped{0};
     std::atomic<std::uint32_t> hist[kPacingBuckets] = {};
     std::mutex presented_mutex;
     double last_presented = 0.0;
@@ -858,7 +856,6 @@ bool init() {
         b->vertex_ring.label = @"Vertex ring";
         b->in_flight = dispatch_semaphore_create(kFramesInFlight);
         b->disp_inflight = dispatch_semaphore_create(kFramesInFlight);
-        if (const char *q = std::getenv("PS2_PRESENT_QUEUE")) b->mail_depth = std::clamp(std::atoi(q), 1, 2);
         b->ready = dispatch_group_create();
         g = b;
         {
@@ -977,14 +974,11 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
         }
         finish(cb);
         [cb commit];
-        // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A full queue drops its oldest.
+        // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A picture no tick took yet is dropped.
         std::lock_guard<std::mutex> mail(g->mail_mutex);
-        if (g->mail_n == g->mail_depth) {
-            for (int i = 1; i < g->mail_n; ++i) g->mail[i - 1] = g->mail[i];
-            --g->mail_n;
-            g->dropped.fetch_add(1);
-        }
-        g->mail[g->mail_n++] = Shown{shown, aspect, ++g->mail_seq, src.height};
+        if (g->mail_full) g->dropped.fetch_add(1);
+        g->mail = Shown{shown, aspect, ++g->mail_seq, src.height};
+        g->mail_full = true;
     }
     return true;
 }
@@ -1013,10 +1007,9 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         }
         // Held until the pass is committed: `present` does not draw into a slot while a tick may still be reading it.
         std::lock_guard<std::mutex> lock(b->mail_mutex);
-        if (b->mail_n) {
-            b->shown = b->mail[0];
-            for (int i = 1; i < b->mail_n; ++i) b->mail[i - 1] = b->mail[i];
-            if (--b->mail_n) b->behind.fetch_add(1);
+        if (b->mail_full) {
+            b->shown = b->mail;
+            b->mail_full = false;
         } else if (b->shown.texture) {
             b->repeats.fetch_add(1);
         }
@@ -1284,9 +1277,9 @@ void stats() {
     std::uint64_t shown = 0;
     for (int i = 0; i < kPacingBuckets; ++i) shown += p.histogram[i];
     if (shown) {
-        std::fprintf(stderr, "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu behind (queue %d), %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
+        std::fprintf(stderr, "[hw] presented %llu frames in %llu display ticks: %llu repeated, %llu dropped, %llu ticks without a free pass, %llu not shown by the system; intervals (ms: count):",
                      static_cast<unsigned long long>(shown), static_cast<unsigned long long>(p.ticks), static_cast<unsigned long long>(p.repeats), static_cast<unsigned long long>(p.dropped),
-                     static_cast<unsigned long long>(g->behind.load()), g->mail_depth, static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
+                     static_cast<unsigned long long>(p.skipped), static_cast<unsigned long long>(p.system_dropped));
         for (int i = 0; i < kPacingBuckets; ++i)
             if (p.histogram[i]) std::fprintf(stderr, " %d%s: %u", i, i == kPacingBuckets - 1 ? "+" : "", p.histogram[i]);
         std::fprintf(stderr, "\n");

@@ -92,9 +92,7 @@ struct Draw {
 constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
               kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
               kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16,
-              kFlagNoSnap = 1u << 19,   // PS2_HW_NO_SNAP: attributes at the fragment centre, without the grid anchored on the GS pixel's centre (#60), for comparisons
               kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
-              kFlagDitherGs = 1u << 20,   // PS2_HW_DITHER=gs: the DIMX matrix is indexed by the GS pixel instead of the target pixel (#130), for comparisons
               kFlagGsTexels = 1u << 21,   // a reduction (#156): an in-place read above 1x takes GS texels at their centres, as at 1x, not the target's own pixels
               kFlagColor32 = 1u << 22,    // PS2_HW_COLOR32 (#145): a CT16 display buffer keeps 8 bits per colour channel, without the dither or the 5-bit truncation
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
@@ -606,7 +604,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         // 2.5x, 4x...) the grid is moved by fract((x + 0.5) * s) - 0.5 target pixels; the offset is 0 at 1x and at odd whole scales, so nothing changes there. The reference's samples
         // are x + k / s, one of them at x, and so were the texels of point-sampled textures (road and wall grain) and the colours of the 1x picture; with the target pixels
         // symmetric around the centre, none of them was (#60: race 2x, hw against the 1x picture 4.15 -> 2.5 per channel, against the compute renderer 4.49 -> 3.5).
-        const float2 snap = (d.flags & kFlagNoSnap) ? float2(0.0) : fract((floor(gpix) + 0.5) * float2(d.sx, d.sy)) - 0.5;
+        const float2 snap = fract((floor(gpix) + 0.5) * float2(d.sx, d.sy)) - 0.5;
         float2 shift = snap;
         if (d.flags & kFlagSpritePoint) {
             const bool fst = (d.flags & kFlagFst) != 0;
@@ -729,10 +727,10 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     // Dithering (#130): on a CT16 frame with DTHE the DIMX value of the pixel is added before the clamp (or wrap) and the 16-bit truncation. The matrix is indexed by
     // the target pixel: at 1x that is the GS pixel; above it, indexed by the GS pixel the 4 x 4 pattern grows with the scale and showed as horizontal bands across the
     // race's sky at 2.5x (cells of 2 and 3 target pixels), while per target pixel it stays a 4-pixel grain. A write-back then takes the value of the target pixel at the
-    // GS pixel's centre, one 5-bit step from the GS's on some pixels. PS2_HW_DITHER=gs indexes it by the GS pixel, for comparisons.
+    // GS pixel's centre, one 5-bit step from the GS's on some pixels.
     if (s.fpsm == 2 && (d.flags & kFlagColor32) == 0u) {
         const float2 tp = in.position.xy - float2(d.sox, d.soy);
-        const uint2 p = (d.flags & kFlagDitherGs) ? uint2(floor(tp / float2(d.sx, d.sy))) : uint2(tp);
+        const uint2 p = uint2(tp);
         const uint sh = (p.y & 1u) * 16u + (p.x & 3u) * 4u;
         const int dm = int(((((p.y & 2u) != 0u ? d.dimx_hi : d.dimx_lo) >> sh) & 7u) ^ 4u) - 4;
         r += dm;
@@ -1012,8 +1010,8 @@ static_assert(sizeof(ViewUniforms) == 220);
 enum : std::uint32_t {
     kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
     kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
-    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18, kFlagNoSnap = 1u << 19,
-    kFlagDitherGs = 1u << 20, kFlagGsTexels = 1u << 21, kFlagColor32 = 1u << 22,
+    kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16, kFlagEmuFixed = 1u << 17, kFlagSpritePoint = 1u << 18,
+    kFlagGsTexels = 1u << 21, kFlagColor32 = 1u << 22,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -1533,7 +1531,6 @@ struct Draws {
     // copy against the pass sequence, and it no longer ends the draw pass that is open.
     id<MTLCommandBuffer> up_cb = nil;
     id<MTLBlitCommandEncoder> up_blit = nil;
-    bool no_up_cb = false;  // PS2_HW_NO_UPCB=1: uploads back in the pass sequence (blit_enc)
     bool replace = false;   // #240: PS2_HW_REPLACE=<folder> has a manifest (PS2_HW_NO_REPLACE=1 off)
     std::vector<std::uint8_t> repl_indices;  // #240: a region's indices, reused
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
@@ -1958,7 +1955,6 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") {
 // called first so the sample slot of the timestamps is the frame's.
 id<MTLBlitCommandEncoder> upload_enc() {
     Draws &D = *g;
-    if (D.no_up_cb) return blit_enc("texture upload");
     if (D.up_blit) return D.up_blit;
     cmd();
     if (!D.up_cb) {
@@ -2320,7 +2316,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     for (std::uint32_t n = 0; n < levels; ++n) bytes += static_cast<std::size_t>(level_w(n)) * level_h(n) * 4;
     for (std::uint32_t n = 0; n < levels; ++n) {
         const std::uint32_t lw = level_w(n), lh = level_h(n);
-        const Staged up = stage_alloc(level_pixels[n]->size() * 4, D.no_up_cb);
+        const Staged up = stage_alloc(level_pixels[n]->size() * 4, false);  // its own command buffer: the batch can stay open
         std::memcpy(up.ptr, level_pixels[n]->data(), level_pixels[n]->size() * 4);
         id<MTLBlitCommandEncoder> blit = upload_enc();
         [blit copyFromBuffer:up.buf sourceOffset:up.off sourceBytesPerRow:lw * 4 sourceBytesPerImage:static_cast<NSUInteger>(lw) * lh * 4 sourceSize:MTLSizeMake(lw, lh, 1)
@@ -2678,7 +2674,6 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
         if (pages_hit(D.def_w, want) || pages_hit(D.def_r, want) || pages_hit(D.def_cw, want) || want.intersects(D.atlas.dirty)) settle("load");
     }
     const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
-    static const bool no_zdefer_env = std::getenv("PS2_HW_NO_ZDEFER") != nullptr, no_zcompute_env = std::getenv("PS2_HW_NO_ZCOMPUTE") != nullptr;
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
@@ -2694,7 +2689,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
     });
     if (rects.empty()) return;
     const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
-    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas && !no_zdefer_env) {
+    if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas) {
         // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
         // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
         struct ZR { std::uint32_t gx, gy, gw, off, X0, Y0, W, H; };
@@ -2794,7 +2789,7 @@ void load_pages(Target &t, const PageSet &all, bool count = true) {
                 }
                 dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
             }
-    if (kind == 1 && D.load_cs && !no_zcompute_env) {
+    if (kind == 1 && D.load_cs) {
         D.totals.z_compute += rects.size();
         id<MTLComputeCommandEncoder> ce = comp_enc();
         [ce setComputePipelineState:D.load_cs];
@@ -3620,8 +3615,7 @@ void convert_pages(Target &t, const PageSet &pages) {
         if (pages_hit(D.def_w, pages) || pages_hit(D.def_r, pages) || pages_hit(D.def_cw, pages) || pages.intersects(D.atlas.dirty)) settle("convert");
     }
     // The colour-tile loop's Z32 pages (a strip's integer Z, #92): converted inside the strips' pass when they wait for it, as loads are (#101).
-    static const bool no_zdefer_env = std::getenv("PS2_HW_NO_ZDEFER") != nullptr;
-    const bool zpass = kind == 1 && D.defer_z && D.conv_pso_zi && D.hint_color && !D.hint_atlas && !no_zdefer_env;
+    const bool zpass = kind == 1 && D.defer_z && D.conv_pso_zi && D.hint_color && !D.hint_atlas;
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
@@ -3722,15 +3716,6 @@ struct TexPlan {
     std::vector<Copy> copies;
 };
 
-// The CLUT entries an indexed texture reads for the shader: their values, or their GS addresses in one source (a snapshot is made first when they come from several, or some are
-// values). Returns whether any came from a target.
-// The compute renderer's rule for a sprite (gs.wgsl, shade_at): a sprite that point-samples (no bilinear, or a texture in a direct format) reads its texel at the GS pixel's
-// centre along an axis where the texture steps by at least a texel per GS pixel; magnified, or filtered from a palette, it reads at the sample (#60).
-bool no_snap() {
-    static const bool off = std::getenv("PS2_HW_NO_SNAP") != nullptr;
-    return off;
-}
-
 // PS2_HW_COLOR32=1 (#145, off by default): the CT16 display buffers keep 8 bits per colour channel. GT4's races reach the PCRTC through the CT16 buffers 0x0 / 0x1180
 // (the CT32 scene at 0x1A40 copied into them, the HUD drawn over it, all dithered), and at 2.5x-5x their 5-bit channels show as banding and the dither's grain in skies and
 // paint gradients; the menus, the title and the car select show a CT24 buffer and do not change. The targets are RGBA8 textures already, so a draw into a CT16 buffer the
@@ -3760,15 +3745,6 @@ void note_shown(const DisplayRegs &r) {
 
 bool shown(std::uint32_t fbp) { return std::find(std::begin(g_shown), std::end(g_shown), fbp) != std::end(g_shown); }
 
-// PS2_HW_DITHER=gs: the DIMX matrix indexed by the GS pixel instead of the target pixel (#130), for comparisons above 1x.
-bool dither_gs() {
-    static const bool on = [] {
-        const char *e = std::getenv("PS2_HW_DITHER");
-        return e && std::strcmp(e, "gs") == 0;
-    }();
-    return on;
-}
-
 // A reduction (#156): a bilinear FST sprite that reads the target it draws into in place above 1x (`self_read`) and takes more than one texel per GS pixel on both axes.
 // GT4 measures how visible each light is that way: a 10 x 10 square of the scene's alpha copied into a 64 x 64 target, then halved into itself 10 -> 5 -> 4 -> 2 -> 1,
 // and the one texel left read into the flare table the EE downloads. At the target's own pixels a 2:1 bilinear read averages two target pixels, not two GS texels:
@@ -3777,15 +3753,16 @@ bool dither_gs() {
 // write-backs are taken) and its UV at the GS pixel's centre, so every target pixel of a GS pixel holds the 1x value and a later read at any target pixel of it
 // (the table's bilinear read of texel 0, CLAMP) gets that value. The output of a reduction has no detail a GS pixel cannot hold. Not taken: the grid and replay labels'
 // self-reads halve one axis only (picture), and the car select's 2:1 copy of the scene reads another target (picture, read once, no chain). STQ sprites are not taken
-// (none reduces in the captures). PS2_HW_NO_REDUCE=1 reads them at the target's pixels again, for comparisons.
+// (none reduces in the captures).
 bool reduction(const Cfg &c, const Vertex *v, bool self_read) {
-    static const bool off = std::getenv("PS2_HW_NO_REDUCE") != nullptr;
-    if (off || !self_read || c.prim != 6 || !c.tme || !c.bilinear || !c.fst) return false;
+    if (!self_read || c.prim != 6 || !c.tme || !c.bilinear || !c.fst) return false;
     const auto span = [](std::uint32_t a, std::uint32_t b) { return a > b ? a - b : b - a; };
     const std::uint32_t dx = span(v[0].x, v[1].x), dy = span(v[0].y, v[1].y), du = span(v[0].u, v[1].u), dv = span(v[0].v, v[1].v);   // 12.4 and 14.4 / 16: both 1/16
     return dx && dy && du > dx && dv > dy;
 }
 
+// A sprite that point-samples (no bilinear, or a texture in a direct format) reads its texel at the GS pixel's centre along an axis where the texture steps by at least a texel
+// per GS pixel; magnified, or filtered from a palette, it reads at the sample (#60).
 bool sprite_point(const Cfg &c) {
     const bool direct = c.tpsm == 0x00 || c.tpsm == 0x01 || c.tpsm == 0x02 || c.tpsm == 0x0A || c.tpsm >= 0x30;
     return c.prim == 6 && c.tme && (!c.bilinear || direct);
@@ -3810,19 +3787,17 @@ bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t 
     const long tlo = wrap == 2 ? static_cast<long>(mn) : 0, thi = wrap == 2 ? static_cast<long>(mx) : static_cast<long>(size) - 1;
     if (p0 < std::max(tlo, 0l) || p1 > std::min(thi, static_cast<long>(limit) - 1)) return false;
     const float sf = static_cast<float>(s);
-    const bool snap = !no_snap();
     for (long p = p0; p <= p1; ++p) {
-        float sn = 0.0f;
-        if (snap) {
-            const float f = (static_cast<float>(p) + 0.5f) * sf;
-            sn = f - std::floor(f) - 0.5f;
-        }
+        const float f = (static_cast<float>(p) + 0.5f) * sf;
+        const float sn = f - std::floor(f) - 0.5f;
         const double at = 0.5 + sn + d * s + s / 256.0;
         if (at < 1.0 / 1024 || at > 1.0 - 1.0 / 64) return false;   // margins for the shader's float arithmetic
     }
     return true;
 }
 
+// The CLUT entries an indexed texture reads for the shader: their values, or their GS addresses in one source (a snapshot is made first when they come from several, or some are
+// values). Returns whether any came from a target.
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt) {
     Draws &D = *g;
     const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
@@ -4146,8 +4121,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     }
     // A 1:1 point-sampled sprite over the target it draws into reads every pixel at the pixel itself: the framebuffer fetch is the texel (kTsrc 4, #129), no region copy.
     // GT4's depth pass over the scene (FBMSK all ones, the alpha test of the frame's own alpha decides the Z write: 20 strips of 32 x 448 per frame) is one.
-    static const bool no_self = std::getenv("PS2_HW_NO_SELF") != nullptr;
-    if (!no_self && direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.bilinear &&
+    if (direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.bilinear &&
         own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu, s0->w1) &&
         own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv, s0->h1)) {
         w.src[0] = src_of(*s0);
@@ -4781,7 +4755,6 @@ bool start(const Options &o) {
         d->back_queue.label = @"GS write-backs";
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
-        d->no_up_cb = std::getenv("PS2_HW_NO_UPCB") != nullptr;
         // Texture replacement (#240): the launcher's "Sharp text" sets PS2_HW_REPLACE to the folder `prep fonts` wrote (#242).
         if (const char *e = std::getenv("PS2_HW_REPLACE"); e && *e && !std::getenv("PS2_HW_NO_REPLACE")) d->replace = hwreplace::start(d->device, e);
         if (const char *e = std::getenv("PS2_HW_EARLY")) d->early_calls = std::strtoull(e, nullptr, 10);
@@ -5351,8 +5324,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         }
         // The schedule of the colour-tile loop (#90, step 3) needs to know which blocks of GS memory a draw reads and writes, and the pages it claims. A sprite with whole-pixel corners
         // covers exactly [x0, x1) x [y0, y1) (the rectangle above, a pixel wider on every side, would claim the neighbouring tiles' pages as well).
-        static const bool no_atlas_env = std::getenv("PS2_HW_NO_ATLAS") != nullptr;
-        const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && !no_atlas_env;
+        const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare;
         bool tight = false;
         const Rect r_margin = r;  // what ensure() loads: a scaled sprite spills half a GS pixel past its rectangle, onto pages the margin covers (they must be loaded before it is drawn)
         if (sched && c.prim == 6) {
@@ -5714,7 +5686,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) | (z32 && var.zwrite ? kFlagZwrite : 0u) |
                           (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) | (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) |
                           (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) | ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) |
-                          (no_snap() ? kFlagNoSnap : 0u) | (dither_gs() ? kFlagDitherGs : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
+                          (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
@@ -6675,8 +6647,7 @@ bool before(const State &st, const Vertex *v, int count) {
     if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
     g->drew = false;
     if (tone_take(&st, v, count, 0, 0)) return true;
-    static const bool no_fast = std::getenv("PS2_HW_NO_FAST") != nullptr;
-    if (!no_fast && draw_fast(v, count)) return true;
+    if (draw_fast(v, count)) return true;
     const bool taken = draw_metal(decode(st), st.clut, v, count);
     if (!g->drew) {
         ++g->epoch;
@@ -7805,7 +7776,7 @@ int finish() {
             for (const auto &kv : A.why) why += " " + kv.first + " " + std::to_string(kv.second) + ",";
             std::fprintf(stderr, "[hw] colour-tile loop schedule (#90, step 3)%s: %llu scratch slots in %llu epochs (%llu laps of the atlas), %llu strips and %llu conversions deferred, %llu scratch draws left "
                                  "out of the atlas, %llu pixels read before a draw covered them; %llu settles (%.1f per frame) by:%s %llu copies of the atlas slot back into the scratch\n",
-                         A.enabled && !std::getenv("PS2_HW_NO_ATLAS") ? "" : " OFF", static_cast<unsigned long long>(A.slots), static_cast<unsigned long long>(A.epochs), static_cast<unsigned long long>(A.wraps),
+                         A.enabled ? "" : " OFF", static_cast<unsigned long long>(A.slots), static_cast<unsigned long long>(A.epochs), static_cast<unsigned long long>(A.wraps),
                          static_cast<unsigned long long>(A.strips), static_cast<unsigned long long>(A.convs), static_cast<unsigned long long>(A.ineligible), static_cast<unsigned long long>(A.uncovered),
                          static_cast<unsigned long long>(A.settles), static_cast<double>(A.settles) / nf, why.c_str(), static_cast<unsigned long long>(A.copy_backs));
         }

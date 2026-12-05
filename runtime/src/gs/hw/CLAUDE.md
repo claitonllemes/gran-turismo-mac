@@ -116,11 +116,11 @@ history before the commit that shortened it (#259).
   when it has the target's layout (`kTsrc` 3, at the scale), else through GS addresses (`kTsrc` 2: texture swizzle,
   then the owner's inverse swizzle, up to two targets) with format conversion and palette in the same pass. Indices
   from GS memory with a drawn palette are `kTsrc` 1. A 1:1 point sprite reading its own pixels uses the framebuffer
-  fetch (`kTsrc` 4, `own_axis`, checked per scale; `PS2_HW_NO_SELF=1` restores the region copy). Other self-reads
+  fetch (`kTsrc` 4, `own_axis`, checked per scale). Other self-reads
   read a blit copy of the region their UVs reach. Chosen over a compute decode because it adds no pass.
 - Texture keys use page versions (content hash after GS memory wrote the pages, newest serial for owned pages), not a
   per-draw hash. A texture is made once per key and never written again; its uploads go to a command buffer of their
-  own committed ahead of the frame's (#95, `upload_enc`, `PS2_HW_NO_UPCB=1` restores the old order).
+  own committed ahead of the frame's (#95, `upload_enc`).
 - A CLUT load keeps each entry's GS address in the target that owns it (`Draws::clut`) and the shader reads it there;
   `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. Entry lists come from
   a 64-entry cache keyed by TEX0 / TEXCLUT (`Draws::ClutPlan`, #104).
@@ -159,7 +159,7 @@ history before the commit that shortened it (#259).
   `drawPrimitives` via `record_batch` (the vertex shader takes primitive and corner from the vertex id, so order
   holds). **Anything that records other GPU work flushes first** (`blit_enc`, `pass_enc`, `draw_enc`, `stage_alloc`,
   `submit`); `Draws::recording` keeps `stage_alloc`'s flush from recording a batch twice.
-- Runs (`Draws::Run`, `draw_fast`; `PS2_HW_NO_FAST=1` off): after a full-path primitive, the next with the same GS
+- Runs (`Draws::Run`, `draw_fast`): after a full-path primitive, the next with the same GS
   setup (`g_setup_generation`; writing a register with its current value does not bump it) and no hwdraw event in
   between (`Draws::epoch`) redoes only what its vertices change. Not started by checked draws, region copies, tile-loop
   strips, the async ubershader, targets holding CLUT entries, textures over pages the run writes, or a texture plan
@@ -172,14 +172,15 @@ history before the commit that shortened it (#259).
 
 - The loop (per 64x32 tile: a palette load, 48 scratch sprites, 8 CLUT loads and CT24 strips) is recognised and drawn
   as one framebuffer-fetch pass (`Draws::Tone`, `tone_take`, `tone_prove`, `tone_emit`, MSL `fs_tone`;
-  `PS2_HW_NO_TONE=1` off). The first tile is drawn and proven byte by byte with raster.cpp's sprite rules, later tiles
+  `PS2_HW_NO_TONE=1` off; kept because the tile-by-tile path it forces runs whenever the pass declines a loop, and it
+  found #125's seams). The first tile is drawn and proven byte by byte with raster.cpp's sprite rules, later tiles
   compared event by event; any other hwdraw event ends a run (`tone_end`). Any per-byte weight matrix constant over the
   first tile is taken (`Tone::mix`, #247). This is a GT4-specific shortcut under epic #63's rule.
-- When the tone pass is off: the atlas schedule (`Draws::Atlas`, `Draws::deferred`, `settle`; `PS2_HW_NO_ATLAS=1`)
-  gives the palette scratch one atlas slot per tile and records the deferred strips in one pass. Hazards on 256-byte
+- When the tone pass declines or is off: the atlas schedule (`Draws::Atlas`, `Draws::deferred`, `settle`; checked runs,
+  `--hw-check-targets` and `compare` pipelines draw tile by tile without it) gives the palette scratch one atlas slot per tile and records the deferred strips in one pass. Hazards on 256-byte
   blocks (`def_w`, `def_r`, `def_cw`) make `settle()` run before anything that could touch deferred work. Z32 page
-  loads go inside the strips' pass (`Draws::defer_z`, `fs_load_z32`; `PS2_HW_NO_ZDEFER`, `PS2_HW_NO_ZCOMPUTE` select
-  older paths), and conversions outside it share one pass (`tail_conv_add`).
+  loads go inside the strips' pass (`Draws::defer_z`, `fs_load_z32`), other Z32 loads are one compute encoder (`load_cs`;
+  a render pass only if that pipeline fails to build), and conversions outside it share one pass (`tail_conv_add`).
 - A draw with ZTE, ZTST ALWAYS and ZMSK decodes as one without Z (`decode`, #119): GT4 points ZBUF at the frame that
   way and each such draw used to pull the frame's pages into the Z target.
 
@@ -190,20 +191,21 @@ history before the commit that shortened it (#259).
   0x80 and factors above 1.
 - Sample grid (#60, `shade`, `snap`): the target pixel that stands for GS pixel x is floor((x + 0.5) * s), where
   write-backs, reads through GS addresses and CLUT loads take it; it evaluates UV, colour and fog at x exactly
-  (`PS2_HW_NO_SNAP=1` off). Point-sampled 1:1 sprites take their UV at the GS pixel's centre (`kFlagSpritePoint`).
+  Point-sampled 1:1 sprites take their UV at the GS pixel's centre (`kFlagSpritePoint`).
   Evaluating every attribute at the centre was rejected: it flattens the opening video's magnified triangles.
 - Sprites above 1x cover whole GS pixel blocks: edges at ceil(edge) - 0.5, UVs moved along the gradient (#161).
   Lines are drawn as whole GS pixel cells (#96).
-- Reductions (#156, `reduction`, `kFlagGsTexels`; `PS2_HW_NO_REDUCE=1` off): a bilinear FST sprite reading its own
+- Reductions (#156, `reduction`, `kFlagGsTexels`): a bilinear FST sprite reading its own
   target in place, with more than one texel per GS pixel on both axes, reads GS texels at their centres (GT4's flare
   table halving chain).
-- Field scale (#126, `field_scale`, `rescale`; `PS2_NO_FIELD_SCALE=1` off): in field mode targets are drawn at up to
+- Field scale (#126, `field_scale`, `rescale`; `PS2_NO_FIELD_SCALE=1` off, kept to trade the menus' extra rows for GPU
+  time on a slower Mac): in field mode targets are drawn at up to
   twice the vertical scale, within 12.5 target pixels per GS pixel and 8 rows per GS row (the car select's GPU time
   sets that budget). The switch happens at a vblank: everything is written back and targets are made again. A target
   remembers whether its last draw was the bottom field (`Target::bottom`), and the read-out shows it half a field row
   lower, with no weave.
-- Dither (#130): DIMX after the blend, before clamp and 16-bit truncation, indexed by the target pixel
-  (`PS2_HW_DITHER=gs` indexes by the GS pixel).
+- Dither (#130): DIMX after the blend, before clamp and 16-bit truncation, indexed by the target pixel (by the GS pixel
+  the pattern grows with the scale and bands).
 - 32-bit colour (#145, `PS2_HW_COLOR32=1`, set by the launcher, off in gs-replay and the frame gate): draws into a CT16
   buffer a recent vblank displayed (`hwdraw::vblank`, from the capture in gs-replay) keep 8 bits per channel; GS
   memory's layout does not change.
@@ -213,11 +215,12 @@ history before the commit that shortened it (#259).
 - The window and dumps show the PCRTC read-out of the targets (`present`, `hwdraw::page_target`), weave (field mode),
   MetalFX and the fit with the menu overlay on one command buffer, then publish the picture (`Backend::mail`).
 - A `CAMetalDisplayLink` thread draws the newest picture at each tick and never waits (skips are counted). No ticks for
-  250 ms means the window is hidden and `present` returns at once. `PS2_PRESENT_QUEUE=2` queues pictures instead
-  (opt-in: it adds a frame of latency for the rest of the run).
+  250 ms means the window is hidden and `present` returns at once. One picture waits (`Backend::mail`); a newer one
+  replaces it and counts as dropped.
 - Game clock: while ticks arrive at 59-61 Hz, `pace()` waits one tick per emulated frame and `queue_audio` stretches
-  chunks by up to ~0.5% (`PS2_NO_TICK_LOCK=1` keeps the audio clock; PAL and hidden windows do too).
-- Movies (#154, `gs/movie.cpp`; `PS2_NO_MOVIE=1` off): a 1:1 copy of host-uploaded fields that fills the field buffer
+  chunks by up to ~0.5% (`PS2_NO_TICK_LOCK=1` keeps the audio clock, as PAL and hidden windows do; kept to rule the
+  tick lock out when pacing or audio misbehaves).
+- Movies (#154, `gs/movie.cpp`; `PS2_NO_MOVIE=1` off, kept to compare with the plain field read-out): a 1:1 copy of host-uploaded fields that fills the field buffer
   is snapshotted; the presenter deinterlaces (yadif/bwdif rules, past fields only) and scales with Lanczos-3. Any
   later write over the buffer cancels it. MetalFX from 640x448 was rejected (halos around text).
 - Window pass effects (`fit_fx_fs`): LUT (eight lattice reads blended in fp32, not the texture filter), saturation,
@@ -231,4 +234,7 @@ history before the commit that shortened it (#259).
   removed in #234.
 - Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.
 - Every attribute at the GS pixel centre (#60), MetalFX for movies (#154), picture queue by default (#115).
+- Kill switches that only restore a replaced path (#260): removed once the new path is validated and the frame gate
+  covers it (runs, atlas, Z32 page loads, upload command buffer, sample grid snap, 1:1 self-reads, reductions, dither by
+  GS pixel, picture queue). A switch is kept only with a reason in its entry above.
 - For Tokyo's GPU time (#237): fewer draw calls, fewer commits, skipping fail variants. Its gap is fragment time.
