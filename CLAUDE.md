@@ -66,6 +66,7 @@ numbers, #17 and #45 hold the speed numbers.
 cmake -S . -B build -G Ninja && cmake --build build      # eerecomp, vurecomp, gs-replay, static libs
 cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"   # translate + compile the game, ~3-4 min
 cargo test --manifest-path prep/Cargo.toml
+cargo deny --manifest-path prep/Cargo.toml check            # also package/, launcher/; policy in deny.toml
 cargo run --release --manifest-path package/Cargo.toml   # .app and DMG under build/package/
 (cd launcher && cargo run)
 ```
