@@ -1,0 +1,83 @@
+#!/bin/bash
+# Short issue reads for AI sessions (#292): in place of `gh issue view --comments` and
+# `gh issue list --limit 300 --json ...`, which dumped the most text in the #289 audit.
+#
+#   tools/issue <n> [-c N] [--full]   title, state, labels, parent epic, sub-issues, body, and the last N comments
+#                                     (default 5), each trimmed to 1200 characters, and the open sub-issues
+#                                     (every one when 15 or fewer); --full: nothing trimmed, every sub-issue
+#   tools/issue list [-s open|closed|all] [-l label] [-n max] [terms...]
+#                                     number, state and title only (default: open, 30 at most), newest first
+set -u
+
+usage() { sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+command -v gh > /dev/null || { echo "issue: needs gh" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+
+if [ "$1" = list ]; then
+    shift
+    state=open label="" max=30 terms=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -s) [ $# -ge 2 ] || usage; state=$2; shift ;;
+            -l) [ $# -ge 2 ] || usage; label=$2; shift ;;
+            -n) [ $# -ge 2 ] || usage; max=$2; shift ;;
+            -h|--help) usage ;;
+            *) terms="$terms $1" ;;
+        esac
+        shift
+    done
+    set -- --state "$state" --limit "$max" --json number,state,title \
+        --template '{{range .}}{{printf "#%v %s  %s\n" .number .state .title}}{{end}}'
+    [ -z "$label" ] || set -- "$@" --label "$label"
+    [ -z "$terms" ] || set -- "$@" --search "${terms# }"
+    exec gh issue list "$@"
+fi
+
+n=${1#\#}
+shift
+case "$n" in '' | *[!0-9]*) usage ;; esac
+last=5 trim=1200
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c) [ $# -ge 2 ] || usage; last=$2; shift ;;
+        --full) trim=0 ;;
+        *) usage ;;
+    esac
+    shift
+done
+
+# Parent and sub-issues come from the REST issue (GraphQL `gh issue view` does not expose them).
+rel=$(gh api "repos/{owner}/{repo}/issues/$n" \
+    --jq '[(.parent_issue_url // "" | split("/") | last), (.sub_issues_summary.total // 0 | tostring)] | join(" ")') || exit 1
+parent=${rel% *} subs=${rel#* }
+
+# gh --jq takes no --arg: the values come in through the environment.
+PARENT=$parent LAST=$last TRIM=$trim gh issue view "$n" --json number,title,state,labels,body,comments --jq '
+    def cut: (env.TRIM | tonumber) as $t
+        | if $t > 0 and length > $t then .[0:$t] + "\n[... \(length - $t) more characters: --full]" else . end;
+    (env.LAST | tonumber) as $last | .comments as $c |
+    "#\(.number) \(.title)\n\(.state)  labels: \([.labels[].name] | join(", "))"
+    + (if env.PARENT != "" then "  parent: #\(env.PARENT)" else "" end)
+    + "\n\n\(.body)\n"
+    + (if ($c | length) == 0 then "\n(no comments)"
+       else "\n--- comments: \($c | length)"
+            + (if ($c | length) > $last then ", last \($last) shown (-c N for more)" else "" end) + " ---"
+            + ([$c[([($c | length) - $last, 0] | max):][] | "\n[\(.author.login) \(.createdAt[0:10])]\n\(.body | cut)"] | join("\n"))
+       end)' || exit 1
+
+# Sub-issues: every one up to 15 (or with --full), otherwise only the open ones.
+if [ "$subs" != 0 ]; then
+    echo
+    all=0
+    if [ "$trim" = 0 ] || [ "$subs" -le 15 ]; then all=1; fi
+    gh api --paginate "repos/{owner}/{repo}/issues/$n/sub_issues?per_page=100" \
+        --jq '.[] | "\(.state) #\(.number) \(.title)"' | awk -v total="$subs" -v all="$all" '
+        { n++; if ($1 == "open") open++; line[n] = $0 }
+        END {
+            printf "--- sub-issues: %d, %d open%s ---\n", total, open, (all == "1" || open == n) ? "" : " (closed ones: --full)"
+            for (i = 1; i <= n; i++) {
+                split(line[i], f, " "); if (all != "1" && f[1] != "open") continue
+                st = f[1]; sub(/^[a-z]+ /, "", line[i]); print line[i] "  " st
+            }
+        }'
+fi

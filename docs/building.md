@@ -31,7 +31,11 @@ cd launcher && cargo run
 
 ```bash
 cargo test --manifest-path prep/Cargo.toml
+cargo test --manifest-path launcher/Cargo.toml
 ```
+
+`tools/build test` runs both and prints only the totals and any failure; `tools/build cpp` does the same for the CMake
+build (see [`tools/README.md`](../tools/README.md)).
 
 A change to the runtime or to the renderer is also checked for visible differences with the frame gate, which dumps frames headless and compares their SHA-256 against a local manifest: [`tools/frame-gate`](../tools/frame-gate/README.md). It needs the save states and GS captures that live in your own `~/Library/Application Support/GT4/`, so it only runs on a machine that has prepared the game.
 

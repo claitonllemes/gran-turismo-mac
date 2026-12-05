@@ -1,0 +1,95 @@
+#!/bin/bash
+# Quiet builds and tests for AI sessions (#292): each step prints one status line (time, warning count, test
+# totals); a failed step also prints its error lines and keeps the full log. Steps run in order and stop at the
+# first failure; the exit status is that step's.
+#
+#   tools/build [step...]            default: cpp
+#     cpp                            cmake configure (first time only) + cmake --build build
+#     prep | package | launcher      cargo build of that crate (prep and package --release, as they are run)
+#     test                           cargo test of prep and launcher (the crates with tests); test-prep, test-launcher
+#     fmt                            clang-format --dry-run --Werror and cargo fmt --check on the files changed
+#                                    since HEAD (staged, unstaged, untracked)
+#   tools/build run <label> -- <command...>   any other command, same quiet output
+#
+# Logs: $GT4_BUILD_LOGS, default $TMPDIR/gt4-build/<step>.log, rewritten on every run.
+set -u
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+tmp=${TMPDIR:-/tmp}
+LOGS=${GT4_BUILD_LOGS:-${tmp%/}/gt4-build}
+mkdir -p "$LOGS" || exit 2
+cd "$REPO" || exit 2
+
+usage() { sed -n '6,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# step <label> <command...>: run quietly, summarise.
+step() {
+    local label=$1 log="$LOGS/$1.log" t0 status secs warns errs tests
+    shift
+    t0=$(date +%s)
+    "$@" > "$log" 2>&1 < /dev/null
+    status=$?
+    secs=$(($(date +%s) - t0))
+    warns=$(grep -E '(^|: )warning(\[[^]]*\])?: ' "$log" | grep -cvE 'generated [0-9]+ warnings?|warnings? emitted')
+    tests=$(awk '/^test result: /{ p += $4; f += $6; i += $8 } END { if (NR && (p || f || i)) printf ", tests %d passed %d failed %d ignored", p, f, i }' \
+        FS='[ ;.]+' "$log")
+    if [ "$status" = 0 ]; then
+        echo "build: $label ok in ${secs}s ($warns warnings$tests)"
+        return 0
+    fi
+    errs=$(grep -cE '(^|: )(fatal )?error(\[[^]]*\])?: |^FAILED: |^test .* FAILED$|CMake Error' "$log")
+    echo "build: $label FAILED in ${secs}s (exit $status, $errs errors, $warns warnings$tests); log: $log"
+    if ! grep -E '(^|: )(fatal )?error(\[[^]]*\])?: |^FAILED: |^test .* FAILED$|panicked at|CMake Error|Undefined symbols|^ld: |clang: error' "$log" \
+        | grep -v '^error: could not compile' | awk '!seen[$0]++' | head -30; then
+        tail -15 "$log"
+    fi
+    exit "$status"
+}
+
+cargo_build() {
+    local crate=$1
+    shift
+    step "$crate" cargo build "$@" --message-format short --manifest-path "$crate/Cargo.toml"
+}
+cargo_test() { step "test-$1" cargo test --message-format short --manifest-path "$1/Cargo.toml"; }
+
+fmt_check() {
+    local files cpp crates c
+    files=$( (git diff --name-only HEAD --diff-filter=d; git ls-files --others --exclude-standard) | sort -u)
+    cpp=$(echo "$files" | grep -E '\.(c|cc|cpp|h|hpp|m|mm)$')
+    if [ -n "$cpp" ]; then
+        # shellcheck disable=SC2086 # repo-relative paths; the repo's files have no spaces
+        step fmt-cpp clang-format --dry-run --Werror $cpp
+    fi
+    crates=$(echo "$files" | grep '\.rs$' | cut -d/ -f1 | sort -u)
+    for c in $crates; do
+        [ -f "$c/Cargo.toml" ] && step "fmt-$c" cargo fmt --check --manifest-path "$c/Cargo.toml"
+    done
+    [ -n "$cpp$crates" ] || echo "build: fmt: no changed C++ or Rust file"
+}
+
+[ $# -gt 0 ] || set -- cpp
+while [ $# -gt 0 ]; do
+    case "$1" in
+        cpp)
+            if [ ! -f build/build.ninja ]; then step configure cmake -S . -B build -G Ninja; fi
+            step cpp cmake --build build
+            ;;
+        prep | package) cargo_build "$1" --release ;;
+        launcher) cargo_build launcher ;;
+        test) cargo_test prep; cargo_test launcher ;;
+        test-prep | test-launcher) cargo_test "${1#test-}" ;;
+        fmt) fmt_check ;;
+        run)
+            [ $# -ge 3 ] && [ "$3" = -- ] || usage
+            label=$2
+            shift 3
+            [ $# -gt 0 ] || usage
+            step "$label" "$@"
+            exit 0
+            ;;
+        -h | --help) usage ;;
+        *) echo "build: unknown step '$1'" >&2; usage ;;
+    esac
+    shift
+done

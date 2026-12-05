@@ -125,8 +125,7 @@ if [ "$build" = 1 ]; then
 fi
 [ -x "$gsreplay" ] || die "no gs-replay at $gsreplay"
 
-# The game: by default the installed objects relinked against this checkout's libraries (the change under test),
-# in a path without spaces. The generated code was compiled against the kit's headers, so they must match.
+# The game: by default the installed objects relinked against this checkout's libraries (the change under test).
 B="$GT4/build"
 if [ -n "$runner" ]; then
     how="given runner $runner"
@@ -134,38 +133,14 @@ elif [ "$installed" = 1 ]; then
     runner="$B/GT4.app/Contents/MacOS/gt4-run"
     how="installed gt4-run"
 else
-    objs=$(sed -n 's/^build GT4\.app\/Contents\/MacOS\/gt4-run: link \(.*\) | .*/\1/p' "$B/build.ninja")
-    ldflags=$(sed -n 's/^ldflags = //p' "$B/build.ninja")
-    libs=$(sed -n 's/^libs = //p' "$B/build.ninja")
-    [ -n "$objs" ] && [ -n "$libs" ] || die "cannot read the link line of $B/build.ninja"
-    # Only the kit headers the game objects were compiled with must match: ninja's deps log lists them per object.
-    # When the log does not cover every object on the link line (no ninja, no log, a stale entry), all of
-    # kit/include/ps2 must match, as before.
-    hdrs=""
-    if command -v ninja > /dev/null && deps=$(cd "$B" && ninja -f build.ninja -t deps 2> /dev/null); then
-        covered=$(echo "$deps" | sed -n 's/^\([^ ][^:]*\): #deps [0-9]*, deps mtime [0-9]* (VALID)$/\1/p' | sort -u)
-        missing=$(echo "$objs" | tr ' ' '\n' | grep -v '^$' | sort -u | comm -23 - <(echo "$covered"))
-        [ -n "$missing" ] || hdrs=$(echo "$deps" | sed -n 's|^ .*kit/include/ps2/||p' | sort -u)
-    fi
-    if [ -n "$hdrs" ]; then
-        bad="" ignored="" hdrs1=" $(echo "$hdrs" | tr '\n' ' ') "
-        for h in $hdrs; do cmp -s "$B/kit/include/ps2/$h" "$REPO/runtime/include/ps2/$h" || bad="$bad $h"; done
-        [ -z "$bad" ] || die "runtime/include/ps2 differs from the installed kit in headers the game includes:$bad (run prep first, or use --installed)"
-        for f in $(cd "$REPO/runtime/include/ps2" && find . -type f | sed 's|^\./||' | sort); do
-            case "$hdrs1" in *" $f "*) ;; *) cmp -s "$B/kit/include/ps2/$f" "$REPO/runtime/include/ps2/$f" || ignored="$ignored $f" ;; esac
-        done
-        [ -z "$ignored" ] || echo "frame-gate: runtime headers that differ from the kit but no game object includes (ignored):$ignored"
-    else
-        diff -rq "$B/kit/include/ps2" "$REPO/runtime/include/ps2" > /dev/null \
-            || die "runtime/include differs from the installed kit's headers and the install's ninja deps log cannot tell which ones the game includes: run prep first, or use --installed"
-    fi
+    # tools/relink.sh refuses (exit 2) when a kit header the game includes differs from runtime/include/ps2.
     link="$WORK/link"
-    mkdir -p "$link"
-    for l in gt4runner gt4hooks ps2runtime; do cp "$REPO/build/lib$l.a" "$link/" || die "no build/lib$l.a (build first)"; done
-    for l in gt4runner gt4hooks ps2runtime; do libs=${libs//kit\/lib\/lib$l.a/$link\/lib$l.a}; done
-    # shellcheck disable=SC2086 # word splitting is intended: relative object paths and flags, no spaces
-    (cd "$B" && clang++ $ldflags -o "$link/gt4-run" $objs $libs) > "$WORK/logs/link.log" 2>&1 \
-        || { KEEP_WORK=1; die "relink failed, see $WORK/logs/link.log"; }
+    "$REPO/tools/relink.sh" "$link"
+    case $? in
+        0) ;;
+        2) die "cannot relink (see above): run prep first, or use --installed" ;;
+        *) KEEP_WORK=1; die "relink failed, see $link/link.log" ;;
+    esac
     runner="$link/gt4-run"
     how="installed game relinked against build/ libraries"
 fi

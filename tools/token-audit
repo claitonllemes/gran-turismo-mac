@@ -1,0 +1,139 @@
+#!/bin/bash
+# Token audit of this repo's Claude Code sessions (#289, #292): where the context went, for the epic's re-audit.
+# Reads only the local transcripts (~/.claude/projects/<this repo>/*.jsonl and their subagents/) and writes nothing.
+# Sizes are characters as they enter context, each counted once (tokens ~ chars / 4).
+#
+#   tools/token-audit [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--dir <transcript dir>]
+#
+# Sections: fixed cost per session (system prompt, tool schemas, attachments), tool results by tool, Bash output by
+# kind of command, the biggest single results, files read 3 or more times in one session, context files (nested
+# CLAUDE.md loaded automatically or read by hand), and subagents (what they read against what they returned).
+set -u
+
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) || exit 2
+dir="$HOME/.claude/projects/$(printf '%s' "$root" | tr '/ ' '--')"
+since=0 until=99999999
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --since) [ $# -ge 2 ] || exit 2; since=$2; shift ;;
+        --until) [ $# -ge 2 ] || exit 2; until=$2; shift ;;
+        --dir) [ $# -ge 2 ] || exit 2; dir=$2; shift ;;
+        *) sed -n '6p' "$0" | sed 's/^# *//' >&2; exit 2 ;;
+    esac
+    shift
+done
+command -v jq > /dev/null || { echo "token-audit: needs jq" >&2; exit 2; }
+ls "$dir"/*.jsonl > /dev/null 2>&1 || { echo "token-audit: no transcripts in $dir" >&2; exit 2; }
+
+# Length of a tool result's content (text only; images count 0).
+COMMON='
+def clen: if type == "string" then length
+    elif type == "array" then (map(if .type == "text" then (.text | length) elif .type == "image" then 0
+                                   else (tostring | length) end) | add // 0)
+    elif . == null then 0 else (tostring | length) end;
+def results: select(.type == "user" and (.message.content | type) == "array")
+    | .message.content[] | select(.type == "tool_result");
+'
+
+# One session file -> one JSON summary.
+SESSION="$COMMON"'
+def nocd: sub("^\\s*(cd [^;&]*(&&|;)\\s*)+"; "");
+def kind: nocd as $c
+    | if $c | test("^(python3? - <<|sed -i|perl -pi)") then "edits"
+      elif $c | test("^(gh issue|gh api [^ ]*issues|tools/issue)") then "gh issue"
+      elif $c | test("^(cargo test|ctest|tools/build test|tools/frame-gate|[^ ]*frame-gate)") then "tests"
+      elif $c | test("^(cmake|ninja|cargo (build|run|check|clippy)|tools/build|make|clang)") then "builds"
+      elif $c | test("^(sed|cat|head|tail|nl|awk|less|bat|wc|xxd|hexdump|python3 -c .*open)") then "view files"
+      elif $c | test("^(grep|rg|find|ls|fd|git grep|git ls-files)") then "search"
+      elif $c | test("^git ") then "git"
+      elif $c | test("gt4-run|gs-replay|PS2_") then "game runs"
+      else "other" end;
+def rel: gsub($root + "/"; "") | gsub(env.HOME + "/"; "~/");
+. as $all
+| ([$all[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+    | {key: .id, value: {name, input}}] | from_entries) as $uses
+| [$all[] | results | . as $r | ($uses[$r.tool_use_id] // {name: "?", input: {}}) as $u
+    | {name: $u.name, input: $u.input, chars: ($r.content | clen)}] as $res
+| ([$all[] | select(.type == "api-request-shape") | .shape] | first // {}) as $shape
+| {
+    session: $id[0:8],
+    start: ([$all[] | .timestamp // empty] | min // "?")[0:10],
+    system: ([$shape.system[]?.text // "" | length] | add // 0),
+    tools: ([$all[] | select(.type == "api-request-shape") | .shape.tools | tostring | length] | max // 0),
+    startup: ([$all | (map(.type) | index("assistant")) as $first | .[0:$first][]
+        | select(.type == "attachment" and .attachment.type != "prompt_snapshot") | .attachment | tostring | length]
+        | add // 0),
+    results: ($res | group_by(.name) | map({key: .[0].name, value: (map(.chars) | add)}) | from_entries),
+    bash: ($res | map(select(.name == "Bash") | {k: (.input.command | kind), n: .chars})
+        | group_by(.k) | map({key: .[0].k, value: (map(.n) | add)}) | from_entries),
+    big: ($res | sort_by(-.chars) | .[0:10] | map({chars, name,
+        what: ((.input.command // .input.file_path // .input.pattern // .input.description // (.input | tostring))
+            | tostring | gsub("\\s+"; " ") | nocd | rel | .[0:90])})),
+    files: ([$res[] | if .name == "Read" then (.input.file_path | rel)
+            elif .name == "Bash" and (.input.command | kind) == "view files"
+            then (.input.command | [scan("[A-Za-z0-9_./-]+\\.(?:mm|cpp|hpp|h|rs|md|sh|txt|toml|json|cmake)\\b")] | unique[])
+            else empty end]
+        | group_by(.) | map({key: .[0], value: length}) | from_entries),
+    nested: ([$all[] | select(.type == "attachment" and .attachment.type == "nested_memory") | .attachment
+        | {p: (.displayPath // .path | rel), n: (.content | tostring | length)}]
+        | group_by(.p) | map({key: .[0].p, value: {loads: length, chars: (map(.n) | add)}}) | from_entries),
+    returned: ($res | map(select(.name == "Agent" or .name == "Task") | .chars) | add // 0),
+    agents: ($res | map(select(.name == "Agent" or .name == "Task")) | length)
+}'
+
+# The subagents of one session -> chars of the tool results they read.
+INSIDE="$COMMON"'[.[] | results | .content | clen] | add // 0'
+
+REPORT='
+def k: if . >= 1000000 then "\(. / 100000 | floor / 10)M" elif . >= 1000 then "\(. / 1000 | round)K" else "\(.)" end;
+def pad($n): tostring | if length >= $n then . else . + (" " * ($n - length)) end;
+def lpad($n): tostring | if length >= $n then . else (" " * ($n - length)) + . end;
+def sumobj: reduce (.[] | to_entries[]) as $e ({}; .[$e.key] += $e.value);
+. as $s
+| ($s | map(.results | add // 0) | add // 0) as $all
+| "token audit: \($s | length) sessions, \($s | map(.start) | min) to \($s | map(.start) | max) (characters; tokens ~ chars/4)",
+  "",
+  "per session        system  tools  startup  results  bash   subagents (n: read / returned)",
+  ($s[] | "  \(.session) \(.start)  \(.system | k | lpad(6))  \(.tools | k | lpad(5))  "
+      + "\(.startup | k | lpad(7))  "
+      + "\(.results | add // 0 | k | lpad(7))  \(.results.Bash // 0 | k | lpad(5))  "
+      + (if .agents > 0 then "\(.agents): \(.inside | k) / \(.returned | k)" else "-" end)),
+  "",
+  "tool results by tool",
+  ($s | map(.results) | sumobj | to_entries | sort_by(-.value) | .[0:8][]
+      | "  \(.key | pad(28)) \(.value | k | lpad(6))  \(.value * 100 / $all | round)%"),
+  "",
+  "Bash output by kind",
+  ($s | map(.bash) | sumobj | to_entries | sort_by(-.value)[] | "  \(.key | pad(12)) \(.value | k | lpad(6))"),
+  "",
+  "biggest single results",
+  ([$s[] | .session as $id | .big[] | . + {id: $id}] | sort_by(-.chars) | .[0:10][]
+      | "  \(.chars | k | lpad(5))  \(.id) \(.name | pad(6)) \(.what)"),
+  "",
+  "files read 3+ times in one session (most in one session, sessions)",
+  ([$s[] | .files | to_entries[] | select(.value >= 3)] | group_by(.key)
+      | map({p: .[0].key, max: (map(.value) | max), n: length}) | sort_by(-.max) | .[0:15][]
+      | "  \(.max | lpad(3))x  \(.n)  \(.p)"),
+  "",
+  "context files: nested CLAUDE.md loaded automatically (loads, chars) / read by hand (reads)",
+  (([$s[] | .nested | to_entries[]] | group_by(.key) | map({key: .[0].key, l: (map(.value.loads) | add), c: (map(.value.chars) | add)}))
+      as $auto
+   | ([$s[] | .files | to_entries[] | select(.key | test("CLAUDE\\.md$"))] | group_by(.key) | map({key: .[0].key, r: (map(.value) | add)}))
+      as $hand
+   | ([$auto[].key] + [$hand[].key] | unique) as $paths
+   | if ($paths | length) == 0 then "  (none)" else
+       ($paths[] as $p | ($auto | map(select(.key == $p)) | first // {l: 0, c: 0}) as $a
+        | ($hand | map(select(.key == $p)) | first // {r: 0}) as $h
+        | "  \($p | pad(36)) \($a.l | lpad(3)) \($a.c | k | lpad(6))  /  \($h.r)") end)
+'
+
+for f in "$dir"/*.jsonl; do
+    start=$(head -c 200000 "$f" | grep -o '"timestamp":"[0-9-]*' | head -1 | cut -d'"' -f4)
+    [ -n "$start" ] || continue
+    day=${start//-/}
+    if [ "$day" -lt "${since//-/}" ] || [ "$day" -gt "${until//-/}" ]; then continue; fi
+    sub="${f%.jsonl}/subagents"
+    inside=0
+    if ls "$sub"/*.jsonl > /dev/null 2>&1; then inside=$(cat "$sub"/*.jsonl | jq -s "$INSIDE"); fi
+    jq -s --arg root "$root" --arg id "$(basename "$f" .jsonl)" "$SESSION" "$f" | jq --argjson inside "$inside" '. + {inside: $inside}'
+done | jq -s -r 'if length == 0 then "token-audit: no session in that range" else (sort_by(.start) | '"$REPORT"') end'

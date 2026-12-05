@@ -21,7 +21,7 @@ The interview is the same everywhere; what changes is where it starts and what i
 Never ask the user something you can check. Before the first round, and whenever a question needs a fact, look it up:
 
 - The project memory (stack decisions, quality target, fast race measure, issue for every change, widescreen hunt, bloodborne lessons).
-- The epics and their sub-issues: `gh issue list --label epic --state all`, then `gh issue view <n>`. #63 is the current epic and the model for new ones. #17 and #45 hold the reference numbers; read them before proposing any measurement.
+- The epics and their sub-issues: `tools/issue list -l epic -s all`, then `tools/issue <n>`. #63 is the current epic and the model for new ones. #17 and #45 hold the reference numbers; read them before proposing any measurement.
 - The code under `recomp/`, `runtime/`, `runner/`, `prep/`, `launcher/`, `package/`, plus `README.md` and git history.
 
 Do not run the game during the interview unless a decision really hangs on a number nobody has. If you do, say the configuration first and use the fast race measure (save state at frame 5300). A search still running only blocks the questions that depend on it; ask the rest of the round now. Decisions are the user's: put each one to them and wait.

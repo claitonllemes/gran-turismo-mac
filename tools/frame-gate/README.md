@@ -36,9 +36,9 @@ three different ways in eight replays. Synchronous runs are reproducible.
 
 ## What it tests
 
-By default the game is the installed one (`~/Library/Application Support/GT4/build`) relinked against this
-checkout's `build/libgt4runner.a`, `libgt4hooks.a` and `libps2runtime.a`, after a `cmake --build build`; the
-replays use `build/gs-replay`. So the gate checks the working tree: runtime, renderer and hook code. Changes to the
+By default the game is the installed one (`~/Library/Application Support/GT4/build`) relinked by `tools/relink.sh`
+against this checkout's `build/libgt4runner.a`, `libgt4hooks.a` and `libps2runtime.a`, after a `cmake --build build`;
+the replays use `build/gs-replay`. So the gate checks the working tree: runtime, renderer and hook code. Changes to the
 recompiler or to `gt4/hooks/*.txt` need a `prep` run first. The gate refuses to relink when a header the game
 objects were compiled with (`kit/include/ps2/*`, read per object from the install's ninja deps log,
 `ninja -t deps`) differs from `runtime/include/ps2`; headers no game object includes (such as `color_lut.hpp`, used

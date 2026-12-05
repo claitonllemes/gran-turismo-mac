@@ -28,9 +28,9 @@ renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its
   before the file. Never print a whole large file, and do not read again a range already read in this session.
 - A CLAUDE.md that is already loaded is never read again by hand. `docs/` files are read one section at a time
   (`grep -n "^#" docs/<file>.md`).
-- Issues: read the body and only the comments you need (`gh issue view <n> --json body,title`, comments with `jq`
-  slicing); never `gh issue list --limit 300` with full JSON, search with `--search` and print number and title.
-- Builds and tests: show errors and the final status, not the full log (`2>&1 | tail -30`, or a grep for errors).
+- Issues: `tools/issue <n>` (body, last 5 comments trimmed, sub-issues), `tools/issue list [terms]`; never
+  `gh issue view --comments` or `gh issue list --limit 300 --json`.
+- Builds and tests: `tools/build [cpp|test|fmt|prep|launcher|package]`, or `tools/build run <label> -- <cmd>`.
 - Subagents only for wide searches. Brief them with file:line pointers, and ask for a short answer.
 
 ## Engineering rules

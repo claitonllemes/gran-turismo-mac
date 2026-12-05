@@ -51,7 +51,7 @@ cargo run --release --manifest-path prep/Cargo.toml -- gt4 "Gran Turismo 4.iso"
 (cd launcher && cargo run)
 ```
 
-To try a new runtime without touching your installed game, relink the installed game's objects against copies of the `build/lib*.a` libraries placed in a folder whose path has no spaces (a checkout in a folder with a space in its name trips the link step).
+To try a new runtime without touching your installed game, relink the installed game's objects against copies of the `build/lib*.a` libraries placed in a folder whose path has no spaces (a checkout in a folder with a space in its name trips the link step): `tools/relink.sh <folder>` does it and writes `<folder>/gt4-run`.
 
 ## Where things live
 

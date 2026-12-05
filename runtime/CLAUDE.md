@@ -19,8 +19,8 @@ Loaded when working in `runtime/`. The GS hardware renderer has its own rules in
 
 ## Testing a new runtime
 
-The repo path has a space. Relink the installed game objects against copies of `build/lib*.a` placed in a path
-without spaces (the scratchpad), never touch the install. Correctness is checked headless on dumped frames
+The repo path has a space. Relink the installed game against `build/lib*.a` in the scratchpad with
+`tools/relink.sh` (relink skill), never touch the install. Correctness is checked headless on dumped frames
 (`--frames-dir` needs an existing directory); `tools/frame-gate/frame-gate.sh` proves "no visible change" (~4.5 min).
 Speed: a save state at frame 5300 with `--load-state` (~35 s per run), or headless GPU time per encoder with
 `gs-replay <capture> --renderer hw --hw-game` and `PS2_HW_ETIME=1`. Any timing or windowed run takes the run lock
