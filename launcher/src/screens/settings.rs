@@ -474,18 +474,20 @@ fn version_row(p: &Palette, short: SharedString, dev: bool) -> gpui::Div {
         .items_center()
         .gap(px(6.))
         .child(small(p, short))
-        .when(dev, |row| {
-            row.child(
-                div()
-                    .px(px(5.))
-                    .rounded(px(4.))
-                    .bg(p.accent)
-                    .text_color(gpui::white())
-                    .text_size(px(10.))
-                    .font_weight(FontWeight::BOLD)
-                    .child("DEV"),
-            )
-        })
+        .when(dev, |row| row.child(badge(p, "DEV")))
+}
+
+/// A small red tag after a name: DEV for a repository engine, BETA for an option still being tuned.
+fn badge(p: &Palette, label: &'static str) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(p.accent)
+        .text_color(gpui::white())
+        .text_size(px(10.))
+        .font_weight(FontWeight::BOLD)
+        .child(label)
 }
 
 /// One sidebar row: the icon and, open, the name; the open section is the ink pill. Collapsed
@@ -687,7 +689,7 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
              HUD's numbers stand upright. The first time with Outfit, the text is prepared in \
              about half a minute before the game opens.",
         ),
-        text_font_menu(&settings, cx),
+        text_font_menu(p, &settings, cx),
     ));
     let mut shown = vec![
         if settings.fullscreen {
@@ -1330,7 +1332,8 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
 }
 
 /// A button with the chosen text font (#262); both in its menu, a check on the chosen one.
-fn text_font_menu(settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+fn text_font_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let p = *p;
     let current = settings.text_font;
     let launcher = cx.entity();
     any(Button::new("text-font")
@@ -1352,7 +1355,16 @@ fn text_font_menu(settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement
                 .justify_between()
                 .gap(px(10.))
                 .w_full()
-                .child(div().text_size(px(14.)).child(current.label()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(14.))
+                        .child(current.label())
+                        .when(current.beta(), |name| name.child(badge(&p, "BETA"))),
+                )
                 .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
         )
         .dropdown_menu(move |menu, _, _| {
@@ -1374,6 +1386,7 @@ fn text_font_menu(settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement
                                 )
                             }))
                             .child(div().flex_1().child(font.label()))
+                            .when(font.beta(), |row| row.child(badge(&p, "BETA")))
                     })
                     .on_click(move |_, _, cx| {
                         launcher.update(cx, |this, cx| change(this, cx, |s| s.text_font = font));

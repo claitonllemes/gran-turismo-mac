@@ -38,6 +38,11 @@ impl TextFont {
         }
     }
 
+    /// Still being tuned: the launcher tags it BETA in the text font button and menu.
+    pub fn beta(self) -> bool {
+        self == TextFont::Outfit
+    }
+
     /// The set of sharp fonts `prep fonts` makes for it.
     pub fn set(self) -> prep::fonts::Set {
         match self {
