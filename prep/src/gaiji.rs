@@ -16,7 +16,7 @@
 use crate::Result;
 use crate::font::{Font, Glyph};
 use crate::gsmem::Atlas4;
-use crate::outline::{Face, Outline};
+use crate::outline::{Face, Outline, Parsed};
 use crate::sharp::{self, Filter, GRID, Levels, OutlineFit, PAD, RebuiltFont, Shape};
 
 /// The dimmed half of an arrow pair: the plain CLUT's entry 9 (alpha 0x53) on the US disc.
@@ -148,7 +148,7 @@ fn to_segment(a: Point, b: Point, x: f32, y: f32) -> (f32, f32) {
 /// Text set in the faces given, fitted by score to `cov` (the original's letters only):
 /// the mask on the glyph's sample grid and the fit's score.
 fn text(
-    faces: &[ttf_parser::Face],
+    faces: &[Parsed<'_>],
     texts: &[&str],
     glyph: &Glyph,
     cov: &[f32],
@@ -466,7 +466,7 @@ fn draw_icon(
     glyph: &Glyph,
     original: &[f32],
     levels: &Levels,
-    faces: &[ttf_parser::Face],
+    faces: &[Parsed<'_>],
 ) -> Option<Canvas> {
     let (size, icon) = icon(glyph.code)?;
     if (glyph.width, glyph.height) != size {
@@ -565,7 +565,7 @@ pub fn rebuild_icons(
     faces: &[Face],
 ) -> Result<(RebuiltFont, f32, OutlineFit)> {
     let levels = Levels::from_cluts(&atlas.cluts)?;
-    let parsed: Vec<ttf_parser::Face> = faces.iter().map(Face::parsed).collect::<Result<_>>()?;
+    let parsed: Vec<Parsed> = faces.iter().map(Face::parsed).collect::<Result<_>>()?;
     let (mut fallback, mut scores) = (Vec::new(), Vec::new());
     // Each glyph's shape (what the rim grows from) and its fill levels (`None`: method A).
     let mut shapes: Vec<(&Glyph, Shape)> = Vec::new();

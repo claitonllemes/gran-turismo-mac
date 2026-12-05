@@ -9,6 +9,13 @@
 
 use std::path::Path;
 
+use skrifa::charmap::Charmap;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::GlyphMetrics;
+use skrifa::outline::{DrawSettings, OutlineGlyphCollection, OutlinePen};
+use skrifa::raw::{FileRef, FontRef};
+use skrifa::{GlyphId, MetadataProvider, string::StringId};
+
 use crate::{Result, invalid};
 
 /// Segments per quadratic or cubic curve: at 4x a GT4 glyph is under 150 px,
@@ -48,21 +55,18 @@ impl Face {
 
     /// How many faces the font file holds (1 unless it is a collection).
     pub fn count(path: &Path) -> u32 {
-        std::fs::read(path)
-            .ok()
-            .and_then(|data| ttf_parser::fonts_in_collection(&data))
-            .unwrap_or(1)
+        std::fs::read(path).map_or(1, |data| faces_in(&data))
     }
 
     /// The face of a font file whose PostScript name is `name` (a collection's
     /// order is not something to rely on across macOS versions).
     pub fn open_named(path: &Path, name: &str) -> Result<Option<Face>> {
         let data = std::fs::read(path)?;
-        for index in 0..ttf_parser::fonts_in_collection(&data).unwrap_or(1) {
-            let Ok(face) = ttf_parser::Face::parse(&data, index) else {
+        for index in 0..faces_in(&data) {
+            let Ok(font) = FontRef::from_index(&data, index) else {
                 continue;
             };
-            if post_script_name(&face) == name {
+            if post_script_name(&font) == name {
                 return Ok(Some(Face { data, index }));
             }
         }
@@ -71,31 +75,36 @@ impl Face {
 
     /// The face's PostScript name, for reports and for [`Face::open_named`].
     pub fn post_script_name(&self) -> String {
-        self.parsed()
-            .map(|face| post_script_name(&face))
+        self.font()
+            .map(|font| post_script_name(&font))
             .unwrap_or_default()
     }
 
     /// The face's family and style names, for reports.
     pub fn name(&self) -> String {
-        let Ok(face) = self.parsed() else {
+        let Ok(font) = self.font() else {
             return String::new();
-        };
-        let get = |id| {
-            face.names()
-                .into_iter()
-                .find(|n| n.name_id == id && n.is_unicode())
-                .and_then(|n| n.to_string())
         };
         format!(
             "{} {}",
-            get(ttf_parser::name_id::FAMILY).unwrap_or_default(),
-            get(ttf_parser::name_id::SUBFAMILY).unwrap_or_default()
+            english_name(&font, StringId::FAMILY_NAME),
+            english_name(&font, StringId::SUBFAMILY_NAME)
         )
     }
 
-    pub fn parsed(&self) -> Result<ttf_parser::Face<'_>> {
-        ttf_parser::Face::parse(&self.data, self.index).map_err(|error| {
+    /// The face ready to give glyph outlines and advances, its tables found once.
+    pub fn parsed(&self) -> Result<Parsed<'_>> {
+        let font = self.font()?;
+        // A face without outlines (a bitmap-only one) parses: it simply has no glyph to give.
+        Ok(Parsed {
+            charmap: font.charmap(),
+            outlines: font.outline_glyphs(),
+            metrics: font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+        })
+    }
+
+    fn font(&self) -> Result<FontRef<'_>> {
+        FontRef::from_index(&self.data, self.index).map_err(|error| {
             invalid(crate::tr!(
                 "fonte de contorno ilegível: {error}",
                 "unreadable outline font: {error}"
@@ -104,19 +113,32 @@ impl Face {
     }
 }
 
-/// The PostScript name: Unicode and Windows names decode as UTF-16, the
-/// Macintosh ones are plain ASCII for these.
-fn post_script_name(face: &ttf_parser::Face) -> String {
-    face.names()
-        .into_iter()
-        .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-        .find_map(|n| {
-            n.to_string().or_else(|| {
-                n.name
-                    .is_ascii()
-                    .then(|| String::from_utf8_lossy(n.name).into_owned())
-            })
-        })
+/// A parsed face: the character map, the outlines and the advances, in font units at the
+/// default instance of a variable font.
+pub struct Parsed<'a> {
+    charmap: Charmap<'a>,
+    outlines: OutlineGlyphCollection<'a>,
+    metrics: GlyphMetrics<'a>,
+}
+
+/// How many faces a font file holds: 1 unless it is a collection.
+fn faces_in(data: &[u8]) -> u32 {
+    match FileRef::new(data) {
+        Ok(FileRef::Collection(collection)) => collection.len(),
+        _ => 1,
+    }
+}
+
+/// The PostScript name; every record of a face holds the same one.
+fn post_script_name(font: &FontRef) -> String {
+    english_name(font, StringId::POSTSCRIPT_NAME)
+}
+
+/// A `name` table string, the English one where the face has several languages.
+fn english_name(font: &FontRef, id: StringId) -> String {
+    font.localized_strings(id)
+        .english_or_first()
+        .map(|name| name.to_string())
         .unwrap_or_default()
 }
 
@@ -129,10 +151,11 @@ pub struct Outline {
 impl Outline {
     /// The outline of `ch`, `None` when the font has no glyph for it or the
     /// glyph is empty.
-    pub fn of(face: &ttf_parser::Face, ch: char) -> Option<Outline> {
-        let id = face.glyph_index(ch)?;
+    pub fn of(face: &Parsed, ch: char) -> Option<Outline> {
+        let id = face.charmap.map(ch)?;
         let mut builder = Builder::default();
-        face.outline_glyph(id, &mut builder)?;
+        let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+        face.outlines.get(id)?.draw(settings, &mut builder).ok()?;
         builder.close();
         let outline = Outline {
             contours: builder.contours,
@@ -142,11 +165,11 @@ impl Outline {
 
     /// Several characters side by side at `spacing` times the font's
     /// advances (no kerning), as one outline; `None` if any is missing.
-    pub fn of_text(face: &ttf_parser::Face, text: &str, spacing: f32) -> Option<Outline> {
+    pub fn of_text(face: &Parsed, text: &str, spacing: f32) -> Option<Outline> {
         let mut out = Outline::default();
         let mut pen = 0.0;
         for ch in text.chars() {
-            let id = face.glyph_index(ch)?;
+            let id: GlyphId = face.charmap.map(ch)?;
             // A space has no outline, only its advance.
             if !ch.is_whitespace() {
                 let glyph = Outline::of(face, ch)?;
@@ -157,7 +180,7 @@ impl Outline {
                         .map(|c| c.into_iter().map(|(x, y)| (x + pen, y)).collect()),
                 );
             }
-            pen += face.glyph_hor_advance(id)? as f32 * spacing;
+            pen += face.metrics.advance_width(id)? * spacing;
         }
         Some(out)
     }
@@ -271,7 +294,7 @@ impl Builder {
     }
 }
 
-impl ttf_parser::OutlineBuilder for Builder {
+impl OutlinePen for Builder {
     fn move_to(&mut self, x: f32, y: f32) {
         self.close();
         self.current.push((x, y));

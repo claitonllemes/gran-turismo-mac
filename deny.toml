@@ -20,11 +20,8 @@ yanked = "deny"
 # Unmaintained crates deep in GPUI's tree are not ours to replace: report only those we depend on
 # directly.
 unmaintained = "workspace"
-ignore = [
-  # ttf-parser is unmaintained and has no successor release. prep reads only the fonts it ships
-  # with (Gaiji, Outfit), never untrusted files; moving to `skrifa` is a change of its own.
-  { id = "RUSTSEC-2026-0192", reason = "prep parses only bundled fonts; skrifa migration pending" },
-]
+# An advisory accepted goes here as { id = "RUSTSEC-…", reason = "…" }.
+ignore = []
 
 [licenses]
 version = 2

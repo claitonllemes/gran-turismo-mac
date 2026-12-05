@@ -9,7 +9,7 @@ publish = false
 libc = "0.2"
 miniz_oxide = "0.9.1"
 sha2 = "0.10"
-ttf-parser = "0.25.1"
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [dev-dependencies]
