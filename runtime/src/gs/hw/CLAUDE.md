@@ -8,7 +8,7 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
 
 - `draw.hpp` is the interface. `draw_state.hpp` is private to the `draw*.mm` files. A function another `draw*.mm`
   calls is declared there under its file's heading; everything else stays in its file (`hwdraw::detail`).
-- `draw.mm` entry points; `draw_batch.mm` batches, runs, atlas, `settle`; `draw_textures.mm` texture planning; `draw_clut.mm` CLUTs; `draw_texdump.mm` texture dump;
+- `draw.mm` entry points; `draw_batch.mm` batches, `settle`; `draw_prim.mm` `draw_metal`, `draw_fast`; `draw_atlas.mm` atlas schedule; `draw_textures.mm` texture planning; `draw_clut.mm` CLUTs; `draw_texdump.mm` texture dump;
   `draw_targets.mm` target table, page loads, conversions, write-backs; `draw_frame.mm` command buffers, encoders,
   `stage_alloc`, reports; `draw_pipelines.mm` pipelines and archive; `draw_tone.mm` colour-tile loop; `draw_shaders.mm`
   MSL; `metal.mm` presents; `replace.mm` replacements; `proto*.mm` the `gs-replay --metal` prototype (#56), shared state in `proto_state.hpp`.

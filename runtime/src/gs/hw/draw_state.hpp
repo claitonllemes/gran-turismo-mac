@@ -1067,7 +1067,18 @@ using namespace detail;
 // Defined in draw_frame.mm.
 void et_report();
 
-// Defined in draw_batch.mm.
+// Defined in draw_atlas.mm.
+struct Route {
+    bool atlas = false;  // the draw goes into a slot of the scratch atlas
+    bool init = false;  // ... the first of an epoch: the slots start as the scratch's texture is (after its pages are loaded)
+    bool strip = false;  // a strip of the loop: the draw, and the conversions of the pages it draws into, wait in the deferred list
+    std::int32_t ox = 0, oy = 0;  // the slot's origin in the atlas (scaled pixels)
+};
+void atlas_init(const Target &t);
+void atlas_cover(const Cfg &c, const Rect &r);
+Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool tight, const PageSet &color_pages, const PageSet &z_pages);
+
+// Defined in draw_prim.mm.
 void cpu_draw(const State &st, const Vertex *v, int count);
 bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, int count);
 bool draw_fast(const Vertex *v, int count);

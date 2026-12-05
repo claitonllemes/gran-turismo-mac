@@ -19,8 +19,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 - `draw.hpp` is hwdraw's interface; `draw_state.hpp` is private to the `draw*.mm` files: uniform layouts, `Cfg`, `PipeKey`,
   `Target`, `Draws` and `g`, and the functions one file defines for the others. File-local code is in `hwdraw::detail`.
 - `draw.mm`: entry points (`start`, `before`/`after` with the checked runs' exact model, `vblank`, `transfer`,
-  downloads, `finish`, `selftest`). `draw_batch.mm`: `draw_metal`, `draw_fast`, batches, `pair_groups`, the atlas
-  schedule and `settle`. `draw_textures.mm`: texture decode and keys, `plan_texture`. `draw_clut.mm`: CLUT loads,
+  downloads, `finish`, `selftest`). `draw_batch.mm`: batches, `pair_groups`, `settle`. `draw_prim.mm`: `draw_metal`,
+  `draw_fast`. `draw_atlas.mm`: the colour-tile loop's atlas schedule. `draw_textures.mm`: texture decode and keys, `plan_texture`. `draw_clut.mm`: CLUT loads,
   snapshots, `plan_clut`. `draw_texdump.mm`: the texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
   `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile

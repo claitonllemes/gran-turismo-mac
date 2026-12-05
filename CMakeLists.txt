@@ -64,6 +64,8 @@ add_library(ps2runtime STATIC
     runtime/src/gs/hw/metal.mm
     runtime/src/gs/hw/draw.mm
     runtime/src/gs/hw/draw_batch.mm
+    runtime/src/gs/hw/draw_prim.mm
+    runtime/src/gs/hw/draw_atlas.mm
     runtime/src/gs/hw/draw_frame.mm
     runtime/src/gs/hw/draw_pipelines.mm
     runtime/src/gs/hw/draw_shaders.mm
@@ -87,7 +89,7 @@ target_include_directories(ps2runtime PUBLIC runtime/include)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 # Metal and MetalFX are Objective-C only: the hardware renderer's files are Objective-C++ with ARC. They stay CXX
 # sources so that enabling OBJCXX does not also change how SDL2 compiles its .m files.
-set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/proto_record.mm runtime/src/gs/hw/proto_shader.mm runtime/src/gs/hw/proto_pipelines.mm runtime/src/gs/hw/proto_schedule.mm runtime/src/gs/hw/proto_encode.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/draw_batch.mm runtime/src/gs/hw/draw_frame.mm runtime/src/gs/hw/draw_pipelines.mm runtime/src/gs/hw/draw_shaders.mm runtime/src/gs/hw/draw_targets.mm runtime/src/gs/hw/draw_textures.mm runtime/src/gs/hw/draw_clut.mm runtime/src/gs/hw/draw_texdump.mm runtime/src/gs/hw/draw_tone.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/proto_record.mm runtime/src/gs/hw/proto_shader.mm runtime/src/gs/hw/proto_pipelines.mm runtime/src/gs/hw/proto_schedule.mm runtime/src/gs/hw/proto_encode.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/draw_batch.mm runtime/src/gs/hw/draw_prim.mm runtime/src/gs/hw/draw_atlas.mm runtime/src/gs/hw/draw_frame.mm runtime/src/gs/hw/draw_pipelines.mm runtime/src/gs/hw/draw_shaders.mm runtime/src/gs/hw/draw_targets.mm runtime/src/gs/hw/draw_textures.mm runtime/src/gs/hw/draw_clut.mm runtime/src/gs/hw/draw_texdump.mm runtime/src/gs/hw/draw_tone.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_link_libraries(ps2runtime PUBLIC
     "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation"
     "-framework IOKit" "-framework IOSurface" "-framework ImageIO" "-framework CoreGraphics" objc)
