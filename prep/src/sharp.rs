@@ -113,8 +113,12 @@ impl Levels {
 pub struct Rebuilt {
     pub width: usize,
     pub height: usize,
+    /// The outlined variant's fill: shrunk where needed so the whole rim fits in the box.
     pub fill: Vec<f32>,
     pub rim: Vec<f32>,
+    /// The plain variant's fill, which has no rim to make room for: the glyph at its own size
+    /// (#267). The menus draw only this variant.
+    pub plain: Vec<f32>,
 }
 
 /// The fill shape of one glyph on the sample grid, with the squared distance
@@ -339,7 +343,8 @@ fn scale_about(inside: &[bool], columns: usize, rows: usize, base: f32, scale: f
 }
 
 /// `inside` moved, and shrunk by at most a quarter, so that its bounds lie `need` samples
-/// (the whole rim) inside the box (`offset`, width and height in samples) when they do not already.
+/// (the whole rim; none for the plain variant) inside the box (`offset`, width and height in
+/// samples) when they do not already.
 fn make_room(
     inside: &[bool],
     columns: usize,
@@ -355,7 +360,7 @@ fn make_room(
         x1 = x1.max(x + 1);
         y1 = y1.max(y + 1);
     }
-    if need <= 0.0 || x0 >= x1 {
+    if x0 >= x1 {
         return inside.to_vec();
     }
     let (fw, fh) = ((x1 - x0) as f32, (y1 - y0) as f32);
@@ -403,14 +408,40 @@ fn finish(shape: &Shape, glyph: &Glyph, rim: f32, common: f32) -> Rebuilt {
     // size and on the same line; then, only for what still lies too close, the glyph's own move.
     let base = offset as f32 - glyph.top as f32 * GRID as f32;
     let scaled = scale_about(&shape.inside, shape.columns, rows, base, common);
+    let room = (offset as f32, box_w, box_h);
     let inside = make_room(
         &scaled,
         shape.columns,
         rows,
-        (offset as f32, box_w, box_h),
+        room,
         (rim + GUARD) * GRID as f32,
     );
-    draw(&inside, None, shape.columns, glyph, rim)
+    let mut rebuilt = draw(&inside, None, shape.columns, glyph, rim);
+    // The plain variant draws no rim, so its fill keeps the glyph's own size and weight: neither
+    // the common scale nor room for the rim, only kept inside the box (#267).
+    let plain = make_room(&shape.inside, shape.columns, rows, room, 0.0);
+    rebuilt.plain = box_fill(&plain, None, shape.columns, glyph);
+    rebuilt
+}
+
+/// Fill coverage of `inside` (on the padded sample grid, `columns` wide) over the glyph's box at
+/// [`SCALE`], `level` as in [`draw`].
+fn box_fill(inside: &[bool], level: Option<&[f32]>, columns: usize, glyph: &Glyph) -> Vec<f32> {
+    let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
+    let offset = PAD * GRID;
+    let per = 1.0 / (SS * SS) as f32;
+    let mut fill = vec![0f32; width * height];
+    for py in 0..height {
+        for px in 0..width {
+            let row = (offset + py * SS) * columns + offset + px * SS;
+            fill[py * width + px] = (0..SS)
+                .flat_map(|sy| (0..SS).map(move |sx| row + sy * columns + sx))
+                .filter(|&cell| inside[cell])
+                .map(|cell| per * level.map_or(1.0, |l| l[cell]))
+                .sum();
+        }
+    }
+    fill
 }
 
 /// A fill on the padded sample grid (`columns` wide) drawn over the glyph's box at [`SCALE`],
@@ -424,7 +455,7 @@ pub(crate) fn draw(
     rim: f32,
 ) -> Rebuilt {
     let (width, height) = (glyph.width as usize * SCALE, glyph.height as usize * SCALE);
-    let mut fill = vec![0f32; width * height];
+    let fill = box_fill(inside, level, columns, glyph);
     let mut ring = vec![0f32; width * height];
     let offset = PAD * GRID;
     let per = 1.0 / (SS * SS) as f32;
@@ -469,26 +500,18 @@ pub(crate) fn draw(
     }
     for py in 0..height {
         for px in 0..width {
-            let (mut f, mut r) = (0.0, 0.0);
+            let mut r = 0.0;
             for sy in 0..SS {
                 let row = (offset + py * SS + sy) * columns + offset + px * SS;
-                for sx in 0..SS {
-                    let cell = row + sx;
-                    if inside[cell] {
-                        f += per * level.map_or(1.0, |l| l[cell]);
-                    }
-                    if near[cell] {
-                        r += per;
-                    }
-                }
+                r += per * near[row..row + SS].iter().filter(|&&n| n).count() as f32;
             }
-            fill[py * width + px] = f;
             ring[py * width + px] = r;
         }
     }
     Rebuilt {
         width,
         height,
+        plain: fill.clone(),
         fill,
         rim: ring,
     }
@@ -1479,14 +1502,16 @@ fn texel_rgba(c: u32) -> [u8; 4] {
 /// RGBA (straight alpha, 0..255) of a rebuilt glyph in one variant.
 pub fn rgba(glyph: &Rebuilt, levels: &Levels, outlined: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(glyph.fill.len() * 4);
-    for (&f, &r) in glyph.fill.iter().zip(&glyph.rim) {
-        if outlined {
-            // The fill's own edge darkens towards the rim as the game's table says.
-            let grey = (levels.grey_at(f) * 255.0).round() as u8;
-            out.extend([grey, grey, grey, (r.max(f) * 255.0).round() as u8]);
-        } else {
+    if !outlined {
+        for &f in &glyph.plain {
             out.extend([255, 255, 255, (f * 255.0).round() as u8]);
         }
+        return out;
+    }
+    for (&f, &r) in glyph.fill.iter().zip(&glyph.rim) {
+        // The fill's own edge darkens towards the rim as the game's table says.
+        let grey = (levels.grey_at(f) * 255.0).round() as u8;
+        out.extend([grey, grey, grey, (r.max(f) * 255.0).round() as u8]);
     }
     out
 }
@@ -1616,5 +1641,20 @@ mod tests {
             let left = (0..g.width).find(|&x| g.fill[middle + x] > 0.5).unwrap();
             assert!((9..=11).contains(&left), "{filter:?}: {left}");
         }
+    }
+
+    #[test]
+    fn only_the_outlined_fill_makes_room_for_the_rim() {
+        // The bar fills the box's height and a 3-texel rim does not fit beside it in 8 texels: the
+        // outlined fill shrinks, the plain one (no rim drawn) keeps the bar's size (#267).
+        let (atlas, glyph) = bar();
+        let s = shape(&atlas, &levels(), &glyph, Filter::CatmullRom);
+        let g = finish(&s, &glyph, 3.0, 1.0);
+        let middle = g.height / 2 * g.width;
+        let ink = |fill: &[f32]| -> f32 { fill[middle..middle + g.width].iter().sum() };
+        assert!((ink(&g.plain) - 12.0).abs() < 0.6, "{}", ink(&g.plain));
+        assert!(ink(&g.fill) < 10.0, "{}", ink(&g.fill));
+        let all = |fill: &[f32]| -> f32 { fill.iter().sum() };
+        assert!(all(&g.plain) > all(&g.fill) * 1.3);
     }
 }

@@ -25,8 +25,9 @@ use crate::{Result, invalid};
 
 /// The generator's revision, written to `stamp.txt` in the output folder: a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
-/// (new fonts, another fit). 12: the original set writes `characters.tsv` (#262).
-pub const REVISION: u32 = 12;
+/// (new fonts, another fit). 12: the original set writes `characters.tsv` (#262). 13: the plain
+/// variant keeps the glyphs' own size, no room for a rim it does not draw (#267).
+pub const REVISION: u32 = 13;
 
 /// Which typeface the sharp fonts are drawn in (#262).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,7 +254,7 @@ pub struct Report {
     pub method: String,
     /// Rim growth in texels.
     pub rim: f32,
-    /// Rebuilt fill over the original coverage.
+    /// The plain variant's rebuilt fill over the original coverage.
     pub ink: f32,
     /// Method B: mean score and the codes left to method A.
     pub fit: Option<sharp::OutlineFit>,
@@ -478,7 +479,7 @@ fn generate_font(
         }
     }
     for (_, glyph) in &rebuilt {
-        ink += glyph.fill.iter().map(|&f| f as f64).sum::<f64>() / (SCALE * SCALE) as f64;
+        ink += glyph.plain.iter().map(|&f| f as f64).sum::<f64>() / (SCALE * SCALE) as f64;
     }
     let file_name = |variant: usize| format!("{}{name}.{variant}.png", set.prefix());
     let mut files = Vec::new();
