@@ -11,7 +11,10 @@ set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 GT4="$HOME/Library/Application Support/GT4"
-GATE="$GT4/frame-gate"
+# What the gate keeps lives in the development folder, beside the player's GT4 folder and never in it (#276): the
+# launcher counts everything in GT4 as the player's.
+DEV="$HOME/Library/Application Support/GT4-dev"
+GATE="$DEV/frame-gate"
 MANIFEST="$GATE/manifest.tsv"
 LOCK="$GT4/run.lock"
 
@@ -195,9 +198,17 @@ SUMMARY="$WORK/summary.tsv"
 failed=0 changed_runs=0 total_frames=0 total_changed=0 stale=""
 
 # Input hashes: a state or capture that changed since the manifest makes its reference meaningless.
-input_hash() { # relative path under GT4
+# An input's path: frame-gate/... is the gate's own, under GT4-dev; the rest is under GT4.
+at() {
+    case "$1" in
+        frame-gate/*) printf '%s/%s' "$DEV" "$1" ;;
+        *) printf '%s/%s' "$GT4" "$1" ;;
+    esac
+}
+
+input_hash() { # relative path, as at() takes it
     local rel=$1 h
-    h=$(shasum -a 256 "$GT4/$rel" | cut -d' ' -f1)
+    h=$(shasum -a 256 "$(at "$rel")" | cut -d' ' -f1)
     printf 'input\t%s\t%s\n' "$rel" "$h" >> "$INPUTS"
     if [ "$update" = 0 ]; then
         local ref
@@ -232,21 +243,21 @@ while IFS='|' read -r kind id a b input frames every; do
     log="$WORK/logs/$safe.log"
     t0=$(date +%s)
     if [ "$kind" = state ]; then
-        if [ ! -f "$GT4/$a" ]; then
+        if [ ! -f "$(at "$a")" ]; then
             case "$a" in
                 frame-gate/car-select.state) skip_run "$id" "no gate copy of states/slot1.state (--update takes one when slot1 exists)" ;;
                 *) skip_run "$id" "no $a" ;;
             esac
             continue
         fi
-        if [ -n "$input" ] && [ ! -f "$GT4/$input" ]; then skip_run "$id" "no recording $input"; continue; fi
+        if [ -n "$input" ] && [ ! -f "$(at "$input")" ]; then skip_run "$id" "no recording $input"; continue; fi
         mkdir -p "$dir"
         echo "$id" >> "$RAN"
         input_hash "$a"
         cp "$GATE/memcard.ps2" "$WORK/card.ps2"
-        set -- --load-state "$GT4/$a" --run "$frames" --frame-every "$every" --frames-dir "$dir"
+        set -- --load-state "$(at "$a")" --run "$frames" --frame-every "$every" --frames-dir "$dir"
         [ -z "$b" ] || set -- "$@" --press "$b"
-        if [ -n "$input" ]; then input_hash "$input"; set -- "$@" --play-input "$GT4/$input"; fi
+        if [ -n "$input" ]; then input_hash "$input"; set -- "$@" --play-input "$(at "$input")"; fi
         PS2_SCALE=$STATE_SCALE PS2_HW_PIPELINES=sync "$runner" "$GT4/core.elf" --disc "$GT4/disc.iso" --memcard "$WORK/card.ps2" \
             --progressive --widescreen "$@" < /dev/null > "$log" 2>&1
         status=$?

@@ -73,6 +73,10 @@ cargo run --release --manifest-path package/Cargo.toml   # .app and DMG under bu
 
 The installed game lives in `~/Library/Application Support/GT4/` (`build/`, `kit/`, `states/`, `captures/`,
 `memcard.ps2`, `launcher.json`). `PS2_SPEED_LOG=1` prints fps/CPU/GPU once a second with a window.
+That folder is the player's: the launcher's storage bar counts everything in it. Development output that must outlive
+the session (frame-gate references, source pictures such as the GT Mode map in `menu-background/`, evaluation
+captures) goes to `~/Library/Application Support/GT4-dev/`; throwaway output goes to the scratchpad. Never write a
+folder of your own into `GT4/` (#276).
 
 ## Pitfalls that already cost time
 

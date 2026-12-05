@@ -58,8 +58,9 @@ in the manifest, so an input that comes back is compared against them again. Sin
 
 ## Where things are
 
-Everything lives next to the installed game, never in the repository (the frames are the game's):
-`~/Library/Application Support/GT4/frame-gate/`
+Everything lives in the development folder beside the installed game, never in the repository (the frames are the
+game's) and never in the player's GT4 folder, which the launcher counts as the player's (#276):
+`~/Library/Application Support/GT4-dev/frame-gate/`
 
 - `manifest.tsv`: one line per frame (`id`, frame number, SHA-256 of the dumped PPM), plus `input` lines with the
   SHA-256 of each state and capture used. A state or capture that changed since the manifest makes the gate stop with
