@@ -151,9 +151,19 @@ impl Launcher {
         let navigation = pad::navigation();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(nav) = navigation.recv().await {
-                if this
-                    .update_in(cx, |this, window, cx| this.on_pad(nav, window, cx))
-                    .is_err()
+                // Three steps, so the window's listeners never run while the launcher is being
+                // updated: read the window, update the launcher, then act on the window.
+                let Ok((menu, focused)) =
+                    cx.update(|window, cx| (in_menu(window), window.focused(cx).is_some()))
+                else {
+                    break;
+                };
+                let Ok(step) = this.update(cx, |this, cx| this.on_pad(nav, menu, focused, cx))
+                else {
+                    break;
+                };
+                if let Some(step) = step
+                    && cx.update(|window, cx| step.run(window, cx)).is_err()
                 {
                     break;
                 }
@@ -206,13 +216,22 @@ impl Launcher {
 
     /// One controller event (#273), mapped onto GPUI's own focus: a direction moves between the
     /// tab stops (or through an open menu), A is Enter, B goes back, LB and RB change the
-    /// Settings section and Start plays.
-    fn on_pad(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+    /// Settings section and Start plays. `menu` says a menu has the focus and `focused` that
+    /// something has it. What it does to the window comes back as a [`PadStep`], run once the
+    /// launcher is no longer being updated: a key sent to the window may click a button whose
+    /// listener updates the launcher.
+    fn on_pad(
+        &mut self,
+        nav: Nav,
+        menu: bool,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<PadStep> {
         // Not the launcher's turn: another app or a native dialog is in front, or the game runs
         // (gilrs on macOS still sees the controller in the background).
         if cx.active_window().is_none() || self.backend.busy == Busy::Playing {
             self.accept_down = false;
-            return;
+            return None;
         }
         if pad::set_visible(true) {
             theme::show_focus(true, cx);
@@ -223,56 +242,43 @@ impl Launcher {
             if nav == Nav::Back {
                 screens::prepare::close(self, cx);
             }
-            return;
+            return None;
         }
         // Controls waits for a key: B gives up, the rest waits.
         if screens::controls::capturing(self) {
             if nav == Nav::Back {
                 screens::controls::on_leave(self);
             }
-            return;
+            return None;
         }
-        let menu = in_menu(window);
         match nav {
-            Nav::Move(dir) if menu => {
-                window.dispatch_keystroke(keystroke(dir.key()), cx);
-            }
+            Nav::Move(dir) if menu => Some(PadStep::Key(dir.key())),
             Nav::Move(dir) => {
-                if window.focused(cx).is_none() {
-                    self.focus_first(window, cx);
-                } else if dir.forward() {
-                    window.focus_next(cx);
-                } else {
-                    window.focus_prev(cx);
-                }
                 pad::request_follow();
+                Some(if !focused {
+                    self.first_focus()
+                } else if dir.forward() {
+                    PadStep::Next
+                } else {
+                    PadStep::Prev
+                })
+            }
+            Nav::Accept(true) if !focused => {
+                pad::request_follow();
+                Some(self.first_focus())
             }
             Nav::Accept(true) => {
-                if window.focused(cx).is_none() {
-                    self.focus_first(window, cx);
-                    pad::request_follow();
-                } else {
-                    self.accept_down = true;
-                    window.dispatch_keystroke(keystroke("enter"), cx);
-                }
+                self.accept_down = true;
+                Some(PadStep::Key("enter"))
             }
             Nav::Accept(false) => {
-                if std::mem::take(&mut self.accept_down) {
-                    let up = KeyUpEvent {
-                        keystroke: keystroke("enter"),
-                    };
-                    window.dispatch_event(PlatformInput::KeyUp(up), cx);
-                }
+                std::mem::take(&mut self.accept_down).then_some(PadStep::KeyUp("enter"))
             }
-            Nav::Back if menu => {
-                window.dispatch_keystroke(keystroke("escape"), cx);
-            }
-            Nav::Back => {
-                if self.screen == Screen::Settings {
-                    self.go(Screen::Home, cx);
-                    window.blur(cx);
-                }
-            }
+            Nav::Back if menu => Some(PadStep::Key("escape")),
+            Nav::Back => (self.screen == Screen::Settings).then(|| {
+                self.go(Screen::Home, cx);
+                PadStep::Blur
+            }),
             Nav::Start => {
                 if self.screen == Screen::Home
                     && self.status.ready
@@ -280,22 +286,21 @@ impl Launcher {
                 {
                     self.play(cx);
                 }
+                None
             }
-            Nav::Section(step) => {
-                if self.screen == Screen::Settings && !menu {
-                    screens::settings::step(self, step, cx);
-                    window.blur(cx);
-                }
-            }
+            Nav::Section(step) => (self.screen == Screen::Settings && !menu).then(|| {
+                screens::settings::step(self, step, cx);
+                PadStep::Blur
+            }),
         }
     }
 
     /// Where the controller's focus starts: Home's main button, or the first item of the
     /// Settings section.
-    fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn first_focus(&self) -> PadStep {
         match self.screen {
-            Screen::Home => window.focus(&self.home_focus, cx),
-            Screen::Settings => window.focus_next(cx),
+            Screen::Home => PadStep::Focus(self.home_focus.clone()),
+            Screen::Settings => PadStep::Next,
         }
     }
 
@@ -1207,6 +1212,39 @@ impl Removal {
                 "O cache de shaders está vazio.",
                 "The shader cache is empty.",
             ),
+        }
+    }
+}
+
+/// What a controller event does to the window ([`Launcher::on_pad`]).
+enum PadStep {
+    /// A key down, as typed.
+    Key(&'static str),
+    /// A key up: Enter's clicks the focused button.
+    KeyUp(&'static str),
+    Next,
+    Prev,
+    Focus(FocusHandle),
+    /// After a screen change, so the next move starts from the first item.
+    Blur,
+}
+
+impl PadStep {
+    fn run(self, window: &mut Window, cx: &mut App) {
+        match self {
+            PadStep::Key(key) => {
+                window.dispatch_keystroke(keystroke(key), cx);
+            }
+            PadStep::KeyUp(key) => {
+                let up = KeyUpEvent {
+                    keystroke: keystroke(key),
+                };
+                window.dispatch_event(PlatformInput::KeyUp(up), cx);
+            }
+            PadStep::Next => window.focus_next(cx),
+            PadStep::Prev => window.focus_prev(cx),
+            PadStep::Focus(handle) => window.focus(&handle, cx),
+            PadStep::Blur => window.blur(cx),
         }
     }
 }
