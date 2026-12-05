@@ -18,9 +18,9 @@ pub fn shader_cache() -> Option<PathBuf> {
 /// What an install writes and a reinstall builds again: the translated and built game, the
 /// engine, `core.elf`, the disc link, the last exploration, the sharp fonts (`fonts/`, #242), the
 /// stamp and the shader cache.
-/// The memory card, save states, captures, backups, settings, logs and what the game recorded
-/// while playing (`entries.txt`, `misses.txt`, `vu1/`, which make the next install complete)
-/// stay.
+/// The memory card, save states, captures, backups, settings, logs, what the game recorded
+/// while playing (`entries.txt`, `misses.txt`, `vu1/`, which make the next install complete) and
+/// the GT Mode map tiles in `fonts/` (`prep map`, made from a picture no install makes) stay.
 pub fn installed(root: &Path) -> Vec<PathBuf> {
     let layout = Layout {
         root: root.to_path_buf(),
@@ -34,11 +34,37 @@ pub fn installed(root: &Path) -> Vec<PathBuf> {
         layout.elf(),
         layout.microcode(),
         layout.disc(),
-        layout.fonts(),
         root.join(prep::stamp::FILE),
     ];
+    paths.extend(sharp_fonts(&layout.fonts()));
     paths.extend(shader_cache());
     paths
+}
+
+/// The sharp fonts of `fonts/`: the folder itself, or every file in it but the GT Mode map's when
+/// the map is there too (#275).
+fn sharp_fonts(dir: &Path) -> Vec<PathBuf> {
+    let files: Vec<PathBuf> = fs::read_dir(dir).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .collect()
+        },
+    );
+    if !files.iter().any(|path| is_map(path)) {
+        return vec![dir.to_path_buf()];
+    }
+    files.into_iter().filter(|path| !is_map(path)).collect()
+}
+
+/// A file `prep map` writes: `manifest.map.tsv` or a `map.NN.png` tile.
+fn is_map(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name == prep::map::MANIFEST || (name.starts_with("map.") && name.ends_with(".png"))
+        })
 }
 
 /// The logs that can go: everything in `logs/` but the running session's `launcher.log`.
@@ -253,7 +279,8 @@ pub enum Part {
     SaveStates,
     Captures,
     Logs,
-    /// The rest of the GT4 folder: settings and what the game recorded while playing.
+    /// The rest of the GT4 folder: settings, what the game recorded while playing and the GT Mode
+    /// map tiles.
     Other,
 }
 
@@ -392,6 +419,8 @@ mod tests {
         fs::write(root.join("core.elf"), b"elf").unwrap();
         fs::create_dir_all(root.join("fonts")).unwrap();
         fs::write(root.join("fonts/manifest.tsv"), b"font").unwrap();
+        fs::write(root.join("fonts/map.00.png"), b"map").unwrap();
+        fs::write(root.join("fonts/manifest.map.tsv"), b"map").unwrap();
         std::os::unix::fs::symlink(&iso, root.join("disc.iso")).unwrap();
         for keep in ["memcard.ps2", "launcher.json", "entries.txt"] {
             fs::write(root.join(keep), b"keep").unwrap();
@@ -409,7 +438,9 @@ mod tests {
         assert!(!root.join("build").exists());
         assert!(!root.join("generated").exists());
         assert!(!root.join("core.elf").exists());
-        assert!(!root.join("fonts").exists());
+        assert!(!root.join("fonts/manifest.tsv").exists());
+        assert!(root.join("fonts/map.00.png").is_file());
+        assert!(root.join("fonts/manifest.map.tsv").is_file());
         assert!(fs::symlink_metadata(root.join("disc.iso")).is_err());
         assert_eq!(fs::read(&iso).unwrap().len(), 4096);
         for keep in ["memcard.ps2", "launcher.json", "entries.txt", "states"] {
@@ -457,7 +488,8 @@ mod tests {
         fs::create_dir_all(root.join("generated")).unwrap();
         fs::write(root.join("generated/a.cpp"), vec![0u8; 100]).unwrap();
         fs::create_dir_all(root.join("fonts")).unwrap();
-        fs::write(root.join("fonts/map.00.png"), vec![0u8; 40]).unwrap();
+        fs::write(root.join("fonts/manifest.tsv"), vec![0u8; 40]).unwrap();
+        fs::write(root.join("fonts/map.00.png"), vec![0u8; 7]).unwrap();
         fs::write(root.join("memcard.ps2"), vec![0u8; 30]).unwrap();
         fs::create_dir_all(root.join("backups")).unwrap();
         fs::write(root.join("backups/memcard-1.ps2"), vec![0u8; 30]).unwrap();
@@ -470,7 +502,7 @@ mod tests {
         assert_eq!(of(Part::MemoryCard), 60);
         assert_eq!(of(Part::SaveStates), 20);
         assert_eq!(of(Part::Captures), 0);
-        assert_eq!(of(Part::Other), 5);
+        assert_eq!(of(Part::Other), 12);
         assert!(usage.free.is_some_and(|free| free > 0));
         fs::remove_dir_all(&dir).unwrap();
     }
