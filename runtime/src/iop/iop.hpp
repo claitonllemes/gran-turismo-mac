@@ -1,5 +1,8 @@
 #pragma once
 
+// The IOP's core interface: the Cpu register struct, the 2 MB RAM and its pointer helpers, the memory read / write 8, 16, 32
+// (implemented in hw.cpp), HLE function registration, and the run / reset / interrupt / module-loading entry points (kernel.cpp, cpu.cpp).
+
 #include <cstdint>
 #include <cstring>
 #include <functional>

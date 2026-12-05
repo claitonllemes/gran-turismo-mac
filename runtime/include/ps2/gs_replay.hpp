@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of gs-replay: GsReplay / replay_gs replays a GS capture without the game, and GsDiff / diff_gs compares two replays.
+// The implementation lives in runtime/tools/gs_replay.cpp.
+
 #include <cstdint>
 #include <string>
 #include <vector>

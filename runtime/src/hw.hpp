@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the EE hardware registers (implemented in hw.cpp): the Event ids, vblank_start, INTC pending / raise / ack / mask, the DMAC
+// pending bits, physical() address translation and state.
+
 #include "ps2/cpu.hpp"
 
 #include <cstdint>

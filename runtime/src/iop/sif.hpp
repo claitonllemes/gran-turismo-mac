@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the SIF (implementation in sif.cpp): the SIF registers and DMA, the pump that moves packets, registration of HLE
+// RPC servers, and reset and save-state hooks.
+
 #include <cstdint>
 #include <functional>
 

@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of texture replacement (hwreplace; implementation in replace.mm): the manifest Entry and its parser, the Replacement a draw
+// asks for, the XXH3-64 hash, start / request, and candidates() to look a texture up by format, size and CLUT key.
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>

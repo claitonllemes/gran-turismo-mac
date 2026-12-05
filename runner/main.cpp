@@ -1,3 +1,6 @@
+// gt4-run's entry point: parses the command line (usage() lists every flag), builds the runtime configuration, loads the generated
+// code, and runs the emulation either headless or through the window in window.cpp.
+
 #include "ps2/color_lut.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"

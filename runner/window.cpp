@@ -1,3 +1,7 @@
+// gt4-run's window (implementation of window.hpp): SDL2 window with a CAMetalLayer, keyboard and controller polling with the
+// default and --controls bindings, rumble, frame pacing, fullscreen, and the hand-off to the in-game menu. open_window() and
+// run_window() are the entry points.
+
 #include "window.hpp"
 
 #include "home_button.hpp"

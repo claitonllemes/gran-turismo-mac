@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of eerecomp's C++ generator (implemented in codegen.cpp): CodegenOptions (output folder, unit size, probes and native
+// hooks by address) and generate().
+
 #include "analysis.hpp"
 #include "elf.hpp"
 

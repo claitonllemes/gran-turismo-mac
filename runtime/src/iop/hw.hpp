@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the IOP hardware registers (implementation in hw.cpp): the interrupt lines (raise, mask, pending, acknowledge), DMA
+// completion, and register read / write by address and size.
+
 #include <cstdint>
 
 namespace ps2::state {

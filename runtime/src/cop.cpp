@@ -1,3 +1,6 @@
+// Coprocessor register access for generated code: cfc1/ctc1 (FPU control), cfc2/ctc2 (VU0 control registers), and the VU0 macro-mode
+// stubs (vu0_busy, vu0_wait, vu0_data, cpcond0). Declared in include/ps2/generated.hpp.
+
 #include "hw.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/system.hpp"

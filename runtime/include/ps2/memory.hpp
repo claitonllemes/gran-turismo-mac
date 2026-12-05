@@ -1,5 +1,8 @@
 #pragma once
 
+// The EE address space seen by generated code: the RAM, scratchpad and VU memory arrays (g_ram and friends), the fast inline ld8..ld128 /
+// st8..st128 and unaligned lwl..sdr accessors, the out-of-line slow_* paths for I/O, and the memory-watch hooks. Defined in src/memory.cpp.
+
 #include "cpu.hpp"
 
 #include <cstdint>

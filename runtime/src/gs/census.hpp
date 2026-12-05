@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the GS frame census (implementation in census.cpp): the hooks the GS calls (draw, transfer, clut_load, vblank, reset)
+// and the g_on switch that makes each of them one untaken branch when the census is off.
+
 #include "gs.hpp"
 
 #include <cstdint>

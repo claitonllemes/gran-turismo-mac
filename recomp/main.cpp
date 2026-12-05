@@ -1,3 +1,6 @@
+// eerecomp's command line (EE/R5900 to C++): reads the ELF, the extra entries, probes and hooks files, runs analyse() and then
+// generate(), and prints the --stats summary. The analysis is in analysis.cpp and the code generation in codegen.cpp.
+
 #include "analysis.hpp"
 #include "codegen.hpp"
 #include "elf.hpp"

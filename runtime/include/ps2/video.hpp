@@ -1,4 +1,8 @@
 #pragma once
+
+// Display-only video options set by the runner: edge AA and MetalFX flags (set_video_options), and the picture and window aspect queries
+// (set_wide_query, set_fill_query, picture_aspect). The state behind them lives in src/system.cpp.
+
 #include <cstdint>
 
 namespace ps2 {

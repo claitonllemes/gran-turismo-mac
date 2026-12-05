@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface for display-only colour grading: ColorLut (a parsed .cube 3D LUT), parse_cube / load_cube, the LUT, amount and saturation setters,
+// DisplayEffects, and window_pass. Implemented in src/color_lut.cpp, which forwards to the Metal window pass.
+
 #include <cstdint>
 #include <string>
 #include <vector>

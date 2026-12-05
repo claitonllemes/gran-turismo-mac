@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the gs-replay --metal prototype (#56, hwproto): the recording hooks the GS calls (start, draw, transfer, clut_load,
+// vblank) and `run`, which draws and times the recorded frames. Implemented in the proto*.mm files; how it works is below.
+
 #include "../gs.hpp"
 
 #include <cstdint>

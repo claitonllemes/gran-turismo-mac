@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the EE DMA controller (implemented in dmac.cpp): reset, register read / write by address, resume of a stalled channel,
+// IPU pull / push, and state.
+
 #include <cstdint>
 
 namespace ps2::state {

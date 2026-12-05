@@ -1,5 +1,8 @@
 #pragma once
 
+// The machine as the runner sees it: Options, Press / AxisPress / Patch, Gameplay options, the event scheduler (now, schedule), boot / run /
+// halt, save and load state, frame capture and window attach / present, the graphics, render and VU threads, and pacing stats. Defined in src/system.cpp.
+
 #include "cpu.hpp"
 
 #include <atomic>

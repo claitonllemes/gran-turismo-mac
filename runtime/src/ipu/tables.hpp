@@ -1,5 +1,8 @@
 #pragma once
 
+// MPEG-2 decoding tables for the IPU (used by ipu.cpp): the variable-length code tables (Vlc) for macroblock type, addressing,
+// DC size and coded-block pattern, the DCT coefficient tables (Dct), and the zigzag and alternate scan orders.
+
 #include <cstdint>
 
 // adapted from Play! (BSD-2-Clause), see NOTICE in this directory

@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the in-game menu's drawing (implemented in menu_draw.cpp): the Row and View data the menu passes in, and render(),
+// which paints them into an RGBA buffer. The state and the texts live in menu.cpp.
+
 #include <cstdint>
 #include <string>
 #include <utility>

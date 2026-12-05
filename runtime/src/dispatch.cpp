@@ -1,3 +1,6 @@
+// Dispatch of generated code: the registry of translated units (register_units), dispatch / call by guest PC, and the fallbacks for an
+// address with no code (bad_entry, miss recording, stop, trap, breakpoint, probe). Declared in include/ps2/generated.hpp.
+
 #include "ps2/generated.hpp"
 #include "ps2/system.hpp"
 

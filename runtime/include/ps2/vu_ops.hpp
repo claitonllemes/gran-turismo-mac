@@ -1,5 +1,8 @@
 #pragma once
 
+// Header-only VU micro-instruction building blocks: the VU kick / interpret / Program interface in ps2::vu (implemented in src/vu_micro.cpp),
+// and the ps2::vuops inline operations and FlagPipe that both the interpreter and generated VU1 programs use.
+
 #include "cpu.hpp"
 #include "fpu.hpp"
 #include "vu.hpp"

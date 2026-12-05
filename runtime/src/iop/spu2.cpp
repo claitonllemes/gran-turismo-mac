@@ -1,3 +1,6 @@
+// The SPU2 sound chip (interface in spu2.hpp): the two cores' registers, voices with ADPCM decode and ADSR envelopes, mixing and
+// the input and output rings, DMA into sound RAM, IRQ addresses, the audio sink callback, and audio / voice dumps for debugging.
+
 #include "spu2.hpp"
 
 #include "hw.hpp"

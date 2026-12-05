@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the VU micro engine (implemented in vu_micro.cpp): reset, run a microprogram at an address, TPC / TOP / ITOP access,
+// code_changed invalidation, regs() and state.
+
 #include "ps2/cpu.hpp"
 
 #include <cstdint>

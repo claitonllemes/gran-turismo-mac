@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the in-game menu (implemented in menu.cpp): Actions (callbacks into the window), Config, init(), the input entry
+// points key() and pad(), tick(), and the wait notice.
+
 #include <SDL.h>
 
 #include <functional>

@@ -1,3 +1,6 @@
+// Implementation of vif.hpp: the vector interface units VIF0 and VIF1. Packet parsing, UNPACK (with fast paths per format), MSCAL / MPG
+// microprogram uploads and kicks, DIRECT to the GIF, and state save and load.
+
 #include "vif.hpp"
 
 #include "dmac.hpp"

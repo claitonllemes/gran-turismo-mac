@@ -1,3 +1,6 @@
+// The SIF, the EE-IOP link (interface in sif.hpp): the SIF registers and DMA, command packets, the RPC bind / call protocol in both
+// directions, the IOP-side sifcmd and rpc library functions, the HLE servers (fileio and others), and the IOP reboot image handling.
+
 #include "sif.hpp"
 
 #include "../hw.hpp"

@@ -1,3 +1,7 @@
+// The IOP system libraries in C++ (HLE): thbase, thsemap, thevent, thmsgbx, thfpool, thvpool, intrman, timrman, sysmem, loadcore,
+// modload, dmacman, vblank, heaplib, sysclib, stdio and secrman, registered by name and export index, with the semaphore, event-flag,
+// mailbox and pool state they keep. The kernel they sit on is in kernel.cpp.
+
 #include "kernel.hpp"
 
 #include "hw.hpp"

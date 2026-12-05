@@ -1,5 +1,8 @@
 #pragma once
 
+// What generated code calls into the runtime: UnitFn / UnitInfo and register_units, dispatch and call, syscall and trap hooks, COP0/COP1/COP2
+// access (mfc0, ctc1, cfc2, vcallms), and inline FPU and VU0 macro helpers. Declarations here; most are defined in src/dispatch.cpp and src/cop.cpp.
+
 #include "cpu.hpp"
 #include "fpu.hpp"
 #include "memory.hpp"

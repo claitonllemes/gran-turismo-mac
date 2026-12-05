@@ -1,3 +1,6 @@
+// R5900 instruction decoder (implementation of r5900.hpp): the opcode tables for the primary, special, regimm, MMI, COP0, COP1 and
+// COP2 encodings, decode(), the op names, flow() and has_delay_slot() classification, and disassemble().
+
 #include "r5900.hpp"
 
 #include <array>

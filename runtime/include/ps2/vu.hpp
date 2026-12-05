@@ -1,5 +1,8 @@
 #pragma once
 
+// Header-only VU0 macro-mode (COP2) vector operations in namespace ps2::vu: lane masking, MAC flag updates, and the add / sub / mul / madd /
+// msub families (with broadcast variants) that generated EE code calls on Vu0Regs.
+
 #include "cpu.hpp"
 #include "fpu.hpp"
 

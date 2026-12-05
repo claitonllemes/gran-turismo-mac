@@ -1,3 +1,7 @@
+// vurecomp, the VU1 microprogram to C++ translator (its own main): reads microcode images from a folder and writes C++ per program.
+// upper() and lower() translate the upper and lower instruction of each pair, and generate() assembles the program with its
+// register shadows, flag handling and branch labels.
+
 #include "ps2/vu_ops.hpp"
 
 #include <algorithm>

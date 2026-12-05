@@ -1,5 +1,9 @@
 #pragma once
 
+// Header-only PS2 float arithmetic on raw float bits in namespace ps2::fp: add, sub, mul, div, sqrt and rsqrt with the PS2's
+// flush-to-zero and clamping rules (what VU0 / VU1 use), the bit-exact EE FPU versions ee_mul, ee_div, ee_sqrt and ee_rsqrt built
+// on a Booth multiplier tree and SRT division and root (#226), and the Result type that carries the invalid and divide-by-zero flags.
+
 #include <bit>
 #include <cmath>
 #include <cstdint>

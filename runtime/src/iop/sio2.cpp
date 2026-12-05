@@ -1,3 +1,6 @@
+// The SIO2 serial port (interface in sio2.hpp): the controller protocol (digital and DualShock, with pressure and rumble), the
+// memory card protocol and card image files with their flushing, DMA-driven transfers, and the button / axis setters the runner calls.
+
 #include "sio2.hpp"
 
 #include "hw.hpp"

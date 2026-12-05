@@ -1,3 +1,6 @@
+// Software renderer of the in-game menu (implementation of menu_draw.hpp): draws the panel, option rows, notices and key hints
+// into an RGBA buffer with CoreGraphics and CoreText, using the embedded Outfit font. render() is the entry point.
+
 #include "menu_draw.hpp"
 
 #include <CoreGraphics/CoreGraphics.h>

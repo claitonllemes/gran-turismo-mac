@@ -1,5 +1,10 @@
 #pragma once
 
+// The GS's interface to the rest of the runtime: GS memory and its pixel addressing, register writes from the GIF and the EE
+// (write, write_packed, privileged registers), image transfers both ways, vblank, the display registers and their read-out
+// (present, display, copy_frame), the render thread and its profile, and save states. Implemented in gs.cpp, transfer.cpp,
+// display.cpp and capture.cpp; what those share privately is in gs_state.hpp.
+
 #include "ps2/cpu.hpp"
 #include "ps2/system.hpp"
 

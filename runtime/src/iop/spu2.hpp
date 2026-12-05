@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the SPU2 (implementation in spu2.cpp): register read / write, DMA to and from sound RAM, access to the RAM, the audio
+// sink, the debug dumps, reset and save-state hooks.
+
 #include <cstdint>
 #include <functional>
 

@@ -1,3 +1,6 @@
+// Implementation of GS capture (interface in record.hpp, #66): arming at a frame from PS2_GS_RECORD, the state snapshot and message log
+// written for gs-replay, PPM frame dumps, and the step counter and snapshot read / write used by the draw-by-draw diff.
+
 #include "record.hpp"
 
 #include "census.hpp"

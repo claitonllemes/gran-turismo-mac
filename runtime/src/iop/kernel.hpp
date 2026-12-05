@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the IOP kernel (implementation in kernel.cpp): Thread and its states, the scheduling and timed-event API, guest calls,
+// the heap, library and HLE registration, interrupt registration, and the save-state hooks for the libraries and CDVD.
+
 #include "iop.hpp"
 
 #include <cstdint>

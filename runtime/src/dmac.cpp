@@ -1,3 +1,6 @@
+// Implementation of dmac.hpp: the EE DMA controller. Channel registers, chain and normal transfers, MFIFO, and delivery of data to the
+// VIF, GIF, IPU and SIF, with state save and load.
+
 #include "dmac.hpp"
 
 #include "kernel.hpp"

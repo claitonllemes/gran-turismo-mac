@@ -1,5 +1,8 @@
 #pragma once
 
+// The controller Home / Guide button on macOS (implemented in home_button.mm): claim_home_button() takes it from the system gesture,
+// home_button() reports whether the game may keep it, open_home_button_settings() opens System Settings, and frontmost_app().
+
 #include <string>
 
 namespace runner {

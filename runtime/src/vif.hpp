@@ -1,5 +1,7 @@
 #pragma once
 
+// Interface of the VIF units (implemented in vif.cpp): reset, transfer of a DMA packet to a unit, stalled, register read / write and state.
+
 #include <cstdint>
 
 namespace ps2::state {

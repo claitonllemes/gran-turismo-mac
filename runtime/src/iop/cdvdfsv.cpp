@@ -1,3 +1,6 @@
+// The EE-facing CDVD RPC server (cdvdfsv HLE) on top of SIF: the N and S commands the game sends for sector reads, streaming, disc
+// status and tray queries, with the reads delivered into EE memory. The IOP-side library is in cdvd.cpp.
+
 #include "kernel.hpp"
 #include "sif.hpp"
 

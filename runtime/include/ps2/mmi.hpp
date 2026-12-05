@@ -1,5 +1,8 @@
 #pragma once
 
+// Header-only EE multimedia instructions (MMI) in namespace ps2::mmi: the saturating helpers and the lane-wise packed ops (paddw, psubh, pmax,
+// pcpy and so on) that generated code calls on 128-bit registers.
+
 #include "cpu.hpp"
 
 #include <bit>

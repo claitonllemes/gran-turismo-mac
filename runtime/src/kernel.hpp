@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the simulated PS2 kernel (implemented in kernel.cpp): reset, start_main_thread, handle_syscall, service, thread and handler
+// queries, vblank notification and state.
+
 #include "ps2/cpu.hpp"
 
 #include <cstdint>

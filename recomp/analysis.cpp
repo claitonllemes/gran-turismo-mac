@@ -1,3 +1,7 @@
+// eerecomp's code discovery (implementation of analysis.hpp): analyse() walks the ELF from its entry point and the extra entries,
+// follows jumps and calls, and finds jump-table, computed-branch and address-constant targets.
+// The Explorer class does the walk and records which words are code, the function starts and the entries.
+
 #include "analysis.hpp"
 
 #include <algorithm>

@@ -1,3 +1,6 @@
+// ELF reader of eerecomp (implementation of elf.hpp): Image::load parses the program headers and symbols, and
+// Image::word and Image::executable answer questions about the loaded segments.
+
 #include "elf.hpp"
 
 #include <cstring>

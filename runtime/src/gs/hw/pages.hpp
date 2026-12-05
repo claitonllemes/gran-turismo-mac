@@ -1,5 +1,8 @@
 #pragma once
 
+// Header-only GS page geometry for the hardware renderer (hwpages): PageSet (a 512-bit page mask), page and block dimensions per format,
+// and the functions that turn a buffer or a transfer rectangle into the set of pages it covers.
+
 #include "../gs.hpp"
 
 #include <algorithm>

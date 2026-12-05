@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface to the game disc image: open (from a path or a reader callback), sector read and ready, and find() by ISO9660 path returning an
+// Entry. Implemented in src/disc.cpp.
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>

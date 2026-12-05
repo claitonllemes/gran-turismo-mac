@@ -1,3 +1,6 @@
+// Implementation of the GIF (interface in gif.hpp): the four paths' packet walkers (tags, PACKED/REGLIST/IMAGE data), PATH3 hold-back
+// under MSKPATH3, the register writes that feed the GS, signal scanning on the emulation thread, and GIF_STAT / GIF register access.
+
 #include "gif.hpp"
 
 #include "gs.hpp"

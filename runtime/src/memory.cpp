@@ -1,3 +1,6 @@
+// Implementation of include/ps2/memory.hpp: the backing arrays (RAM, scratchpad, VU code and data memory), the slow_* load / store paths
+// that route an address to RAM, scratchpad, I/O, VU or ROM, and the memory-watch hooks.
+
 #include "hw.hpp"
 #include "kernel.hpp"
 #include "vu_micro.hpp"

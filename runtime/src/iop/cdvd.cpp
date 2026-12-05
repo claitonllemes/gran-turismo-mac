@@ -1,3 +1,6 @@
+// The CDVD library as the IOP modules see it (cdvdman HLE): disc reads into IOP or EE memory with their timing, the CdState and
+// status / error flags, TOC and disc-type queries, and reading files by name from the disc. The EE-facing RPC server is in cdvdfsv.cpp.
+
 #include "kernel.hpp"
 
 #include "ps2/disc.hpp"

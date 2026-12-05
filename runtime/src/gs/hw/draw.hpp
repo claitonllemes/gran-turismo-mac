@@ -1,5 +1,8 @@
 #pragma once
 
+// Public interface of the hardware renderer's drawing (hwdraw): Options, start / before / after for each primitive, vblank, flush,
+// transfer and the page-target query. Implemented by the draw_*.mm files; what they share between themselves is in draw_state.hpp.
+
 #include "../gs.hpp"
 
 #include <cstdint>

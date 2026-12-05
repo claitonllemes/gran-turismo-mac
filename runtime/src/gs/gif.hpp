@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the GIF (implementation in gif.cpp): transfer / render entry points per path, PATH3 mask and idle hooks from VIF1,
+// signal scanning, the GIF registers and their save-state hooks.
+
 #include <cstdint>
 
 namespace ps2::state {

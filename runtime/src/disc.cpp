@@ -1,3 +1,6 @@
+// Implementation of include/ps2/disc.hpp: opens the image (file or reader callback), indexes the ISO9660 directory tree of both layers,
+// and serves sector reads and path lookups.
+
 #include "ps2/disc.hpp"
 
 #include <algorithm>

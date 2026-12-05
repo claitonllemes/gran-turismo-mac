@@ -1,3 +1,6 @@
+// Implementation of the GS frame census (interface in census.hpp, #56): the page table, batch and pass tracking, the reorder estimate and
+// the per-frame report written to PS2_GS_CENSUS. A diagnostic only; it draws nothing and changes no GS state.
+
 #include "census.hpp"
 
 #include <algorithm>

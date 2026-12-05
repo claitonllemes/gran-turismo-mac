@@ -1,3 +1,6 @@
+// Implementation of texture replacement (interface in replace.hpp): a built-in XXH3-64, the manifest parser, PNG decoding with ImageIO, the
+// table of replacements by texture key, and the loader thread that puts each file into a private Metal texture.
+
 #include "replace.hpp"
 
 #import <CoreGraphics/CoreGraphics.h>

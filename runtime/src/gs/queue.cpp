@@ -1,3 +1,6 @@
+// Implementation of the GS message queue (interface in queue.hpp): the single-producer ring that carries GIF data and control
+// messages from the emulation and VU threads to the render thread, thread roles, and the wait / notify timers behind the speed line.
+
 #include "queue.hpp"
 
 #include <algorithm>

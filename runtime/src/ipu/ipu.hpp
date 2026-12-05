@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the IPU (implementation in ipu.cpp): the register read / write, the input and output FIFOs and their DMA start,
+// stats, reset and save-state hooks.
+
 #include <cstdint>
 
 namespace ps2::state {

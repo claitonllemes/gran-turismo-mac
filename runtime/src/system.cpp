@@ -1,3 +1,6 @@
+// Implementation of include/ps2/system.hpp: boot and the run loop, the event scheduler and thread preemption, vblank and frame pacing,
+// pad input and scripted input, frame capture and presentation, the render and VU threads, and save / load state.
+
 #include "dmac.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"

@@ -1,3 +1,6 @@
+// Reading and writing of the player's options file (implementation of options.hpp): load_options() and save_options(), one
+// "name value" per line.
+
 #include "options.hpp"
 
 #include <algorithm>

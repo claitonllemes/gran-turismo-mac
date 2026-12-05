@@ -1,3 +1,7 @@
+// Implementation of the Metal backend (interface in metal.hpp): the MSL source for the presenter (read-out of the targets, interlace weave,
+// movie deinterlace, scaling, fit to the window), its pipelines and binary archive, the MetalFX path, and present / display link timing.
+// The renderer's own draw pipelines are in the draw_*.mm files, not here.
+
 #include "metal.hpp"
 
 #include "draw.hpp"

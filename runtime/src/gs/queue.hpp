@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the GS message queue (implementation in queue.cpp): the message Type, thread Role and wait Why enums, the Ring class
+// (render, vu and outbox rings), post, and wait / notify with the time each thread spent waiting.
+
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>

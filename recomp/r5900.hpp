@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the R5900 decoder (implemented in r5900.cpp): the Op list (R5900_OPS), the Flow classes, the decoded Insn with its
+// field and branch-target helpers, and decode(), name(), flow(), has_delay_slot() and disassemble().
+
 #include <cstdint>
 #include <string>
 

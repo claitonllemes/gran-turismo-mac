@@ -1,3 +1,6 @@
+// Implementation of include/ps2/color_lut.hpp: the .cube parser (parse_cube, load_cube), and the setters and window_pass, which
+// forward to the Metal window pass in gs/hw/metal.hpp.
+
 #include "ps2/color_lut.hpp"
 
 #include "gs/hw/metal.hpp"

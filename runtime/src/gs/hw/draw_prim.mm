@@ -1,4 +1,5 @@
-// Drawing a primitive: the full path (draw_metal) and the next primitives of a run (draw_fast, #103), with their helpers (fixed-function blends, draw_rect, cpu_draw for draws left to the CPU renderer, PS2_HW_BATCHES).
+// Drawing a primitive: the full path (draw_metal) and the next primitives of a run (draw_fast, #103), with their helpers
+// (fixed-function blends, draw_rect, cpu_draw for draws left to the CPU renderer, PS2_HW_BATCHES).
 // Part of hwdraw (draw.hpp); what the draw_*.mm files share is in draw_state.hpp (#261, #293).
 
 #include "draw_state.hpp"

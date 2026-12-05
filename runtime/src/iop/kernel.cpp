@@ -1,3 +1,6 @@
+// The IOP kernel HLE (interface in kernel.hpp): the event queue and scheduler on the IOP clock, threads and context switches, interrupt
+// delivery, the heap, library and HLE-stub linking, the IRX loader and relocator, boot and run(), and the kernel's save state. Library functions are in libs.cpp.
+
 #include "kernel.hpp"
 
 #include "hw.hpp"

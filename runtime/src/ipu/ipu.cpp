@@ -1,3 +1,6 @@
+// The IPU, the PS2's MPEG-2 decoder (interface in ipu.hpp): the bitstream reader, VLC and DCT-coefficient decoding with the tables in
+// tables.hpp, dequantisation and IDCT, macroblock decode, colour conversion to RGB32 / RGB16, the IPU commands and FIFO / DMA handling.
+
 #include "ipu.hpp"
 
 #include "tables.hpp"

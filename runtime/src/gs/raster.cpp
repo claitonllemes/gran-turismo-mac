@@ -1,3 +1,6 @@
+// The CPU reference rasteriser (interface in raster.hpp): texture fetch and sampling (CLUT, mipmaps, wrap modes), the pixel pipeline
+// (alpha test and blend, depth, dither, masks) and the point, line, triangle and sprite loops behind draw(). The hardware renderer is checked against it.
+
 #include "raster.hpp"
 
 #include <algorithm>

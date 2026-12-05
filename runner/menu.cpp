@@ -1,3 +1,7 @@
+// In-game menu (implementation of menu.hpp): owns the menu state, the sections and their options, the Portuguese and English texts,
+// save and load of quick states, LUT stepping, and the keyboard and controller navigation. It builds a draw::View and
+// menu_draw.cpp renders it.
+
 #include "menu.hpp"
 
 #include "menu_draw.hpp"

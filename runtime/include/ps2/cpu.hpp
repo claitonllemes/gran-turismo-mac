@@ -1,5 +1,8 @@
 #pragma once
 
+// The EE register file: the 128-bit vector types, Reg128 (the GPR/register union), Vu0Regs (VU0 macro-mode state) and Cpu, the struct
+// every generated function takes by reference. Header only, no behaviour.
+
 #include <cstdint>
 
 namespace ps2 {

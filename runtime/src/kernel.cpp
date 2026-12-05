@@ -1,3 +1,6 @@
+// Implementation of kernel.hpp: the PS2 kernel simulated in C++. Threads, semaphores, interrupt handlers and alarms, the scheduler,
+// and handle_syscall with every syscall by number, plus state save and load.
+
 #include "kernel.hpp"
 
 #include "hw.hpp"

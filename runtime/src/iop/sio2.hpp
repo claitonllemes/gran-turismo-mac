@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the SIO2 (implementation in sio2.cpp): register read / write, DMA arming, the pad input setters (buttons, axes,
+// pressure, connected) and the readback of buttons, reset and save-state hooks.
+
 #include <cstdint>
 
 namespace ps2::state {

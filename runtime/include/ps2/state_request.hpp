@@ -1,5 +1,7 @@
 #pragma once
 
+// Interface for asking the emulation thread to save or load a state from the UI thread: request_state_operation.
+
 namespace ps2 {
 
 // Queue a state operation from the UI thread. It runs after generated code has

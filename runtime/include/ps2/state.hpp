@@ -1,5 +1,8 @@
 #pragma once
 
+// Save-state serialisation: ps2::state::Stream, with its Writer and Reader subclasses. A subsystem's state() function describes its fields once
+// and the same code saves or loads them. Header only.
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>

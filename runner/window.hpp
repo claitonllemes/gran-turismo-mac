@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of gt4-run's window (implemented in window.cpp): ColorGrade, the colour grading and effect settings the window
+// starts with, and open_window() and run_window().
+
 #include "options.hpp"
 #include "ps2/color_lut.hpp"
 

@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of eerecomp's ELF reader (implemented in elf.cpp): Segment is one loaded program segment, and Image holds the
+// segments, entry point, symbols and text range of the game's ELF.
+
 #include <cstdint>
 #include <map>
 #include <optional>

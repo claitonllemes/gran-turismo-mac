@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the Metal backend (hwmetal; implementation in metal.mm): device and queue, the CAMetalLayer surface, the shared GS memory
+// and vertex ring buffers, present / display (read-out to a window or to RGBA), the menu overlay and the colour LUT.
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>

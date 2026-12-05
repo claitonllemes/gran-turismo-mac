@@ -1,3 +1,6 @@
+// Implementation of movie-field detection (interface in movie.hpp, #154): recognises the per-vsync field upload plus 1:1 copy at the draw,
+// tracks which cells of GS memory were freshly uploaded, and keeps the last fields for the presenter to weave and deinterlace.
+
 #include "movie.hpp"
 
 #include <algorithm>

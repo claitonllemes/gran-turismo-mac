@@ -1,3 +1,7 @@
+// eerecomp's C++ generator (implementation of codegen.hpp): generate() turns each R5900 instruction of the analysed Program into C++
+// over the ps2::Cpu state and writes the functions out in units split by address, rewriting a file only when its text changed.
+// The Generator class holds the per-instruction translation, Layout the unit split, and hooks and probes are woven in here.
+
 #include "codegen.hpp"
 
 #include <bit>

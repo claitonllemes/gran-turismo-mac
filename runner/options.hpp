@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the player's options file (implemented in options.cpp): the Options struct the menu changes and keeps, and
+// load_options() and save_options().
+
 #include <string>
 
 // The player's options that the in-game menu changes and keeps (`gt4-run --options file`, epic #132): one

@@ -1,3 +1,6 @@
+// Implementation of hw.hpp: the EE I/O register space (timers, INTC, DMAC, VIF, GIF, IPU and SIF dispatch by address), the timer and
+// vblank events, interrupt raising and masking, and the physical address map.
+
 #include "hw.hpp"
 
 #include "dmac.hpp"

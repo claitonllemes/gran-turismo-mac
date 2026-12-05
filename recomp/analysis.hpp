@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of eerecomp's code discovery (implemented in analysis.cpp): Program holds the code map, the function starts, the entries
+// and the rejected addresses; analyse() builds it from an Image and a list of extra entry addresses.
+
 #include "elf.hpp"
 #include "r5900.hpp"
 

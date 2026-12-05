@@ -1,3 +1,6 @@
+// Implementation of vu_micro.hpp: the VU0 / VU1 micro-instruction interpreter (upper and lower pipes, flags, Q and P delays, XGKICK to
+// the GIF), program execution via generated programs or interpretation, and state save and load.
+
 #include "vu_micro.hpp"
 
 #include "gs/gif.hpp"

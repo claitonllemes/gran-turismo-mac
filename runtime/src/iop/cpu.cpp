@@ -1,3 +1,6 @@
+// The IOP's R3000A interpreter (interface in iop.hpp): the instruction decoder and execute loop with its cycle budget, the IOP RAM
+// array and Cpu state, the HLE opcode that enters a native library function, and optional PC probes.
+
 #include "iop.hpp"
 #include "kernel.hpp"
 

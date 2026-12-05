@@ -1,3 +1,6 @@
+// IOP physical memory and its hardware registers (interface in hw.hpp and iop.hpp): the read / write 8, 16, 32 routing to RAM,
+// scratchpad and devices, the interrupt controller (I_STAT, I_MASK, I_CTRL), the IOP DMA channels, and OHCI USB stubs.
+
 #include "hw.hpp"
 
 #include "iop.hpp"

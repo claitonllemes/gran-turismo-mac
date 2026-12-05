@@ -1,3 +1,6 @@
+// The IOP's file I/O layer (interface in io.hpp): file descriptors over the disc and host devices, with open, close, read, write,
+// seek and stat by path, used by the ioman / fileio HLE and the SIF servers.
+
 #include "io.hpp"
 #include "kernel.hpp"
 

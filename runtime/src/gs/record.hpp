@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of GS capture (implementation in record.cpp): the message kinds, the write / message hooks the GS calls, vblank, the
+// replay step counter and the Snapshot read / write.
+
 #include "gs.hpp"
 
 #include <cstdint>

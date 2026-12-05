@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of the IOP's file I/O layer (implementation in io.cpp): open, close, read, write, seek and stat on descriptors, reset
+// and save-state hooks.
+
 #include <cstdint>
 #include <string>
 

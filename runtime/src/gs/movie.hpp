@@ -1,5 +1,8 @@
 #pragma once
 
+// Interface of movie-field detection (implementation in movie.cpp): draw / transfer / vblank hooks, the Field the presenter reads
+// back with fields(), reset and Stats.
+
 #include "gs.hpp"
 
 #include <cstdint>
