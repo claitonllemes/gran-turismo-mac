@@ -1015,16 +1015,13 @@ int layout_class(const Target &t);
 
 // Defined in draw_textures.mm.
 std::uint64_t mix(std::uint64_t h, std::uint64_t v);
+std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bool aem);
 bool indexed(std::uint32_t psm);
 std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std::uint32_t mx);
 bool mip_supported(const Cfg &c);
 Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t *clut, bool indices = false, bool upload = true);
 bool checked_run();
 std::uint32_t pixel_address(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
-void snapshot_clut(int which, bool all);
-void before_write(Target &t, const PageSet &pages);
-void compact_clut();
-void clut_from_state();
 void seed(Target &t, const PageSet &pages, bool clut);
 bool color32();
 void note_shown(const DisplayRegs &r);
@@ -1032,8 +1029,17 @@ bool shown(std::uint32_t fbp);
 bool reduction(const Cfg &c, const Vertex *v, bool self_read);
 bool sprite_point(const Cfg &c);
 bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan &pl, const Vertex *v, int nverts);
+
+// Defined in draw_clut.mm.
+void snapshot_clut(int which, bool all);
+void before_write(Target &t, const PageSet &pages);
+void compact_clut();
+void clut_from_state();
+bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt);
 Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut);
 void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut);
+
+// Defined in draw_texdump.mm.
 TexDump *texdump();
 bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count);
 void texdump_vblank(TexDump &T);

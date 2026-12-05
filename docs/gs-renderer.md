@@ -20,8 +20,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `Target`, `Draws` and `g`, and the functions one file defines for the others. File-local code is in `hwdraw::detail`.
 - `draw.mm`: entry points (`start`, `before`/`after` with the checked runs' exact model, `vblank`, `transfer`,
   downloads, `finish`, `selftest`). `draw_batch.mm`: `draw_metal`, `draw_fast`, batches, `pair_groups`, the atlas
-  schedule and `settle`. `draw_textures.mm`: texture decode and keys, `plan_texture`, `plan_clut`, CLUT loads, the
-  texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
+  schedule and `settle`. `draw_textures.mm`: texture decode and keys, `plan_texture`. `draw_clut.mm`: CLUT loads,
+  snapshots, `plan_clut`. `draw_texdump.mm`: the texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
   `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
   loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
