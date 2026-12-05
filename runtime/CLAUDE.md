@@ -5,7 +5,8 @@ Loaded when working in `runtime/`. The GS hardware renderer has its own rules in
 ## Map
 
 - `src/` EE side (kernel, system, memory, DMAC, VIF, VU micro, COP, dispatch, disc); `src/iop/` IOP, SIF and the
-  IOP libraries; `src/ipu/` movies; `src/gs/` the GS (`raster.cpp` CPU reference, `hw/` Metal renderer);
+  IOP libraries; `src/ipu/` movies; `src/gs/` the GS (`gs.cpp` registers and the render thread, `transfer.cpp` GS memory and transfers, `display.cpp`
+  read-out, `raster.cpp` CPU reference, `hw/` Metal renderer);
   `include/ps2/` shared headers (`fpu.hpp`, `vu.hpp`); `tools/` `gs-replay` and other test tools.
 
 ## Rules

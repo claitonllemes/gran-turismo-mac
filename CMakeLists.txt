@@ -45,6 +45,9 @@ add_library(ps2runtime STATIC
     runtime/src/vu_micro.cpp
     runtime/src/ipu/ipu.cpp
     runtime/src/gs/gs.cpp
+    runtime/src/gs/transfer.cpp
+    runtime/src/gs/capture.cpp
+    runtime/src/gs/display.cpp
     runtime/src/gs/movie.cpp
     runtime/src/gs/census.cpp
     runtime/src/gs/gif.cpp
