@@ -38,7 +38,7 @@ impl TextFont {
         }
     }
 
-    /// Still being tuned: the launcher tags it BETA in the text font button and menu.
+    /// Still being tuned: the launcher tags it BETA in the text font menu.
     pub fn beta(self) -> bool {
         self == TextFont::Outfit
     }

@@ -1355,16 +1355,7 @@ fn text_font_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) 
                 .justify_between()
                 .gap(px(10.))
                 .w_full()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(14.))
-                        .child(current.label())
-                        .when(current.beta(), |name| name.child(badge(&p, "BETA"))),
-                )
+                .child(div().text_size(px(14.)).child(current.label()))
                 .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
         )
         .dropdown_menu(move |menu, _, _| {
