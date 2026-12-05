@@ -10,10 +10,10 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
     rgb,
 };
+use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Disableable, FocusableExt};
 
 use prep::i18n::t;
 use prep::tr;
@@ -93,7 +93,6 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         .checked(on)
         .color(p.ink)
         .disabled(playing)
-        .focus_ring(false)
         .accessibility_label(label)
         .on_click(cx.listener(|this, on: &bool, _, cx| {
             let on = *on;

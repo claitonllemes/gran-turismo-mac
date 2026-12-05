@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, img, px,
+    StatefulInteractiveElement, Styled, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
@@ -241,6 +241,7 @@ pub fn install_help(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) ->
                     .px(px(6.))
                     .py(px(2.))
                     .cursor_pointer()
+                    .map(|chip| ui::pad_focus(chip, p.line))
                     .child(command.clone())
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))

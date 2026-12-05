@@ -1,8 +1,8 @@
 //! Repeated screen pieces: panel, notice banner, texts and buttons.
 
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
-    px,
+    AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 
@@ -67,6 +67,17 @@ pub fn row() -> Div {
 }
 
 pub const MONO: &str = "Menlo";
+
+/// Makes a clickable element that is not a button a tab stop, so the controller reaches it and
+/// A clicks it (#273); it takes `tint` while the controller has it, never for the mouse.
+pub fn pad_focus(element: Stateful<Div>, tint: Hsla) -> Stateful<Div> {
+    element
+        .focusable()
+        .tab_stop(true)
+        .when(crate::pad::visible(), |element| {
+            element.focus(move |style| style.bg(tint))
+        })
+}
 
 pub fn any(element: impl IntoElement) -> AnyElement {
     element.into_any_element()

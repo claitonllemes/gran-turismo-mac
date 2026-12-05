@@ -13,12 +13,12 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
     ease_in_out, img, prelude::FluentBuilder, px,
 };
+use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Disableable, FocusableExt};
 
 use gpui::Anchor;
 use prep::i18n::t;
@@ -27,6 +27,7 @@ use prep::tr;
 
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
+use crate::pad;
 use crate::settings::{NEW_PROGRESS_EDITOR, Resolution, Settings, TextFont};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
@@ -100,6 +101,18 @@ fn enter(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
         Tab::Game => super::game::on_enter(this, cx),
         _ => {}
     }
+}
+
+/// The section `by` places away in the sidebar's order, round the ends: the controller's LB and
+/// RB (#273).
+pub fn step(this: &mut Launcher, by: i8, cx: &mut Context<Launcher>) {
+    let at = Tab::ALL
+        .iter()
+        .position(|&tab| tab == this.settings_tab)
+        .unwrap_or(0);
+    let count = Tab::ALL.len() as isize;
+    let next = (at as isize + isize::from(by)).rem_euclid(count) as usize;
+    open(this, Tab::ALL[next], cx);
 }
 
 fn open(this: &mut Launcher, tab: Tab, cx: &mut Context<Launcher>) {
@@ -375,6 +388,8 @@ fn about(
     let palette = *p;
     let trigger = Button::new("settings-about")
         .ghost()
+        // The controller starts in the section's content, not in the sidebar.
+        .tab_stop(false)
         .accessibility_label(t("Sobre", "About"))
         .tooltip(t("Sobre", "About"))
         .h(px(ITEM))
@@ -1584,6 +1599,7 @@ pub(crate) fn fold(
         .px(px(22.))
         .py(px(16.))
         .cursor_pointer()
+        .map(|header| ui::pad_focus(header, p.panel_2))
         .on_click(cx.listener(move |this, _, _, cx| {
             open_one(group(this), slot);
             cx.notify();
@@ -1626,7 +1642,13 @@ pub(crate) fn fold(
         .px(px(22.))
         .pt(px(8.))
         .pb(px(10.))
-        .children(children)
+        // Each option is a row the scroll can follow the controller's focus to.
+        .children(
+            children
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| pad::reveal(format!("{id}-row-{i}"), row, cx)),
+        )
         .child(
             canvas(
                 move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
@@ -1652,6 +1674,7 @@ pub(crate) fn fold(
             },
         ))
     });
+    let header = pad::reveal(format!("{id}-header"), header, cx);
     any(div()
         .flex()
         .flex_col()
@@ -1755,8 +1778,6 @@ fn toggle(
         .checked(value)
         .color(p.ink)
         .disabled(!enabled)
-        // No ring around a switch the mouse just flipped: the thumb already shows the change.
-        .focus_ring(false)
         .accessibility_label(label)
         .on_click(move |on, _, cx| {
             let on = *on;

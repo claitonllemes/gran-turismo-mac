@@ -24,9 +24,9 @@ use prep::i18n::t;
 use prep::tr;
 
 use super::controls_keys::{self as keys, key_label};
-use super::controls_pad::{self as pad, Press};
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
+use crate::pad::{self, Press};
 use crate::settings::{BUTTONS, Controls, Pad};
 use crate::state::Backend;
 use crate::theme::{Palette, Tone};
@@ -531,6 +531,11 @@ impl State {
         self.generation += 1;
         self.note = note;
     }
+}
+
+/// Waiting for a key: the controller leaves the screen alone, but for B, which gives up (#273).
+pub fn capturing(this: &Launcher) -> bool {
+    this.controls.capturing.is_some()
 }
 
 /// Called when the tab closes: drops a pending capture.

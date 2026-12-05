@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, Global, InteractiveElement, IntoElement, MouseButton,
-    ObjectFit, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, WeakEntity, Window, div, img, prelude::FluentBuilder, px,
+    AnyElement, App, Context, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement,
+    KeyUpEvent, Keystroke, MouseButton, ObjectFit, ParentElement, PlatformInput, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage, WeakEntity,
+    Window, canvas, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::tooltip::Tooltip;
@@ -16,9 +17,10 @@ use prep::i18n::t;
 use prep::tr;
 
 use crate::art::Photo;
+use crate::pad::{self, Nav};
 use crate::prepare::Prep;
 use crate::screens;
-use crate::state::{Backend, GameExit, Status};
+use crate::state::{Backend, Busy, GameExit, Status};
 use crate::theme::{self, Palette, Tone};
 use crate::ui;
 
@@ -100,6 +102,12 @@ pub struct Launcher {
     pub support_advanced: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
     status_generation: u64,
+    /// Home's main button (Play, Install), where the controller's focus starts on Home (#273).
+    pub home_focus: FocusHandle,
+    /// The secondary screens' scrolling content, which follows the controller's focus.
+    screen_scroll: ScrollHandle,
+    /// The controller's A sent Enter down: its release sends Enter up, which clicks.
+    accept_down: bool,
 }
 
 /// The widest the screen's content gets: on a large window the panels stay readable instead of
@@ -139,6 +147,19 @@ impl Launcher {
         })
         .detach();
         screens::home::start_slideshow(cx);
+        // The controller, for the whole window (#273).
+        let navigation = pad::navigation();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(nav) = navigation.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| this.on_pad(nav, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let backend = Backend::new();
         // The first check runs before the window shows, so Home never draws an empty state.
         let status = crate::state::status(&backend.status_inputs());
@@ -177,6 +198,104 @@ impl Launcher {
             support_tools: screens::settings::Fold::new(false),
             support_advanced: screens::settings::Fold::new(false),
             status_generation: 0,
+            home_focus: cx.focus_handle(),
+            screen_scroll: ScrollHandle::new(),
+            accept_down: false,
+        }
+    }
+
+    /// One controller event (#273), mapped onto GPUI's own focus: a direction moves between the
+    /// tab stops (or through an open menu), A is Enter, B goes back, LB and RB change the
+    /// Settings section and Start plays.
+    fn on_pad(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        // Not the launcher's turn: another app or a native dialog is in front, or the game runs
+        // (gilrs on macOS still sees the controller in the background).
+        if cx.active_window().is_none() || self.backend.busy == Busy::Playing {
+            self.accept_down = false;
+            return;
+        }
+        if pad::set_visible(true) {
+            theme::show_focus(true, cx);
+        }
+        cx.notify();
+        // The installation's details sit in the overlay window: B closes them.
+        if self.prepare_screen.open {
+            if nav == Nav::Back {
+                screens::prepare::close(self, cx);
+            }
+            return;
+        }
+        // Controls waits for a key: B gives up, the rest waits.
+        if screens::controls::capturing(self) {
+            if nav == Nav::Back {
+                screens::controls::on_leave(self);
+            }
+            return;
+        }
+        let menu = in_menu(window);
+        match nav {
+            Nav::Move(dir) if menu => {
+                window.dispatch_keystroke(keystroke(dir.key()), cx);
+            }
+            Nav::Move(dir) => {
+                if window.focused(cx).is_none() {
+                    self.focus_first(window, cx);
+                } else if dir.forward() {
+                    window.focus_next(cx);
+                } else {
+                    window.focus_prev(cx);
+                }
+                pad::request_follow();
+            }
+            Nav::Accept(true) => {
+                if window.focused(cx).is_none() {
+                    self.focus_first(window, cx);
+                    pad::request_follow();
+                } else {
+                    self.accept_down = true;
+                    window.dispatch_keystroke(keystroke("enter"), cx);
+                }
+            }
+            Nav::Accept(false) => {
+                if std::mem::take(&mut self.accept_down) {
+                    let up = KeyUpEvent {
+                        keystroke: keystroke("enter"),
+                    };
+                    window.dispatch_event(PlatformInput::KeyUp(up), cx);
+                }
+            }
+            Nav::Back if menu => {
+                window.dispatch_keystroke(keystroke("escape"), cx);
+            }
+            Nav::Back => {
+                if self.screen == Screen::Settings {
+                    self.go(Screen::Home, cx);
+                    window.blur(cx);
+                }
+            }
+            Nav::Start => {
+                if self.screen == Screen::Home
+                    && self.status.ready
+                    && self.backend.busy == Busy::Idle
+                {
+                    self.play(cx);
+                }
+            }
+            Nav::Section(step) => {
+                if self.screen == Screen::Settings && !menu {
+                    screens::settings::step(self, step, cx);
+                    window.blur(cx);
+                }
+            }
+        }
+    }
+
+    /// Where the controller's focus starts: Home's main button, or the first item of the
+    /// Settings section.
+    fn focus_first(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.screen {
+            Screen::Home => window.focus(&self.home_focus, cx),
+            Screen::Settings => window.focus_next(cx),
         }
     }
 
@@ -411,7 +530,7 @@ impl Launcher {
                     this.refresh_then(cx, move |this, cx| {
                         let s = &this.status;
                         let installable = s.disc.is_some() && s.tools.ready() && !s.ready;
-                        if install && installable && this.backend.busy == crate::state::Busy::Idle {
+                        if install && installable && this.backend.busy == Busy::Idle {
                             this.start_prepare(false, cx);
                         }
                     });
@@ -463,7 +582,7 @@ impl Launcher {
     /// Stops the running installation; Home goes back to the state before it once the
     /// `prep` thread reports the end.
     pub fn cancel_prepare(&mut self, cx: &mut Context<Self>) {
-        if self.backend.busy == crate::state::Busy::Preparing && !self.prep.cancelling {
+        if self.backend.busy == Busy::Preparing && !self.prep.cancelling {
             self.prep.cancelling = true;
             self.backend.cancel_prepare();
             cx.notify();
@@ -473,7 +592,7 @@ impl Launcher {
     /// Asks, with the space it frees, and removes what `what` names on the background
     /// executor (#172). Only while nothing runs: an install or the game keeps its files.
     pub fn remove_data(&mut self, what: Removal, cx: &mut Context<Self>) {
-        if self.backend.busy != crate::state::Busy::Idle {
+        if self.backend.busy != Busy::Idle {
             return self.attempt(
                 Err(t(
                     "espere a instalação ou o jogo terminar",
@@ -507,7 +626,7 @@ impl Launcher {
                 return;
             }
             let idle = this
-                .update(cx, |this, _| this.backend.busy == crate::state::Busy::Idle)
+                .update(cx, |this, _| this.backend.busy == Busy::Idle)
                 .unwrap_or(false);
             if !idle {
                 return;
@@ -542,7 +661,7 @@ impl Launcher {
     /// Trash can still give them back. The space is free once the Trash is emptied. Only while
     /// nothing runs: the game may be writing a slot.
     pub fn trash_states(&mut self, files: Vec<crate::data::StateFile>, cx: &mut Context<Self>) {
-        if self.backend.busy != crate::state::Busy::Idle {
+        if self.backend.busy != Busy::Idle {
             return self.attempt(
                 Err(t(
                     "espere a instalação ou o jogo terminar",
@@ -578,7 +697,7 @@ impl Launcher {
                 return;
             }
             let idle = this
-                .update(cx, |this, _| this.backend.busy == crate::state::Busy::Idle)
+                .update(cx, |this, _| this.backend.busy == Busy::Idle)
                 .unwrap_or(false);
             if !idle {
                 return;
@@ -739,6 +858,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        pad::begin_frame();
         let p = Palette::current(cx);
         let error = self.error.clone().map(|error| {
             banner(
@@ -777,7 +897,14 @@ impl Render for Launcher {
             .size_full()
             .bg(p.bg)
             .text_color(p.text)
-            .text_size(px(14.));
+            .text_size(px(14.))
+            // The mouse takes over from the controller: the focus stops showing.
+            .on_mouse_move(cx.listener(|_, _, _, cx| {
+                if pad::set_visible(false) {
+                    theme::show_focus(false, cx);
+                    cx.notify();
+                }
+            }));
         let drag = div()
             .id("drag")
             .absolute()
@@ -811,7 +938,20 @@ impl Render for Launcher {
             window.request_animation_frame();
         }
         let any_banner = !banners.is_empty();
-        let body = self.body(&p, window, cx);
+        // Each panel is a row the scroll can follow the controller's focus to.
+        let body: Vec<AnyElement> = self
+            .body(&p, window, cx)
+            .into_iter()
+            .enumerate()
+            .map(|(i, panel)| ui::any(pad::reveal(format!("panel-{i}"), panel, cx)))
+            .collect();
+        let scroll = self.screen_scroll.clone();
+        let follow = canvas(
+            move |_, window, _| pad::follow(&scroll, window),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
         // The banners stay above the scrolling content, so an error shows even when the screen
         // is scrolled down (the end of the Controls table).
         let column = content_column;
@@ -839,7 +979,16 @@ impl Render for Launcher {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(column().pt(px(14.)).pb(px(32.)).gap(px(14.)).children(body)),
+                    .track_scroll(&self.screen_scroll)
+                    .child(
+                        column()
+                            .pt(px(14.))
+                            .pb(px(32.))
+                            .gap(px(14.))
+                            .children(body)
+                            // Drawn after every panel, so it sees where the focused row is.
+                            .child(follow),
+                    ),
             );
         // Over the drag strip, so its button takes clicks; the installation's details cover it.
         let toolbar = if details.is_none() {
@@ -1060,6 +1209,19 @@ impl Removal {
             ),
         }
     }
+}
+
+/// A menu is open and has the focus: the controller's directions, A and B go to it as keys.
+fn in_menu(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("PopupMenu"))
+}
+
+/// A key the controller stands in for.
+fn keystroke(key: &'static str) -> Keystroke {
+    Keystroke::parse(key).expect("a plain key name parses")
 }
 
 /// The launcher, for the app menu actions, which have no window.

@@ -101,6 +101,21 @@ pub fn load_fonts(cx: &App) {
     }
 }
 
+/// The focus ring's colour: ink while the controller drives (#273), clear otherwise, so a mouse
+/// user never sees a ring around a control.
+fn ring(visible: bool) -> Hsla {
+    let mut ink = Palette::studio().ink;
+    if !visible {
+        ink.a = 0.;
+    }
+    ink
+}
+
+/// Shows or hides the components' focus ring, with [`crate::pad::set_visible`].
+pub fn show_focus(visible: bool, cx: &mut App) {
+    Theme::update(cx, |t| t.ring = ring(visible));
+}
+
 /// Applies the launcher's colours to the components, in the light mode the photos need.
 pub fn sync(_window: &mut Window, cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
@@ -114,7 +129,7 @@ pub fn sync(_window: &mut Window, cx: &mut App) {
         t.foreground = p.text;
         t.border = p.line;
         t.muted_foreground = p.muted;
-        t.ring = p.ink;
+        t.ring = ring(crate::pad::visible());
         t.primary = p.ink;
         t.primary_hover = ink_hover;
         t.primary_active = p.ink;

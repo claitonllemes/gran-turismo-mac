@@ -499,7 +499,8 @@ pub fn render(
                     .on_click(cx.listener(|this, _, _, cx| this.start_prepare(true, cx))),
             )
         })
-        .child(primary)
+        // Where the controller's focus starts on Home (#273).
+        .child(primary.track_focus(&this.home_focus))
         .child(gear(cx));
 
     let top = div()
@@ -667,6 +668,7 @@ fn exit_note(
             .id("tail")
             .mt(px(6.))
             .cursor_pointer()
+            .map(|tail| ui::pad_focus(tail, p.line))
             .text_color(p.muted)
             .child(if open {
                 t("▾ Últimas linhas do log", "▾ Last lines of the log")
