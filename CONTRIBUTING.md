@@ -55,16 +55,16 @@ To try a new runtime without touching your installed game, relink the installed 
 
 ## Where things live
 
-| Area | Folder | Language |
-| --- | --- | --- |
-| Recompiler (EE and VU1 to C++) | `recomp/` | C++ |
-| Simulated PS2 and the GS renderer | `runtime/` | C++ and Metal Shading Language |
-| Window, audio, controller, in-game menu | `runner/` | C++ and Objective-C++ |
-| Changes to the game | `gt4/` | C++ |
-| Preparation (ISO, translate, compile) | `prep/` | Rust |
-| App and DMG | `package/` | Rust |
-| Player-facing UI | `launcher/` | Rust with GPUI |
-| Helper scripts | `tools/` | shell and Python |
+| Area                                    | Folder      | Language                       |
+| --------------------------------------- | ----------- | ------------------------------ |
+| Recompiler (EE and VU1 to C++)          | `recomp/`   | C++                            |
+| Simulated PS2 and the GS renderer       | `runtime/`  | C++ and Metal Shading Language |
+| Window, audio, controller, in-game menu | `runner/`   | C++ and Objective-C++          |
+| Changes to the game                     | `gt4/`      | C++                            |
+| Preparation (ISO, translate, compile)   | `prep/`     | Rust                           |
+| App and DMG                             | `package/`  | Rust                           |
+| Player-facing UI                        | `launcher/` | Rust with GPUI                 |
+| Helper scripts                          | `tools/`    | shell and Python               |
 
 Languages and the build system are settled: C++ with CMake for the engine, Rust for `prep/`, `package/` and `launcher/`. A pull request that rewrites one in another language will not be merged.
 
@@ -86,7 +86,7 @@ Changes to the game are hooks in `gt4/`, not memory patches, because the game's 
 
 ## Style
 
-- Match the code around you. There is no formatter to run on the C++; for Rust, `cargo fmt` and no new `cargo clippy` warnings.
+- Run `clang-format -i` on the C++ and Objective-C++ files you change (the repository's `.clang-format`); for Rust, `cargo fmt` and no new `cargo clippy` warnings. Set `git config blame.ignoreRevsFile .git-blame-ignore-revs` so `git blame` skips the formatting-only commits.
 - English everywhere: code, comments, commit messages, issues, docs.
 - Comments say why, not what. Names carry the what.
 - Launcher texts and buttons never end in an ellipsis.

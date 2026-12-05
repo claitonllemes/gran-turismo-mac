@@ -1,0 +1,4 @@
+# Formatting-only commits, skipped by git blame (git config blame.ignoreRevsFile .git-blame-ignore-revs; GitHub reads this file by itself).
+
+# C++: format every C++ and Objective-C++ file with clang-format (#268)
+19f2cac8cd5d6cffcafb425a3ed928916fc59f4b

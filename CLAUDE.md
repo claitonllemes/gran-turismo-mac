@@ -44,6 +44,10 @@ numbers, #17 and #45 hold the speed numbers.
   and the GPUI `launcher/`, CMake for the C++ build.
 - Quality target on the user's M3 Pro: 1080p locked 60 fps as the floor (GPU <= 8 ms per frame), 4K60 as the ceiling.
   Nothing above that is a target; do not mention 120 Hz / 120 fps in issues.
+- Formatting: every C++ / Objective-C++ change goes through `clang-format -i` (the root `.clang-format`, #268), the
+  same way the Rust crates go through `cargo fmt`. `clang-format --dry-run --Werror` must pass on the files you touch.
+  A table whose rows carry meaning goes between `// clang-format off: <why>` and `// clang-format on`. A commit that
+  only reformats goes into `.git-blame-ignore-revs`.
 
 ## Layout
 
