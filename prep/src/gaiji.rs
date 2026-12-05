@@ -612,6 +612,7 @@ pub fn rebuild_icons(
         fallback,
         scores,
         free: Vec::new(),
+        characters: Vec::new(),
     };
     Ok((rebuilt, growth, fit))
 }

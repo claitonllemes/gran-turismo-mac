@@ -309,16 +309,18 @@ impl Backend {
         self.layout().fonts()
     }
 
-    /// When the sharp fonts (#243, always on) are missing or from an older generator (an install from before
-    /// them, or a preparation that could not make them): takes the lock and gives the disc and the
-    /// folder to make them from. The caller makes them on the background executor and calls
-    /// [`Backend::release`].
-    pub fn begin_fonts(&mut self) -> Result<Option<(PathBuf, PathBuf)>, String> {
-        if prep::fonts::is_current(&self.fonts_dir()) {
+    /// When the sharp fonts (#243, always on) of the chosen text font (#262) are missing or from an
+    /// older generator (an install from before them, a preparation that could not make them, Outfit
+    /// chosen for the first time): takes the lock and gives the disc, the folder and the set to make.
+    /// The caller makes them on the background executor and calls [`Backend::release`]. Making the
+    /// Outfit set makes the original one first when it is not current, as Outfit follows it.
+    pub fn begin_fonts(&mut self) -> Result<Option<(PathBuf, PathBuf, prep::fonts::Set)>, String> {
+        let set = self.settings.text_font.set();
+        if prep::fonts::is_current(&self.fonts_dir(), set) {
             return Ok(None);
         }
         self.claim(Busy::Fonts)?;
-        Ok(Some((self.layout().disc(), self.fonts_dir())))
+        Ok(Some((self.layout().disc(), self.fonts_dir(), set)))
     }
 
     /// Opens `gt4-run` with the settings and the log in `logs/gt4-run.log`.
@@ -394,12 +396,23 @@ impl Backend {
         if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
         }
-        // Sharp text (#243), always on: the folder of `prep fonts`, while it is there.
+        // Sharp text (#243), always on: the folder of `prep fonts`, while it is there, in the chosen
+        // text font (#262); the original set when the Outfit one could not be made.
         let fonts = self.fonts_dir();
-        if prep::fonts::is_current(&fonts) {
-            command.env("PS2_HW_REPLACE", fonts);
-        } else {
-            log::warn!("{} has no current sharp fonts", fonts.display());
+        let set = [settings.text_font.set(), prep::fonts::Set::Original]
+            .into_iter()
+            .find(|&set| prep::fonts::is_current(&fonts, set));
+        match set {
+            Some(set) => {
+                if set != settings.text_font.set() {
+                    log::warn!("{} has no current Outfit fonts", fonts.display());
+                }
+                command.env("PS2_HW_REPLACE", fonts);
+                if let Some(name) = set.env() {
+                    command.env("PS2_HW_REPLACE_SET", name);
+                }
+            }
+            None => log::warn!("{} has no current sharp fonts", fonts.display()),
         }
         // Colour grading (#246): the folder the game's menu lists, and the chosen LUT while its file is there.
         let luts = crate::luts::dir(&self.root);

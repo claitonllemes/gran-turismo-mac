@@ -18,6 +18,35 @@ pub enum Pad {
     Ps5,
 }
 
+/// The typeface of the game's text (#262): GT4's own, sharp (#242), or Outfit, the launcher's font, in
+/// GT4's boxes and spacing. `launcher.json` keeps it as `original` or `outfit`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TextFont {
+    #[default]
+    Original,
+    Outfit,
+}
+
+impl TextFont {
+    pub const ALL: [TextFont; 2] = [TextFont::Original, TextFont::Outfit];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextFont::Original => "Original",
+            TextFont::Outfit => "Outfit",
+        }
+    }
+
+    /// The set of sharp fonts `prep fonts` makes for it.
+    pub fn set(self) -> prep::fonts::Set {
+        match self {
+            TextFont::Original => prep::fonts::Set::Original,
+            TextFont::Outfit => prep::fonts::Set::Outfit,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -40,6 +69,8 @@ pub struct Settings {
     /// Off by default, like the other gameplay options (epic #132).
     pub fill_screen: bool,
     pub fullscreen: bool,
+    /// The typeface of the game's text (#262); Original by default.
+    pub text_font: TextFont,
     /// Colour grading (#246): the `.cube` file in `luts/` the window shows the picture through, `None` for
     /// none (the default), and how much of it in percent, 10 to 100 (`gt4-run --lut`, `--lut-amount`).
     pub lut: Option<String>,
@@ -84,6 +115,7 @@ impl Default for Settings {
             color32: true,
             fill_screen: false,
             fullscreen: false,
+            text_font: TextFont::Original,
             lut: None,
             lut_amount: 100,
             saturation: 100,
@@ -397,6 +429,9 @@ impl Settings {
         if self.fills_screen() {
             parts.push("races fill the screen".into());
         }
+        if self.text_font != TextFont::Original {
+            parts.push(format!("{} text", self.text_font.label()));
+        }
         if let Some(lut) = &self.lut {
             parts.push(format!("LUT {lut} at {}%", self.lut_amount()));
         }
@@ -464,6 +499,14 @@ mod tests {
     }
 
     #[test]
+    fn text_font_is_kept_by_name() {
+        let settings: Settings = serde_json::from_str(r#"{"text_font": "outfit"}"#).unwrap();
+        assert_eq!(settings.text_font, TextFont::Outfit);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["text_font"], "outfit");
+    }
+
+    #[test]
     fn missing_fields_take_defaults() {
         // A settings file from before #62: `scale` and `hardware_renderer` are gone, the saved MetalFX stays.
         let settings: Settings =
@@ -477,6 +520,7 @@ mod tests {
         assert!(!settings.fill_screen);
         assert!(!settings.fullscreen);
         assert_eq!(settings.controller, Pad::XboxOne);
+        assert_eq!(settings.text_font, TextFont::Original);
         assert!(!Settings::default().metalfx);
         assert_eq!(settings.controls.keys["start"], "Return");
     }

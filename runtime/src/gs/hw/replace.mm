@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -351,20 +352,24 @@ bool start(id<MTLDevice> device, const std::string &dir) {
     if (g_table) return true;
     std::vector<Entry> entries;
     bool any = false;
-    for (const char *name : {"manifest.tsv", "manifest.map.tsv"}) {
+    // The fonts' set (#262): PS2_HW_REPLACE_SET=outfit reads manifest.outfit.tsv in place of manifest.tsv; the map is
+    // shared by both.
+    std::string fonts = "manifest.tsv";
+    if (const char *set = std::getenv("PS2_HW_REPLACE_SET"); set && *set) fonts = std::string("manifest.") + set + ".tsv";
+    for (const std::string &name : {fonts, std::string("manifest.map.tsv")}) {
         std::ifstream in(dir + "/" + name, std::ios::binary);
         if (!in) continue;
         std::stringstream text;
         text << in.rdbuf();
         std::string error;
         if (!parse_manifest(text.str(), entries, error)) {
-            std::fprintf(stderr, "[hw] replacements: %s/%s, %s\n", dir.c_str(), name, error.c_str());
+            std::fprintf(stderr, "[hw] replacements: %s/%s, %s\n", dir.c_str(), name.c_str(), error.c_str());
             return false;
         }
         any = true;
     }
     if (!any) {
-        std::fprintf(stderr, "[hw] replacements: no %s/manifest.tsv\n", dir.c_str());
+        std::fprintf(stderr, "[hw] replacements: no %s/%s\n", dir.c_str(), fonts.c_str());
         return false;
     }
     auto *t = new Table;

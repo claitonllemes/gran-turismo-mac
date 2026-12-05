@@ -617,13 +617,13 @@ impl Launcher {
     /// Opens the game. With no current sharp fonts it makes them first (seconds, in the
     /// background); if that fails the game opens without them.
     pub fn play(&mut self, cx: &mut Context<Self>) {
-        let (iso, out) = match self.backend.begin_fonts() {
+        let (iso, out, set) = match self.backend.begin_fonts() {
             Ok(None) => return self.play_game(cx),
             Ok(Some(job)) => job,
             Err(error) => return self.attempt(Err(error), cx),
         };
         let making = cx.background_executor().spawn(async move {
-            prep::fonts::generate_from_disc(&iso, &out)
+            prep::fonts::generate_from_disc(&iso, &out, set)
                 .map(|fonts| fonts.len())
                 .map_err(|error| error.to_string())
         });

@@ -1,5 +1,5 @@
-//! The Settings screen, in five sections picked in a sidebar that collapses to its icons: Video (the window, resolution, MetalFX, 32-bit colour,
-//! 480p), Controls, Memory card, Game and Support (their own files in `screens/`).
+//! The Settings screen, in five sections picked in a sidebar that collapses to its icons: Video (the window, resolution, text font, MetalFX,
+//! 32-bit colour, 480p), Controls, Memory card, Game and Support (their own files in `screens/`).
 //!
 //! Each change writes `launcher.json` right away; the game reads the settings when
 //! it opens. The screen has no state of its own: the settings live in `Backend`.
@@ -27,7 +27,7 @@ use prep::tr;
 
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
-use crate::settings::{NEW_PROGRESS_EDITOR, Resolution, Settings};
+use crate::settings::{NEW_PROGRESS_EDITOR, Resolution, Settings, TextFont};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, muted, note, small};
@@ -661,7 +661,31 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
             cx,
         ))));
     }
-    let shown = [
+    display.push(option_row(
+        p,
+        "text-font",
+        t("Fonte do texto", "Text font"),
+        match settings.text_font {
+            TextFont::Original => t(
+                "A letra do próprio GT4, nítida.",
+                "GT4's own lettering, sharp.",
+            ),
+            TextFont::Outfit => t(
+                "Os menus e o HUD na fonte do launcher.",
+                "Menus and HUD in the launcher's font.",
+            ),
+        },
+        t(
+            "As duas são desenhadas a partir do seu disco, nos espaços e no espaçamento do GT4. O \
+             Outfit não tem itálico: os números do HUD ficam retos. Na primeira vez com o \
+             Outfit, o texto é preparado em cerca de meio minuto antes do jogo abrir.",
+            "Both are drawn from your disc, in GT4's boxes and spacing. Outfit has no italic: the \
+             HUD's numbers stand upright. The first time with Outfit, the text is prepared in \
+             about half a minute before the game opens.",
+        ),
+        text_font_menu(&settings, cx),
+    ));
+    let mut shown = vec![
         if settings.fullscreen {
             t("Tela cheia", "Fullscreen")
         } else {
@@ -673,6 +697,9 @@ fn video(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyEle
             "4:3"
         },
     ];
+    if settings.text_font != TextFont::Original {
+        shown.push(settings.text_font.label());
+    }
     out.push(fold(
         p,
         "video-display",
@@ -1291,6 +1318,61 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                         launcher.update(cx, |this, cx| {
                             change(this, cx, |s| s.resolution = resolution)
                         });
+                    }),
+                );
+            }
+            menu
+        }))
+}
+
+/// A button with the chosen text font (#262); both in its menu, a check on the chosen one.
+fn text_font_menu(settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let current = settings.text_font;
+    let launcher = cx.entity();
+    any(Button::new("text-font")
+        .accessibility_label(tr!(
+            "Mudar a fonte do texto: {}",
+            "Change Text font: {}",
+            current.label()
+        ))
+        .rounded(px(9.))
+        .h(px(34.))
+        .pl(px(14.))
+        .pr(px(10.))
+        .min_w(px(112.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .w_full()
+                .child(div().text_size(px(14.)).child(current.label()))
+                .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.min_w(px(160.));
+            for font in TextFont::ALL {
+                let launcher = launcher.clone();
+                let chosen = font == current;
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .w_full()
+                            .child(div().flex_none().size(px(15.)).when(chosen, |slot| {
+                                slot.child(
+                                    img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)),
+                                )
+                            }))
+                            .child(div().flex_1().child(font.label()))
+                    })
+                    .on_click(move |_, _, cx| {
+                        launcher.update(cx, |this, cx| change(this, cx, |s| s.text_font = font));
                     }),
                 );
             }

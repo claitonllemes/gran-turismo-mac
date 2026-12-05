@@ -73,10 +73,12 @@ uso: prep <comando> ...
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
-  fonts <iso> <folder>                the sharp fonts (#242): each font's atlas at
+  fonts <iso> <folder> [outfit]       the sharp fonts (#242): each font's atlas at
                                       4x per CLUT variant and manifest.tsv; method
                                       A, or B from a font on this Mac where listed,
-                                      the Gaiji icons as our own vectors (#263)";
+                                      the Gaiji icons as our own vectors (#263);
+                                      `outfit`: the Outfit set (#262), outfit.* files
+                                      and manifest.outfit.tsv";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -101,7 +103,8 @@ fn main() -> ExitCode {
         ["font-sheet", iso, font, text, out] => font_sheet(iso, font, text, out),
         ["tex1-find", iso, dump, patterns @ ..] => tex1_find(iso, dump, patterns),
         ["font-score", iso, font, filter @ ..] => font_score(iso, font, filter),
-        ["fonts", iso, folder] => fonts(iso, folder),
+        ["fonts", iso, folder] => fonts(iso, folder, prep::fonts::Set::Original),
+        ["fonts", iso, folder, "outfit"] => fonts(iso, folder, prep::fonts::Set::Outfit),
         ["map-source", iso, out] => map_source(iso, out),
         ["map", iso, picture, folder] => map_tiles(iso, picture, folder),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
@@ -522,10 +525,10 @@ fn map_tiles(iso: &str, picture: &str, folder: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn fonts(iso: &str, folder: &str) -> Result<(), Error> {
+fn fonts(iso: &str, folder: &str, set: prep::fonts::Set) -> Result<(), Error> {
     let image = Image::open(iso)?;
     let started = std::time::Instant::now();
-    let reports = prep::fonts::generate(&Volume::open(&image)?, Path::new(folder))?;
+    let reports = prep::fonts::generate(&Volume::open(&image)?, Path::new(folder), set)?;
     for r in &reports {
         let fit = r
             .fit
@@ -754,7 +757,7 @@ fn font_sheet(iso: &str, name: &str, text: &str, out: &str) -> Result<(), Error>
     if let Ok(spec) = std::env::var("OUTLINE") {
         let (path, index) = spec.split_once('#').unwrap_or((&spec, "0"));
         let face = prep::outline::Face::open_index(Path::new(path), index.parse().unwrap_or(0))?;
-        let (glyphs, growth, fit) = sharp::rebuild_font_outline(&font, &atlas, &face, &[])?;
+        let (glyphs, growth, fit) = sharp::rebuild_font_outline(&font, &atlas, &face, &[], None)?;
         eprintln!(
             "method B: rim {growth:.2}, stretch {:.2}, score {:.3}, weight {:.2}, grown {:.3}, {} free, {} left to A {:x?}",
             fit.stretch,

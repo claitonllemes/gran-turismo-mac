@@ -3,8 +3,9 @@
 //! rebuilding the bitmap's contour (method A) still shows bumps.
 //!
 //! The font is read from the player's Mac at generation time; nothing of it
-//! is bundled. Outlines are flattened into polygons in font units (y up) and
-//! filled with the non-zero rule on a sample grid.
+//! is bundled, except Outfit (SIL OFL, the launcher's own font), which the
+//! Outfit set (#262) draws from. Outlines are flattened into polygons in font
+//! units (y up) and filled with the non-zero rule on a sample grid.
 
 use std::path::Path;
 
@@ -30,6 +31,16 @@ impl Face {
         let face = Face {
             data: std::fs::read(path)?,
             index,
+        };
+        face.parsed()?;
+        Ok(face)
+    }
+
+    /// The first face of a font held in memory (the Outfit faces built into the program, #262).
+    pub fn from_bytes(data: &[u8]) -> Result<Face> {
+        let face = Face {
+            data: data.to_vec(),
+            index: 0,
         };
         face.parsed()?;
         Ok(face)

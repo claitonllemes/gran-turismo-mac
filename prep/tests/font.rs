@@ -405,7 +405,7 @@ fn players_disc_fonts() {
     let image = Image::open(iso).unwrap();
     let volume = Volume::open(&image).unwrap();
     let out = std::env::temp_dir().join(format!("prep-fonts-{}", std::process::id()));
-    let reports = prep::fonts::generate(&volume, &out).unwrap();
+    let reports = prep::fonts::generate(&volume, &out, prep::fonts::Set::Original).unwrap();
     // The fonts, and (with Helvetica Neue on this Mac) the race HUD's word pictures after them.
     let fonts = reports
         .iter()
@@ -437,7 +437,7 @@ fn players_disc_fonts() {
             let (rebuilt, floor) = if report.fit.is_some() {
                 let (_, face, extra) = prep::fonts::outline_faces(&name).unwrap().unwrap();
                 (
-                    sharp::rebuild_font_outline(&f, &atlas, &face, &extra)
+                    sharp::rebuild_font_outline(&f, &atlas, &face, &extra, None)
                         .unwrap()
                         .0,
                     0.7,
@@ -495,26 +495,89 @@ fn collection_face_by_post_script_name() {
     assert!(Face::open_named(path, "NoSuchFont").unwrap().is_none());
 }
 
-/// A fonts folder is current only with this revision's stamp and a manifest.
+/// A fonts folder is current only with this revision's stamp and a manifest, per set: the
+/// Outfit set's stamp and manifest are its own (#262).
 #[test]
 fn fonts_folder_is_current_by_stamp() {
+    use prep::fonts::Set;
     let dir = std::env::temp_dir().join(format!("gt4-fonts-stamp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    assert!(!prep::fonts::is_current(&dir));
+    assert!(!prep::fonts::is_current(&dir, Set::Original));
     std::fs::write(dir.join(prep::manifest::FILE), "").unwrap();
-    assert!(!prep::fonts::is_current(&dir));
+    assert!(!prep::fonts::is_current(&dir, Set::Original));
     std::fs::write(
         dir.join("stamp.txt"),
         format!("{}\n", prep::fonts::REVISION + 1),
     )
     .unwrap();
-    assert!(!prep::fonts::is_current(&dir));
+    assert!(!prep::fonts::is_current(&dir, Set::Original));
     std::fs::write(
         dir.join("stamp.txt"),
         format!("{}\n", prep::fonts::REVISION),
     )
     .unwrap();
-    assert!(prep::fonts::is_current(&dir));
+    assert!(prep::fonts::is_current(&dir, Set::Original));
+    assert!(!prep::fonts::is_current(&dir, Set::Outfit));
+    std::fs::write(dir.join(Set::Outfit.manifest()), "").unwrap();
+    assert!(!prep::fonts::is_current(&dir, Set::Outfit));
+    std::fs::write(
+        dir.join("stamp.outfit.txt"),
+        format!("{}\n", prep::fonts::REVISION),
+    )
+    .unwrap();
+    assert!(prep::fonts::is_current(&dir, Set::Outfit));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every Outfit weight the Outfit set names is built into the program and reads (#262).
+#[test]
+fn outfit_weights_are_built_in() {
+    for (font, weight) in prep::fonts::OUTFIT {
+        let face = prep::fonts::outfit_face(weight).unwrap_or_else(|_| panic!("{font}"));
+        assert_eq!(face.post_script_name(), format!("Outfit-{weight}"));
+    }
+}
+
+/// The Outfit set (#262) beside the original one: its own manifest with as many entries, every
+/// file its own (`outfit.`), every font drawn in Outfit with no glyph left to method A, and
+/// every glyph drawn as the character the original set drew it as. Needs the player's disc.
+#[test]
+#[ignore = "needs GT4_ISO"]
+fn players_disc_outfit_set() {
+    use prep::fonts::Set;
+    let Some(iso) = std::env::var_os("GT4_ISO") else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("gt4-outfit-{}", std::process::id()));
+    let iso = std::path::Path::new(&iso);
+    let original = prep::fonts::generate_from_disc(iso, &dir, Set::Original).unwrap();
+    let outfit = prep::fonts::generate_from_disc(iso, &dir, Set::Outfit).unwrap();
+    assert!(prep::fonts::is_current(&dir, Set::Original));
+    assert!(prep::fonts::is_current(&dir, Set::Outfit));
+    let read = |set: Set| {
+        prep::manifest::parse(&std::fs::read_to_string(dir.join(set.manifest())).unwrap()).unwrap()
+    };
+    let entries = read(Set::Outfit);
+    assert_eq!(entries.len(), read(Set::Original).len());
+    for e in &entries {
+        assert!(e.file.starts_with("outfit."), "{}", e.file);
+        assert!(dir.join(&e.file).is_file(), "{}", e.file);
+    }
+    for r in outfit.iter().filter(|r| r.fit.is_some()) {
+        let fit = r.fit.as_ref().unwrap();
+        assert!(fit.fallback.is_empty(), "{}: {:x?}", r.name, fit.fallback);
+        if r.name == "system.Gaiji" {
+            continue;
+        }
+        assert!(r.method.starts_with("B Outfit"), "{}: {}", r.name, r.method);
+        let theirs = original.iter().find(|o| o.name == r.name).unwrap();
+        let theirs = &theirs.fit.as_ref().unwrap().characters;
+        for (code, c) in &fit.characters {
+            if let Some((_, o)) = theirs.iter().find(|(k, _)| k == code) {
+                assert_eq!(c, o, "{} {code:x}", r.name);
+            }
+        }
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -534,7 +597,8 @@ fn players_disc_labels() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("gt4-labels-{}", std::process::id()));
-    prep::fonts::generate_from_disc(std::path::Path::new(&iso), &dir).unwrap();
+    prep::fonts::generate_from_disc(std::path::Path::new(&iso), &dir, prep::fonts::Set::Original)
+        .unwrap();
     let entries =
         prep::manifest::parse(&std::fs::read_to_string(dir.join(prep::manifest::FILE)).unwrap())
             .unwrap();

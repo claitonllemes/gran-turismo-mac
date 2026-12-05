@@ -36,8 +36,16 @@ pub struct Report {
     pub file: Option<String>,
 }
 
-/// Writes each picture at 4x as `race_display.<n>.png` into `out` and returns their manifest entries.
-pub fn generate(volume: &Volume, faces: &[&Face], out: &Path) -> Result<(Vec<Entry>, Vec<Report>)> {
+/// Writes each picture at 4x as `<prefix>race_display.<n>.png` into `out` and returns their manifest
+/// entries. A picture no face of `faces` fits is set in the `reserve` faces (the Outfit set's words
+/// in Helvetica Neue rather than left soft).
+pub fn generate(
+    volume: &Volume,
+    faces: &[&Face],
+    reserve: &[&Face],
+    prefix: &str,
+    out: &Path,
+) -> Result<(Vec<Entry>, Vec<Report>)> {
     let Some(file) = volume.find(FILE) else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -52,15 +60,22 @@ pub fn generate(volume: &Volume, faces: &[&Face], out: &Path) -> Result<(Vec<Ent
             });
             continue;
         };
-        let redrawn = sharp::rebuild_label(
-            &picture.indices,
-            picture.width,
-            picture.height,
-            &picture.clut,
-            text,
-            faces,
-        )?;
-        let Some((rgba, score)) = redrawn.filter(|(_, score)| *score >= MIN_SCORE) else {
+        let set = |faces: &[&Face]| {
+            sharp::rebuild_label(
+                &picture.indices,
+                picture.width,
+                picture.height,
+                &picture.clut,
+                text,
+                faces,
+            )
+            .map(|redrawn| redrawn.filter(|(_, score)| *score >= MIN_SCORE))
+        };
+        let mut redrawn = set(faces)?;
+        if redrawn.is_none() && !reserve.is_empty() {
+            redrawn = set(reserve)?;
+        }
+        let Some((rgba, score)) = redrawn else {
             reports.push(Report {
                 text,
                 score: 0.0,
@@ -68,7 +83,7 @@ pub fn generate(volume: &Volume, faces: &[&Face], out: &Path) -> Result<(Vec<Ent
             });
             continue;
         };
-        let name = format!("race_display.{n}.png");
+        let name = format!("{prefix}race_display.{n}.png");
         std::fs::write(
             out.join(&name),
             crate::png::rgba(picture.width * SCALE, picture.height * SCALE, &rgba),

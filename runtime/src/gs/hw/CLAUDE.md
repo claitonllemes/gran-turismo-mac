@@ -135,7 +135,8 @@ history before the commit that shortened it (#259).
   that do not halve stay on the CPU renderer. MTBA is not implemented: GT4 never sets it.
 - CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
   as 0x80).
-- Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off):
+- Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,
+  `PS2_HW_REPLACE_SET=outfit` reads `manifest.outfit.tsv` for the fonts, #262):
   a texture decoded from GS memory whose PSM, TW, TH and CLUT key are a manifest entry's is hashed over the region
   once per new texture key (`replacement_for`), never per draw. Files load on a thread of their own; a texture keeps
   the original until its file is ready. Inside the region the replacement is read bilinear at the fragment's UVs (no

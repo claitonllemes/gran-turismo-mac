@@ -1,5 +1,5 @@
 // replace-check (#240): the texture replacement loader's XXH3-64 against values from prep's xxhash-rust (`manifest::TEST_VECTOR` among them), its manifest reader
-// against the lines prep's `manifest::parse` takes and refuses, and, given a folder `prep fonts` wrote, every file of its manifest decoded as the renderer loads it.
+// against the lines prep's `manifest::parse` takes and refuses, and, given a folder `prep fonts` wrote, every file of its manifests (the Outfit set's too, #262) decoded as the renderer loads it.
 //
 //   replace-check [folder]
 //
@@ -84,14 +84,15 @@ void manifests() {
     }
 }
 
-void folder(const std::string &dir) {
-    std::ifstream in(dir + "/manifest.tsv", std::ios::binary);
+// One manifest of the folder: every file decoded as the renderer loads it.
+void manifest(const std::string &dir, const std::string &name) {
+    std::ifstream in(dir + "/" + name, std::ios::binary);
     std::stringstream text;
     text << in.rdbuf();
     std::vector<Entry> entries;
     std::string error;
     if (!in || !parse_manifest(text.str(), entries, error)) {
-        expect(false, dir + "/manifest.tsv: " + error);
+        expect(false, dir + "/" + name + ": " + error);
         return;
     }
     std::size_t bytes = 0;
@@ -107,7 +108,13 @@ void folder(const std::string &dir) {
         bytes += texels.size() * 4;
         std::printf("%-28s %5ux%-5u alpha max %02X, %5.1f%% opaque\n", e.file.c_str(), e.width * e.scale, e.rows * e.scale, amax, 100.0 * a_opaque / texels.size());
     }
-    std::printf("%zu files, %.1f MB as the renderer holds them\n", entries.size(), bytes / 1048576.0);
+    std::printf("%s: %zu files, %.1f MB as the renderer holds them\n", name.c_str(), entries.size(), bytes / 1048576.0);
+}
+
+// The fonts' manifest, and the Outfit set's when the folder has it (#262).
+void folder(const std::string &dir) {
+    manifest(dir, "manifest.tsv");
+    if (std::ifstream(dir + "/manifest.outfit.tsv")) manifest(dir, "manifest.outfit.tsv");
 }
 
 }  // namespace

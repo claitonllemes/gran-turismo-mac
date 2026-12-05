@@ -451,7 +451,11 @@ impl Pipeline<'_> {
     /// failure is a warning, and the launcher makes them again when it needs them.
     fn make_fonts(&mut self) {
         let started = Instant::now();
-        let result = crate::fonts::generate_from_disc(&self.config.iso, &self.layout.fonts());
+        let result = crate::fonts::generate_from_disc(
+            &self.config.iso,
+            &self.layout.fonts(),
+            crate::fonts::Set::Original,
+        );
         match result {
             Ok(reports) => self.info(format!(
                 "{}: {} fonts, {:.0} s",
