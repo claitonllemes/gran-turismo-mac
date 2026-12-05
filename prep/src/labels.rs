@@ -52,7 +52,7 @@ pub fn generate(
     let data = volume.read(file)?;
     let (mut entries, mut reports) = (Vec::new(), Vec::new());
     for (n, &(text, offset)) in LABELS.iter().enumerate() {
-        let Some(picture) = data.get(offset..).and_then(|d| Picture::read(d)) else {
+        let Some(picture) = data.get(offset..).and_then(Picture::read) else {
             reports.push(Report {
                 text,
                 score: 0.0,

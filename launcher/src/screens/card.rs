@@ -40,6 +40,7 @@ fn filter() -> &'static str {
 }
 
 /// The screen's own state.
+#[derive(Default)]
 pub struct State {
     /// `None` until the first read: the screen shows a reading message. Later reads keep
     /// the last one on screen until they finish.
@@ -72,24 +73,6 @@ fn panels(this: &mut Launcher) -> Vec<&mut Fold> {
         &mut card.backups_panel,
         &mut card.advanced_panel,
     ]
-}
-
-impl Default for State {
-    fn default() -> State {
-        State {
-            card: None,
-            backups: Vec::new(),
-            working: 0,
-            gt4: None,
-            licenses: None,
-            name: None,
-            day: None,
-            saves_panel: Fold::default(),
-            gt4_panel: Fold::default(),
-            backups_panel: Fold::default(),
-            advanced_panel: Fold::default(),
-        }
-    }
 }
 
 /// Called when the tab opens.

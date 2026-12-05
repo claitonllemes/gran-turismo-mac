@@ -307,6 +307,7 @@ pub fn usage(root: &Path) -> Usage {
 fn free_space(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statfs` is plain C data, for which all-zero bytes are a valid value.
     let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` is a NUL-terminated path and `stat` is a valid out-pointer.
     if unsafe { libc::statfs(c.as_ptr(), &mut stat) } != 0 {
@@ -438,7 +439,7 @@ mod tests {
         fs::write(&iso, b"iso").unwrap();
         std::os::unix::fs::symlink(&iso, root.join("disc.iso")).unwrap();
         fs::write(root.join("memcard.ps2"), b"card").unwrap();
-        remove(&[root.clone()]).unwrap();
+        remove(std::slice::from_ref(&root)).unwrap();
         assert!(!root.exists());
         assert!(iso.is_file());
         fs::remove_dir_all(&dir).unwrap();

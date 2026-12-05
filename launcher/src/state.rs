@@ -492,7 +492,7 @@ pub fn status(inputs: &StatusInputs) -> Status {
         game_build: stamp.and_then(|stamp| stamp.build),
         installed: crate::data::installed(root)
             .iter()
-            .any(|path| std::fs::symlink_metadata(path).is_ok()),
+            .any(|path| fs::symlink_metadata(path).is_ok()),
     }
 }
 

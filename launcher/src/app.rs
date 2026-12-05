@@ -72,7 +72,7 @@ pub struct Launcher {
     /// The open section of Settings.
     pub settings_tab: screens::settings::Tab,
     /// When the Settings sidebar last collapsed or expanded: it eases for a moment after.
-    pub sidebar_moved: Option<std::time::Instant>,
+    pub sidebar_moved: Option<Instant>,
     /// Video's Resolution, Display and Advanced panels, folded at start; at most one is open.
     pub video_resolution: screens::settings::Fold,
     pub video_display: screens::settings::Fold,

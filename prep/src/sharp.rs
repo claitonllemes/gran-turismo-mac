@@ -934,8 +934,9 @@ fn outline_fit(
         .collect();
     // First guess: the original H's rows with coverage of at least half, over the outline's H.
     // A digits-only font (the HUD's) has no H: a digit, as tall as the capitals, does as well.
-    let reference = [b'H', b'0', b'8', b'1', b'2']
-        .into_iter()
+    let reference = b"H0812"
+        .iter()
+        .copied()
         .find_map(|c| {
             glyphs
                 .iter()
@@ -1410,7 +1411,7 @@ pub fn atlas_rgba(
             }
         }
     }
-    for (pixel, keep) in out.chunks_exact_mut(4).zip(&kept) {
+    for (pixel, keep) in out.as_chunks_mut::<4>().0.iter_mut().zip(&kept) {
         if !keep {
             pixel.fill(0);
         }

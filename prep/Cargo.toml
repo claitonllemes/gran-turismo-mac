@@ -14,3 +14,16 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [dev-dependencies]
 miniz_oxide = "0.9.1"
+
+# Lint levels beyond the defaults; the same table is in prep/, package/ and launcher/ (no workspace
+# to share it). Every clippy warning, default or listed here, is fixed before a commit.
+[lints.rust]
+unused_qualifications = "warn"
+
+[lints.clippy]
+# Every `unsafe` block says why it is sound, in a `// SAFETY:` comment.
+undocumented_unsafe_blocks = "warn"
+# An `#[allow]` says why the lint does not apply.
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"

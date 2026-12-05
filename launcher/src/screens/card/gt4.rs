@@ -117,7 +117,7 @@ impl Field {
     fn element(&self, locked: bool, p: &Palette) -> AnyElement {
         let input = Input::new(&self.input).disabled(locked).focus_ring(false);
         any(div().w(px(150.)).child(
-            gpui::Styled::h(input, px(34.))
+            Styled::h(input, px(34.))
                 .when(self.focused.get(), |this| {
                     this.border_color(p.muted.opacity(0.5))
                 })
@@ -399,7 +399,7 @@ fn menu_button(
 fn choice(
     label: impl Into<SharedString>,
     checked: bool,
-    launcher: gpui::Entity<Launcher>,
+    launcher: Entity<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> PopupMenuItem {
     let label = label.into();
@@ -423,7 +423,7 @@ fn medal_items(
     menu: PopupMenu,
     tests: &[LicenseTest],
     current: Option<Medal>,
-    launcher: &gpui::Entity<Launcher>,
+    launcher: &Entity<Launcher>,
 ) -> PopupMenu {
     let mut menu = menu;
     for medal in [Medal::Gold, Medal::Silver, Medal::Bronze, Medal::None] {
@@ -602,7 +602,7 @@ fn licenses(
     save: &Gt4Save,
     locked: bool,
     p: &Palette,
-    launcher: &gpui::Entity<Launcher>,
+    launcher: &Entity<Launcher>,
     rows: &mut Vec<AnyElement>,
 ) {
     let list = match &state.licenses {
@@ -676,7 +676,7 @@ fn license_row(
     license: &License,
     locked: bool,
     p: &Palette,
-    launcher: &gpui::Entity<Launcher>,
+    launcher: &Entity<Launcher>,
 ) -> AnyElement {
     let id: &'static str = match license.category {
         "l0b" => "gt4-l0b",

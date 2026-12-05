@@ -410,15 +410,13 @@ pub fn render(
         });
     let headline = if s.ready && busy == Busy::Idle {
         let (palette, rows) = (*p, summary(this));
-        ui::any(
-            HoverCard::new("ready-summary")
-                .anchor(Anchor::BottomLeft)
-                .open_delay(Duration::from_millis(250))
-                .trigger(headline)
-                .content(move |_, _, _| summary_card(palette, rows.clone())),
-        )
+        any(HoverCard::new("ready-summary")
+            .anchor(Anchor::BottomLeft)
+            .open_delay(Duration::from_millis(250))
+            .trigger(headline)
+            .content(move |_, _, _| summary_card(palette, rows.clone())))
     } else {
-        ui::any(headline)
+        any(headline)
     };
     let state = div()
         .flex()

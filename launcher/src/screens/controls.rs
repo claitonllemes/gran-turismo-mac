@@ -448,7 +448,7 @@ struct Layout {
     /// The photo's size in pixels.
     photo: (f32, f32),
     image: fn() -> std::sync::Arc<gpui::Image>,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "read only by the tests"))]
     discs: &'static Discs,
 }
 

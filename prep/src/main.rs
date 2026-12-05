@@ -571,10 +571,7 @@ fn tex1_find(iso: &str, dump: &str, patterns: &[&str]) -> Result<(), Error> {
         .collect();
     let mut scanned = 0usize;
     for file in volume.files() {
-        if !patterns
-            .iter()
-            .any(|p| prep::pattern::matches(p, &file.path))
-        {
+        if !patterns.iter().any(|p| pattern::matches(p, &file.path)) {
             continue;
         }
         let Ok(data) = volume.read(file) else {
@@ -606,7 +603,7 @@ fn tex1_find(iso: &str, dump: &str, patterns: &[&str]) -> Result<(), Error> {
                         .flat_map(|y| (0..w as usize).map(move |x| (y, x)))
                         .map(|(y, x)| {
                             let i = y * b.width as usize + x;
-                            if i % 2 == 0 {
+                            if i.is_multiple_of(2) {
                                 data[i / 2] & 15
                             } else {
                                 data[i / 2] >> 4
@@ -662,7 +659,7 @@ fn font_score(iso: &str, name: &str, filter: &[&str]) -> Result<(), Error> {
         .find(|f| f.name == font_name)
         .ok_or_else(|| Error::Invalid(format!("no font {font_name} in {stem}.fnt")))?;
     let atlas = prep::gsmem::decode_atlas4(&font.texture)?;
-    let mut work: Vec<(std::path::PathBuf, u32)> = Vec::new();
+    let mut work: Vec<(PathBuf, u32)> = Vec::new();
     let mut dirs = vec![
         Path::new("/System/Library/Fonts").to_path_buf(),
         Path::new("/Library/Fonts").to_path_buf(),
@@ -700,10 +697,10 @@ fn font_score(iso: &str, name: &str, filter: &[&str]) -> Result<(), Error> {
                         continue;
                     }
                     let fit = prep::sharp::score_outline(&font, &atlas, &face);
-                    if let Err(e) = &fit {
-                        if std::env::var_os("SCORE_ERRORS").is_some() {
-                            eprintln!("{label}: {e}");
-                        }
+                    if let Err(e) = &fit
+                        && std::env::var_os("SCORE_ERRORS").is_some()
+                    {
+                        eprintln!("{label}: {e}");
                     }
                     if let Ok(fit) = fit {
                         results.lock().unwrap().push((

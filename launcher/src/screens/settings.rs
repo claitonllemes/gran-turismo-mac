@@ -492,6 +492,10 @@ fn version_row(p: &Palette, short: SharedString, dev: bool) -> gpui::Div {
 /// (`k` 0) it is a square around the icon; open (`k` 1) it spans the `inner` width with the name
 /// after the icon, and in between it eases from one to the other. It always starts at the
 /// column's left edge, under the traffic lights, so the icons never move sideways.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a row is drawn from all of its parts at once"
+)]
 fn item(
     p: &Palette,
     id: impl Into<gpui::ElementId>,
@@ -1550,7 +1554,10 @@ const FOLD: Duration = Duration::from_millis(240);
 /// animate an automatic height, so the options are measured as they are drawn (a canvas over
 /// them) and the panel animates an explicit height between 0 and that, with the options fading
 /// with it; at rest the height is automatic again.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a row is drawn from all of its parts at once"
+)]
 pub(crate) fn fold(
     p: &Palette,
     id: &'static str,
@@ -1724,7 +1731,10 @@ pub(crate) fn info_icon(
 }
 
 /// An [`option_row`] with a switch; a disabled one shows its value and cannot change.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a row is drawn from all of its parts at once"
+)]
 fn toggle(
     p: &Palette,
     id: &'static str,

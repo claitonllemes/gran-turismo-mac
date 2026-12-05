@@ -86,7 +86,7 @@ Changes to the game are hooks in `gt4/`, not memory patches, because the game's 
 
 ## Style
 
-- Run `clang-format -i` on the C++ and Objective-C++ files you change (the repository's `.clang-format`); for Rust, `cargo fmt` and no new `cargo clippy` warnings. Set `git config blame.ignoreRevsFile .git-blame-ignore-revs` so `git blame` skips the formatting-only commits.
+- Run `clang-format -i` on the C++ and Objective-C++ files you change (the repository's `.clang-format`); for Rust, `cargo fmt` and no `cargo clippy --all-targets` warnings (each crate's `[lints]` table adds the levels beyond clippy's defaults). Set `git config blame.ignoreRevsFile .git-blame-ignore-revs` so `git blame` skips the formatting-only commits.
 - A change to a Rust crate's dependencies passes `cargo deny --manifest-path <crate>/Cargo.toml check` (install with `cargo install --locked cargo-deny`). The policy is in [deny.toml](deny.toml): RustSec advisories, licenses compatible with MIT, crates.io only. An advisory we accept goes into its `ignore` list with the reason.
 - English everywhere: code, comments, commit messages, issues, docs.
 - Comments say why, not what. Names carry the what.

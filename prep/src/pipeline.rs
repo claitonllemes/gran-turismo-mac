@@ -566,10 +566,10 @@ impl Pipeline<'_> {
             kit::runner_info_plist(env!("CARGO_PKG_VERSION")).as_bytes(),
         )?;
         // The app's icon sits next to its kit; the repository's kit has none.
-        if let Some(icon) = self.kit.root.parent().map(|dir| dir.join("icon.icns")) {
-            if icon.is_file() {
-                write_if_changed(&contents.join("Resources/icon.icns"), &fs::read(icon)?)?;
-            }
+        if let Some(icon) = self.kit.root.parent().map(|dir| dir.join("icon.icns"))
+            && icon.is_file()
+        {
+            write_if_changed(&contents.join("Resources/icon.icns"), &fs::read(icon)?)?;
         }
         self.out
             .ninja(&self.kit.ninja(), &build, &[kit::RUNNER], "gt4-run")?;

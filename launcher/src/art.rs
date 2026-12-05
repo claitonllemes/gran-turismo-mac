@@ -197,9 +197,9 @@ const ICONS: [&str; 29] = [
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
 pub fn icon(icon: Icon, shade: Shade) -> Arc<Image> {
-    const NONE: OnceLock<Arc<Image>> = OnceLock::new();
     const SHADES: usize = 3;
-    static CACHE: [OnceLock<Arc<Image>>; SHADES * ICONS.len()] = [NONE; SHADES * ICONS.len()];
+    static CACHE: [OnceLock<Arc<Image>>; SHADES * ICONS.len()] =
+        [const { OnceLock::new() }; SHADES * ICONS.len()];
     CACHE[icon as usize * SHADES + shade as usize]
         .get_or_init(|| {
             let colour = match shade {
