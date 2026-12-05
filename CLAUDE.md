@@ -56,7 +56,7 @@ renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its
 - `runner/`: `gt4-run` window, audio, controller and the in-game menu (SDL2 + CAMetalLayer).
 - `gt4/`: native hooks in C++, listed by address in `gt4/hooks/<disc code>.txt`.
 - `prep/` (Rust): reads the ISO, translates, explores, compiles the game. `package/` (Rust): `.app` and DMG.
-  `launcher/` (Rust, GPUI): the player-facing UI. `docs/`: how each part works, read on demand.
+  `launcher/` (Rust, GPUI): the player-facing UI. `docs/`: how each part works, read on demand (`testing.md`: headless runs, states, menu paths).
 
 ## Build and run
 

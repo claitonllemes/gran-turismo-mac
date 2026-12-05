@@ -34,7 +34,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 - Metal 3 floor (M1+/Apple7, macOS 14), its own `MTLDevice`, queue and `CAMetalLayer`. Metal 4 was rejected: its gains
   are on the CPU and compile side, and the renderer is GPU-bound.
 - Host code is Objective-C++ (`.mm`, ARC) because Metal has only Objective-C and Swift interfaces. It is not rewritten
-  in Rust (Rust is `launcher/`, `prep/`, `package/`).
+  in Rust (Rust is `launcher/`, `prep/`, `package/`), and metal-cpp was rejected: it changes only the bridge's syntax.
 - This is the only GPU renderer and draws every `gt4-run`. `raster.cpp` (CPU, 1x) is the reference, behind
   `PS2_GS=cpu` (`gt4-run --renderer cpu`) and in `gs-replay`. The compute renderer (wgpu, WGSL) left in #62;
   comparisons "against the compute renderer" in old issues cannot be repeated.
@@ -87,6 +87,41 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   answers one frame late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
 - Accuracy target at 1x: within 2 per channel of the reference, every pixel beyond that listed with its cause.
   `tools/frame-gate/frame-gate.sh` proves "no visible change" with `cmp`; update its manifest when a change is meant.
+
+### Hunting a defect or a slow scene
+
+Lessons from the epic #63 follow-ups (#119-#256). Headless runs, states and menu paths: `docs/testing.md`.
+
+- Slow scene or 1x patches at scale: compare `PS2_HW_STALE=1` across captures first. Draws left to the CPU path cause
+  both fps drops and 1x blocks (#256 License FAIL, #121 Tsukuba false page owner, #119 car select).
+- "Pages from another target" passes may be ZTST ALWAYS + ZMSK no-op Z draws (#119).
+- A scene that looks 1x at scale: log the draws' texture plan (temporary print after `plan_texture`: tsrc, sources,
+  fbp/tbp) before guessing formats (#152; the "CT16S" guess was wrong). Draws on the run path skip `plan_texture`.
+- Seams after a change: earlier passes may have left bad non-centre target pixels that a snap was hiding (#125). Bugs
+  exposed by removed pass breaks: compare with `PS2_HW_NO_FAST=1` (#129).
+- Run-path misses: count `draw_fast` failure reasons temporarily; `sample <pid> 7 1` on a headless run (#124).
+- Intermittent defects: take a save state at the moment, run headless `--frame-every 1` for 600 frames and scan every
+  frame. With 32-bit colour off the CT16 dither hides 1x blocks from a uniformity detector (#256).
+- Aliasing reports: ask whether it is shimmer in motion (temporal AA is a no-go, see "Tried and not kept") or stair
+  steps in specific places (check for 1x-drawn parts first with `PS2_HW_STALE=1`). Still open and cheap: an area
+  downscale when the internal size is larger than the window, next time `metal.mm` is touched.
+
+Measuring traps:
+
+- Game timings: headless from a state, `PS2_HW_WAITS=1` ("GPU busy"), 3 interleaved rounds; check `uptime` first (a
+  loaded Mac doubles timings). gs-replay medians vary 11-17 ms within one config and can move the wrong way when work
+  is removed (DVFS): not for sub-ms claims (#128, #129, #237).
+- Timing runs never use `--frames-dir` (it turns off the threads). Game runs do not print upload or draw-call totals:
+  record a capture (`PS2_GS_RECORD=from,path,60`) and replay it with `--hw-game` (#229).
+- Window-pass cost: `lut-check --time N`; GPUStart/End per queued command buffer counts waits (#252).
+- "1x at scale" metric: aligned sxs blocks uniform plus horizontal run lengths on dumped PPMs, with a small C++ tool
+  (no numpy/PIL in the scratchpad; `sips` converts PPM to PNG) (#152).
+- Flare table: `PS2_TRACE_DOWNLOADS=bytes`, parse every 64x8 psm 0 download; "light texels" are defined in #156.
+  Replays do not trace downloads.
+- Cold archive test: move aside `Caches/GT4/hw-draw-*.archive`, `hw-metal-*.archive` and
+  `/var/folders/.../C/com.github.claitonllemes.gt4/com.apple.metal{,fe}` (#127).
+- A checked 1x replay's display read-out is a poor before/after measure when conversions change (`seed`); compare
+  unchecked game-run dumps (#119). Game frames are never posted to issues: record numbers, keep crops local (#145).
 
 ### Pipelines (#72, #62, #155, #157, #225)
 
@@ -263,3 +298,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   covers it (runs, atlas, Z32 page loads, upload command buffer, sample grid snap, 1:1 self-reads, reductions, dither by
   GS pixel, picture queue). A switch is kept only with a reason in its entry above.
 - For Tokyo's GPU time (#237): fewer draw calls, fewer commits, skipping fail variants. Its gap is fragment time.
+- Anti-aliasing (#239, #238): FXAA (~0.3 ms, small gain, softens detail) and 3.25x supersampled to 1080p were recorded
+  only. MetalFX temporal with triangle-only Halton jitter and zero motion vectors (the GS has none) smears moving cars
+  and fences and costs 5.4-7.4 ms at 4K, so 4K saves nothing over 3.25x + spatial; camera-only vectors would smear the
+  player's car.

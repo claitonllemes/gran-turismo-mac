@@ -1,6 +1,7 @@
 # gt4/ (native hooks into the game): rules
 
-Loaded when working in `gt4/`. Each hook and its option are described in `docs/native-hooks.md`.
+Loaded when working in `gt4/`. Each hook and its option are described in `docs/native-hooks.md`;
+addresses and data layouts found so far are in `docs/game-notes.md`.
 
 - A change to the game is a C++ hook here, listed by address in `gt4/hooks/<disc code>.txt` (`SCUS-97328.txt`),
   picked up by a prep run. Hooks, not ELF patches; any instruction outside a delay slot can be hooked.

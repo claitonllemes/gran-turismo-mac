@@ -39,6 +39,8 @@ build (see [`tools/README.md`](../tools/README.md)).
 
 A change to the runtime or to the renderer is also checked for visible differences with the frame gate, which dumps frames headless and compares their SHA-256 against a local manifest: [`tools/frame-gate`](../tools/frame-gate/README.md). It needs the save states and GS captures that live in your own `~/Library/Application Support/GT4/`, so it only runs on a machine that has prepared the game.
 
+Headless game runs, the save states that exist, the button presses that reach each screen and the frame gate's substitutes are in [`testing.md`](testing.md).
+
 ## App and DMG
 
 ```bash
