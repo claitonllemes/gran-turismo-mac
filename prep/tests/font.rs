@@ -392,7 +392,8 @@ fn players_disc_method_a() {
 /// `prep fonts` on the player's disc: eleven fonts, a manifest entry and a 4x
 /// PNG per CLUT variant; and every glyph in place: each glyph box of the 4x
 /// atlas, averaged back to 1x, overlaps the original coverage (soft overlap
-/// of at least 0.85 for method A, 0.7 for method B's outline font).
+/// of at least 0.85 for method A; for method B and the icons, their fit's
+/// score less 0.05, and at least 0.6).
 #[test]
 #[ignore]
 fn players_disc_fonts() {
@@ -427,6 +428,8 @@ fn players_disc_fonts() {
     }
     std::fs::remove_dir_all(&out).unwrap();
 
+    // Every font is measured before the floors are checked, so one run reports them all.
+    let mut low_fonts = Vec::new();
     for stem in ["menu", "system"] {
         let file = volume.find(&format!("font/{stem}.fnt")).unwrap();
         for f in font::parse(&volume.read(file).unwrap()).unwrap() {
@@ -434,22 +437,32 @@ fn players_disc_fonts() {
             let report = reports.iter().find(|r| r.name == name).unwrap();
             let atlas = decode_atlas4(&f.texture).unwrap();
             let levels = Levels::from_cluts(&atlas.cluts).unwrap();
-            let (rebuilt, floor) = if report.fit.is_some() {
-                let (_, face, extra) = prep::fonts::outline_faces(&name).unwrap().unwrap();
-                (
-                    sharp::rebuild_font_outline(&f, &atlas, &face, &extra, None)
-                        .unwrap()
-                        .0,
-                    0.7,
-                )
+            // The same three ways `prep fonts` draws a font: the icons as our own vectors (#263),
+            // method B from an outline font, method A.
+            let (rebuilt, fit) = if prep::fonts::ICONS.contains(&name.as_str()) {
+                let faces: Vec<_> = prep::fonts::ICON_FACES
+                    .iter()
+                    .filter_map(|(file, post_script)| {
+                        prep::fonts::open_face(file, post_script).unwrap()
+                    })
+                    .map(|(_, face)| face)
+                    .collect();
+                let (rebuilt, _, fit) = prep::gaiji::rebuild_icons(&f, &atlas, &faces).unwrap();
+                (rebuilt, Some(fit))
+            } else if let Some((_, face, extra)) = prep::fonts::outline_faces(&name).unwrap() {
+                let (rebuilt, _, fit) =
+                    sharp::rebuild_font_outline(&f, &atlas, &face, &extra, None).unwrap();
+                (rebuilt, Some(fit))
             } else {
-                (
-                    sharp::rebuild_font(&f, &atlas, Filter::CatmullRom)
-                        .unwrap()
-                        .0,
-                    0.85,
-                )
+                let (rebuilt, _) = sharp::rebuild_font(&f, &atlas, Filter::CatmullRom).unwrap();
+                (rebuilt, None)
             };
+            // Method B's faces are other drawings than GT4's, so its overlap is bounded by how
+            // well the face fits: the atlas keeps what the fit found (`OutlineFit::score`, the
+            // same soft overlap measured on the fitted shapes) within 0.05, and never below 0.6.
+            // A glyph drawn smaller or off its place falls well below its fit (#272: 0.26
+            // against 0.77 while the plain variant was shrunk for a rim it does not draw, #267).
+            let floor = fit.map_or(0.85, |fit| (fit.score as f64 - 0.05).max(0.6));
             let rgba = sharp::atlas_rgba(&f, &atlas, &rebuilt, &levels, levels.plain);
             let width = atlas.width as usize * SCALE;
             let (mut low, mut high) = (0.0f64, 0.0f64);
@@ -473,10 +486,16 @@ fn players_disc_fonts() {
                 }
             }
             let overlap = low / high;
-            println!("{name}: {} overlap {overlap:.3}", report.method);
-            assert!(overlap >= floor, "{name}: overlap {overlap:.3}");
+            println!(
+                "{name}: {} overlap {overlap:.3}, floor {floor:.3}",
+                report.method
+            );
+            if overlap < floor {
+                low_fonts.push(format!("{name}: overlap {overlap:.3}, floor {floor:.3}"));
+            }
         }
     }
+    assert!(low_fonts.is_empty(), "{low_fonts:#?}");
 }
 
 /// A face of a collection is found by its PostScript name, not its position
