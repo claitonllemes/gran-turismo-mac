@@ -6,6 +6,7 @@
 pub mod card;
 pub mod controls;
 mod controls_keys;
+mod controls_pads;
 pub mod game;
 pub mod home;
 pub mod prepare;
