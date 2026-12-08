@@ -535,6 +535,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             }
             k.depth = depth;
             k.color_write = var.color;
+            k.scanmsk = c.scanmsk >= 2 ? static_cast<std::uint32_t>(c.scanmsk) : 0u;
             if (c.tme) {
                 k.tme = true;
                 k.tfx = static_cast<std::uint32_t>(c.tfx);

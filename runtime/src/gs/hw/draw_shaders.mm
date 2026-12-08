@@ -39,6 +39,7 @@ constant bool kFixed    [[function_constant(25)]];  // the blend is the pipeline
 constant bool kUber     [[function_constant(26)]];  // the ubershader: the discrete state above is read from the `Draw` uniforms (the constants are given dummy values)
 constant bool kMip      [[function_constant(27)]];  // the texture has mipmaps (TEX1.MXL > 0): the level is chosen per pixel from Q
 constant uint kTsrc     [[function_constant(28)]];  // where the texels come from (#81, #82): see View
+constant uint kScanmsk  [[function_constant(29)]];  // SCANMSK: 0 none, 2 even rows not drawn, 3 odd rows not drawn (#280: no discard in a pipeline without it)
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -594,9 +595,12 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         gcolor = in.color + cx * snap.x + cy * snap.y;
         gfog = in.fog + dfdx(in.fog) * snap.x + dfdy(in.fog) * snap.y;
     }
-    const int gy = int(floor(in.position.y / d.sy));
-    if (d.scanmsk == 2u && !(gy & 1)) discard_fragment();
-    if (d.scanmsk == 3u && (gy & 1)) discard_fragment();
+    // The scanline mask is a function constant (#280): a specialised pipeline without one has no discard here, so an opaque draw keeps hidden-surface removal.
+    const uint scanmsk = kUber ? d.scanmsk : kScanmsk;
+    if (scanmsk >= 2u) {
+        const int gy = int(floor(in.position.y / d.sy));
+        if ((scanmsk == 2u) != ((gy & 1) != 0)) discard_fragment();
+    }
 
     const float4 c = s.iip ? gcolor : in.fcolor;
     // The GS truncates the interpolated value. The rasteriser's float interpolation of equal values (a flat colour on a Gouraud triangle, a sprite)

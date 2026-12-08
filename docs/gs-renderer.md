@@ -56,6 +56,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   #107, #109, #237). What GPU time follows is fragment work in the scene passes and chains of small dependent passes
   (#110, #111). A pass costs ~20 us fixed; count passes only where they form a chain.
 - Fewer GPU sync points save nothing while one remains: measure ms per frame, not wait counts (#101, #102).
+- Taking the scanline-mask discard out of pipelines without SCANMSK (#280, kept) did not move scene-pass fragment
+  time: 61% of the scene buffer's pixels are alpha-tested (their discard stays) and a third blend.
 - Headless GPU busy follows the GPU clock (DVFS): more frequent commits lower it with no less work. Compare commit
   schedules on the same passes' fragment time, not on busy (#237). Replay timing medians are noisy; use headless game
   runs from a state (#129).
