@@ -106,7 +106,19 @@ void pair_groups(const Draws::Batch &b, std::vector<std::uint32_t> &ends) {
     if (n) ends.push_back(b.prims);
 }
 
-// Records a batch (#91): its vertices into the frame's arena, one draw call for all its primitives (two-variant batches: two per group, #237).
+// The uniforms, pipeline and depth state of one variant, set only where they differ from what the encoder has (#282).
+static void bind_variant(id<MTLRenderCommandEncoder> enc, Draws::Bound &k, const DrawUniforms &v, id<MTLRenderPipelineState> pso, id<MTLDepthStencilState> ds, bool known = true) {
+    if (!known || std::memcmp(&v, &k.v, sizeof v)) {
+        [enc setVertexBytes:&v length:sizeof v atIndex:1];
+        [enc setFragmentBytes:&v length:sizeof v atIndex:1];
+        k.v = v;
+    }
+    if (pso != k.pso) [enc setRenderPipelineState:pso], k.pso = pso;
+    if (ds && ds != k.ds) [enc setDepthStencilState:ds], k.ds = ds;
+}
+
+// Records a batch (#91): its vertices into the frame's arena, one draw call for all its primitives (two-variant batches: two per group, #237). State the encoder already has
+// from the batch before is not set again (#282, `Draws::Bound`).
 void record_batch(Draws::Batch &b) {
     Draws &D = *g;
     const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
@@ -118,23 +130,44 @@ void record_batch(Draws::Batch &b) {
     D.cur.calls += calls;
     D.since_commit += calls;
     if (g_batch_census && b.two) D.flushes["two-variant batches"] += 1, D.flushes["two-variant primitives"] += b.prims, D.flushes["two-variant groups"] += ends.size();
+    Draws::Bound &k = D.bound;
+    const bool known = k.valid;
+    if (!known) {
+        // The same for every batch: once per encoder.
+        [enc setDepthClipMode:MTLDepthClipModeClamp];
+        [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
+        k.valid = true;
+    }
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
-    [enc setViewport:MTLViewport{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0}];
-    [enc setDepthClipMode:MTLDepthClipModeClamp];
-    [enc setScissorRect:MTLScissorRect{static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[0]) + b.ox), static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[1]) + b.oy),
-                                       b.sc[2], b.sc[3]}];
-    [enc setVertexBuffer:vs.buf offset:vs.off atIndex:0];
-    if (b.zsrc) [enc setFragmentTexture:b.zsrc atIndex:0], wrote(b.zsrc);  // the integer Z32 target, written by the shader (#105)
-    [enc setFragmentTexture:b.tex ? b.tex : D.dummy_tex atIndex:1];
-    [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2];
-    [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
-    if (b.has_clut) [enc setFragmentBytes:b.clut length:sizeof b.clut atIndex:4];
-    else [enc setFragmentBuffer:D.no_clut offset:0 atIndex:4];
-    bind_sources(enc, b.view.src, b.srcs);
-    [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
-    [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
-    [enc setRenderPipelineState:b.pso];
-    if (b.dstate) [enc setDepthStencilState:b.dstate];
+    const MTLViewport vp{-b.mgx + b.ox, -b.mgy + b.oy, b.vw + 2 * b.mgx, b.vh + 2 * b.mgy, 0.0, 1.0};
+    if (!known || std::memcmp(&vp, &k.vp, sizeof vp)) [enc setViewport:vp], k.vp = vp;
+    const MTLScissorRect sc{static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[0]) + b.ox), static_cast<NSUInteger>(static_cast<std::int64_t>(b.sc[1]) + b.oy), b.sc[2],
+                            b.sc[3]};
+    if (!known || std::memcmp(&sc, &k.sc, sizeof sc)) [enc setScissorRect:sc], k.sc = sc;
+    if (vs.buf != k.vbuf) [enc setVertexBuffer:vs.buf offset:vs.off atIndex:0], k.vbuf = vs.buf, k.voff = vs.off;
+    else if (vs.off != k.voff) [enc setVertexBufferOffset:vs.off atIndex:0], k.voff = vs.off;
+    if (b.zsrc) {
+        if (b.zsrc != k.tex[0]) [enc setFragmentTexture:b.zsrc atIndex:0], k.tex[0] = b.zsrc;  // the integer Z32 target, written by the shader (#105)
+        wrote(b.zsrc);
+    }
+    id<MTLTexture> tex = b.tex ? b.tex : D.dummy_tex;
+    if (tex != k.tex[1]) [enc setFragmentTexture:tex atIndex:1], k.tex[1] = tex;
+    if (!known || std::memcmp(&b.view, &k.view, sizeof b.view)) [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2], k.view = b.view;
+    if (b.has_clut) {
+        if (k.clut_slot != 2 || std::memcmp(b.clut, k.clut, sizeof b.clut)) {
+            [enc setFragmentBytes:b.clut length:sizeof b.clut atIndex:4];
+            std::memcpy(k.clut, b.clut, sizeof b.clut), k.clut_slot = 2;
+        }
+    } else if (k.clut_slot != 1) {
+        [enc setFragmentBuffer:D.no_clut offset:0 atIndex:4], k.clut_slot = 1;
+    }
+    __unsafe_unretained id<MTLTexture> src[9];
+    source_textures(b.view.src, b.srcs, src);
+    int lo = 9, hi = -1;
+    for (int i = 0; i < 9; ++i)
+        if (src[i] != k.tex[2 + i]) lo = std::min(lo, i), hi = i, k.tex[2 + i] = src[i];
+    if (hi >= 0) [enc setFragmentTextures:src + lo withRange:NSMakeRange(static_cast<NSUInteger>(2 + lo), static_cast<NSUInteger>(hi - lo + 1))];
+    bind_variant(enc, k, b.v, b.pso, b.dstate, known);
     if (!b.two) {
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:static_cast<NSUInteger>(b.prims) * b.vcount];
         return;
@@ -142,18 +175,10 @@ void record_batch(Draws::Batch &b) {
     // Pass then fail variant (#124), group by group (#237).
     std::uint32_t i0 = 0;
     for (const std::uint32_t i1 : ends) {
-        if (i0) {
-            [enc setVertexBytes:&b.v length:sizeof b.v atIndex:1];
-            [enc setFragmentBytes:&b.v length:sizeof b.v atIndex:1];
-            [enc setRenderPipelineState:b.pso];
-            if (b.dstate) [enc setDepthStencilState:b.dstate];
-        }
+        if (i0) bind_variant(enc, k, b.v, b.pso, b.dstate);
         const NSUInteger start = static_cast<NSUInteger>(i0) * b.vcount, count = static_cast<NSUInteger>(i1 - i0) * b.vcount;
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:count];
-        [enc setVertexBytes:&b.v2 length:sizeof b.v2 atIndex:1];
-        [enc setFragmentBytes:&b.v2 length:sizeof b.v2 atIndex:1];
-        [enc setRenderPipelineState:b.pso2];
-        if (b.dstate2) [enc setDepthStencilState:b.dstate2];
+        bind_variant(enc, k, b.v2, b.pso2, b.dstate2);
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:start vertexCount:count];
         i0 = i1;
     }

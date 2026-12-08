@@ -221,7 +221,9 @@ Measuring traps:
   state, `DrawUniforms`, view, CLUT bytes, sources, viewport and scissor match; `flush_batch` issues one
   `drawPrimitives` via `record_batch` (the vertex shader takes primitive and corner from the vertex id, so order
   holds). **Anything that records other GPU work flushes first** (`blit_enc`, `pass_enc`, `draw_enc`, `stage_alloc`,
-  `submit`); `Draws::recording` keeps `stage_alloc`'s flush from recording a batch twice.
+  `submit`); `Draws::recording` keeps `stage_alloc`'s flush from recording a batch twice. `record_batch` sets only the
+  encoder state that differs from the batch before (`Draws::Bound`, #282); `end_encoders` and `draw_enc` clear that
+  record, so code that sets state on the draw pass must come through `draw_enc`.
 - Runs (`Draws::Run`, `draw_fast`): after a full-path primitive, the next with the same GS
   setup (`g_setup_generation`; writing a register with its current value does not bump it) and no hwdraw event in
   between (`Draws::epoch`) redoes only what its vertices change. Not started by checked draws, region copies, tile-loop

@@ -785,16 +785,22 @@ SrcUniforms src_of(const Target &t) {
             0};
 }
 
-// The bindings of the three sources (the MSL's sf, su and sd arrays): each texture in the array of its kind, dummies elsewhere.
-void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const __strong id<MTLTexture> *tex) {
+// The bindings of the three sources (the MSL's sf, su and sd arrays, fragment textures 2-10 in that order): each texture in the array of its kind, dummies elsewhere.
+void source_textures(const SrcUniforms *src, const __strong id<MTLTexture> *tex, __unsafe_unretained id<MTLTexture> out[9]) {
     Draws &D = *g;
     for (int i = 0; i < 3; ++i) {
         const std::uint32_t k = src[i].kind;
         const bool z = k >= 4 && k <= 6;
-        [enc setFragmentTexture:(tex[i] && k != 3 && !z) ? tex[i] : D.dummy_f atIndex:2 + i];
-        [enc setFragmentTexture:(tex[i] && k == 3) ? tex[i] : D.dummy_tex atIndex:5 + i];
-        [enc setFragmentTexture:(tex[i] && z) ? tex[i] : D.dummy_d atIndex:8 + i];
+        out[i] = (tex[i] && k != 3 && !z) ? tex[i] : D.dummy_f;
+        out[3 + i] = (tex[i] && k == 3) ? tex[i] : D.dummy_tex;
+        out[6 + i] = (tex[i] && z) ? tex[i] : D.dummy_d;
     }
+}
+
+void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const __strong id<MTLTexture> *tex) {
+    __unsafe_unretained id<MTLTexture> t[9];
+    source_textures(src, tex, t);
+    [enc setFragmentTextures:t withRange:NSMakeRange(2, 9)];
 }
 
 // The pixel layout class of a target: targets of one class at the same base and width hold each GS pixel at the same place.

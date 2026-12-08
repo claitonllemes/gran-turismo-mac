@@ -19,6 +19,7 @@ void end_encoders() {
     if (D.rec_blit) [D.rec_blit endEncoding], D.rec_blit = nil;
     if (D.rec_comp) [D.rec_comp endEncoding], D.rec_comp = nil;
     D.rec_color = nil, D.rec_depth = nil;
+    D.bound.clear();
 }
 
 // Running totals in microseconds for the speed line (`wait_totals`), read from another thread.
@@ -319,7 +320,9 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
 // Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
 id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
     flush_batch("page load or conversion");
-    return draw_enc_raw(color, depth);
+    id<MTLRenderCommandEncoder> enc = draw_enc_raw(color, depth);
+    g->bound.clear();  // the caller sets state of its own (#282)
+    return enc;
 }
 
 void wait(id<MTLCommandBuffer> cb) {

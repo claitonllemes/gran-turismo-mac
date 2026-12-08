@@ -661,6 +661,26 @@ struct Draws {
     std::size_t tail_conv_idx = 0;
     bool defer_z = false;  // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
+    // What record_batch bound on rec_enc (#282): a draw call sets only what differs from the one before it. Cleared when the encoder ends (end_encoders) and when a load or
+    // conversion joins the draw pass (draw_enc), which sets state of its own. Objects are compared by pointer (nil: unknown), the rest only while `valid`.
+    struct Bound {
+        bool valid = false;  // viewport, scissor, view, uniforms, depth clip mode and the tables buffer are as recorded here
+        MTLViewport vp{};
+        MTLScissorRect sc{};
+        id<MTLBuffer> vbuf = nil;
+        NSUInteger voff = 0;
+        __strong id<MTLTexture> tex[11] = {};  // fragment textures: 0 the Z32 target, 1 the texture, 2-10 the sources (bind_sources)
+        ViewUniforms view{};
+        DrawUniforms v{};  // vertex and fragment buffer 1
+        int clut_slot = 0;  // fragment buffer 4: 0 unknown, 1 no_clut, 2 the bytes of `clut`
+        std::uint32_t clut[512];
+        id<MTLRenderPipelineState> pso = nil;
+        id<MTLDepthStencilState> ds = nil;
+        void clear() {
+            valid = false, clut_slot = 0, vbuf = nil, pso = nil, ds = nil;
+            for (auto &t : tex) t = nil;
+        }
+    } bound;
     dispatch_semaphore_t inflight = nullptr;
     // Command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame). 12 instead of 6 gave the same fps in the windowed grid
     // (52.6 against 52.7, three interleaved rounds, +20 MB; needs `Target::copies` to match): the semaphore wait is a GPU that is behind, not a shallow queue (#61).
@@ -1011,6 +1031,7 @@ std::uint32_t write_back(const PageSet &want, Back why);
 void drop_targets();
 std::uint32_t src_kind(const Target &t);
 SrcUniforms src_of(const Target &t);
+void source_textures(const SrcUniforms *src, const __strong id<MTLTexture> *tex, __unsafe_unretained id<MTLTexture> out[9]);
 void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const __strong id<MTLTexture> *tex);
 int layout_class(const Target &t);
 
