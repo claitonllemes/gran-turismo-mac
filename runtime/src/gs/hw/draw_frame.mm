@@ -58,17 +58,18 @@ id<MTLCommandBuffer> cmd() {
 
 // ---- Per-encoder timestamps (#94) ----
 // Reserves four samples (vertex start and end, fragment start and end) for the encoder about to be made in the current command buffer; -1 when sampling is off or the buffer is full.
-int et_next(Draws::ETime::Kind kind, std::string key) {
+// The key is key + more, built only when sampling is on (#283).
+int et_next(Draws::ETime::Kind kind, const char *key, const char *more = "") {
     Draws &D = *g;
     if (!D.et.on) return -1;
     auto &v = D.et.encs[D.slot];
     if (v.size() >= Draws::ETime::kCap) return ++D.et.unsampled, -1;
-    v.push_back({kind, std::move(key)});
+    v.push_back({kind, std::string(key) + more});
     return static_cast<int>((v.size() - 1) * 4);
 }
 
-void et_render(MTLRenderPassDescriptor *pass, Draws::ETime::Kind kind, std::string key) {
-    const int i = et_next(kind, std::move(key));
+void et_render(MTLRenderPassDescriptor *pass, Draws::ETime::Kind kind, const std::string &key) {
+    const int i = et_next(kind, key.c_str());
     if (i < 0) return;
     MTLRenderPassSampleBufferAttachmentDescriptor *a = pass.sampleBufferAttachments[0];
     a.sampleBuffer = g->et.buf[g->slot];
@@ -186,7 +187,7 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why) {
     D.brk[2] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
-    if (const int i = et_next(Draws::ETime::Blit, std::string("blit: ") + why); i >= 0) {
+    if (const int i = et_next(Draws::ETime::Blit, "blit: ", why); i >= 0) {
         MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
         bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
         bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
@@ -245,6 +246,7 @@ std::string pass_key(MTLRenderPassDescriptor *pass, const std::string &label) {
     return k;
 }
 
+// The per-pass-key rows of the traffic report; called only with PS2_HW_ETIME=1 (#283): the label strings and the map stay off the drawing thread otherwise.
 void note_traffic(MTLRenderPassDescriptor *pass, const std::string &label, std::uint64_t bytes) {
     const std::string k = pass_key(pass, label);
     auto &e = g->traffic[k];
@@ -286,7 +288,7 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     wrote(pass.colorAttachments[0].texture), wrote(pass.depthAttachment.texture);
     ++D.cur.other_passes;
     D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
-    note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    if (D.et.on) note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
     return D.rec_enc;
 }
 
@@ -313,7 +315,7 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
     D.rec_color = color, D.rec_depth = depth;
     ++D.cur.draw_passes;
     D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
-    note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    if (D.et.on) note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
     return D.rec_enc;
 }
 

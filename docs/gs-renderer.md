@@ -81,9 +81,10 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 - Pipelines: `--hw-pipelines async|uber|sync|compare` (`PS2_HW_PIPELINES` in a game run, #142). Async runs are not
   reproducible (ubershader and specialised pipeline differ by a few bits); dumps for `cmp` and the frame gate use
   `sync`. `compare` draws everything twice (~20 min for six captures).
-- Game-run diagnostics: `PS2_HW_ETIME=1` per-encoder GPU table at exit (#94, #108; the "charged" column includes
-  waiting, read fragment spans for cost); `PS2_HW_WAITS=1` drawing-thread time (`hw before/after/clut/transfer`) and
-  waits (#106; the clocks cost windowed fps, compare runs only); `PS2_HW_BATCHES=1` why batches break (#237);
+- Game-run diagnostics: `PS2_HW_ETIME=1` per-encoder GPU table and attachment traffic per pass key at exit (#94,
+  #108, #283; the "charged" column includes waiting, read fragment spans for cost); `PS2_HW_WAITS=1` drawing-thread
+  time (`hw before/after/clut/transfer`) and waits (#106; the clocks cost windowed fps, compare runs only);
+  `PS2_HW_BATCHES=1` why batches break (#237);
   `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256);
   `PS2_HW_COMPARE=<frame>` (+ `PS2_HW_CPU=1`, 1x, `PS2_HW_COMPARE_LOG=1`) owned pages against CPU memory;
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,

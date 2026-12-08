@@ -548,6 +548,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             ++T.repl_draws;
         }
         w.tsrc = pl.tsrc;
+        pl.has_clut = pl.tsrc == 1u;  // tsrc 0 and 5 read the texture decoded through the palette: no CLUT bytes bound or compared per primitive (#283)
         return pl.tex != nullptr;
     };
     if (owners.empty()) return from_memory();

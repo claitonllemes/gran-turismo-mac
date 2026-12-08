@@ -751,7 +751,8 @@ struct Draws {
     id<MTLBuffer> dl_buf = nil;
     std::uint64_t dl_seq = 0;
     std::vector<std::uint8_t> dl_save;  // GS memory's pages while the copy stands in for them
-    std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;  // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored
+    // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored; kept only with PS2_HW_ETIME=1 (#283)
+    std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;
     std::uint64_t brk[6] =
         {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
