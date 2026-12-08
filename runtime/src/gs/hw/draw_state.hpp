@@ -440,12 +440,12 @@ struct Totals {
     std::vector<TexFrame> tex_frames;
     std::uint64_t repl_hashed = 0, repl_matched = 0, repl_draws = 0;  // #240: textures whose region was hashed, those that matched an entry, draws that read a replacement
     std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
-    std::map<std::uint32_t, std::uint64_t> by_tpsm;
+    std::uint64_t by_tpsm[64] = {};  // by TEX0.PSM (6 bits)
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0,
                   f_scanmsk = 0, f_flat = 0;
     // Colour draws by how they blend and mask (#71): the pipeline's blend, framebuffer fetch (and why), neither.
     std::uint64_t v_fixed = 0, v_fetch = 0, v_fetch_blend = 0, v_fetch_date = 0, v_fetch_mask = 0, v_plain = 0, v_wmask = 0, why[6] = {};
-    std::map<std::uint64_t, std::uint64_t> mask_fetch;  // frame (format << 32 | FBMSK) of colour draws whose mask needs the destination
+    std::unordered_map<std::uint64_t, std::uint64_t> mask_fetch;  // frame (format << 32 | FBMSK) of colour draws whose mask needs the destination
     // The target table (#80). Targets made, grown, dropped and the most alive at once; pages written by GPU draws, and the targets' valid pages those draws took from another
     // target; GS memory writes (host uploads, local copies, draws left to the CPU renderer) and the valid target pages they invalidated; pages loaded from GS memory into a
     // target before a draw (of which the newest contents were in another target: a conversion that #81 does on the GPU); local copies and downloads that read pages a target owns
@@ -503,10 +503,11 @@ struct Draws {
     // The vertical scale asked for at start, and whether the targets are at the field mode's (#126: up to twice that, in interlaced field mode above 1x).
     double base_y = 1.0;
     bool field_rows = false;
-    // Specialised pipelines (#72): built on worker threads, looked up by the drawing thread. state: 0 building, 1 ready, 2 failed.
+    // Specialised pipelines (#72): built on worker threads, looked up by the drawing thread. state: 0 building, 1 ready, 2 failed. A key's entry is made once and
+    // never erased (its address stays: the drawing thread keeps it in `seen`); its build writes `pso` once, then stores `state` with release.
     struct Spec {
         id<MTLRenderPipelineState> pso = nil;
-        int state = 0;
+        std::atomic<int> state{0};
         double ms = 0.0;
         bool archive_hit = false;
     };
@@ -515,11 +516,15 @@ struct Draws {
     dispatch_group_t building = nullptr;
     dispatch_queue_t build_queue = nullptr;
     id<MTLRenderPipelineState> uber[3] = {nil, nil, nil};  // by depth kind: none, Depth32Float, Z32 (an integer texture)
+    // The keys of the drawn primitives (#62), drawing thread only: one hash lookup per variant gives the draw count and the specialised pipeline (#284). `spec` is the key's
+    // entry in `specs` once asked for; `pso` is its pipeline once that entry was seen ready, read from then on without the lock.
     struct Seen {
         PipeKey key;
         std::uint64_t draws = 0;
+        Spec *spec = nullptr;
+        id<MTLRenderPipelineState> pso = nil;
     };
-    std::map<std::uint64_t, Seen> seen;  // the keys of the drawn primitives, for the precompile (#62)
+    std::unordered_map<std::uint64_t, Seen> seen;
     // The recorded keys (#62, Options::keys): every specialised key a game run asked for, in Caches/GT4/hw-keys-v<kKeyLayout>.txt, kept across runs and across shader
     // changes. A game run builds them all at start on worker threads, so a new archive (a changed MSL source) is filled before the draws that need it, not while they wait.
     NSURL *keys_url = nil;
@@ -536,12 +541,14 @@ struct Draws {
     std::atomic<int> archive_added{0};
     int archive_saved = 0;  // archive_added when the archive was last written, under archive_mutex
     std::atomic<int> archive_hits{0};
-    std::map<int, id<MTLDepthStencilState>> depth_states;
+    id<MTLDepthStencilState> depth_states[16] = {};  // by compare function * 2 + write
     std::unordered_map<std::uint64_t, Target> colors, depths;
     // Every target, colours then depths in map order (each_target): walking the two maps' nodes per drawn primitive was most of `drawn`'s 4% (#100). Rebuilt when a target is
     // made or dropped (the maps' nodes do not move).
     std::vector<Target *> all;
     bool all_stale = true;
+    // plan_texture's owner lists, reused so a textured draw allocates nothing (#284); plan_texture is not re-entered.
+    std::vector<Target *> owners_scratch, in_box_scratch;
     // The page table (#80): the target that holds each page's newest contents (null: GS memory), the serial of each page's last write, the clock those serials come from.
     Target *owner[kPages] = {};
     std::uint64_t serial[kPages] = {};
@@ -1074,7 +1081,8 @@ void settle(const char *why);
 // Defined in draw_pipelines.mm.
 PipeKey uber_key(int kind);
 id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit);
-id<MTLRenderPipelineState> specialised(const PipeKey &k, bool block);
+Draws::Seen &note_key(const PipeKey &k);
+id<MTLRenderPipelineState> specialised(Draws::Seen &s, bool block);
 void prebuild();
 
 // Defined in draw_tone.mm.

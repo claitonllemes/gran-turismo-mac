@@ -104,27 +104,46 @@ void store_spec(std::uint64_t key, id<MTLRenderPipelineState> pso, double ms, bo
     std::lock_guard<std::mutex> lock(g->spec_mutex);
     Draws::Spec &sp = g->specs[key];
     sp.pso = pso;
-    sp.state = pso ? 1 : 2;
     sp.ms = ms;
     sp.archive_hit = hit;
+    sp.state.store(pso ? 1 : 2, std::memory_order_release);  // last: a reader that sees 1 sees `pso`
+}
+
+// A drawn primitive's key, counted (drawing thread).
+Draws::Seen &note_key(const PipeKey &k) {
+    Draws::Seen &s = g->seen[k.pack()];
+    ++s.draws;
+    s.key = k;
+    return s;
 }
 
 // The specialised pipeline of a key. It is not there the first time the key is seen: `block` false starts its build on a worker thread and returns null (the caller draws with the
-// ubershader and asks again on the next draw); `block` true builds it on this thread and waits (the old behaviour, a stall in a frame).
-id<MTLRenderPipelineState> specialised(const PipeKey &k, bool block) {
+// ubershader and asks again on the next draw); `block` true builds it on this thread and waits (the old behaviour, a stall in a frame). The lock is taken once per key: later
+// calls read the entry's state without it (#284).
+id<MTLRenderPipelineState> specialised(Draws::Seen &s, bool block) {
+    if (s.pso) return s.pso;
     Draws &D = *g;
+    const PipeKey &k = s.key;
     const std::uint64_t key = k.pack();
-    {
+    if (!s.spec) {
         std::lock_guard<std::mutex> lock(D.spec_mutex);
         auto [it, fresh] = D.specs.try_emplace(key);
-        if (!fresh) return it->second.state == 1 ? it->second.pso : nil;  // building or failed: the ubershader
+        s.spec = &it->second;
+        if (!fresh) {
+            if (it->second.state.load(std::memory_order_acquire) == 1) s.pso = it->second.pso;
+            return s.pso;  // building or failed: the ubershader
+        }
         ++D.totals.pipelines;
+    } else {
+        if (s.spec->state.load(std::memory_order_acquire) == 1) s.pso = s.spec->pso;
+        return s.pso;
     }
     if (block) {
         double ms = 0.0;
         bool hit = false;
         id<MTLRenderPipelineState> pso = make_pipeline(k, &ms, &hit);
         store_spec(key, pso, ms, hit);
+        s.pso = pso;
         ++D.totals.stalls;
         D.totals.stall_ms += ms;
         return pso;
@@ -347,7 +366,7 @@ void write_keys(const char *path) {
     std::fputs("# key\tdraws\tbuild_ms\tarchive\tstate\n", f);
     std::vector<std::pair<std::uint64_t, const Draws::Seen *>> order;
     for (const auto &kv : g->seen) order.push_back({kv.first, &kv.second});
-    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.second->draws > b.second->draws; });
+    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.second->draws != b.second->draws ? a.second->draws > b.second->draws : a.first < b.first; });
     for (const auto &[key, seen] : order) {
         const PipeKey &k = seen->key;
         const auto it = g->specs.find(key);

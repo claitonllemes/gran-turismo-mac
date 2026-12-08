@@ -509,7 +509,8 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     // To the block (#121): a texture at a base inside a page does not take the next page's owner unless it reads it. A mipmapped one also reads its levels.
     PageSet tp = hwpages::pages_exact(c.tpsm, c.tbp, c.tbw, 0, 0, tw - 1, th - 1);
     for (std::uint32_t n = 1; n <= c.mxl; ++n) tp |= hwpages::pages_exact(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
-    std::vector<Target *> owners;
+    std::vector<Target *> &owners = D.owners_scratch;
+    owners.clear();
     bool z24 = false;
     tp.each([&](std::uint32_t p) {
         Target *o = D.owner[p];
@@ -569,7 +570,8 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         PageSet box;
         if ((uncovered || owners.size() > 1) && uv_box_pages(c, v, nverts, tw, th, box)) {
             pl.by_uv = true;
-            std::vector<Target *> in_box;
+            std::vector<Target *> &in_box = D.in_box_scratch;
+            in_box.clear();
             box.each([&](std::uint32_t p) {
                 Target *o = D.owner[p];
                 if (o && !keeps_no_high_byte(o) && std::find(in_box.begin(), in_box.end(), o) == in_box.end()) in_box.push_back(o);
@@ -584,11 +586,12 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
                 Target *ta = in_box[a], *tb = in_box[1 - a];
                 if (layout_class(*ta) == layout_class(*tb) && ta->bp == tb->bp && ta->bw == tb->bw && ta->depth == tb->depth && (box & ta->pages) == box) {
                     ensure(*ta, mine[1 - a]);
-                    in_box = {ta};
+                    in_box.assign(1, ta);
                     ++T.x_uv_merged;
                 }
             }
-            if (!in_box.empty() && in_box.size() <= 2 && (uncovered || in_box.size() < owners.size())) tp = box, owners = std::move(in_box), pl.uv_box = true, ++T.x_uv_box;
+            if (!in_box.empty() && in_box.size() <= 2 && (uncovered || in_box.size() < owners.size()))
+                tp = box, owners.assign(in_box.begin(), in_box.end()), pl.uv_box = true, ++T.x_uv_box;
             // The UVs reach no target's page (#256: the License FAIL replay's PSMT4 texture at 0x343F spans five pages, the last owned by a 64 x 192 CT32 target at 0x34A0
             // that its UVs never reach; with that target alive the draw went to the CPU renderer, at 1x, with a write-back each time): GS memory has every page they read.
             else if (in_box.empty()) {

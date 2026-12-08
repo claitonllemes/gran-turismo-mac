@@ -334,7 +334,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         T.f_ct24 += fclass == 1, T.f_fba += c.fba, T.f_noclamp += !c.colclamp, T.f_scanmsk += c.scanmsk >= 2, T.f_flat += !c.iip;
         if (c.tme) {
             ++T.f_tex, T.f_bilinear += c.bilinear, T.f_fst += c.fst, T.f_tcc += c.tcc, ++T.f_tfx[c.tfx], ++T.f_wms[c.wms], ++T.f_wmt[c.wmt];
-            ++T.by_tpsm[c.tpsm];
+            ++T.by_tpsm[c.tpsm & 63u];
         }
         ++T.by_prim[klass];
 
@@ -437,19 +437,20 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         struct Variant {
             bool fail_draw, color, zwrite, rgb_only;
         };
-        std::vector<Variant> variants;
+        Variant variants[2];
+        std::size_t nvar = 0;
         const bool zwrite_ok = c.zte && !c.zmsk;
-        variants.push_back({false, true, zwrite_ok, false});
+        variants[nvar++] = {false, true, zwrite_ok, false};
         if (c.ate && c.afail != 0) {
             switch (c.afail) {
-            case 1: variants.push_back({true, true, false, false}); break;  // FB_ONLY
-            case 2: variants.push_back({true, false, zwrite_ok, false}); break;  // ZB_ONLY
-            default: variants.push_back({true, true, false, true}); break;  // RGB_ONLY
+            case 1: variants[nvar++] = {true, true, false, false}; break;  // FB_ONLY
+            case 2: variants[nvar++] = {true, false, zwrite_ok, false}; break;  // ZB_ONLY
+            default: variants[nvar++] = {true, true, false, true}; break;  // RGB_ONLY
             }
         }
 
         // A strip's work waits for the pass over its target; anything else that would be a strip is recorded now, after the work that waited before it.
-        const bool defer_this = rt.strip && plan.view.clut_addr && plan.srcs[2] == D.atlas.tex && plan.copies.empty() && !depth && variants.size() == 1;
+        const bool defer_this = rt.strip && plan.view.clut_addr && plan.srcs[2] == D.atlas.tex && plan.copies.empty() && !depth && nvar == 1;
         if (rt.strip && !defer_this) settle("strip fallback");
         // What a deferred strip writes (its frame) and reads (Z, a texture read from the targets), marked in the hazard sets when it is queued.
         const auto mark_strip = [&] {
@@ -488,8 +489,10 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         if (c.tme && c.mxl) u.mip = c.mxl | (c.mmin << 3) | ((c.lcm ? 1u : 0u) << 6) | (c.lshift << 7), u.mipk = c.k;
 
         // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
-        std::vector<PipeKey> keys;
-        for (const Variant &var : variants) {
+        PipeKey keys[2];
+        Draws::Seen *seen[2] = {};
+        for (std::size_t vi = 0; vi < nvar; ++vi) {
+            const Variant &var = variants[vi];
             PipeKey k;
             k.prim = c.prim == 0 ? 0 : c.prim == 1 || c.prim == 2 ? 1 : c.prim == 6 ? 3 : 2;
             k.fpsm = static_cast<std::uint32_t>(fclass);
@@ -550,9 +553,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             if (!k.abe) k.abcd = 0;
             if (k.fixed) k.abcd = static_cast<std::uint32_t>((c.c == 0 ? 0 : 2) << 4);  // only the source of C reaches the shader
             if (!k.ate) k.atst = 0;
-            keys.push_back(k);
-            ++D.seen[k.pack()].draws;
-            D.seen[k.pack()].key = k;
+            keys[vi] = k;
+            seen[vi] = &note_key(k);
         }
 
         // `how`: which pipelines draw the primitive. Auto is the configured mode: the specialised pipeline when it is ready, else the ubershader (async); the specialised one built on
@@ -572,20 +574,20 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             }
             bool ok = true;
             // Two variants are one batch entry (#124), except in checked runs, which read every draw back.
-            const bool pair = variants.size() == 2 && !p.checked && !D.options.check_targets;
+            const bool pair = nvar == 2 && !p.checked && !D.options.check_targets;
             id<MTLRenderPipelineState> pso0 = nil;
             id<MTLDepthStencilState> ds0 = nil;
             DrawUniforms v0{};
             const bool reduces = c.tme && plan.tsrc == 3u && (D.options.scale_x != 1.0 || D.options.scale_y != 1.0) && reduction(c, v, plan.reads == 2);
-            for (std::size_t vi = 0; vi < variants.size() && ok; ++vi) {
+            for (std::size_t vi = 0; vi < nvar && ok; ++vi) {
                 const Variant &var = variants[vi];
                 const PipeKey &k = keys[vi];
                 id<MTLRenderPipelineState> pso = nil;
                 bool uber = how == How::Uber || (how == How::Auto && D.options.pipelines == Options::Pipelines::Uber);
                 if (how == How::Specialised) {
-                    pso = specialised(k, true);
+                    pso = specialised(*seen[vi], true);
                 } else if (how == How::Auto && !uber) {
-                    pso = specialised(k, D.options.pipelines == Options::Pipelines::Sync);
+                    pso = specialised(*seen[vi], D.options.pipelines == Options::Pipelines::Sync);
                     uber = !pso;
                 }
                 if (uber) pso = D.uber[z32 ? 2 : depth ? 1 : 0];
@@ -658,7 +660,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 if (pair) ++D.cur.draws, px_note(c, r);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
-                if (p.checked || D.options.check_targets || (variants.size() > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
+                if (p.checked || D.options.check_targets || (nvar > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
                     flush_batch("checked, unpaired variant, region copy or full");
                 if (D.early_calls && D.since_commit >= D.early_calls) {
                     if (g_batch_census) ++D.flushes["early commit"];
@@ -726,8 +728,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         Draws::Run &R = D.run;
         const bool zwrite = zt && !c.zmsk;
         // A draw of the palette scratch into its atlas slot is a run of its own (rt.atlas); any other draw into a target that could become one is not.
-        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (variants.size() == 1 || D.batch.two) &&
-                      plan.copies.empty() && !plan.uv_box && !plan.by_uv && plan.tsrc != 4u && !rt.strip && !defer_this && D.batch.prims &&
+        bool simple = !p.checked && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare && (nvar == 1 || D.batch.two) && plan.copies.empty() &&
+                      !plan.uv_box && !plan.by_uv && plan.tsrc != 4u && !rt.strip && !defer_this && D.batch.prims &&
                       (rt.atlas || (color.id != D.atlas.tid && color.clut_reads < 8)) && (!used_uber || D.options.pipelines == Options::Pipelines::Uber);
         // before_write is a no-op on any page only while no CLUT entry lives in these targets.
         for (std::size_t i = 0; i < D.clut_srcs.size() && simple; ++i) simple = D.clut_srcs[i].tex != color.tex && (!zt || D.clut_srcs[i].tex != zt->tex);

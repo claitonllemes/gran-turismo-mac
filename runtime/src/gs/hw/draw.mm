@@ -1196,12 +1196,13 @@ int finish() {
             static_cast<unsigned long long>(T.f_wmt[0]), static_cast<unsigned long long>(T.f_wmt[1]), static_cast<unsigned long long>(T.f_wmt[2]),
             static_cast<unsigned long long>(T.f_wmt[3]));
         std::string formats;
-        for (const auto &kv : T.by_tpsm)
-            formats += (formats.empty() ? "" : ", ") + std::string("PSM ") + [&] {
-                char b[16];
-                std::snprintf(b, sizeof b, "%02X", kv.first);
-                return std::string(b);
-            }() + " " + std::to_string(kv.second);
+        for (std::uint32_t psm = 0; psm < 64; ++psm)
+            if (T.by_tpsm[psm])
+                formats += (formats.empty() ? "" : ", ") + std::string("PSM ") + [&] {
+                    char b[16];
+                    std::snprintf(b, sizeof b, "%02X", psm);
+                    return std::string(b);
+                }() + " " + std::to_string(T.by_tpsm[psm]);
         std::fprintf(stderr, "[hw] texture formats: %s\n", formats.c_str());
         std::fprintf(stderr, "[hw] texture cache: %llu hits, %llu decoded (%.0f ms on the CPU, peak %.0f MB)\n", static_cast<unsigned long long>(T.tex_hits),
                      static_cast<unsigned long long>(T.tex_misses), T.tex_decode_us / 1000.0, T.tex_bytes_max / 1048576.0);
@@ -1373,7 +1374,9 @@ int finish() {
         "[hw] blends left to framebuffer fetch, by first cause (no DATE or frame mask): C = Ad %llu, PABE %llu, wrap %llu, CT16 %llu, equation with 1 + C %llu, As or FIX above 0x80 %llu\n",
         static_cast<unsigned long long>(T.why[0]), static_cast<unsigned long long>(T.why[1]), static_cast<unsigned long long>(T.why[2]), static_cast<unsigned long long>(T.why[3]),
         static_cast<unsigned long long>(T.why[4]), static_cast<unsigned long long>(T.why[5]));
-    for (const auto &[key, n] : T.mask_fetch)
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> mask_fetch(T.mask_fetch.begin(), T.mask_fetch.end());
+    std::sort(mask_fetch.begin(), mask_fetch.end());
+    for (const auto &[key, n] : mask_fetch)
         if (n * 20 >= T.v_fetch_mask)
             std::fprintf(stderr, "[hw] frame mask with fetch: PSM %02X FBMSK %08X: %llu draws\n", static_cast<unsigned>(key >> 32), static_cast<unsigned>(key & 0xFFFFFFFFu),
                          static_cast<unsigned long long>(n));
