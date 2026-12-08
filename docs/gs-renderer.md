@@ -302,6 +302,10 @@ Measuring traps:
   covers it (runs, atlas, Z32 page loads, upload command buffer, sample grid snap, 1:1 self-reads, reductions, dither by
   GS pixel, picture queue). A switch is kept only with a reason in its entry above.
 - For Tokyo's GPU time (#237): fewer draw calls, fewer commits, skipping fail variants. Its gap is fragment time.
+- Keeping the scene pass open for Z-less draws (#281: same depth attachment, depth format in the pipeline, Always with no
+  write): exact, and depth-attachment breaks drop from 5.5-7.6 to 1.0-1.2 per frame, but scene-pass fragment time is
+  unchanged at 2.5x and 0.02-0.10 ms lower at 5x, GPU busy unchanged. Most colour-only scene passes start after another
+  colour target, not after a Z draw; opening those with the last depth too saved no passes.
 - Anti-aliasing (#239, #238): FXAA (~0.3 ms, small gain, softens detail) and 3.25x supersampled to 1080p were recorded
   only. MetalFX temporal with triangle-only Halton jitter and zero motion vectors (the GS has none) smears moving cars
   and fences and costs 5.4-7.4 ms at 4K, so 4K saves nothing over 3.25x + spatial; camera-only vectors would smear the
