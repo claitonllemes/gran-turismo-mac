@@ -414,7 +414,7 @@ fn limit_label(keep: Option<u32>) -> String {
     }
 }
 
-/// The menu with the limit's choices, like Video's resolution menu.
+/// The menu with the limit's choices, like Video's quality menu.
 fn limit_menu(keep: Option<u32>, cx: &mut Context<Launcher>) -> AnyElement {
     let launcher = cx.entity();
     let current = limit_label(keep);

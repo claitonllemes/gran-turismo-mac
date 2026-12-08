@@ -176,10 +176,10 @@ fn summary(this: &Launcher) -> Vec<(&'static str, String)> {
     let settings = &this.backend.settings;
     vec![
         (
-            t("Resolução", "Resolution"),
+            t("Qualidade", "Quality"),
             format!(
                 "{}{}",
-                settings.resolution.label(),
+                settings.quality.label(),
                 if settings.upscale() { " + MetalFX" } else { "" }
             ),
         ),

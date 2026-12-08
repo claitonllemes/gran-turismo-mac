@@ -1,4 +1,4 @@
-//! The Video section of Settings: the window and fullscreen, resolution, text font, colour grading (LUT, saturation),
+//! The Video section of Settings: the window and fullscreen, quality, text font, colour grading (LUT, saturation),
 //! MetalFX and the other image effects, and Advanced (32-bit colour, 480p), each in a panel that folds (`video_folds`).
 //! The rows, folds and the sidebar it sits in are in `settings.rs`.
 
@@ -12,14 +12,14 @@ use prep::tr;
 
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
-use crate::settings::{Resolution, Settings, TextFont};
+use crate::settings::{Quality, Settings, TextFont};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, note};
 
 use super::settings::{Fold, badge, change, fold, option_row, toggle};
 
-/// What most players change first, in panels that start folded: how sharp (resolution), how big
+/// What most players change first, in panels that start folded: how sharp (quality), how big
 /// (fullscreen) and what shape (widescreen, and filling a 16:10 screen in races). The image options that
 /// stay on their defaults for almost everyone fold under Advanced, with a line saying which
 /// are on. Each option says in one line what it does; the (i) beside its name adds what the
@@ -39,7 +39,7 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
         )
         .my(px(0.))));
     }
-    out.push(resolution(this, p, &settings, cx));
+    out.push(quality(this, p, &settings, cx));
     let mut display = vec![
         toggle(
             p,
@@ -157,7 +157,7 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
 /// Video's panels, in order: one open folds the others.
 fn video_folds(this: &mut Launcher) -> Vec<&mut Fold> {
     vec![
-        &mut this.video_resolution,
+        &mut this.video_quality,
         &mut this.video_display,
         &mut this.video_color,
         &mut this.video_effects,
@@ -393,11 +393,11 @@ fn effects(
             ),
             t(
                 "As linhas seguem as linhas do jogo. Com menos de 3 pixels da tela por linha do \
-                 jogo, como em 1080p, elas não ficam regulares e somem; a máscara fica. Em 1440p \
-                 e 4K aparecem as duas.",
+                 jogo, como numa tela de 1080p, elas não ficam regulares e somem; a máscara fica. \
+                 Em telas maiores aparecem as duas.",
                 "The lines follow the game's lines. With fewer than 3 screen pixels per game \
-                 line, as at 1080p, they cannot be even and fade out; the mask stays. At 1440p \
-                 and 4K both show.",
+                 line, as on a 1080p screen, they cannot be even and fade out; the mask stays. \
+                 On larger screens both show.",
             ),
             effect_menu(p, "crt-menu", "CRT", settings.crt, |s, v| s.crt = v, cx),
         ),
@@ -634,15 +634,15 @@ fn saturation_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
     }))
 }
 
-/// The first panel: the resolution, with the size the game draws at in its header and one line
+/// The first panel: the quality (#297), with the size the game draws at in its header and one line
 /// under the choice on what it costs.
-fn resolution(
+fn quality(
     this: &Launcher,
     p: &Palette,
     settings: &Settings,
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
-    let chosen = settings.resolution;
+    let chosen = settings.quality;
     let summary = format!(
         "{} · {}",
         chosen.label(),
@@ -650,24 +650,24 @@ fn resolution(
     );
     let rows = vec![option_row(
         p,
-        "resolution-row",
-        t("Resolução", "Resolution"),
-        resolution_hint(chosen),
+        "quality-row",
+        t("Qualidade", "Quality"),
+        quality_hint(chosen),
         t(
-            "O tamanho em que o jogo é desenhado na GPU, com pelo menos as linhas da resolução \
-             escolhida.",
-            "The size the game is drawn at on the GPU, with at least the lines of the chosen \
-             resolution.",
+            "O tamanho em que o jogo é desenhado na GPU. A imagem é sempre levada ao tamanho da \
+             tela ou da janela; mais linhas desenhadas deixam nítidos os detalhes de longe.",
+            "The size the game is drawn at on the GPU. The picture is always taken to the size of \
+             the screen or window; more drawn lines sharpen far details.",
         ),
-        resolution_menu(p, settings, cx),
+        quality_menu(p, settings, cx),
     )];
     fold(
         p,
-        "video-resolution",
+        "video-quality",
         Icon::Scan,
-        t("Resolução", "Resolution"),
+        t("Qualidade", "Quality"),
         summary,
-        &this.video_resolution,
+        &this.video_quality,
         video_folds,
         0,
         rows,
@@ -675,36 +675,32 @@ fn resolution(
     )
 }
 
-/// The line under the resolution, for the chosen one.
-fn resolution_hint(resolution: Resolution) -> &'static str {
-    match resolution {
-        Resolution::P1080 => t(
-            "O padrão: nítido e leve para a GPU.",
-            "The default: sharp and light on the GPU.",
+/// The line under the quality, for the chosen one.
+fn quality_hint(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Standard => t(
+            "O padrão: leve para a GPU, com folga para 60 fps.",
+            "The default: light on the GPU, with headroom for 60 fps.",
         ),
-        Resolution::P1440 => t(
-            "Mais nítido, e pesa mais na GPU.",
-            "Sharper, and heavier on the GPU.",
-        ),
-        Resolution::P2160 => t(
-            "Desenha como 1440p e amplia com o MetalFX, para manter 60 fps.",
-            "Drawn as 1440p and scaled up with MetalFX, to keep 60 fps.",
+        Quality::High => t(
+            "Placas e detalhes de longe mais nítidos, e pesa bem mais na GPU.",
+            "Sharper signs and far details, and much heavier on the GPU.",
         ),
     }
 }
 
-/// A button with the chosen resolution; all three resolutions in its menu, each with the size the game
-/// draws at, and a check on the chosen one. gpui-component's own caret and check are icons from an
-/// asset source the launcher does not load, so both are the launcher's Lucide icons.
-fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+/// A button with the chosen quality; both qualities in its menu, each with the size the game draws
+/// at, and a check on the chosen one. gpui-component's own caret and check are icons from an asset
+/// source the launcher does not load, so both are the launcher's Lucide icons.
+fn quality_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
     let muted = p.muted;
-    let current = settings.resolution;
+    let current = settings.quality;
     let widescreen = settings.widescreen;
     let launcher = cx.entity();
-    any(Button::new("resolution")
+    any(Button::new("quality")
         .accessibility_label(tr!(
-            "Mudar a resolução: {}",
-            "Change Resolution: {}",
+            "Mudar a qualidade: {}",
+            "Change Quality: {}",
             current.label()
         ))
         .rounded(px(9.))
@@ -725,10 +721,10 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
         )
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.min_w(px(230.));
-            for resolution in Resolution::ALL {
+            for quality in Quality::ALL {
                 let launcher = launcher.clone();
-                let size = resolution.internal_size(widescreen);
-                let chosen = resolution == current;
+                let size = quality.internal_size(widescreen);
+                let chosen = quality == current;
                 menu = menu.item(
                     PopupMenuItem::element(move |_, _| {
                         div()
@@ -742,7 +738,7 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                                     img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)),
                                 )
                             }))
-                            .child(div().flex_1().child(resolution.label()))
+                            .child(div().flex_1().child(quality.label()))
                             .child(
                                 div()
                                     .text_size(px(12.))
@@ -751,9 +747,7 @@ fn resolution_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                             )
                     })
                     .on_click(move |_, _, cx| {
-                        launcher.update(cx, |this, cx| {
-                            change(this, cx, |s| s.resolution = resolution)
-                        });
+                        launcher.update(cx, |this, cx| change(this, cx, |s| s.quality = quality));
                     }),
                 );
             }
@@ -839,7 +833,6 @@ fn advanced(
     } else {
         on.join(" · ")
     };
-    let metalfx_forced = settings.resolution.metalfx();
     let options = {
         vec![
             toggle(
@@ -884,27 +877,16 @@ fn advanced(
                 p,
                 "metalfx",
                 "MetalFX",
-                if metalfx_forced {
-                    t("Sempre ligado em 4K.", "Always on at 4K.")
-                } else {
-                    t(
-                        "Bordas e texto mais definidos quando a janela é maior que a imagem.",
-                        "Crisper edges and text when the window is larger than the picture.",
-                    )
-                },
-                if metalfx_forced {
-                    t(
-                        "Em 4K o jogo desenha como 1440p e o MetalFX amplia até a tela.",
-                        "At 4K the game draws as 1440p and MetalFX scales it up to the screen.",
-                    )
-                } else {
-                    t(
-                        "O ampliador da Apple. Não acrescenta detalhe como uma resolução maior.",
-                        "Apple's upscaler. It does not add detail like a higher resolution does.",
-                    )
-                },
+                t(
+                    "Bordas e texto mais definidos quando a janela é maior que a imagem.",
+                    "Crisper edges and text when the window is larger than the picture.",
+                ),
+                t(
+                    "O ampliador da Apple. Não acrescenta detalhe como a qualidade Alta.",
+                    "Apple's upscaler. It does not add detail like High quality does.",
+                ),
                 settings.upscale(),
-                !metalfx_forced,
+                true,
                 |s, on| s.metalfx = on,
                 cx,
             ),

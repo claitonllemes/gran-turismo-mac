@@ -129,7 +129,7 @@ pub enum Icon {
     Save,
     /// Support's Tools panel.
     Wrench,
-    /// Video's Resolution panel.
+    /// Video's Quality panel.
     Scan,
     /// Controls' Keyboard panel.
     Keyboard,

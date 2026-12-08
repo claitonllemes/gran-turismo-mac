@@ -75,8 +75,8 @@ pub struct Launcher {
     pub settings_tab: screens::settings::Tab,
     /// When the Settings sidebar last collapsed or expanded: it eases for a moment after.
     pub sidebar_moved: Option<Instant>,
-    /// Video's Resolution, Display and Advanced panels, folded at start; at most one is open.
-    pub video_resolution: screens::settings::Fold,
+    /// Video's Quality, Display and Advanced panels, folded at start; at most one is open.
+    pub video_quality: screens::settings::Fold,
     pub video_display: screens::settings::Fold,
     pub video_advanced: screens::settings::Fold,
     /// Video's Colour panel (#246), folded at start, and the `.cube` files of `luts/`, read when
@@ -193,7 +193,7 @@ impl Launcher {
             slideshow: Default::default(),
             settings_tab: Default::default(),
             sidebar_moved: None,
-            video_resolution: screens::settings::Fold::new(false),
+            video_quality: screens::settings::Fold::new(false),
             video_display: screens::settings::Fold::new(false),
             video_advanced: screens::settings::Fold::new(false),
             video_color: screens::settings::Fold::new(false),

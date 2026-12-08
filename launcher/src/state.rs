@@ -374,10 +374,7 @@ impl Backend {
             } else {
                 "--window"
             })
-            .env(
-                "PS2_SCALE",
-                settings.resolution.ps2_scale(settings.widescreen),
-            )
+            .env("PS2_SCALE", settings.quality.ps2_scale(settings.widescreen))
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
