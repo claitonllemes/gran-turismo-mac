@@ -425,6 +425,10 @@ struct PaceTimer {
     }
 };
 
+// Set when the menu held the emulation: show_speed starts its second over, so the time in the menu is not counted as a slow second (#294). The thread that
+// runs on_vblank only.
+bool g_speed_restart = false;
+
 // The menu holds the emulation at a vblank and keeps showing the last picture with the menu over it.
 void hold_for_menu() {
     while (menu::is_open() && !ps2::halted()) {
@@ -438,6 +442,7 @@ void hold_for_menu() {
     }
     g_last = 0;
     g_audio_fed.store(false, std::memory_order_relaxed);
+    g_speed_restart = true;
 }
 
 // The game's clock is the display's while the window is on screen at about 60 Hz (#61): one emulated frame per display tick, so every picture is shown for exactly one tick
@@ -526,7 +531,9 @@ void show_speed() {
     static std::uint64_t start = 0, frames = 0;
     static SpeedTotals before;
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    if (!start) {
+    if (!start || g_speed_restart) {
+        g_speed_restart = false;
+        frames = 0;
         start = now;
         before = SpeedTotals::now();
     }
@@ -586,9 +593,14 @@ void show_speed() {
         }
     }
     SDL_SetWindowTitle(g_window, title);
-    // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run
+    // PS2_SPEED_LOG: the same line once a second on stderr, tagged with the emulated frame, for measuring a scripted run. Without it, only a second below 58 fps
+    // is written, as [slow] with the time on the window's clock, so a slowdown in play leaves its numbers in the log (#294). A second with a state save or load in
+    // it is left out: the save itself stops the emulation for a moment.
     static const bool log = std::getenv("PS2_SPEED_LOG") != nullptr;
+    const double fps = static_cast<double>(frames) / seconds;
     if (log) std::fprintf(stderr, "[speed] frame %llu %s\n", static_cast<unsigned long long>(ps2::frame_count()), title + std::strlen("Gran Turismo 4  "));
+    else if (fps < 58.0 && w1.state_ms == w0.state_ms)
+        std::fprintf(stderr, "[slow] at %u ms frame %llu %s\n", SDL_GetTicks(), static_cast<unsigned long long>(ps2::frame_count()), title + std::strlen("Gran Turismo 4  "));
     start = now;
     frames = 0;
     before = after;
