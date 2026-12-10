@@ -477,6 +477,9 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         DrawUniforms u{};
         const bool wide16 = fclass == 2 && color32() && shown(c.fbp);  // #145
         u.sx = static_cast<float>(sx), u.sy = static_cast<float>(sy);
+        // The GS-pixel-centre offset fract((x + 0.5) * s) - 0.5 is exactly zero on both axes at 1x and odd whole scales, so the shader leaves that block out (#299).
+        const auto odd_whole = [](double s) { return s == std::floor(s) && std::fmod(s, 2.0) == 1.0; };
+        const bool snap0 = odd_whole(sx) && odd_whole(sy);
         u.tw = static_cast<float>(color.tex.width + 2 * mgx), u.th = static_cast<float>(color.tex.height + 2 * mgy);
         u.mx = static_cast<float>(mgx), u.my = static_cast<float>(mgy);
         u.ofx = c.ofx, u.ofy = c.ofy;
@@ -539,6 +542,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             k.depth = depth;
             k.color_write = var.color;
             k.scanmsk = c.scanmsk >= 2 ? static_cast<std::uint32_t>(c.scanmsk) : 0u;
+            k.snap0 = snap0;
             if (c.tme) {
                 k.tme = true;
                 k.tfx = static_cast<std::uint32_t>(c.tfx);
@@ -611,7 +615,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           (c.ate ? kFlagAte : 0u) | (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) |
                           (z32 && var.zwrite ? kFlagZwrite : 0u) | (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) |
                           (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) | (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) |
-                          ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u);
+                          ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u) |
+                          (snap0 ? kFlagSnap0 : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;

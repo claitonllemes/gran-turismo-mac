@@ -98,6 +98,7 @@ enum : std::uint32_t {
     kFlagColorWrite = 1u << 16,
     kFlagEmuFixed = 1u << 17,
     kFlagSpritePoint = 1u << 18,
+    kFlagSnap0 = 1u << 19,
     kFlagGsTexels = 1u << 21,
     kFlagColor32 = 1u << 22,
 };
@@ -257,6 +258,7 @@ struct PipeKey {
     std::uint32_t tfx = 0, wms = 0, wmt = 0;
     std::uint32_t tsrc = 0;  // where the texels come from (#81, #82): the MSL's kTsrc
     std::uint32_t scanmsk = 0;  // SCANMSK 0, 2 or 3 (1 is 0): the MSL's kScanmsk (#280)
+    bool snap0 = false;  // both scales are odd whole numbers (1x, 3x, 5x): the MSL's kSnap0 (#299)
     // The blend in the pipeline (dual-source, #71): the equation as a blend operation and two factors (0 zero, 1 one, 2 C, 3 1 - C), and the colour write mask (R, G, B, A bits).
     bool fixed = false;
     std::uint32_t bop = 0, bsf = 0, bdf = 0, wmask = 15;
@@ -273,7 +275,7 @@ struct PipeKey {
         put(prim, 2), put(fpsm, 2), put(iip, 1), put(fge, 1), put(abe, 1), put(pabe, 1), put(colclamp, 1), put(ate, 1), put(atst, 3), put(fail_draw, 1);
         put(date, 1), put(datm, 1), put(fba, 1), put(abcd, 8), put(z32, 1), put(ztst, 2), put(zwrite, 1), put(rgb_only, 1), put(fetch, 1), put(depth, 1), put(color_write, 1);
         put(tme, 1), put(tcc, 1), put(bilinear, 1), put(fst, 1), put(tfx, 2), put(wms, 2), put(wmt, 2);
-        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1), put(tsrc, 3), put(scanmsk, 2);
+        put(fixed, 1), put(bop, 2), put(bsf, 2), put(bdf, 2), put(wmask, 4), put(uber, 1), put(mip, 1), put(tsrc, 3), put(scanmsk, 2), put(snap0, 1);
         return k;
     }
 
@@ -291,13 +293,14 @@ struct PipeKey {
         u(p.prim, 2), u(p.fpsm, 2), b(p.iip), b(p.fge), b(p.abe), b(p.pabe), b(p.colclamp), b(p.ate), u(p.atst, 3), b(p.fail_draw);
         b(p.date), b(p.datm), b(p.fba), u(p.abcd, 8), b(p.z32), u(p.ztst, 2), b(p.zwrite), b(p.rgb_only), b(p.fetch), b(p.depth), b(p.color_write);
         b(p.tme), b(p.tcc), b(p.bilinear), b(p.fst), u(p.tfx, 2), u(p.wms, 2), u(p.wmt, 2);
-        b(p.fixed), u(p.bop, 2), u(p.bsf, 2), u(p.bdf, 2), u(p.wmask, 4), b(p.uber), b(p.mip), u(p.tsrc, 3), u(p.scanmsk, 2);
+        b(p.fixed), u(p.bop, 2), u(p.bsf, 2), u(p.bdf, 2), u(p.wmask, 4), b(p.uber), b(p.mip), u(p.tsrc, 3), u(p.scanmsk, 2), b(p.snap0);
         return p;
     }
 };
 
 // The layout of pack() in the recorded keys' file name (#62). Bump it whenever pack() changes: a file of keys packed another way is then not read
-// (its keys would decode to pipelines no draw uses, compiled for nothing).
+// (its keys would decode to pipelines no draw uses, compiled for nothing). A field appended above the others whose zero is the old pipeline keeps the old
+// keys meaningful and needs no bump (snap0, #299: 0 is the shader as it was).
 constexpr int kKeyLayout = 3;
 
 using hwpages::PageSet;

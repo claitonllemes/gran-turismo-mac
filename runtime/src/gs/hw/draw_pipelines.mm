@@ -31,11 +31,12 @@ MTLRenderPipelineDescriptor *pipeline_descriptor(const PipeKey &k, NSError **err
         b(false, 27);
         u(0, 28);
         u(0, 29);
+        b(false, 30);
     } else {
         u(k.prim, 0), u(k.fpsm, 1), b(k.iip, 2), b(k.fge, 3), b(k.abe, 4), b(k.pabe, 5), b(k.colclamp, 6), b(k.ate, 7), u(k.atst, 8), b(k.fail_draw, 9);
         b(k.date, 10), b(k.datm, 11), b(k.fba, 12), u(k.abcd, 13), b(k.z32, 14), u(k.ztst, 15), b(k.zwrite, 16), b(k.rgb_only, 17);
         b(k.tme, 18), u(k.tfx, 19), b(k.tcc, 20), b(k.bilinear, 21), b(k.fst, 22), u(k.wms, 23), u(k.wmt, 24), b(k.fixed, 25), b(false, 26), b(k.mip, 27), u(k.tsrc, 28),
-            u(k.scanmsk, 29);
+            u(k.scanmsk, 29), b(k.snap0, 30);
     }
     id<MTLFunction> vs = [D.lib newFunctionWithName:@"vs" constantValues:fc error:error];
     id<MTLFunction> fs = vs ? [D.lib newFunctionWithName:k.fixed ? @"fs_dual" : k.fetch ? @"fs_fetch" : @"fs_plain" constantValues:fc error:error] : nil;

@@ -40,6 +40,7 @@ constant bool kUber     [[function_constant(26)]];  // the ubershader: the discr
 constant bool kMip      [[function_constant(27)]];  // the texture has mipmaps (TEX1.MXL > 0): the level is chosen per pixel from Q
 constant uint kTsrc     [[function_constant(28)]];  // where the texels come from (#81, #82): see View
 constant uint kScanmsk  [[function_constant(29)]];  // SCANMSK: 0 none, 2 even rows not drawn, 3 odd rows not drawn (#280: no discard in a pipeline without it)
+constant bool kSnap0    [[function_constant(30)]];  // the GS-pixel-centre offset is zero on both axes (1x, odd whole scales): see shade (#299)
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
 
@@ -63,6 +64,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
               kFlagDate = 1u << 7, kFlagDatm = 1u << 8, kFlagFba = 1u << 9, kFlagZwrite = 1u << 10, kFlagRgbOnly = 1u << 11, kFlagTme = 1u << 12, kFlagTcc = 1u << 13,
               kFlagBilinear = 1u << 14, kFlagFst = 1u << 15, kFlagColorWrite = 1u << 16,
               kFlagSpritePoint = 1u << 18,   // a sprite that point-samples (no bilinear, or a direct format): its texel steps of 1 or more per GS pixel are read at the pixel's centre (#60)
+              kFlagSnap0 = 1u << 19,         // the ubershader's kSnap0 (#299)
               kFlagGsTexels = 1u << 21,   // a reduction (#156): an in-place read above 1x takes GS texels at their centres, as at 1x, not the target's own pixels
               kFlagColor32 = 1u << 22,    // PS2_HW_COLOR32 (#145): a CT16 display buffer keeps 8 bits per colour channel, without the dither or the 5-bit truncation
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
@@ -562,10 +564,13 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     // has them at any scale. At 1x and odd whole scales a target pixel sits on the centre, so nothing changes there; elsewhere (2x, 2.5x, 4x...) none does, and what is read back
     // through GS addresses (palette entries and indices drawn as colours, #81, #82, #88) came out blended between two texels or two colours (#60). UV is linear in screen space,
     // so the derivatives carry it (taken before any discard, like Q above).
+    // At 1x and odd whole scales (snap zero on both axes, kSnap0) the block moves nothing but a point-sampled sprite's UVs, so it is left out there (#299: 2.54 ms of
+    // scene fragment time per frame on Tokyo at 5x). Uniform per draw, so the derivatives inside stay in uniform control flow.
     float3 istq = in.stq;
     float4 gcolor = in.color;
     float gfog = in.fog;
-    {
+    const bool snap0 = kUber ? (d.flags & kFlagSnap0) != 0 : kSnap0;
+    if (!snap0 || (d.flags & kFlagSpritePoint)) {
         const float2 gpix = in.position.xy / float2(d.sx, d.sy);
         const float2 centre = (floor(gpix) + 0.5 - gpix) * float2(d.sx, d.sy);   // target pixels from the fragment centre to the GS pixel's centre
         const float3 sx3 = dfdx(in.stq), sy3 = dfdy(in.stq);
@@ -591,9 +596,11 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             if (abs(sy3.y * kv) * d.sy >= 0.999) shift.y = inside.y;
         }
         istq += sx3 * shift.x + sy3 * shift.y;
-        const float4 cx = dfdx(in.color), cy = dfdy(in.color);
-        gcolor = in.color + cx * snap.x + cy * snap.y;
-        gfog = in.fog + dfdx(in.fog) * snap.x + dfdy(in.fog) * snap.y;
+        if (!snap0) {
+            const float4 cx = dfdx(in.color), cy = dfdy(in.color);
+            gcolor = in.color + cx * snap.x + cy * snap.y;
+            gfog = in.fog + dfdx(in.fog) * snap.x + dfdy(in.fog) * snap.y;
+        }
     }
     // The scanline mask is a function constant (#280): a specialised pipeline without one has no discard here, so an opaque draw keeps hidden-surface removal.
     const uint scanmsk = kUber ? d.scanmsk : kScanmsk;
