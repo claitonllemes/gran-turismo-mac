@@ -260,6 +260,7 @@ Measuring traps:
 - Sample grid (#60, `shade`, `snap`): the target pixel that stands for GS pixel x is floor((x + 0.5) * s), where
   write-backs, reads through GS addresses and CLUT loads take it; it evaluates UV, colour and fog at x exactly
   Point-sampled 1:1 sprites take their UV at the GS pixel's centre (`kFlagSpritePoint`).
+  The offset is zero at 1x and odd whole scales; `kSnap0` compiles the block out there (#299: Tokyo 5x -2.1 ms).
   Evaluating every attribute at the centre was rejected: it flattens the opening video's magnified triangles.
 - Sprites above 1x cover whole GS pixel blocks: edges at ceil(edge) - 0.5, UVs moved along the gradient (#161).
   Lines are drawn as whole GS pixel cells (#96).
@@ -312,6 +313,8 @@ Measuring traps:
   write): exact, and depth-attachment breaks drop from 5.5-7.6 to 1.0-1.2 per frame, but scene-pass fragment time is
   unchanged at 2.5x and 0.02-0.10 ms lower at 5x, GPU busy unchanged. Most colour-only scene passes start after another
   colour target, not after a Z draw; opening those with the last depth too saved no passes.
+- The sample grid snap through `interpolate_at_offset` (from the pixel's upper-left corner, full precision) instead of
+  quad derivatives (#299): no fragment-time gain at 2.5x, and 1 ulp off the derivative form, so not bit-exact.
 - Anti-aliasing (#239, #238): FXAA (~0.3 ms, small gain, softens detail) and 3.25x supersampled to 1080p were recorded
   only. MetalFX temporal with triangle-only Halton jitter and zero motion vectors (the GS has none) smears moving cars
   and fences and costs 5.4-7.4 ms at 4K, so 4K saves nothing over 3.25x + spatial; camera-only vectors would smear the
