@@ -686,7 +686,7 @@ fn quality_hint(quality: Quality) -> &'static str {
             "O padrão: placas e detalhes de longe mais nítidos, a 60 fps.",
             "The default: sharper signs and far details, at 60 fps.",
         ),
-        Quality::Native4k => t(
+        Quality::Ultra => t(
             "A mais nítida, para telas 4K: usa bem mais GPU e esquenta mais o Mac.",
             "The sharpest, for 4K screens: much more GPU work and a warmer Mac.",
         ),

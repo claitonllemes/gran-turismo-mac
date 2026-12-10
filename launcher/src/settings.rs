@@ -144,7 +144,7 @@ impl Default for Settings {
 /// resolution: the picture always ends at the window's size, fitted with a linear filter, or by MetalFX when that is
 /// on and the window is larger than the picture. Before #297 the levels were named 1080p, 1440p and 4K, after the
 /// screens whose lines they first reach, but on any one screen they only changed the drawn lines (1120 or 1456),
-/// and 1440p and 4K drew the same picture. Native 4K (5x, 3200×2240) came after epic #295 brought its GPU time
+/// and 1440p and 4K drew the same picture. Ultra (5x, 3200×2240) came after epic #295 brought its GPU time
 /// within a 60 fps frame (#305); the old "4k" name still reads as High, which is what it drew.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -154,18 +154,20 @@ pub enum Quality {
     #[default]
     #[serde(alias = "1440p", alias = "4k")]
     High,
-    Native4k,
+    // "native4k" was its name for a few minutes in 41f6799, before it followed Standard / High.
+    #[serde(alias = "native4k")]
+    Ultra,
 }
 
 impl Quality {
-    pub const ALL: [Quality; 3] = [Quality::Standard, Quality::High, Quality::Native4k];
+    pub const ALL: [Quality; 3] = [Quality::Standard, Quality::High, Quality::Ultra];
 
     /// The name the player reads.
     pub fn label(self) -> &'static str {
         match self {
             Quality::Standard => t("Padrão", "Standard"),
             Quality::High => t("Alta", "High"),
-            Quality::Native4k => t("4K nativo", "Native 4K"),
+            Quality::Ultra => t("Ultra", "Ultra"),
         }
     }
 
@@ -174,7 +176,7 @@ impl Quality {
         match self {
             Quality::Standard => "standard",
             Quality::High => "high",
-            Quality::Native4k => "native 4k",
+            Quality::Ultra => "ultra",
         }
     }
 
@@ -188,7 +190,7 @@ impl Quality {
         let s = match self {
             Quality::Standard => 2.5,
             Quality::High => 3.25,
-            Quality::Native4k => 5.0,
+            Quality::Ultra => 5.0,
         };
         (s, s)
     }
@@ -619,15 +621,15 @@ mod tests {
             Some("high quality (3.25x)")
         );
         let settings = Settings::from_json(r#"{"quality": "native4k"}"#).unwrap();
-        assert_eq!(settings.quality, Quality::Native4k);
+        assert_eq!(settings.quality, Quality::Ultra);
         assert!(
             serde_json::to_string(&settings)
                 .unwrap()
-                .contains(r#""quality":"native4k""#)
+                .contains(r#""quality":"ultra""#)
         );
         assert_eq!(
             settings.describe().split(',').next(),
-            Some("native 4k quality (5x)")
+            Some("ultra quality (5x)")
         );
     }
 
