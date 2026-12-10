@@ -679,12 +679,12 @@ fn quality(
 fn quality_hint(quality: Quality) -> &'static str {
     match quality {
         Quality::Standard => t(
-            "O padrão: leve para a GPU, com folga para 60 fps.",
-            "The default: light on the GPU, with headroom for 60 fps.",
+            "Mais leve para a GPU: menos calor e mais bateria.",
+            "Lighter on the GPU: less heat and longer battery.",
         ),
         Quality::High => t(
-            "Placas e detalhes de longe mais nítidos, e pesa bem mais na GPU.",
-            "Sharper signs and far details, and much heavier on the GPU.",
+            "O padrão: placas e detalhes de longe mais nítidos, a 60 fps.",
+            "The default: sharper signs and far details, at 60 fps.",
         ),
     }
 }

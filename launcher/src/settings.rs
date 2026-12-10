@@ -114,9 +114,9 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             iso: None,
-            // #62: the hardware renderer draws 2.5x at 60 fps with headroom on an M3 Pro (epic #63), which replaces
-            // #52's 2x + MetalFX.
-            quality: Quality::Standard,
+            // #295: after #298-#303 High (3.25x) fits the 8 ms GPU floor on an M3 Pro (Tokyo 7.30 ms busy), so it is
+            // the default; it resolves far signs and fences that 2.5x smears on a Retina screen (#297).
+            quality: Quality::High,
             metalfx: false,
             widescreen: true,
             progressive: true,
@@ -148,9 +148,9 @@ impl Default for Settings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
-    #[default]
     #[serde(alias = "1080p")]
     Standard,
+    #[default]
     #[serde(alias = "1440p", alias = "4k")]
     High,
 }
@@ -174,9 +174,9 @@ impl Quality {
         }
     }
 
-    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456. Native 5x measured 24-32 ms of
-    /// GPU per frame on an M3 Pro in #62, about 30-40 fps, against 11-15 ms at 3.25x, so nothing above 3.25x is
-    /// offered. In widescreen the 640 columns are stretched to 16:9; a larger horizontal scale (the output's width
+    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456. After epic #295, GPU busy per
+    /// frame on an M3 Pro (Tokyo, headless) is 6.8 ms at 2.5x, 7.3 ms at 3.25x and 11.8 ms at native 5x; 5x
+    /// leaves no margin against the 8 ms floor, so nothing above 3.25x is offered. In widescreen the 640 columns are stretched to 16:9; a larger horizontal scale (the output's width
     /// over 640) costs 12-20% more GPU time with no headroom for it, so it is left to `PS2_SCALE` ("6x5") for
     /// development.
     pub fn scale(self, _widescreen: bool) -> (f32, f32) {
@@ -530,7 +530,7 @@ mod tests {
         let settings: Settings =
             serde_json::from_str(r#"{"scale": 2.0, "metalfx": true, "hardware_renderer": true}"#)
                 .unwrap();
-        assert_eq!(settings.quality, Quality::Standard);
+        assert_eq!(settings.quality, Quality::High);
         assert!(settings.metalfx);
         assert!(settings.widescreen);
         assert!(settings.progressive);
