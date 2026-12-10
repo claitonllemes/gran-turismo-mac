@@ -101,6 +101,7 @@ enum : std::uint32_t {
     kFlagSnap0 = 1u << 19,
     kFlagGsTexels = 1u << 21,
     kFlagColor32 = 1u << 22,
+    kFlagCopy = 1u << 23,
 };
 
 // The GS state of one untextured primitive, as the CPU renderer reads it.
@@ -484,7 +485,7 @@ struct Totals {
     std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_cover_back = 0,
                   x_uv_box = 0, x_uv_merged = 0, x_self = 0;
     std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0,
-                  x_snaps = 0, x_seeded = 0, x_clut_seeded = 0;
+                  x_snaps = 0, x_seeded = 0, x_clut_seeded = 0, x_conv_held = 0, x_conv_dropped = 0, x_conv_partial = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
     std::unordered_map<std::uint32_t, std::uint64_t> x_kinds, x_conv_kinds;
@@ -496,6 +497,8 @@ struct Totals {
     Reads r_tex, r_self, r_clut;
     std::vector<TableFrame> table_frames;
 };
+
+struct HeldConv;  // draw_targets.mm (#303)
 
 struct Draws {
     id<MTLDevice> device = nil;
@@ -671,6 +674,11 @@ struct Draws {
     id<MTLTexture> tail_conv_tex = nil;
     std::size_t tail_conv_idx = 0;
     bool defer_z = false;  // preparing a strip: Z32 pages it needs are loaded with its work, in its pass (#92)
+    // A conversion into the colour target of the draw being prepared, held back while the draws after it overwrite its pages (#303, hold_conv). `held_tex` is that target's
+    // texture while one is held (nil otherwise); flush_batch records what the draws left of it, unless `keep_held` (work that may go before it).
+    std::shared_ptr<HeldConv> held;
+    id<MTLTexture> held_tex = nil;
+    bool keep_held = false;
     id<MTLTexture> rec_color = nil, rec_depth = nil;  // the attachments of rec_enc when it is a draw pass (nil for the other passes)
     // What record_batch bound on rec_enc (#282): a draw call sets only what differs from the one before it. Cleared when the encoder ends (end_encoders) and when a load or
     // conversion joins the draw pass (draw_enc), which sets state of its own. Objects are compared by pointer (nil: unknown), the rest only while `valid`.
@@ -818,6 +826,7 @@ struct Draws {
         bool alpha_key = false, fixed = false;  // the fixed-function blend depends on the vertices' alpha (alpha_bound), and what it was
         std::uint32_t tex_alpha = 0;
         int fetch_why = -1;  // the run's first reason for the framebuffer fetch (kFetchWhy), -1 without it; PS2_HW_ETIME only
+        bool overwrites = false;  // what its draws write does not depend on what they draw over (draw_metal's overwrites_setup, #303)
     } run;
     std::uint64_t epoch = 0;  // bumped by every hwdraw event other than a primitive the Metal path drew
     // The palette scratch atlas and the deferred strips (#90, step 3). The colour-tile loop draws, per tile, a 64x32 palette scratch (48 sprites reading the scene tile through a
@@ -1053,6 +1062,8 @@ SrcUniforms src_of(const Target &t);
 void source_textures(const SrcUniforms *src, const __strong id<MTLTexture> *tex, __unsafe_unretained id<MTLTexture> out[9]);
 void bind_sources(id<MTLRenderCommandEncoder> enc, const SrcUniforms *src, const __strong id<MTLTexture> *tex);
 int layout_class(const Target &t);
+void held_cover(id<MTLTexture> color, const Rect &r);
+void held_release();
 
 // Defined in draw_textures.mm.
 std::uint64_t mix(std::uint64_t h, std::uint64_t v);

@@ -824,6 +824,7 @@ struct ConvPer {
     ConvArgs a{};
     __strong id<MTLTexture> tex = nil;
     std::vector<MTLScissorRect> rects;
+    std::vector<Rect> gs;  // the same rectangles in GS pixels (a page each), for a held conversion (#303)
     std::shared_ptr<std::vector<std::uint32_t>> hb;  // the MSL's high-byte buffer (Conv::hi)
 };
 
@@ -907,6 +908,126 @@ void tail_conv_add(std::vector<ConvPer> outside, id<MTLTexture> ttex) {
     D.tail.push_back([v, ttex] { record_conv(*v, 1, ttex, nil, nil, false); });
 }
 
+// ---- Held conversions (#303) ----
+//
+// GT4's race keeps its Z buffer in the memory of the display buffer it draws next: each frame the CT16 display buffer's pages belong to the Z24 target when the scene is copied
+// into them by 20 sprites 32 GS pixels wide, and the first sprite to reach a page had it converted whole from Z (through GS addresses), for the next sprites to overwrite.
+// So a conversion into the colour target of the draw being prepared is held back instead of recorded, while the draws after it into that target are ones whose result does not
+// depend on what they draw over (`overwrites` in draw_metal: a sprite with one variant and every channel written, no blend, no test that can fail, no scanline mask, nothing read
+// from its target). The GS pixels of each page those draws cover are counted, and when the hold ends only the rest of each page is converted; a covered page not at all.
+// Where the conversion is recorded then no longer matters: it writes only pixels none of those draws wrote, and reads owners none of them wrote (they draw into the held texture
+// alone, with no depth attachment). So their batches are recorded as they come (each copy sprite reads its own pages of the scene: a batch each), and the hold ends at the first
+// other work: a draw that does not overwrite or goes elsewhere, a blit, another pass, a submit (flush_batch, unless `keep_held`). A conversion into another target that neither
+// reads the held texture nor writes one the hold reads keeps it (convert_pages): the copy's first sprite converts a page of the scene it reads.
+// Above 1x a sprite covers whole GS pixel blocks (MSL `vs`) and the rest of a page is converted over the same blocks (conv_edge), so every target pixel is written by one of them.
+struct HeldConv {
+    struct Cell {
+        Rect r;  // the page in the target, GS pixels
+        std::uint32_t n = 0;  // GS pixels covered
+        std::uint64_t rows[64];  // covered pixels, a row per word (bit x - r.x0)
+    };
+    std::vector<ConvPer> per;
+    std::vector<Cell> cells;  // per[0].gs, per[1].gs, ... in order (storage kept from frame to frame)
+};
+
+// The first target pixel of GS pixel v at scale s: the one whose centre is in it.
+static std::uint32_t conv_edge(std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); }
+
+// Holds `per` (a conversion into `ttex`, the draw's colour target), or adds it to the conversion held for that texture.
+static void hold_conv(std::vector<ConvPer> per, id<MTLTexture> ttex) {
+    Draws &D = *g;
+    if (D.held_tex != ttex) {
+        flush_batch("page load or conversion");  // what draw_enc did; a conversion held for another texture is recorded there too
+        if (!D.held) D.held = std::make_shared<HeldConv>();
+        D.held->per.clear();
+        D.held->cells.clear();
+        D.held_tex = ttex;
+    }
+    HeldConv &H = *D.held;
+    for (ConvPer &u : per) {
+        for (const Rect &r : u.gs) {
+            HeldConv::Cell &c = H.cells.emplace_back();
+            c.r = r;
+            std::memset(c.rows, 0, sizeof c.rows);
+        }
+        H.per.push_back(std::move(u));
+    }
+    ++D.totals.x_conv_held;
+}
+
+void held_cover(id<MTLTexture> color, const Rect &r) {
+    Draws &D = *g;
+    if (!D.held_tex || D.held_tex != color) return;
+    for (HeldConv::Cell &c : D.held->cells) {
+        const int x0 = std::max(r.x0, c.r.x0), x1 = std::min(r.x1, c.r.x1), y0 = std::max(r.y0, c.r.y0), y1 = std::min(r.y1, c.r.y1);
+        if (x1 < x0 || y1 < y0 || c.n == static_cast<std::uint32_t>(c.r.w() * c.r.h())) continue;
+        const int wd = x1 - x0 + 1;
+        const std::uint64_t row = (wd >= 64 ? ~0ull : (1ull << wd) - 1) << (x0 - c.r.x0);
+        for (int y = y0; y <= y1; ++y) {
+            std::uint64_t &w = c.rows[y - c.r.y0];
+            c.n += static_cast<std::uint32_t>(std::popcount(row & ~w));
+            w |= row;
+        }
+    }
+}
+
+// Records the held conversion over what the draws since did not cover: a page they did not touch whole, one they covered not at all, and of the others each run of uncovered
+// pixels in a row, over the rows that have the same runs. Called by flush_batch, with the batch kept back.
+void held_release() {
+    Draws &D = *g;
+    if (!D.held_tex) return;
+    id<MTLTexture> ttex = D.held_tex;
+    D.held_tex = nil;
+    HeldConv &H = *D.held;
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    const std::uint32_t tw = static_cast<std::uint32_t>(ttex.width), th = static_cast<std::uint32_t>(ttex.height);
+    std::vector<ConvPer> left;
+    std::size_t k = 0;
+    for (ConvPer &u : H.per) {
+        std::vector<MTLScissorRect> rects;
+        for (std::size_t j = 0; j < u.rects.size(); ++j, ++k) {
+            const HeldConv::Cell &c = H.cells[k];
+            const int w = c.r.w(), h = c.r.h();
+            if (c.n == 0) {
+                rects.push_back(u.rects[j]);
+                continue;
+            }
+            if (c.n == static_cast<std::uint32_t>(w * h)) {
+                ++D.totals.x_conv_dropped;
+                continue;
+            }
+            ++D.totals.x_conv_partial;
+            const std::uint64_t all = w >= 64 ? ~0ull : (1ull << w) - 1;
+            for (int y = 0; y < h;) {
+                int y1 = y;
+                while (y1 + 1 < h && c.rows[y1 + 1] == c.rows[y]) ++y1;
+                const std::uint64_t open = ~c.rows[y] & all;
+                for (int x = 0; x < w;) {
+                    if (!((open >> x) & 1u)) {
+                        ++x;
+                        continue;
+                    }
+                    int x1 = x;
+                    while (x1 + 1 < w && ((open >> (x1 + 1)) & 1u)) ++x1;
+                    const auto gx = [&](int v) { return static_cast<std::uint32_t>(c.r.x0 + v); };
+                    const auto gy = [&](int v) { return static_cast<std::uint32_t>(c.r.y0 + v); };
+                    const std::uint32_t X0 = conv_edge(gx(x), sx), Y0 = conv_edge(gy(y), sy), X1 = std::min(conv_edge(gx(x1 + 1), sx), tw),
+                                        Y1 = std::min(conv_edge(gy(y1 + 1), sy), th);
+                    if (X1 > X0 && Y1 > Y0) rects.push_back(MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0});
+                    x = x1 + 1;
+                }
+                y = y1 + 1;
+            }
+        }
+        if (rects.empty()) continue;
+        u.rects = std::move(rects);
+        left.push_back(std::move(u));
+    }
+    H.per.clear();
+    H.cells.clear();
+    if (!left.empty()) record_conv(left, 0, ttex, nil, nil, false);
+}
+
 void convert_pages(Target &t, const PageSet &pages) {
     Draws &D = *g;
     Totals &T = D.totals;
@@ -937,6 +1058,9 @@ void convert_pages(Target &t, const PageSet &pages) {
     std::vector<ConvPer> per, outside;  // outside: rectangles of an in-pass conversion that the strips' colour attachment does not reach
     std::vector<std::uint32_t> runs;  // the first block of each logical page written (only a deferred conversion marks them)
     const std::uint32_t cw = zpass ? static_cast<std::uint32_t>(D.hint_color.width) : 0, ch = zpass ? static_cast<std::uint32_t>(D.hint_color.height) : 0;
+    // Held back while the draw and those after it overwrite the pages (#303): a colour target the draw being prepared draws into without a depth attachment, recorded now.
+    const bool hold = kind == 0 && !D.defer_ctx && !D.hint_depth && !D.hint_atlas && D.hint_color == t.tex && pw == 64 && ph <= 64 && !checked_run() && !D.options.check_targets &&
+                      D.options.pipelines != Options::Pipelines::Compare;
     for (Target *o : owners) {
         ConvPer u;
         for (SrcUniforms &s : u.w.src) s = {0, 0, 0, 1, 1, 1.0f, 1.0f, 0, 0};
@@ -965,13 +1089,14 @@ void convert_pages(Target &t, const PageSet &pages) {
         hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
             if (!pages.test(p) || D.owner[p] != o) return;
             const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph, x1 = std::min(x0 + pw, t.w1) - 1, y1 = std::min(y0 + ph, t.h1) - 1;
-            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
-            const std::uint32_t X0 = lo(x0, sx), Y0 = lo(y0, sy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
-                                Y1 = std::min<std::uint32_t>(lo(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+            const std::uint32_t X0 = conv_edge(x0, sx), Y0 = conv_edge(y0, sy);
+            const std::uint32_t X1 = std::min<std::uint32_t>(conv_edge(x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
+                                Y1 = std::min<std::uint32_t>(conv_edge(y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
             if (X1 <= X0 || Y1 <= Y0) return;
             const MTLScissorRect rc{X0, Y0, X1 - X0, Y1 - Y0};
-            (zpass && (X1 > cw || Y1 > ch) ? away : u).rects.push_back(rc);
+            ConvPer &to = zpass && (X1 > cw || Y1 > ch) ? away : u;
+            to.rects.push_back(rc);
+            if (hold) to.gs.push_back(Rect{static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1), static_cast<int>(y1)});
             runs.push_back(t.bp + 32u * logical);
             ++n;
         });
@@ -997,8 +1122,17 @@ void convert_pages(Target &t, const PageSet &pages) {
             record_conv(per, 1, ttex, nil, hint_color, true);
             if (!outside.empty()) tail_conv_add(outside, ttex);
         });
+    } else if (hold) {
+        hold_conv(std::move(per), ttex);
     } else {
+        // While a conversion is held (#303), one into another target that does not read the held texture, and writes none the held conversion reads, keeps it held.
+        bool keep = D.held_tex && ttex != D.held_tex && !(kind == 2 && hint_depth == ttex && hint_color == D.held_tex);  // (nor a pass over it: record_conv)
+        for (const ConvPer &u : per) keep = keep && u.tex != D.held_tex;
+        if (keep)
+            for (const ConvPer &u : D.held->per) keep = keep && u.tex != ttex;
+        D.keep_held = keep;
         record_conv(per, kind, ttex, hint_depth, hint_color, false);
+        D.keep_held = false;
     }
 }
 

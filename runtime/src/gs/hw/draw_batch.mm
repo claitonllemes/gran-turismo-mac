@@ -185,9 +185,16 @@ void record_batch(Draws::Batch &b) {
     }
 }
 
-// Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3).
+// Records the pending batch, or, when it is a strip of the colour-tile loop, queues it behind the others (#90, step 3). A held conversion (#303) is recorded first, batch or
+// not, unless the caller keeps it held.
 void flush_batch(const char *why) {
-    if (!g || !g->batch.prims || g->recording) return;  // (record_batch's stage_alloc flushes: the batch being recorded is already out of the way)
+    if (!g || g->recording) return;  // (record_batch's stage_alloc flushes: the batch being recorded is already out of the way)
+    if (g->held_tex && !g->keep_held) {
+        g->recording = true;  // the batch waits behind it (record_conv's draw_enc and stage_alloc flush)
+        held_release();
+        g->recording = false;
+    }
+    if (!g->batch.prims) return;
     if (g_batch_census) ++g->flushes[why];
     g->run.live = false;
     Draws::Batch &B = g->batch;

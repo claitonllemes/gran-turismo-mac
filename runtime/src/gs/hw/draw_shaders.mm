@@ -67,6 +67,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
               kFlagSnap0 = 1u << 19,         // the ubershader's kSnap0 (#299)
               kFlagGsTexels = 1u << 21,   // a reduction (#156): an in-place read above 1x takes GS texels at their centres, as at 1x, not the target's own pixels
               kFlagColor32 = 1u << 22,    // PS2_HW_COLOR32 (#145): a CT16 display buffer keeps 8 bits per colour channel, without the dither or the 5-bit truncation
+              kFlagCopy = 1u << 23,       // a 1:1 copy from a target read in place (#303): target pixel X reads the source's pixel X (copy_texel)
               kFlagEmuFixed = 1u << 17;   // the ubershader rounds the blend as the fixed-function blend of the key's specialised pipeline does (so the swap changes nothing)
 
 // The discrete state of the draw, resolved once per function: the function constants in a specialised pipeline (so the compiler folds every branch on it) or the
@@ -455,6 +456,16 @@ inline int4 direct_sample(float u, float v, constant Draw &d, St s, thread const
     return int4(clamp(top + (bottom - top) * f.y + 0.5, 0.0, 255.0));
 }
 
+// kFlagCopy (#303): a point-sampled sprite reading a target in place at the target's scale, whose texel for GS pixel x is x on both axes (the UVs step by one texel per GS
+// pixel, and their offset and the texture's place in the target cancel, inside the texture: the host checks). direct_px then reads the pixel under the fragment: GS pixel x is
+// floor((X + 0.5) / s) for target pixel X, the texel is x, and the pixel of the texel at X's place in it is X. Read here without the UV arithmetic (0.22 ms of Tokyo's display
+// buffer pass at 2.5x).
+inline int4 copy_texel(float2 pos, constant Draw &d, thread const Mem &m) {
+    constant Src &c = m.w->src[0];
+    const int2 q = int2(pos) - int2(int(d.sox), int(d.soy)) - int2(c.ox, c.oy);
+    return int4(rgba_bytes(texel_of(m, src_texel(m, 0u, uint2(clamp(q, int2(0), int2(int(c.w) - 1, int(c.h) - 1)))))));
+}
+
 // The GS's point and bilinear rules, as the CPU renderer does them. A point sample is the texel under (u, v); the interpolated u of a 1:1 sprite
 // lands within a few millionths of the integer, so a 256th is added before the floor (a texel boundary is not decided finer than that).
 inline int4 tex_sample(texture2d<uint> tex, float u, float v, constant Draw &d, St s, thread const Mem &m) {
@@ -570,7 +581,10 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
     float4 gcolor = in.color;
     float gfog = in.fog;
     const bool snap0 = kUber ? (d.flags & kFlagSnap0) != 0 : kSnap0;
-    if (!snap0 || (d.flags & kFlagSpritePoint)) {
+    // A 1:1 copy (kFlagCopy) reads no UV, and a sprite's colour and fog are flat: the block moves nothing it uses. Only an in-place read can be one, so a specialised
+    // pipeline of any other kTsrc has no copy path at all (as a uniform test in every pipeline it cost Tokyo's scene pass 0.4 ms at 5x).
+    const bool copy = s.tme && s.tsrc == 3u && (d.flags & kFlagCopy) != 0u;
+    if ((!snap0 || (d.flags & kFlagSpritePoint)) && !copy) {
         const float2 gpix = in.position.xy / float2(d.sx, d.sy);
         const float2 centre = (floor(gpix) + 0.5 - gpix) * float2(d.sx, d.sy);   // target pixels from the fragment centre to the GS pixel's centre
         const float3 sx3 = dfdx(in.stq), sy3 = dfdy(in.stq);
@@ -630,7 +644,10 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             ru = in.stq.x / rq * float(d.texw);
             rv = in.stq.y / rq * float(d.texh);
         }
-        const int4 t = s.mip ? tex_sample_mip(tex, u, v, lq, d, s, m) : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m) : tex_sample(tex, u, v, d, s, m);
+        const int4 t = copy         ? copy_texel(in.position.xy, d, m)
+                       : s.mip        ? tex_sample_mip(tex, u, v, lq, d, s, m)
+                       : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m)
+                                      : tex_sample(tex, u, v, d, s, m);
         if (s.tfx == 0) {
             r = clamp255((t.r * r) >> 7);
             g = clamp255((t.g * g) >> 7);

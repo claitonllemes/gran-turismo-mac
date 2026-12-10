@@ -80,6 +80,16 @@ Rect draw_rect(const Cfg &c, const Vertex *v, int nverts) {
     return r;
 }
 
+// The GS pixels a sprite draws, within r (#303): those whose centres lie in [min, max) on each axis. At any scale it draws their blocks of target pixels and no more (MSL
+// `vs`: at 1x its edges are the vertices, above 1x the edges of those GS pixels), the blocks a page conversion's scissor is made of.
+static Rect sprite_cells(const Cfg &c, const Vertex *v, const Rect &r) {
+    const auto ceil16 = [](std::int64_t a) { return static_cast<int>(-((-a) >> 4)); };
+    const std::int64_t x0 = static_cast<std::int64_t>(v[0].x) - c.ofx, x1 = static_cast<std::int64_t>(v[1].x) - c.ofx, y0 = static_cast<std::int64_t>(v[0].y) - c.ofy,
+                       y1 = static_cast<std::int64_t>(v[1].y) - c.ofy;
+    return Rect{std::max(ceil16(std::min(x0, x1)), r.x0), std::max(ceil16(std::min(y0, y1)), r.y0), std::min(ceil16(std::max(x0, x1)) - 1, r.x1),
+                std::min(ceil16(std::max(y0, y1)) - 1, r.y1)};
+}
+
 // The pages a draw left to the CPU renderer can write (its frame and, with a Z write, its Z buffer over the rectangle): GS memory's again (#80).
 void cpu_draw(const State &st, const Vertex *v, int count) {
     const Cfg c = decode(st);
@@ -572,6 +582,31 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             keys[vi] = k;
             seen[vi] = &note_key(k);
         }
+        // What the draw writes does not depend on what it draws over (#303: it can cover the pages of a held conversion): a sprite with one variant, every channel written, no
+        // blend, no test that can fail, no scanline mask, nothing read from its target.
+        const bool overwrites_setup = c.prim == 6 && nvar == 1 && !c.zte && !c.abe && !c.date && !(c.ate && c.atst != 1) && c.scanmsk < 2 && c.fbmsk == 0 && fclass != 1 &&
+                                      !keys[0].fetch && !rt.atlas && !defer_this && plan.copies.empty() && !p.checked;
+        const Rect cells = overwrites_setup ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1};
+        const bool overwrites = !cells.empty();
+        // A 1:1 copy from a target read in place (#303, kFlagCopy): a point-sampled FST sprite at the target's scale whose UVs step by one texel per GS pixel on both axes,
+        // so that GS pixel x reads texel x + du (the shader's floor(u + 1/256) of u = x + (U0 - X0) / 16), du cancels the texture's place in the target (View dx, dy), and
+        // every texel it reads is one wrap_coord leaves where it is (REPEAT and CLAMP: inside the texture; REGION_CLAMP: inside the region).
+        bool copy = false;
+        const auto kept = [](int lo, int hi, int mode, std::uint32_t log2, std::uint32_t mn, std::uint32_t mx) {
+            if (mode == 2) return lo >= static_cast<int>(mn) && hi <= static_cast<int>(mx);
+            return mode < 2 && lo >= 0 && hi < (1 << log2);
+        };
+        if (c.prim == 6 && c.tme && c.fst && !c.bilinear && !c.mxl && plan.tsrc == 3u && plan.view.src[0].sx == static_cast<float>(sx) &&
+            plan.view.src[0].sy == static_cast<float>(sy)) {
+            const std::int64_t x0 = static_cast<std::int64_t>(v[0].x) - c.ofx, y0 = static_cast<std::int64_t>(v[0].y) - c.ofy, x1 = static_cast<std::int64_t>(v[1].x) - c.ofx,
+                               y1 = static_cast<std::int64_t>(v[1].y) - c.ofy, u0 = v[0].u, v0 = v[0].v, u1 = v[1].u, v1 = v[1].v;  // sixteenths
+            const Rect drawn = sprite_cells(c, v, r);
+            if (x1 != x0 && y1 != y0 && u1 - u0 == x1 - x0 && v1 - v0 == y1 - y0 && !drawn.empty()) {
+                const int du = static_cast<int>((u0 - x0) >> 4), dv = static_cast<int>((v0 - y0) >> 4);  // floor
+                copy = du + plan.view.dx == 0 && dv + plan.view.dy == 0 && kept(drawn.x0 + du, drawn.x1 + du, c.wms, c.tw, c.minu, c.maxu) &&
+                       kept(drawn.y0 + dv, drawn.y1 + dv, c.wmt, c.th, c.minv, c.maxv);
+            }
+        }
 
         // `how`: which pipelines draw the primitive. Auto is the configured mode: the specialised pipeline when it is ready, else the ubershader (async); the specialised one built on
         // this thread (sync); the ubershader only (uber).
@@ -628,7 +663,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           (z32 && var.zwrite ? kFlagZwrite : 0u) | (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) |
                           (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) | (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) |
                           ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u) |
-                          (snap0 ? kFlagSnap0 : 0u);
+                          (snap0 ? kFlagSnap0 : 0u) | (copy ? kFlagCopy : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
@@ -646,6 +681,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 const std::uint32_t per = static_cast<std::uint32_t>(nverts);
                 id<MTLTexture> bcolor = rt.atlas ? D.atlas.tex : color.tex;
                 const double vw = color.tex.width, vh = color.tex.height;
+                if (D.held_tex && !(overwrites && bcolor == D.held_tex)) flush_batch("held conversion");  // what the draw sees of its target is converted first (#303)
                 const bool same = B.prims && B.color == bcolor && B.ox == rt.ox && B.oy == rt.oy && B.vw == vw && B.vh == vh && B.defer == defer_this &&
                                   B.depth == (depth ? zt->tex : nil) && B.zsrc == zsrc && B.tex == ttex && B.pso == pso_a && B.dstate == ds_a && B.per == per && B.mgx == mgx &&
                                   B.mgy == mgy && B.sc[0] == sc_x0 && B.sc[1] == sc_y0 && B.sc[2] == sc_x1 - sc_x0 && B.sc[3] == sc_y1 - sc_y0 && B.srcs[0] == plan.srcs[0] &&
@@ -658,7 +694,11 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                     if (g_batch_census && B.prims)
                         batch_why(B, bcolor, rt.ox, rt.oy, vw, vh, defer_this, depth ? zt->tex : nil, zsrc, ttex, pso_a, ds_a, per, mgx, mgy, sc_x0, sc_y0, sc_x1 - sc_x0,
                                   sc_y1 - sc_y0, plan, va, pair, pso, ds, v);
-                    flush_batch("state");
+                    if (B.prims) {
+                        D.keep_held = overwrites && bcolor == D.held_tex;  // the next batch of draws that overwrite the held conversion's target (#303)
+                        flush_batch("state");
+                        D.keep_held = false;
+                    }
                     B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso_a, B.dstate = ds_a, B.per = per;
                     B.two = pair, B.pso2 = pair ? pso : nil, B.dstate2 = pair ? ds : nil;
                     if (pair) B.v2 = v;
@@ -671,6 +711,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                     if (plan.has_clut) std::memcpy(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4);
                 }
                 B.verts.insert(B.verts.end(), ring, ring + nverts);
+                if (D.held_tex) held_cover(bcolor, cells);
                 ++B.prims;
                 ++D.cur.draws;
                 px_note(c, r, fetch_why);
@@ -774,6 +815,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         R.tex_alpha = tex ? tex->max_alpha : c.tme ? 255u : 0u;
         R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
         R.fetch_why = fetch_why;
+        R.overwrites = overwrites_setup;
     }
     return true;
 }
@@ -801,6 +843,8 @@ bool draw_fast(const Vertex *v, int count) {
     }
     Target &color = *R.color;
     Target *zt = R.zt;
+    const Rect cells = D.held_tex && R.overwrites ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1};
+    if (D.held_tex && (cells.empty() || color.tex != D.held_tex)) return false;  // the full path records the held conversion first (#303)
     // target_for would grow a target the rectangle reaches past.
     const auto fits = [&](const Target &t) {
         std::uint32_t pw, ph;
@@ -852,6 +896,7 @@ bool draw_fast(const Vertex *v, int count) {
     }
     ++B.prims;
     ++D.cur.draws;
+    if (D.held_tex) held_cover(color.tex, cells);
     px_note(c, r, R.fetch_why);
     if (B.two) ++D.cur.draws, px_note(c, r, R.fetch_why);  // the fail variant's draw (#124)
     Totals &T = D.totals;

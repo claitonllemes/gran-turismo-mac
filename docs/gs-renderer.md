@@ -156,6 +156,10 @@ Measuring traps:
   (`hwdraw::transfer` at TRXDIR, `hwdraw::memory_loaded` on state load or reset). Pages a draw touches that its target
   does not hold are loaded from GS memory at the scale (`load_pages`); pages another target owns are converted on the
   GPU (`convert_pages`).
+- Held conversions (#303, `hold_conv`): a conversion into the colour target of the draw being prepared waits while
+  the draws after it only overwrite (`overwrites`: a sprite, no blend, mask, test or fetch); at the next other work
+  (`flush_batch`) only the GS pixels they left are converted. GT4's race keeps its Z buffer in the next display
+  buffer's memory, so the scene copy no longer converts the display buffer from Z first.
 - Write-back (`write_back`, `back_at`): owned pages go back to GS memory at 1x, each GS pixel from the target pixel at
   its centre (the inverse of `load_pages`), in GS formats. A state save writes every page back first, so a state is
   1x GS memory and loads at any scale and in any renderer. The owner keeps the pages (`Draws::synced`).
@@ -198,6 +202,10 @@ Measuring traps:
 - In-place reads above 1x have a texel per target pixel, so they take no `kFlagSpritePoint`; the snap stops at the
   last GS pixel the sprite draws (`cells`, #125). A texel moved by the GS clamp or wrap is read only at pixels whose
   centres are in it (#131).
+- A 1:1 in-place copy (#303, `kFlagCopy`): a point FST sprite whose texel for GS pixel x is x (UV step 1, offset and
+  the texture's place in the target cancel, wrap leaves it) reads the source pixel under the fragment and skips the
+  UV arithmetic and the snap (`copy_texel`), gated on `kTsrc` 3 so other pipelines fold it out (as a plain uniform
+  test it cost Tokyo's scene pass 0.4 ms at 5x). With the held conversions: Tokyo's display pass 0.75 -> 0.46 ms at 2.5x.
 - Mipmaps (#73): LOD per PS2 pixel (Q carried to the integer GS pixel with screen derivatives); MMIN 2/4 round the LOD
   (decided, the GS manual is silent); levels from MIPTBP1/2, clamped to MXL; `kMip` is a function constant. Levels
   that do not halve stay on the CPU renderer. MTBA is not implemented: GT4 never sets it.

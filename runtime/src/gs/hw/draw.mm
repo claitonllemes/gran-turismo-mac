@@ -1167,8 +1167,9 @@ int finish() {
         std::fprintf(
             stderr,
             "[hw] pages a draw needs that another target owns (#81): %llu converted on the GPU in %llu passes, %llu of them from a target with the same layout (read at the scale); "
-            "%llu converted from a Z24 target with GS memory's byte above its 24 bits (#101); %llu textures and %llu CLUT entries over a Z24 target's pages\n",
-            u(T.x_conv_pages), u(T.x_conv_passes), u(T.x_conv_same), u(T.x_z24_pages), u(T.x_z24_tex), u(T.x_z24_clut));
+            "%llu converted from a Z24 target with GS memory's byte above its 24 bits (#101); %llu textures and %llu CLUT entries over a Z24 target's pages; %llu conversions held "
+            "while the draws after them overwrote their pages, %llu pages not converted because they did, %llu converted in part (#303)\n",
+            u(T.x_conv_pages), u(T.x_conv_passes), u(T.x_conv_same), u(T.x_z24_pages), u(T.x_z24_tex), u(T.x_z24_clut), u(T.x_conv_held), u(T.x_conv_dropped), u(T.x_conv_partial));
         named(T.x_conv_kinds, true);
         std::fprintf(
             stderr,
