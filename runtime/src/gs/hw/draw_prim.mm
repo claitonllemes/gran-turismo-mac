@@ -663,8 +663,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 if (p.checked || D.options.check_targets || (nvar > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
                     flush_batch("checked, unpaired variant, region copy or full");
                 if (D.early_calls && D.since_commit >= D.early_calls) {
-                    if (g_batch_census) ++D.flushes["early commit"];
-                    submit(false);
+                    D.early_due = true;  // committed where the open pass ends (#298)
                 }
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next

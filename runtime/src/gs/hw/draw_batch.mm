@@ -121,6 +121,7 @@ static void bind_variant(id<MTLRenderCommandEncoder> enc, Draws::Bound &k, const
 // from the batch before is not set again (#282, `Draws::Bound`).
 void record_batch(Draws::Batch &b) {
     Draws &D = *g;
+    if (D.early_due && !(D.rec_enc && D.rec_color == b.color && D.rec_depth == b.depth)) submit(false);  // a due early commit, where the open pass ends (#298)
     const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
     std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);

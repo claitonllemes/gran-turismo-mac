@@ -732,12 +732,14 @@ struct Draws {
     FrameRec cur{};
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
     // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
-    // Committing at the next pass break instead of in the middle of a pass was tried (#109): passes 97.6 -> 77.6 per frame in the grid, command buffers 31 -> 14, but GPU busy 13.8 -> 14.1 ms
-    // (grid) and 12.1 -> 16.2 ms (race), first start to last end 22.7 -> 23.9 and 20.1 -> 26.2 ms: the early, small command buffers are what keeps the GPU fed. Not kept.
+    // A commit that comes due waits for the next break of the open pass (`early_due`, #298): one in the middle of a pass splits it, and the scene pass reopens loading its whole
+    // colour and depth again. Tokyo R246 at 2.5x: scene passes 43.7 -> 14.0 per frame, command buffers 33.9 -> 6.5, their fragment time 7.05 -> 5.98 ms (3.25x 7.62 -> 6.54,
+    // 5x 13.47 -> 13.17; New York 2.5x 5.79 -> 5.34). #109 tried the same and judged it by GPU busy, which follows the GPU clock (#237).
     // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
     // Headless GPU busy falls as commits get more frequent, but through the GPU's clock, not less work (#237, Tokyo R246 at 2.5x with pairs in groups: 40 / 24 / 16 give
     // 8.7 / 7.6 / 6.5 ms busy in 34 / 54 / 74 command buffers, and the colour-only scene passes, the same work in all three, 2.66 / 2.20 / 1.75 ms of fragment time). Kept 40.
     std::uint64_t since_commit = 0, early_calls = 40;
+    bool early_due = false;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
     // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
     // a committed buffer waits for that buffer only, and reads on `back_queue`: the work queued after it keeps running. Buffers kSlots behind the open one are complete (the

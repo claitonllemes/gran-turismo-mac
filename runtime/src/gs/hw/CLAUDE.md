@@ -36,8 +36,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
 ## Before optimising
 
 - GPU time follows fragment work in scene passes and chains of small dependent passes. Draw calls, command-buffer
-  splits, early commits and slots in flight were each cut with no GPU gain (#91, #107, #109, #237). A pass costs ~20 us
-  fixed: count passes only where they form a chain.
+  splits and slots in flight were each cut with no GPU gain (#91, #107, #237). A pass costs ~20 us fixed: count passes
+  only where they form a chain. A split scene pass costs far more (#298): never end it for a commit.
 - Fewer sync points save nothing while one remains: compare ms per frame, not wait counts (#101, #102).
 - Headless GPU busy follows the GPU clock (DVFS): compare the same passes' fragment time, not busy (#237). Replay
   medians are noisy; use headless game runs from a state (#129).

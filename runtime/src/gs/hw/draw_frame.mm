@@ -86,6 +86,7 @@ void submit(bool wait_done) {
     D.brk[4] += D.rec_color != nil;
     end_encoders();
     D.since_commit = 0;
+    D.early_due = false;
     if (D.up_cb) {
         // Ahead of the frame's own command buffer: the queue runs them in commit order.
         if (D.up_blit) [D.up_blit endEncoding], D.up_blit = nil;
@@ -184,6 +185,7 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why) {
     Draws &D = *g;
     flush_batch(why);
     if (D.rec_blit) return D.rec_blit;
+    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[2] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -258,6 +260,7 @@ id<MTLComputeCommandEncoder> comp_enc() {
     Draws &D = *g;
     flush_batch("compute");
     if (D.rec_comp) return D.rec_comp;
+    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -279,6 +282,7 @@ id<MTLComputeCommandEncoder> comp_enc() {
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
     Draws &D = *g;
     flush_batch("other pass");
+    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -322,6 +326,7 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
 // Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
 id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
     flush_batch("page load or conversion");
+    if (g->early_due && !(g->rec_enc && g->rec_color == color && g->rec_depth == depth)) submit(false);  // (#298) only where the open pass ends
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(color, depth);
     g->bound.clear();  // the caller sets state of its own (#282)
     return enc;

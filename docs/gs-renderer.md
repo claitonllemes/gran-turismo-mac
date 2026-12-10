@@ -52,9 +52,10 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 
 ### What decides speed (read before optimising)
 
-- Draw calls, command-buffer splits, early commits and slots in flight were each cut without moving GPU time (#91,
-  #107, #109, #237). What GPU time follows is fragment work in the scene passes and chains of small dependent passes
-  (#110, #111). A pass costs ~20 us fixed; count passes only where they form a chain.
+- Draw calls, command-buffer splits and slots in flight were each cut without moving GPU time (#91, #107, #237). What
+  GPU time follows is fragment work in the scene passes and chains of small dependent passes (#110, #111). A pass
+  costs ~20 us fixed; count passes only where they form a chain. A split of a scene pass costs far more: early
+  commits in the middle of the scene pass cost Tokyo ~1.1 ms of fragment time a frame at 2.5x and 3.25x (#298).
 - Fewer GPU sync points save nothing while one remains: measure ms per frame, not wait counts (#101, #102).
 - Taking the scanline-mask discard out of pipelines without SCANMSK (#280, kept) did not move scene-pass fragment
   time: 61% of the scene buffer's pixels are alpha-tested (their discard stays) and a third blend.
@@ -213,7 +214,8 @@ Measuring traps:
 ### Frame recording and batching (#86, #91, #99, #103, #124, #237)
 
 - A frame's work goes into command buffers committed at vblank, by `wait()` (which commits first so queue order
-  holds) or early every 40 draw calls (`early_calls`, `PS2_HW_EARLY`); never waited for, at most 3 in flight
+  holds) or early once 40 draw calls are recorded (`early_calls`, `PS2_HW_EARLY`), at the next break of the open pass
+  (`early_due`, #298: never in the middle of the scene pass); never waited for, at most 3 in flight
   (`Draws::inflight`). CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
   (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
 - Consecutive draws into the same colour and depth attachments share a render pass; page loads and conversions into
@@ -296,7 +298,8 @@ Measuring traps:
 
 ### Tried and not kept
 
-- More early commits or command buffers in flight (#107), commits only at pass breaks (#109): no GPU gain.
+- More early commits or command buffers in flight (#107): no GPU gain. Commits only at pass breaks (#109) was judged
+  by GPU busy and dropped; re-measured on fragment spans it is kept (#298).
 - Merging host uploads into the owner of a partly written page (#114): correct, but cost more than it saved; code
   removed in #234.
 - Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.
