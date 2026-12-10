@@ -353,7 +353,7 @@ void load_pages(Target &t, const PageSet &all, bool count) {
                         continue;
                     }
                     if (!enc) {
-                        enc = draw_enc(colour, nil);
+                        enc = draw_enc(colour, nil, "Z strips");
                         [enc setViewport:MTLViewport{0.0, 0.0, double(cw), double(ch), 0.0, 1.0}];
                         [enc setDepthClipMode:MTLDepthClipModeClamp];
                         [enc setRenderPipelineState:D.load_pso_zi];
@@ -446,10 +446,10 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     id<MTLRenderCommandEncoder> enc;
     id<MTLRenderPipelineState> pso = D.load_pso[kind];
     if (kind == 0) {
-        enc = draw_enc(t.tex, D.hint_depth);
+        enc = draw_enc(t.tex, D.hint_depth, "pages");
         if (D.hint_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
     } else if (kind == 2 && D.hint_depth == t.tex && D.hint_color) {
-        enc = draw_enc(D.hint_color, t.tex);  // the draw's own depth target: its pass has both attachments
+        enc = draw_enc(D.hint_color, t.tex, "pages");  // the draw's own depth target: its pass has both attachments
         pso = D.load_pso_z;
     } else {
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -843,16 +843,16 @@ void record_conv(const std::vector<ConvPer> &per, int kind, id<MTLTexture> ttex,
         id<MTLRenderPipelineState> pso = D.conv_pso[kind];
         double vw = ttex.width, vh = ttex.height;
         if (strip_pass) {
-            enc = draw_enc(hint_color, nil);
+            enc = draw_enc(hint_color, nil, "Z32 conversion");
             pso = D.conv_pso_zi;
             vw = hint_color.width, vh = hint_color.height;
             [enc setFragmentTexture:ttex atIndex:0];
             wrote(ttex);  // written by the shader (#105)
         } else if (kind == 0) {
-            enc = draw_enc(ttex, hint_depth);
+            enc = draw_enc(ttex, hint_depth, "conversion");
             if (hint_depth) pso = D.conv_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
         } else if (kind == 2 && hint_depth == ttex && hint_color) {
-            enc = draw_enc(hint_color, ttex);
+            enc = draw_enc(hint_color, ttex, "conversion");
             pso = D.conv_pso_z;
         } else {
             MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];

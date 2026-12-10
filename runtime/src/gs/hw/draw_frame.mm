@@ -239,6 +239,20 @@ std::uint64_t attachment_bytes(MTLRenderPassDescriptor *pass, bool load) {
     return n;
 }
 
+// The GS buffer a texture holds, for the PS2_HW_ETIME table's draw-pass rows (#301): " fbp 0D2 psm 0" (" zbp" for depth), " atlas", or nothing.
+std::string target_name(id<MTLTexture> tex) {
+    Draws &D = *g;
+    if (!tex) return "";
+    if (tex == D.atlas.tex) return " atlas";
+    for (const Target *t : D.all)
+        if (t->tex == tex) {
+            char b[40];
+            std::snprintf(b, sizeof b, " %s %03X psm %X", t->depth ? "zbp" : "fbp", t->bp >> 5, t->psm);
+            return b;
+        }
+    return "";
+}
+
 std::string pass_key(MTLRenderPassDescriptor *pass, const std::string &label) {
     id<MTLTexture> c = pass.colorAttachments[0].texture, z = pass.depthAttachment.texture;
     std::string k = label + ": ";
@@ -312,7 +326,12 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
         pass.depthAttachment.storeAction = MTLStoreActionStore;
     }
     id<MTLCommandBuffer> cb = cmd();
-    if (D.et.on) et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass"));
+    D.et.open = -1;
+    if (D.et.on) {
+        const std::size_t n = D.et.encs[D.slot].size();
+        et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass") + target_name(color ? color : depth));
+        if (D.et.encs[D.slot].size() > n) D.et.open = static_cast<int>(n);
+    }
     D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
     D.rec_enc.label = @"GS draws";
     wrote(color), wrote(depth);
@@ -323,11 +342,17 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
     return D.rec_enc;
 }
 
-// Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds.
-id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth) {
+// Loads and conversions that join a draw pass come through here: the pending batch is recorded first, so the order of the stream holds. `why` tags the pass's row of the
+// PS2_HW_ETIME table, once per pass.
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why) {
     flush_batch("page load or conversion");
     if (g->early_due && !(g->rec_enc && g->rec_color == color && g->rec_depth == depth)) submit(false);  // (#298) only where the open pass ends
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(color, depth);
+    if (Draws &D = *g; D.et.on && D.et.open >= 0 && static_cast<std::size_t>(D.et.open) < D.et.encs[D.slot].size()) {
+        std::string &k = D.et.encs[D.slot][static_cast<std::size_t>(D.et.open)].key;
+        const std::string tag = std::string(" +") + why;
+        if (k.find(tag) == std::string::npos) k += tag;
+    }
     g->bound.clear();  // the caller sets state of its own (#282)
     return enc;
 }
@@ -378,7 +403,7 @@ void et_report() {
     const double ms_per_tick = ns_per_tick * 1e-6;
     struct Agg {
         Draws::ETime::Kind kind = Draws::ETime::Draw;
-        double n = 0, charge = 0, frag = 0, vert = 0;
+        double n = 0, charge = 0, frag = 0, vert = 0, shared = 0;
     };
     std::map<std::string, Agg> by_key;
     Agg by_kind[4];
@@ -400,6 +425,25 @@ void et_report() {
             by_key[r->key].kind = r->kind;
             prev = std::max(prev, r->t[3]);
         }
+        {
+            // Shared (#301): each instant of the frame's fragment spans (blit and compute: start to end) split equally among the encoders running then, so overlapping spans are not
+            // counted twice and the column adds up to the time the GPU had fragment, blit or compute work.
+            std::vector<std::pair<std::uint64_t, int>> ev;  // (time, +1 + index or -1 - index)
+            for (std::size_t i = 0; i < recs.size(); ++i) {
+                const std::uint64_t a = recs[i]->kind == Draws::ETime::Draw || recs[i]->kind == Draws::ETime::Pass ? recs[i]->t[2] : recs[i]->t[0];
+                if (recs[i]->t[3] > a) ev.push_back({a, static_cast<int>(i) + 1}), ev.push_back({recs[i]->t[3], -static_cast<int>(i) - 1});
+            }
+            std::sort(ev.begin(), ev.end());
+            std::vector<int> on;
+            for (std::size_t e = 0; e < ev.size(); ++e) {
+                if (e && !on.empty() && ev[e].first > ev[e - 1].first) {
+                    const double dt = static_cast<double>(ev[e].first - ev[e - 1].first) * ms_per_tick / static_cast<double>(on.size());
+                    for (const int i : on) by_key[recs[static_cast<std::size_t>(i)]->key].shared += dt, by_kind[recs[static_cast<std::size_t>(i)]->kind].shared += dt;
+                }
+                if (ev[e].second > 0) on.push_back(ev[e].second - 1);
+                else on.erase(std::find(on.begin(), on.end(), -ev[e].second - 1));
+            }
+        }
         window += static_cast<double>(prev - first) * ms_per_tick;
         frames += 1;
     }
@@ -415,14 +459,18 @@ void et_report() {
         "%llu encoders beyond the sample buffer; GPU clock %.3f ns per tick\n",
         frames, window / frames, cb_n ? cb_ms / cb_n : 0.0, cb_n ? cb_span / cb_n : 0.0, cb_n, static_cast<unsigned long long>(D.et.unsampled), ns_per_tick);
     const char *kind_names[4] = {"draw passes", "other render passes", "compute", "blit encoders"};
-    for (int k = 0; k < 4; ++k)
-        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms\n", kind_names[k], by_kind[k].n / frames,
-                     by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames);
+    double shared = 0;
+    for (int k = 0; k < 4; ++k) {
+        std::fprintf(stderr, "[hw]   %-22s %6.1f per frame, charged %6.2f ms, fragment spans %6.2f ms, vertex spans %6.2f ms, shared %6.2f ms\n", kind_names[k],
+                     by_kind[k].n / frames, by_kind[k].charge / frames, by_kind[k].frag / frames, by_kind[k].vert / frames, by_kind[k].shared / frames);
+        shared += by_kind[k].shared;
+    }
+    std::fprintf(stderr, "[hw]   shared: fragment (blit, compute) spans with overlaps split, %.2f ms per frame in all; rows below by shared\n", shared / frames);
     std::vector<std::pair<std::string, Agg>> rows(by_key.begin(), by_key.end());
-    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.charge > b.second.charge; });
-    for (std::size_t i = 0; i < rows.size() && i < 24; ++i)
-        std::fprintf(stderr, "[hw]   %-62s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms\n", rows[i].first.c_str(), rows[i].second.n / frames,
-                     rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames);
+    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second.shared > b.second.shared; });
+    for (std::size_t i = 0; i < rows.size() && i < 40; ++i)
+        std::fprintf(stderr, "[hw]   %-86s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms, shared %6.2f ms\n", rows[i].first.c_str(),
+                     rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames, rows[i].second.shared / frames);
 }
 
 void wait_totals(double &all_ms, double &semaphore_ms) {

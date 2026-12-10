@@ -84,7 +84,9 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `sync`. `compare` draws everything twice (~20 min for six captures).
 - Game-run diagnostics: `PS2_HW_ETIME=1` per-encoder GPU table and attachment traffic per pass key at exit (#94,
   #108, #283; the "charged" column includes waiting, read fragment spans for cost), and the fill table by frame
-  buffer with its framebuffer-fetch draws by first reason (#300); `PS2_HW_WAITS=1` drawing-thread
+  buffer with its framebuffer-fetch draws by first reason (#300). Draw-pass rows name their GS buffer and the loads,
+  conversions or tone strips that joined the pass; "shared" splits overlapping spans among the encoders running, so it
+  adds up (the sum of fragment spans counts overlap twice: a small pass waiting beside a scene pass gets a long span) (#301); `PS2_HW_WAITS=1` drawing-thread
   time (`hw before/after/clut/transfer`) and waits (#106; the clocks cost windowed fps, compare runs only);
   `PS2_HW_BATCHES=1` why batches break (#237);
   `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256);

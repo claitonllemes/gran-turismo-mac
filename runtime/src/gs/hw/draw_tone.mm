@@ -342,7 +342,7 @@ void tone_emit() {
         if (!merged) boxes.push_back(r);
     }
     const double sx = D.options.scale_x, sy = D.options.scale_y;
-    id<MTLRenderCommandEncoder> enc = draw_enc(t.tex, nil);
+    id<MTLRenderCommandEncoder> enc = draw_enc(t.tex, nil, "tone");
     [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
     [enc setRenderPipelineState:K.pso];
     [enc setFragmentBytes:K.pal length:sizeof K.pal atIndex:1];

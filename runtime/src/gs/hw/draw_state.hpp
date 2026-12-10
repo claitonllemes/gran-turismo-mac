@@ -726,6 +726,7 @@ struct Draws {
         std::vector<Cb> cbs;
         std::uint64_t cpu0 = 0, gpu0 = 0;
         std::uint64_t unsampled = 0;
+        int open = -1;  // the open draw pass's entry in encs[slot], which draw_enc tags with the loads and conversions that join it
     } et;
     std::uint64_t frame_no = 0;  // counts vblanks, the key of the per-frame records below
     struct FrameRec {
@@ -1024,7 +1025,7 @@ id<MTLBlitCommandEncoder> upload_enc();
 id<MTLComputeCommandEncoder> comp_enc();
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label);
 id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth);
-id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth);
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why);
 void wait(id<MTLCommandBuffer> cb);
 
 // Defined in draw_targets.mm.
