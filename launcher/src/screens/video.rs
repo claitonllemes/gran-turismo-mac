@@ -686,10 +686,14 @@ fn quality_hint(quality: Quality) -> &'static str {
             "O padrão: placas e detalhes de longe mais nítidos, a 60 fps.",
             "The default: sharper signs and far details, at 60 fps.",
         ),
+        Quality::Native4k => t(
+            "A mais nítida, para telas 4K: usa bem mais GPU e esquenta mais o Mac.",
+            "The sharpest, for 4K screens: much more GPU work and a warmer Mac.",
+        ),
     }
 }
 
-/// A button with the chosen quality; both qualities in its menu, each with the size the game draws
+/// A button with the chosen quality; every quality in its menu, each with the size the game draws
 /// at, and a check on the chosen one. gpui-component's own caret and check are icons from an asset
 /// source the launcher does not load, so both are the launcher's Lucide icons.
 fn quality_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {

@@ -144,7 +144,8 @@ impl Default for Settings {
 /// resolution: the picture always ends at the window's size, fitted with a linear filter, or by MetalFX when that is
 /// on and the window is larger than the picture. Before #297 the levels were named 1080p, 1440p and 4K, after the
 /// screens whose lines they first reach, but on any one screen they only changed the drawn lines (1120 or 1456),
-/// and 1440p and 4K drew the same picture.
+/// and 1440p and 4K drew the same picture. Native 4K (5x, 3200×2240) came after epic #295 brought its GPU time
+/// within a 60 fps frame (#305); the old "4k" name still reads as High, which is what it drew.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
@@ -153,16 +154,18 @@ pub enum Quality {
     #[default]
     #[serde(alias = "1440p", alias = "4k")]
     High,
+    Native4k,
 }
 
 impl Quality {
-    pub const ALL: [Quality; 2] = [Quality::Standard, Quality::High];
+    pub const ALL: [Quality; 3] = [Quality::Standard, Quality::High, Quality::Native4k];
 
     /// The name the player reads.
     pub fn label(self) -> &'static str {
         match self {
             Quality::Standard => t("Padrão", "Standard"),
             Quality::High => t("Alta", "High"),
+            Quality::Native4k => t("4K nativo", "Native 4K"),
         }
     }
 
@@ -171,18 +174,21 @@ impl Quality {
         match self {
             Quality::Standard => "standard",
             Quality::High => "high",
+            Quality::Native4k => "native 4k",
         }
     }
 
-    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456. After epic #295, GPU busy per
-    /// frame on an M3 Pro (Tokyo, headless) is 6.8 ms at 2.5x, 7.3 ms at 3.25x and 11.8 ms at native 5x; 5x
-    /// leaves no margin against the 8 ms floor, so nothing above 3.25x is offered. In widescreen the 640 columns are stretched to 16:9; a larger horizontal scale (the output's width
-    /// over 640) costs 12-20% more GPU time with no headroom for it, so it is left to `PS2_SCALE` ("6x5") for
-    /// development.
+    /// Internal scale, the same on both axes: 2.5x is 1120 lines, 3.25x 1456, 5x 2240. After epic #295, GPU busy
+    /// per frame on an M3 Pro (headless) is 6.8 ms at 2.5x and 7.3 ms at 3.25x on Tokyo, within the 8 ms floor,
+    /// and 11.8 / 12.7 ms at native 5x on Tokyo / New York: within a 60 fps frame (16.7 ms), above the floor, so
+    /// 5x is offered but is not the default (#305). In widescreen the 640 columns are stretched to 16:9; a larger
+    /// horizontal scale (the output's width over 640) costs 12-20% more GPU time with no headroom for it, so it is
+    /// left to `PS2_SCALE` ("6x5") for development.
     pub fn scale(self, _widescreen: bool) -> (f32, f32) {
         let s = match self {
             Quality::Standard => 2.5,
             Quality::High => 3.25,
+            Quality::Native4k => 5.0,
         };
         (s, s)
     }
@@ -566,17 +572,17 @@ mod tests {
             .into_iter()
             .map(|q| q.ps2_scale(false))
             .collect();
-        assert_eq!(scales, ["2.5", "3.25"]);
+        assert_eq!(scales, ["2.5", "3.25", "5"]);
         let sizes: Vec<String> = Quality::ALL
             .into_iter()
             .map(|q| q.internal_size(false))
             .collect();
-        assert_eq!(sizes, ["1600×1120", "2080×1456"]);
+        assert_eq!(sizes, ["1600×1120", "2080×1456", "3200×2240"]);
         let wide: Vec<String> = Quality::ALL
             .into_iter()
             .map(|q| q.ps2_scale(true))
             .collect();
-        assert_eq!(wide, ["2.5", "3.25"]);
+        assert_eq!(wide, ["2.5", "3.25", "5"]);
     }
 
     #[test]
@@ -611,6 +617,17 @@ mod tests {
         assert_eq!(
             settings.describe().split(',').next(),
             Some("high quality (3.25x)")
+        );
+        let settings = Settings::from_json(r#"{"quality": "native4k"}"#).unwrap();
+        assert_eq!(settings.quality, Quality::Native4k);
+        assert!(
+            serde_json::to_string(&settings)
+                .unwrap()
+                .contains(r#""quality":"native4k""#)
+        );
+        assert_eq!(
+            settings.describe().split(',').next(),
+            Some("native 4k quality (5x)")
         );
     }
 
