@@ -105,6 +105,8 @@ struct Module {
     int id;
     std::string name;
     std::uint32_t base, size, entry, gp;
+    bool removable = false; // its start routine returned REMOVABLE_END, so StopModule may stop it
+    bool stopped = false;   // its stop routine returned NO_RESIDENT_END, so UnloadModule may free it
 };
 const std::map<int, Module> &modules();
 using HleModuleStart = std::function<void()>;

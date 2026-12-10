@@ -34,6 +34,9 @@ constexpr std::uint32_t kKernelBase = 0x00001000u;
 constexpr std::uint32_t kUserBase = 0x00020000u;
 constexpr std::uint32_t kInterruptStack = 0x0001F000u;
 constexpr int kDefaultModulePriority = 8;
+// what a module's entry point returns (low two bits), and modload's errors for StopModule / UnloadModule
+constexpr std::uint32_t kNoResidentEnd = 1, kRemovableEnd = 2;
+constexpr std::int32_t kErrorUnknownModule = -202, kErrorAlreadyStopped = -208, kErrorCannotStop = -209, kErrorNotStopped = -210, kErrorNotRemovable = -211;
 constexpr std::int64_t kSlice = 512;
 
 struct HleEntry {
@@ -318,7 +321,12 @@ int create_thread(std::uint32_t entry, std::uint32_t stack_size, int priority, s
 
 bool delete_thread(int id) {
     auto it = g_threads.find(id);
-    if (it == g_threads.end() || it->second.status != kDormant || id == g_current) return false;
+    if (it == g_threads.end() || it->second.status != kDormant) return false;
+    // a thread that has just exited is still the current one until the next switch: drop it without saving its context
+    if (id == g_current) {
+        g_current = 0;
+        g_switch = true;
+    }
     if (it->second.stack) free(it->second.stack);
     g_threads.erase(it);
     return true;
@@ -441,7 +449,11 @@ std::uint32_t alloc(std::uint32_t size, int mode, std::uint32_t at) {
         if (start + size <= kRamSize) chosen = start;
     }
     if (!chosen) {
-        std::fprintf(stderr, "[iop] out of memory allocating 0x%X\n", size);
+        // the first failures in full, then one line per 1000, so a leak shows its size and caller without flooding the log
+        static std::uint64_t failures = 0;
+        if (++failures <= 8 || failures % 1000 == 0)
+            std::fprintf(stderr, "[iop] out of memory allocating 0x%X (failure %llu): 0x%X bytes free, largest block 0x%X, thread %d ra 0x%08X\n", size,
+                         static_cast<unsigned long long>(failures), free_total(), free_max(), g_current, g_cpu.r[31]);
         return 0;
     }
     g_used[chosen] = size;
@@ -645,7 +657,8 @@ bool idle() { return !kernel::current() && kernel::g_events.empty(); }
 
 void dump() {
     using namespace kernel;
-    for (const auto &[id, m] : g_modules) std::fprintf(stderr, "[iop] module %d %s at 0x%08X\n", id, m.name.c_str(), m.base);
+    std::fprintf(stderr, "[iop] heap: 0x%X bytes free, largest block 0x%X, %zu blocks in use\n", free_total(), free_max(), g_used.size());
+    for (const auto &[id, m] : g_modules) std::fprintf(stderr, "[iop] module %d %s at 0x%08X size 0x%X%s\n", id, m.name.c_str(), m.base, m.size, m.stopped ? " (stopped)" : "");
     for (const auto &[id, t] : g_threads)
         std::fprintf(stderr, "[iop] thread %d status %d prio %d wait %d/%d pc 0x%08X\n", id, t.status, t.priority, t.wait, t.wait_id, id == g_current ? g_cpu.pc : t.context.pc);
 }
@@ -721,11 +734,12 @@ std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::strin
     return id;
 }
 
-bool start_module(int id, const std::string &args, std::function<void(int, int)> done) {
+namespace {
+
+// A module's argv in IOP memory: its path, then the argument strings packed in `args`. Returns the block
+// (freed by the caller) and sets argc.
+std::uint32_t module_argv(int id, const std::string &args, std::uint32_t &argc) {
     using namespace kernel;
-    auto found = g_modules.find(id);
-    if (found == g_modules.end() || !found->second.entry) return false;
-    const std::uint32_t entry = found->second.entry, gp = found->second.gp;
     std::vector<std::string> argv{g_module_paths[id]};
     std::size_t start = 0;
     while (start < args.size()) {
@@ -737,6 +751,7 @@ bool start_module(int id, const std::string &args, std::function<void(int, int)>
     std::uint32_t argv_size = 4u * static_cast<std::uint32_t>(argv.size() + 1);
     for (const auto &s : argv) argv_size += static_cast<std::uint32_t>(s.size() + 1);
     const std::uint32_t argv_at = alloc(argv_size);
+    if (!argv_at) return 0;
     std::uint32_t text = argv_at + 4u * static_cast<std::uint32_t>(argv.size() + 1);
     for (std::size_t i = 0; i < argv.size(); ++i) {
         set_ram32(argv_at + 4u * static_cast<std::uint32_t>(i), text);
@@ -744,21 +759,73 @@ bool start_module(int id, const std::string &args, std::function<void(int, int)>
         text += static_cast<std::uint32_t>(argv[i].size() + 1);
     }
     set_ram32(argv_at + 4u * static_cast<std::uint32_t>(argv.size()), 0);
+    argc = static_cast<std::uint32_t>(argv.size());
+    return argv_at;
+}
 
-    const int tid = create_thread(entry, 0x4000u, kDefaultModulePriority, gp, 0x02000000u, 0);
-    Thread *t = thread(tid);
-    t->on_exit = [id, tid, argv_at, done]() {
+// Runs a module's entry point on a thread of its own with (a0, argv); `exited` gets its return value. Modload
+// runs it on the caller's thread, which outlives it: this one is deleted once it returns, so its stack goes back
+// to the heap.
+bool run_entry(int id, const std::string &args, bool stop, std::function<void(std::uint32_t)> exited) {
+    using namespace kernel;
+    auto found = g_modules.find(id);
+    if (found == g_modules.end() || !found->second.entry) return false;
+    std::uint32_t argc = 0;
+    const std::uint32_t argv_at = module_argv(id, args, argc);
+    if (!argv_at) return false;
+    const int tid = create_thread(found->second.entry, 0x4000u, kDefaultModulePriority, found->second.gp, 0x02000000u, 0);
+    thread(tid)->on_exit = [tid, argv_at, exited = std::move(exited)]() {
         const std::uint32_t result = thread(tid)->context.r[2];
-        if (done) done(id, static_cast<int>(result));
         free(argv_at);
-        if (g_trace_modules) std::fprintf(stderr, "[iop] module %d started, result %d\n", id, static_cast<std::int32_t>(result));
-        if ((result & 3u) == 1u) {
-            const Module &m = g_modules[id];
-            free(m.base);
-        }
+        schedule(now() + 1, Job{kJobDeleteThread, static_cast<std::uint32_t>(tid)});
+        exited(result);
     };
-    start_thread(tid, static_cast<std::uint32_t>(argv.size()), argv_at);
+    // the stop call passes argc negated: the IRX convention a module's entry point tests to tell start from stop
+    start_thread(tid, stop ? 0u - argc : argc, argv_at);
     return true;
+}
+
+}
+
+bool start_module(int id, const std::string &args, std::function<void(int, int)> done) {
+    using namespace kernel;
+    return run_entry(id, args, false, [id, done = std::move(done)](std::uint32_t result) {
+        if (done) done(id, static_cast<int>(result));
+        if (g_trace_modules) std::fprintf(stderr, "[iop] module %d started, result %d\n", id, static_cast<std::int32_t>(result));
+        Module &m = g_modules[id];
+        if ((result & 3u) == kNoResidentEnd) free(m.base);
+        if ((result & 3u) == kRemovableEnd) m.removable = true;
+    });
+}
+
+std::int32_t stop_module(int id, const std::string &args, std::function<void(int, int)> done) {
+    using namespace kernel;
+    auto found = g_modules.find(id);
+    if (found == g_modules.end()) return kErrorUnknownModule;
+    if (found->second.stopped) return kErrorAlreadyStopped;
+    if (!found->second.removable) return kErrorNotRemovable;
+    const bool started = run_entry(id, args, true, [id, done = std::move(done)](std::uint32_t result) {
+        // a module that ends its stop routine with NO_RESIDENT_END has let go of everything it held
+        const bool stopped = (result & 3u) == kNoResidentEnd;
+        if (stopped) g_modules[id].stopped = true;
+        std::fprintf(stderr, "[iop] module %d %s stop, result %d\n", id, stopped ? "did" : "refused to", static_cast<std::int32_t>(result));
+        if (done) done(stopped ? id : kErrorCannotStop, static_cast<int>(result));
+    });
+    return started ? 0 : kErrorUnknownModule;
+}
+
+std::int32_t unload_module(int id) {
+    using namespace kernel;
+    auto found = g_modules.find(id);
+    if (found == g_modules.end()) return kErrorUnknownModule;
+    const Module &m = found->second;
+    if (!m.stopped) return m.removable ? kErrorNotStopped : kErrorNotRemovable;
+    for (auto it = g_libraries.begin(); it != g_libraries.end();) it = it->second >= m.base && it->second < m.base + m.size ? g_libraries.erase(it) : std::next(it);
+    free(m.base);
+    std::fprintf(stderr, "[iop] module %d %s unloaded, 0x%X bytes free\n", id, m.name.c_str(), free_total());
+    g_modules.erase(found);
+    g_module_paths.erase(id);
+    return id;
 }
 
 void set_trace(bool modules_on, bool hle_on) {
@@ -805,6 +872,10 @@ void state(ps2::state::Stream &s) {
         s.pod(m.size);
         s.pod(m.entry);
         s.pod(m.gp);
+        if (s.version() >= 8) {
+            s.pod(m.removable);
+            s.pod(m.stopped);
+        }
     });
     s.string_map(g_libraries, [&s](std::uint32_t &table) { s.pod(table); });
     s.map(g_used);

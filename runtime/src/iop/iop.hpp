@@ -78,6 +78,12 @@ std::int32_t load_module_buffer(const std::vector<std::uint8_t> &data, const std
 // modload's LoadModuleBuffer and StartModule: link a module without running it, then run its start routine
 std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::string &path);
 bool start_module(int id, const std::string &args, std::function<void(int, int)> done);
+// modload's StopModule: run the module's stop routine (argc negated) on a thread; `done` gets the module id, or
+// a negative error when the module refused, and what the routine returned. Returns 0 when the routine runs, or
+// the error that kept it from running (unknown, not removable, already stopped).
+std::int32_t stop_module(int id, const std::string &args, std::function<void(int, int)> done);
+// modload's UnloadModule: free a stopped module's text and data and drop its record; returns its id or an error
+std::int32_t unload_module(int id);
 void set_trace(bool modules, bool hle);
 
 }

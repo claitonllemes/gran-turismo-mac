@@ -649,6 +649,33 @@ void install_servers() {
             }
             return false;
         }
+        // StopModule: the module id, the argument length and the arguments where LoadModuleBuffer has them; the
+        // reply is the module id (or an error) and what the stop routine returned
+        if (method == 0x07) {
+            const int id = static_cast<int>(ee_read<std::uint32_t>(args));
+            const std::uint32_t arg_len = ee_read<std::uint32_t>(args + 4);
+            const std::string margs(reinterpret_cast<const char *>(g_ram + args + 8 + 252), std::min<std::uint32_t>(arg_len, 252));
+            const std::int32_t error = iop::stop_module(id, margs, [ret](int module, int result) {
+                store<std::int32_t>(g_ram + ret, module);
+                store<std::int32_t>(g_ram + ret + 4, result);
+                complete_call(0x80000006u);
+            });
+            if (error < 0) {
+                std::fprintf(stderr, "[loadfile] stop module %d: error %d\n", id, error);
+                store<std::int32_t>(g_ram + ret, error);
+                store<std::int32_t>(g_ram + ret + 4, 0);
+                return true;
+            }
+            return false;
+        }
+        // UnloadModule: the module id in, the module id (or an error) back
+        if (method == 0x08) {
+            const int id = static_cast<int>(ee_read<std::uint32_t>(args));
+            const std::int32_t result = iop::unload_module(id);
+            if (result < 0) std::fprintf(stderr, "[loadfile] unload module %d: error %d\n", id, result);
+            store<std::int32_t>(g_ram + ret, result);
+            return true;
+        }
         if (method == 0x09) {
             store<std::int32_t>(g_ram + ret, -202);
             return true;
