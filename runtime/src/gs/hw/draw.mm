@@ -130,6 +130,15 @@ bool start(const Options &o) {
             {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
                 pd.vertexFunction = vs;
+                pd.fragmentFunction = [d->lib newFunctionWithName:@"fs_atlas_fill"];
+                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                pd.label = @"fs_atlas_fill";
+                d->atlas_fill_pso = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                if (!d->atlas_fill_pso) std::fprintf(stderr, "[hw] atlas fill pipeline: %s (a blit per slot)\n", error ? error.localizedDescription.UTF8String : "no function");
+            }
+            {
+                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+                pd.vertexFunction = vs;
                 pd.fragmentFunction = [d->lib newFunctionWithName:@"fs_load_z32"];
                 pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
                 pd.colorAttachments[0].writeMask = MTLColorWriteMaskNone;

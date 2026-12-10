@@ -852,6 +852,9 @@ inline uint load_at(LoadOut in, constant Load &l, device const uint *buf) {
 }
 fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return unpack_unorm4x8_to_float(load_at(in, l, buf)); }
 fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
+// The colour-tile loop's atlas (#90, #302): every slot starts as the scratch target's first 64 x 32 GS pixels are. A triangle over the atlas; each pixel reads the scratch pixel
+// at its position within its slot (`slot`: a slot's size in pixels). RGBA8Unorm read as float and written back is the same byte (the blit it replaces copied the bytes).
+fragment float4 fs_atlas_fill(LoadOut in [[stage_in]], texture2d<float> src [[texture(0)]], constant uint2 &slot [[buffer(0)]]) { return src.read(uint2(in.position.xy) % slot); }
 // GT4's colour-tile loop as one pass (#128): every target pixel of the tiles takes each colour channel through the loop's 256-entry palette (a GS word per entry), as the loop's
 // scratch sprites and strips do per GS pixel; the pipeline's write mask keeps the alpha. A triangle over the target, cut to the tiles by the scissor.
 // Channel k = sum over the pixel's bytes j of min(255, pal[byte j].k * W[j].k >> 7) (the scratch sprites' modulate), clamped or wrapped as their Cs + Cd blend (Draws::Tone).

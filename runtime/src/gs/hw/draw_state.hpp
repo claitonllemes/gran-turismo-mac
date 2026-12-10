@@ -661,6 +661,7 @@ struct Draws {
     id<MTLComputeCommandEncoder> rec_comp = nil;  // page loads of the integer Z (#92)
     id<MTLComputePipelineState> load_cs = nil;
     id<MTLRenderPipelineState> load_pso_zi = nil;  // Z32 pages written from a fragment inside a draw pass (#92)
+    id<MTLRenderPipelineState> atlas_fill_pso = nil;  // the atlas's slots from the scratch target, one draw at the start of its pass (#302; nil: a blit per slot)
     id<MTLRenderPipelineState> conv_pso_zi = nil;  // ... converted from another target there (#101)
     bool hint_atlas = false;  // the draw being prepared goes into a slot of the atlas: its fragment positions are not target pixels
     std::vector<std::function<void()>> tail;  // work for the end of the settle in progress (#92)

@@ -25,9 +25,22 @@ bool atlas_make() {
     return true;
 }
 
-// Every slot starts as the scratch's texture is: what a tile's draws leave alone (the scratch's alpha, which GT4 masks) is the same for every tile.
+// Every slot starts as the scratch's texture is: what a tile's draws leave alone (the scratch's alpha, which GT4 masks) is the same for every tile. One draw over the whole atlas,
+// recorded into the pass the tiles' draws go to (no pass of its own), instead of a blit of a copy per slot (#302: 160 copies took ~0.6 ms of GPU a frame at 2.5x).
 void atlas_init(const Target &t) {
-    Draws::Atlas &A = g->atlas;
+    Draws &D = *g;
+    Draws::Atlas &A = D.atlas;
+    if (D.atlas_fill_pso) {
+        const std::uint32_t w = A.cols * A.slot_w, h = A.rows * A.slot_h, slot[2] = {A.slot_w, A.slot_h};
+        id<MTLRenderCommandEncoder> enc = draw_enc(A.tex, nil, "atlas init");
+        [enc setViewport:MTLViewport{0.0, 0.0, static_cast<double>(w), static_cast<double>(h), 0.0, 1.0}];
+        [enc setScissorRect:MTLScissorRect{0, 0, w, h}];
+        [enc setRenderPipelineState:D.atlas_fill_pso];
+        [enc setFragmentTexture:t.tex atIndex:0];
+        [enc setFragmentBytes:slot length:sizeof slot atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        return;
+    }
     id<MTLBlitCommandEncoder> blit = blit_enc("atlas init");
     for (std::uint32_t i = 0; i < A.cols * A.rows; ++i)
         [blit copyFromTexture:t.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1) toTexture:A.tex destinationSlice:0
