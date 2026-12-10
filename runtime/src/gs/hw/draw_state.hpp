@@ -815,6 +815,7 @@ struct Draws {
         PageSet cpages, zpages, tex;  // pages the run drew into its colour and Z targets; every page its texture reads (all levels)
         bool alpha_key = false, fixed = false;  // the fixed-function blend depends on the vertices' alpha (alpha_bound), and what it was
         std::uint32_t tex_alpha = 0;
+        int fetch_why = -1;  // the run's first reason for the framebuffer fetch (kFetchWhy), -1 without it; PS2_HW_ETIME only
     } run;
     std::uint64_t epoch = 0;  // bumped by every hwdraw event other than a primitive the Metal path drew
     // The palette scratch atlas and the deferred strips (#90, step 3). The colour-tile loop draws, per tile, a 64x32 palette scratch (48 sprites reading the scene tile through a
@@ -979,9 +980,12 @@ struct Rect {
 
 // PS2_HW_ETIME=1 (#110): the rectangles of the drawn primitives by frame buffer, in GS pixels (the bounding box: triangles count more than they cover), with how many of them blend,
 // sample a texture, test alpha, test Z or test DATE. Tells how much fill the fragment time of a scene buffer is spent on.
+// `fetch`: the colour draws that use the framebuffer fetch, by first reason (kFetchWhy, #300): draws and pixels.
 struct PxStat {
     std::uint64_t draws = 0, px = 0, abe = 0, tme = 0, ate = 0, zte = 0, date = 0;
+    std::uint64_t fetch_draws[9] = {}, fetch_px[9] = {};
 };
+inline constexpr const char *kFetchWhy[9] = {"DATE", "tsrc 4", "frame mask", "C = Ad", "PABE", "wrap", "CT16", "1 + C", "As/FIX > 0x80"};
 
 inline std::map<std::uint32_t, PxStat> g_px;
 

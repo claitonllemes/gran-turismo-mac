@@ -44,11 +44,12 @@ std::uint32_t alpha_bound(const Cfg &c, std::uint32_t vertex_max, std::uint32_t 
     }
 }
 
-void px_note(const Cfg &c, const Rect &r) {
+void px_note(const Cfg &c, const Rect &r, int fetch_why) {
     if (!g->et.on) return;
     const std::uint64_t px = static_cast<std::uint64_t>(r.w()) * static_cast<std::uint64_t>(r.h());
     PxStat &s = g_px[static_cast<std::uint32_t>(c.fbp)];
     ++s.draws, s.px += px;
+    if (fetch_why >= 0) ++s.fetch_draws[fetch_why], s.fetch_px[fetch_why] += px;
     s.abe += c.abe ? px : 0, s.tme += c.tme ? px : 0, s.ate += c.ate ? px : 0, s.zte += c.zte ? px : 0, s.date += c.date ? px : 0;
 }
 
@@ -494,6 +495,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
         PipeKey keys[2];
         Draws::Seen *seen[2] = {};
+        int fetch_why = -1;  // kFetchWhy of the colour variant, for PS2_HW_ETIME's fill table
         for (std::size_t vi = 0; vi < nvar; ++vi) {
             const Variant &var = variants[vi];
             PipeKey k;
@@ -537,6 +539,16 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 Totals &V = D.totals;
                 (k.fixed ? V.v_fixed : k.fetch ? V.v_fetch : V.v_plain) += 1;
                 if (k.fetch) V.v_fetch_date += c.date, V.v_fetch_mask += !c.date && !mask_ok, V.v_fetch_blend += !c.date && mask_ok && c.abe;
+                if (k.fetch)
+                    fetch_why = c.date                           ? 0
+                                : plan.tsrc == 4u                ? 1
+                                : !mask_ok                       ? 2
+                                : c.c == 1                       ? 3
+                                : c.pabe                         ? 4
+                                : !c.colclamp                    ? 5
+                                : fclass == 2                    ? 6
+                                : !fixed_blend(c.a, c.b, c.d).ok ? 7
+                                                                 : 8;
                 V.v_wmask += !k.fetch && k.wmask != 15;
             }
             k.depth = depth;
@@ -661,8 +673,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 B.verts.insert(B.verts.end(), ring, ring + nverts);
                 ++B.prims;
                 ++D.cur.draws;
-                px_note(c, r);
-                if (pair) ++D.cur.draws, px_note(c, r);
+                px_note(c, r, fetch_why);
+                if (pair) ++D.cur.draws, px_note(c, r, fetch_why);
                 if (defer_this) mark_strip(), ++D.atlas.strips;
                 // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
                 if (p.checked || D.options.check_targets || (nvar > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
@@ -761,6 +773,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         R.alpha_key = c.abe && !c.pabe && c.colclamp && fclass != 2 && c.c == 0 && fixed_blend(c.a, c.b, c.d).ok;
         R.tex_alpha = tex ? tex->max_alpha : c.tme ? 255u : 0u;
         R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
+        R.fetch_why = fetch_why;
     }
     return true;
 }
@@ -839,8 +852,8 @@ bool draw_fast(const Vertex *v, int count) {
     }
     ++B.prims;
     ++D.cur.draws;
-    px_note(c, r);
-    if (B.two) ++D.cur.draws, px_note(c, r);  // the fail variant's draw (#124)
+    px_note(c, r, R.fetch_why);
+    if (B.two) ++D.cur.draws, px_note(c, r, R.fetch_why);  // the fail variant's draw (#124)
     Totals &T = D.totals;
     ++T.draws, ++T.drawn, ++T.fast;
     D.pending.active = false;

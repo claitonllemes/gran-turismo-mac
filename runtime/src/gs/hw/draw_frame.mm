@@ -503,6 +503,14 @@ void waits_report() {
                 const double px = std::max<double>(1.0, static_cast<double>(s.px));
                 std::fprintf(stderr, "[hw]   fbp %03X  %7.0f draws  %7.2f Mpx   %3.0f%% %3.0f%% %3.0f%% %3.0f%% %3.0f%%\n", rows[i].first / 32, s.draws / n, s.px / n / 1e6,
                              100.0 * s.abe / px, 100.0 * s.tme / px, 100.0 * s.ate / px, 100.0 * s.zte / px, 100.0 * s.date / px);
+                std::string fw;
+                for (int w = 0; w < 9; ++w)
+                    if (s.fetch_draws[w]) {
+                        char buf[96];
+                        std::snprintf(buf, sizeof buf, " %s %.0f draws %.2f Mpx,", kFetchWhy[w], s.fetch_draws[w] / n, s.fetch_px[w] / n / 1e6);
+                        fw += buf;
+                    }
+                if (!fw.empty()) std::fprintf(stderr, "[hw]     framebuffer fetch by first reason (#300):%s\n", fw.c_str());
             }
         }
         std::fprintf(
