@@ -1020,7 +1020,8 @@ struct TexDump {
         std::uint64_t prims = 0;
         int x0 = 1 << 20, y0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20);  // bounding box in GS pixels, offset taken off
     };
-    std::map<std::tuple<std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t>, Area> frame;  // (FBP, texture, CLUT, MMAG)
+    // (FBP, texture, CLUT, MMAG, mipmaps: MXL | MMIN << 3 | LCM << 6 | L << 7 | (K & 0xFFF) << 9, #310)
+    std::map<std::tuple<std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t>, Area> frame;
     std::size_t files = 0;
 };
 

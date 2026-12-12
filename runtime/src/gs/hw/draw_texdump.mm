@@ -21,7 +21,7 @@ TexDump *texdump() {
         };
         t->textures = open("textures.tsv", "id\tkind\tfirst_frame\ttbp\ttbw\tpsm\tw\th\towner_bp\towner_psm\towner_w\towner_h\n");
         t->cluts = open("cluts.tsv", "id\tclut\tfirst_frame\tcpsm\tcsa\tcbp\tentries\n");
-        t->areas = open("areas.tsv", "frame\tfbp\tid\tclut\tmmag\tprims\tarea\tx0\ty0\tx1\ty1\n");
+        t->areas = open("areas.tsv", "frame\tfbp\tid\tclut\tmmag\tmxl\tmmin\tlcm\tl\tk\tprims\tarea\tx0\ty0\tx1\ty1\n");
         t->uploads = open("uploads.tsv", "frame\tdbp\tdbw\tdpsm\tx\ty\tw\th\n");
         if (!t->textures || !t->cluts || !t->areas || !t->uploads) {
             std::fprintf(stderr, "[hw] PS2_HW_DUMP_TEXTURES: cannot write in %s\n", e);
@@ -193,7 +193,9 @@ bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count) {
         const double x0 = v[0].x / 16.0, y0 = v[0].y / 16.0, x1 = v[1].x / 16.0, y1 = v[1].y / 16.0, x2 = v[2].x / 16.0, y2 = v[2].y / 16.0;
         area = std::fabs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)) / 2.0;
     }
-    TexDump::Area &a = T.frame[{c.fbp, s.id, clut, c.bilinear ? 1u : 0u}];
+    // The draw's mipmap state (TEX1), as the renderer reads it: MXL 0 is the base level only (#310).
+    const std::uint32_t mip = c.mxl | c.mmin << 3 | (c.lcm ? 1u : 0u) << 6 | c.lshift << 7 | (static_cast<std::uint32_t>(c.k) & 0xFFFu) << 9;
+    TexDump::Area &a = T.frame[{c.fbp, s.id, clut, c.bilinear ? 1u : 0u, mip}];
     a.px += area, ++a.prims;
     for (int i = 0; i < std::min(count, 3); ++i) {
         const int x = (static_cast<int>(v[i].x) - c.ofx) / 16, y = (static_cast<int>(v[i].y) - c.ofy) / 16;
@@ -207,10 +209,13 @@ bool texdump_prim(TexDump &T, const State &st, const Vertex *v, int count) {
 }
 
 void texdump_vblank(TexDump &T) {
-    for (const auto &[k, a] : T.frame)
-        std::fprintf(T.areas, "%llu\t%X\t%016llx\t%016llx\t%u\t%llu\t%.0f\t%d\t%d\t%d\t%d\n", static_cast<unsigned long long>(g->frame), std::get<0>(k),
-                     static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)), std::get<3>(k), static_cast<unsigned long long>(a.prims),
-                     a.px, a.x0, a.y0, a.x1, a.y1);
+    for (const auto &[k, a] : T.frame) {
+        const std::uint32_t mip = std::get<4>(k);
+        const int lk = static_cast<int>(static_cast<std::int16_t>(static_cast<std::uint16_t>((mip >> 9) << 4)) >> 4);   // K, signed, in sixteenths
+        std::fprintf(T.areas, "%llu\t%X\t%016llx\t%016llx\t%u\t%u\t%u\t%u\t%u\t%d\t%llu\t%.0f\t%d\t%d\t%d\t%d\n", static_cast<unsigned long long>(g->frame), std::get<0>(k),
+                     static_cast<unsigned long long>(std::get<1>(k)), static_cast<unsigned long long>(std::get<2>(k)), std::get<3>(k), mip & 7u, (mip >> 3) & 7u, (mip >> 6) & 1u,
+                     (mip >> 7) & 3u, lk, static_cast<unsigned long long>(a.prims), a.px, a.x0, a.y0, a.x1, a.y1);
+    }
     T.frame.clear();
     for (std::FILE *f : {T.textures, T.cluts, T.areas, T.uploads}) std::fflush(f);
 }
