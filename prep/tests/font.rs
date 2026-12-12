@@ -299,7 +299,7 @@ fn players_disc_atlases() {
                         continue;
                     }
                     for clut in &texture.cluts {
-                        let key = manifest::clut_key(clut);
+                        let key = manifest::clut_key(&clut.entries);
                         assert!(
                             entries.iter().any(|e| e.clut_key == key),
                             "{}: drawn with a CLUT not in the font",

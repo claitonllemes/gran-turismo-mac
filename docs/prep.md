@@ -26,6 +26,8 @@ cargo run --release --manifest-path prep/Cargo.toml -- fonts "Gran Turismo 4.iso
 
 `prep font-score <iso> <file.font> [filter]` scores every outline font on the Mac against one of GT4's (best first), and `OUTLINE=<font file>#<face> prep font-sheet <iso> <file.font> <text> <out.png>` puts method B beside the original and method A.
 
+Texture packs (#255, `pack.rs`) come from a texture dump of a run (`PS2_HW_DUMP_TEXTURES`), not from the disc. `prep pack-export <dump> <folder> [--from <frame>] [--min-area <percent>]` writes every PSMT4 or PSMT8 texture with a PSMCT32 CLUT and no mipmaps that the run drew from frame `<from>` on, one RGBA PNG per CLUT, ranked by screen area (`0001.png` is the largest), and `export.tsv`: a replacement manifest at scale 1, the region being the whole 2^TW x 2^TH texture. The textures picked go through an enlarger, folder in, folder out; `prep pack-build <export> <enlarged> <pack>` takes each enlarged file whose name starts with an exported one's (a suffix after a non-alphanumeric character is allowed), checks the whole scale (the same in both directions, at most 16), restores the original's alpha (bilinear) when the enlarger wrote the picture opaque, and writes the pack's `manifest.tsv`. A pack folder works with `PS2_HW_REPLACE=<pack>` in place of the fonts; the work folders and packs live under `~/Library/Application Support/GT4-dev/`.
+
 ## Measuring speed
 
 To measure speed with a window, `PS2_SPEED_LOG=1` prints the window title's line (fps, CPU, GPU, thread idle time, RAM and queued audio) to stderr once a second, tagged with the emulated frame. With `--press` the same stretch can be compared across runs.

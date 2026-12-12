@@ -70,6 +70,18 @@ uso: prep <comando> ...
   map <iso> <picture.png> <folder>    cuts the enlarged map (a whole multiple of
                                       1440 x 1080) into the 16 replacement tiles and
                                       writes manifest.map.tsv, into the fonts folder
+  pack-export <dump> <folder> [--from <frame>] [--min-area <percent>]
+                                      texture pack candidates (#255) from a texture
+                                      dump: each indexed texture and CLUT drawn from
+                                      frame <from> on, as PNG ranked by screen area
+                                      (0001.png the largest), and export.tsv with
+                                      their keys; --min-area drops what covered less
+                                      than that share of the textured area
+  pack-build <export> <enlarged> <pack>
+                                      the pack from the files picked and enlarged
+                                      (same name as exported, a suffix allowed): a
+                                      whole scale checked, alpha restored when the
+                                      enlarger dropped it, manifest.tsv written
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
@@ -107,6 +119,8 @@ fn main() -> ExitCode {
         ["fonts", iso, folder, "outfit"] => fonts(iso, folder, prep::fonts::Set::Outfit),
         ["map-source", iso, out] => map_source(iso, out),
         ["map", iso, picture, folder] => map_tiles(iso, picture, folder),
+        ["pack-export", dump, folder, rest @ ..] => pack_export(dump, folder, rest),
+        ["pack-build", export, enlarged, pack] => pack_build(export, enlarged, pack),
         ["vol-extract", iso, destination, patterns @ ..] if !patterns.is_empty() => {
             vol_extract(iso, destination, patterns)
         }
@@ -448,7 +462,7 @@ fn font_match(iso: &str, dumps: &[&str]) -> Result<(), Error> {
             });
         }
         for clut in &texture.cluts {
-            let key = clut_key(clut);
+            let key = clut_key(&clut.entries);
             for (variant, e) in entries
                 .iter()
                 .filter(|e| e.region_key == atlases[i].region_key)
@@ -521,6 +535,81 @@ fn map_tiles(iso: &str, picture: &str, folder: &str) -> Result<(), Error> {
         "{} tiles at {scale}x ({w} x {h}) and {} in {folder}",
         tiles.len(),
         prep::map::MANIFEST
+    );
+    Ok(())
+}
+
+fn pack_export(dump: &str, folder: &str, rest: &[&str]) -> Result<(), Error> {
+    let (mut from, mut min_area) = (0u64, 0f64);
+    let mut args = rest.iter();
+    while let Some(flag) = args.next() {
+        let value = args
+            .next()
+            .ok_or_else(|| Error::Invalid(format!("{flag} without a value")))?;
+        match *flag {
+            "--from" => {
+                from = value
+                    .parse()
+                    .map_err(|_| Error::Invalid(format!("--from {value}")))?
+            }
+            "--min-area" => {
+                min_area = value
+                    .parse()
+                    .map_err(|_| Error::Invalid(format!("--min-area {value}")))?
+            }
+            _ => return Err(Error::Invalid(format!("unknown option {flag}"))),
+        }
+    }
+    let textures = prep::texdump::read_from(Path::new(dump), from)?;
+    let (mut candidates, skipped) = prep::pack::candidates(&textures);
+    let total: f64 = candidates.iter().map(|c| c.area).sum();
+    let all = candidates.len();
+    candidates.retain(|c| c.area * 100.0 >= min_area * total);
+    prep::pack::export(&candidates, Path::new(folder))?;
+    println!("file\tpsm\tsize\tarea %\tscreen box");
+    for c in &candidates {
+        let (x0, y0, x1, y1) = c.screen.unwrap_or_default();
+        println!(
+            "{}\t{}\t{}x{}\t{:.2}\t{x0},{y0} {x1},{y1}",
+            c.entry.file,
+            if c.entry.psm == prep::tex1::PSMT8 {
+                "T8"
+            } else {
+                "T4"
+            },
+            c.width,
+            c.height,
+            c.area * 100.0 / total.max(1.0)
+        );
+    }
+    println!(
+        "{} of {all} candidates in {folder} ({}); left out: {} mipmapped, {} without a PSMCT32 CLUT, {} without a picture",
+        candidates.len(),
+        prep::pack::EXPORT,
+        skipped.mipmapped,
+        skipped.not_ct32,
+        skipped.no_picture
+    );
+    Ok(())
+}
+
+fn pack_build(export: &str, enlarged: &str, pack: &str) -> Result<(), Error> {
+    let built = prep::pack::build(Path::new(export), Path::new(enlarged), Path::new(pack))?;
+    for (file, scale, restored) in &built.files {
+        println!(
+            "{file}\t{scale}x{}",
+            if *restored {
+                "\talpha restored from the original"
+            } else {
+                ""
+            }
+        );
+    }
+    println!(
+        "{} files and {} in {pack}; {} exported files not enlarged",
+        built.files.len(),
+        prep::manifest::FILE,
+        built.left
     );
     Ok(())
 }
