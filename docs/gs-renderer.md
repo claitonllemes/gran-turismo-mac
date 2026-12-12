@@ -94,6 +94,15 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
   `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
   answers one frame late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
+- `PS2_HW_DEBUG_VIEW=untextured|texel|wire` (#308): what is geometry and what is texture. Only draws textured from the
+  game's own pictures change (texel sources 0, 1 and 5), never a draw that reads a target. `untextured`: every texel
+  is 0x80, so the vertex colour shows and no texture alpha cuts anything out. `texel`: the picture's brightness in the
+  colour of the level-0 magnification, target pixels per texel: red 2 and more, yellow 1-2, green 1/2-1, blue less
+  (minified), without fog. `wire`: triangle edges, yellow on textured draws and cyan on untextured ones; sprites,
+  lines and points have none. The host defines `PS2_DEBUG_VIEW` in the MSL only while the variable is set and keeps
+  no binary archive then, so unset nothing on the draw path changes. A scene that goes through a target-reading effect
+  (the license replay's grey) shows the view through that effect; a small black textured box at the frame's top left
+  turns grey or coloured. With sync pipelines every one compiles (about 3x a normal run's time); `uber` avoids that.
 - Accuracy target at 1x: within 2 per channel of the reference, every pixel beyond that listed with its cause.
   `tools/frame-gate/frame-gate.sh` proves "no visible change" with `cmp`; update its manifest when a change is meant.
 

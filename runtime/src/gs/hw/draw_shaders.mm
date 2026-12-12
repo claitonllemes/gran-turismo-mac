@@ -10,6 +10,12 @@ namespace ps2::gs::hwdraw::detail {
 NSString *const kSource = @R"MSL(#include <metal_stdlib>
 using namespace metal;
 
+// PS2_HW_DEBUG_VIEW (#308): 1 untextured, 2 texel, 3 wire. The host defines the macro only while the variable is set, so without it every #if block below
+// is left out and the pipelines are the ones they always were.
+#ifndef PS2_DEBUG_VIEW
+#define PS2_DEBUG_VIEW 0
+#endif
+
 constant uint kPrim     [[function_constant(0)]];   // 0 point, 1 line, 2 triangle, 3 sprite
 constant uint kFpsm     [[function_constant(1)]];   // 0 CT32, 1 CT24, 2 CT16
 constant bool kIip      [[function_constant(2)]];
@@ -120,6 +126,9 @@ struct VOut {
     float zraw [[center_no_perspective]];
     float3 stq [[center_no_perspective]];   // S, T, Q or U, V, 1: linear in screen space, divided per pixel
     float4 cells [[flat]];   // a sprite: the GS pixels it covers (first x, first y, last x, last y), for kFlagSpritePoint
+#if PS2_DEBUG_VIEW == 3
+    float3 bary [[center_no_perspective]];   // the wire view: the corner weights of a triangle (1 elsewhere: no edge)
+#endif
 };
 
 inline float2 gs_xy(GsVertex v, constant Draw &d) {
@@ -218,6 +227,10 @@ vertex VOut vs(uint vid [[vertex_id]], const device GsVertex *verts [[buffer(0)]
     o.zraw = float(src.z);
     o.stq = stq;
     o.cells = cells;
+#if PS2_DEBUG_VIEW == 3
+    // Every triangle has its own three vertices in the stream, so the vertex's place in it is its corner.
+    o.bary = s.prim == 2 ? float3(vid % 3u == 0u, vid % 3u == 1u, vid % 3u == 2u) : float3(1.0);
+#endif
     return o;
 }
 
@@ -571,6 +584,25 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         lq = q + dfdx(q) * d.sx * dg.x + dfdy(q) * d.sy * dg.y;
         if (lq == 0.0) lq = 1.0;
     }
+#if PS2_DEBUG_VIEW
+    // The views change only draws textured from what the game uploaded (its own pictures: kTsrc 0, 1 and 5), never a draw that reads a target (copies,
+    // reductions, the colour-tile loop), which would otherwise lose the scene it carries. Their derivatives are taken here, before any discard.
+    const bool dbg_asset = s.tme && (s.tsrc == 0u || s.tsrc == 1u || s.tsrc == 5u);
+#if PS2_DEBUG_VIEW == 2
+    // Target pixels per texel of the texture's level 0, along the axis where the texture is read most densely.
+    float dbg_ppt = 0.0;
+    if (dbg_asset) {
+        const float dq = in.stq.z != 0.0 ? in.stq.z : 1.0;
+        const float2 uv = s.fst ? in.stq.xy / 16.0 : in.stq.xy / dq * float2(d.texw, d.texh);
+        const float texels = max(length(dfdx(uv)), length(dfdy(uv)));
+        dbg_ppt = texels > 0.0 ? 1.0 / texels : 1e9;
+    }
+#elif PS2_DEBUG_VIEW == 3
+    // How far the fragment is inside its triangle's nearest edge, in target pixels: 0 on the edge.
+    const float3 dbg_w = fwidth(in.bary);
+    const float dbg_edge = min3(in.bary.x / max(dbg_w.x, 1e-6), in.bary.y / max(dbg_w.y, 1e-6), in.bary.z / max(dbg_w.z, 1e-6));
+#endif
+#endif
     // Sprite UVs along an axis where the texture steps by a texel or more per GS pixel are those of the GS pixel's centre, not of the fragment's, as the compute renderer
     // has them at any scale. At 1x and odd whole scales a target pixel sits on the centre, so nothing changes there; elsewhere (2x, 2.5x, 4x...) none does, and what is read back
     // through GS addresses (palette entries and indices drawn as colours, #81, #82, #88) came out blended between two texels or two colours (#60). UV is linear in screen space,
@@ -644,7 +676,13 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             ru = in.stq.x / rq * float(d.texw);
             rv = in.stq.y / rq * float(d.texh);
         }
+#if PS2_DEBUG_VIEW == 1
+        // The untextured view: every texel is 0x80 (1.0 to MODULATE), so the colour is the vertex colour and nothing is cut out by the texture's alpha.
+        const int4 t = dbg_asset      ? int4(0x80)
+                       : copy         ? copy_texel(in.position.xy, d, m)
+#else
         const int4 t = copy         ? copy_texel(in.position.xy, d, m)
+#endif
                        : s.mip        ? tex_sample_mip(tex, u, v, lq, d, s, m)
                        : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m)
                                       : tex_sample(tex, u, v, d, s, m);
@@ -663,6 +701,17 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
             a = s.tfx == 2 ? (s.tcc ? clamp255(t.a + a) : a) : (s.tcc ? t.a : a);
         }
     }
+#if PS2_DEBUG_VIEW == 2
+    // The texel view: the picture's brightness in the colour of how much its texture is magnified (red 2x and more, yellow 1x to 2x, green 1x to 1/2x, blue below:
+    // minified). The alpha is the game's, so alpha tests and blends still decide what shows. No fog over it, which would wash the colours out with distance.
+    if (dbg_asset) {
+        const float lum = (0.299 * float(clamp255(r)) + 0.587 * float(clamp255(g)) + 0.114 * float(clamp255(b))) / 255.0;
+        const float3 band = dbg_ppt >= 2.0 ? float3(255, 40, 40) : dbg_ppt >= 1.0 ? float3(255, 210, 0) : dbg_ppt > 0.5 ? float3(40, 220, 60) : float3(50, 110, 255);
+        const int3 c3 = int3(band * (0.3 + 0.7 * lum));
+        r = c3.r, g = c3.g, b = c3.b;
+        s.fge = false;
+    }
+#endif
     if (s.fge) {
         const int f = int(gfog + bias);
         const int fr = int(d.fogcol & 255u), fg = int((d.fogcol >> 8) & 255u), fb = int((d.fogcol >> 16) & 255u);
@@ -670,6 +719,16 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         g = (f * g + (255 - f) * fg) >> 8;
         b = (f * b + (255 - f) * fb) >> 8;
     }
+#if PS2_DEBUG_VIEW == 3
+    // The wire view: the edges of every triangle, yellow on a draw textured from the game's pictures, cyan on an untextured one. A draw that reads a target keeps its
+    // picture (it carries the edges drawn into that target).
+    if (s.prim == 2 && (!s.tme || dbg_asset)) {
+        const float k = 1.0 - smoothstep(0.5, 1.5, dbg_edge);
+        const float3 ec = dbg_asset ? float3(255, 220, 0) : float3(0, 220, 255);
+        const int3 c3 = int3(mix(float3(clamp255(r), clamp255(g), clamp255(b)), ec, k));
+        r = c3.r, g = c3.g, b = c3.b;
+    }
+#endif
     if (s.ate) {
         const bool pass = compare(s.atst, uint(a), d.aref);
         if (s.fail_draw) { if (pass) discard_fragment(); }

@@ -5,6 +5,21 @@
 
 namespace ps2::gs::hwdraw::detail {
 
+// PS2_HW_DEBUG_VIEW (#308): a diagnostic view of what is geometry and what is texture, compiled into the MSL as PS2_DEBUG_VIEW. 0 when unset (the source compiles
+// as it always did), 1 `untextured` (vertex colour only), 2 `texel` (how much each texture is magnified), 3 `wire` (triangle edges over the picture).
+int debug_view() {
+    static const int view = [] {
+        const char *e = std::getenv("PS2_HW_DEBUG_VIEW");
+        if (!e || !*e) return 0;
+        static const char *const names[] = {"untextured", "texel", "wire"};
+        for (int i = 0; i < 3; ++i)
+            if (std::strcmp(e, names[i]) == 0) return i + 1;
+        std::fprintf(stderr, "[hw] PS2_HW_DEBUG_VIEW: unknown view '%s' (untextured, texel or wire); drawing normally\n", e);
+        return 0;
+    }();
+    return view;
+}
+
 // The ubershader's key for a depth attachment kind (none, Depth32Float, an integer Z texture).
 PipeKey uber_key(int kind) {
     PipeKey k;
@@ -350,7 +365,7 @@ NSURL *archive_file_url(bool create_dir) {
 }
 
 bool pipelines_cached() {
-    if (std::getenv("PS2_HW_NO_ARCHIVE")) return true;  // nothing is kept, so nothing to warn about
+    if (std::getenv("PS2_HW_NO_ARCHIVE") || detail::debug_view()) return true;  // nothing is kept, so nothing to warn about
     @autoreleasepool {
         NSURL *url = archive_file_url(false);
         return !url || [[NSFileManager defaultManager] fileExistsAtPath:url.path];

@@ -59,6 +59,7 @@ bool start(const Options &o) {
             opts.fastMathEnabled = NO;
 #pragma clang diagnostic pop
         }
+        if (const int view = debug_view()) opts.preprocessorMacros = @{@"PS2_DEBUG_VIEW" : @(view)};
         d->lib = [d->device newLibraryWithSource:kSource options:opts error:&error];
         if (!d->lib) {
             std::fprintf(stderr, "[hw] MSL: %s\n", error.localizedDescription.UTF8String);
@@ -68,7 +69,7 @@ bool start(const Options &o) {
         g = d;
         d->building = dispatch_group_create();
         d->build_queue = dispatch_queue_create("ps2.gs.pipelines", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0));
-        if (!std::getenv("PS2_HW_NO_ARCHIVE")) {
+        if (!std::getenv("PS2_HW_NO_ARCHIVE") && !debug_view()) {  // a debug view's pipelines are never kept (#308)
             // The pipelines' binary archive, named by a hash of the MSL source: a changed shader never meets an archive built from the old one (metal.mm does the same).
             d->archive_url = archive_file_url(true);
             if (d->archive_url) {

@@ -1101,6 +1101,7 @@ void flush_batch(const char *why = "other");
 void settle(const char *why);
 
 // Defined in draw_pipelines.mm.
+int debug_view();
 PipeKey uber_key(int kind);
 id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit);
 Draws::Seen &note_key(const PipeKey &k);
