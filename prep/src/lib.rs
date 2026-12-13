@@ -19,7 +19,6 @@ pub mod manifest;
 pub mod map;
 pub mod microcode;
 pub mod outline;
-pub mod pack;
 pub mod pattern;
 pub mod pipeline;
 pub mod png;

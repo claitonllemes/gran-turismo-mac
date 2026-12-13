@@ -45,7 +45,6 @@ bool decode_file(const std::string &path, const Entry &e, std::vector<std::uint3
 #ifdef __OBJC__
 struct Replacement {
     Entry e;
-    std::string dir;                    // the folder its manifest was read from
     id<MTLTexture> tex = nil;           // private RGBA8Uint, width * scale x rows * scale; set before `ready`
     std::atomic<bool> ready{false};
     bool said_match = false, said_miss = false;  // the drawing thread printed its first match, its first CLUT match with another region key
@@ -53,11 +52,9 @@ struct Replacement {
     std::atomic<bool> requested{false};          // its load has been started
 };
 
-// `dirs` is one folder or several separated by ':' (PS2_HW_REPLACE: the fonts, then texture packs, #255). Reads each folder's manifest.tsv (the fonts' or a pack's; with
-// PS2_HW_REPLACE_SET=<set>, manifest.<set>.tsv where the folder has one, #262) and manifest.map.tsv (the GT Mode map, `prep map`), either may be missing, and loads their
-// files on a thread per folder (a lazy entry's, when `request` is called for it). A folder with no manifest, or one that does not parse, is skipped (printed). When two
-// folders replace the same texture, the earlier folder's entry wins. False when no folder gave a manifest; nothing is replaced then.
-bool start(id<MTLDevice> device, const std::string &dirs);
+// Reads `dir`/manifest.tsv (the fonts) and `dir`/manifest.map.tsv (the GT Mode map, `prep map`), either may be missing, and loads their files on a thread of their own
+// (a lazy entry's, when `request` is called for it). False (printed) when there is no manifest or it does not parse; nothing is replaced then.
+bool start(id<MTLDevice> device, const std::string &dir);
 // Starts loading a lazy entry's file (once); the drawing thread calls it when it matches a texture to the entry. A no-op for the other entries.
 void request(Replacement *r);
 // Whether some entry has this PSM and size: the test before a CLUT key is hashed.
