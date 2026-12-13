@@ -58,14 +58,38 @@ pub struct Candidate {
 /// What [`candidates`] left out, by reason (a count of texture and CLUT pairs).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Skipped {
+    /// Already replaced by a manifest given to [`candidates`] (the sharp fonts: their region, not the whole texture).
+    pub covered: usize,
     pub mipmapped: usize,
     pub not_ct32: usize,
     pub no_picture: usize,
 }
 
+/// Whether an entry of another manifest (the fonts) already replaces this texture with this CLUT: same format and
+/// size, same CLUT, and its region (the top left `width` x `rows`) holds the same indices. The fonts key only the part
+/// they draw, so a texture whose rest of memory changes is still theirs.
+fn covered(t: &Texture, clut_key: u64, by: &[Entry]) -> bool {
+    by.iter().any(|e| {
+        e.psm == t.psm
+            && e.clut_key == clut_key
+            && (1u32 << e.tw) == t.width
+            && (1u32 << e.th) == t.height
+            && e.width <= t.width
+            && e.rows <= t.height
+            && {
+                let w = t.width as usize;
+                let region: Vec<u8> = (0..e.rows as usize)
+                    .flat_map(|y| &t.indices[y * w..y * w + e.width as usize])
+                    .copied()
+                    .collect();
+                manifest::region_key(&region) == e.region_key
+            }
+    })
+}
+
 /// The textures of a dump a pack can replace, largest screen area first; one per content key (the same texture at two
-/// places in GS memory is one candidate).
-pub fn candidates(textures: &[Texture]) -> (Vec<Candidate>, Skipped) {
+/// places in GS memory is one candidate). Those an entry of `covered` already replaces are left out.
+pub fn candidates(textures: &[Texture], covered_by: &[Entry]) -> (Vec<Candidate>, Skipped) {
     let mut skipped = Skipped::default();
     let mut out: Vec<Candidate> = Vec::new();
     let mut at: HashMap<(u8, u8, u8, u64, u64), usize> = HashMap::new();
@@ -95,6 +119,10 @@ pub fn candidates(textures: &[Texture]) -> (Vec<Candidate>, Skipped) {
                 t.height.trailing_zeros() as u8,
             );
             let key = manifest::clut_key(&clut.entries);
+            if covered(t, key, covered_by) {
+                skipped.covered += 1;
+                continue;
+            }
             if let Some(&i) = at.get(&(t.psm, tw, th, region, key)) {
                 let c = &mut out[i];
                 c.area += clut.area;
@@ -425,12 +453,40 @@ mod tests {
     }
 
     #[test]
+    fn textures_the_fonts_replace_are_left_out() {
+        // A 16 x 16 texture whose top left 8 x 4 is a font's region; the rest of its memory differs between copies.
+        let font = texture("f", PSMT4, 16, 16, 30.0, false);
+        let region: Vec<u8> = (0..4)
+            .flat_map(|y| font.indices[y * 16..y * 16 + 8].to_vec())
+            .collect();
+        let entry = Entry {
+            psm: PSMT4,
+            tw: 4,
+            th: 4,
+            width: 8,
+            rows: 4,
+            region_key: manifest::region_key(&region),
+            clut_key: manifest::clut_key(&font.cluts[0].entries),
+            scale: 4,
+            file: "font.png".into(),
+        };
+        let mut other = texture("g", PSMT4, 16, 16, 20.0, false);
+        other.indices[255] = 3;
+        let mut moved = texture("h", PSMT4, 16, 16, 10.0, false);
+        moved.indices[0] = 9;
+        let (c, skipped) = candidates(&[font, other, moved], &[entry]);
+        assert_eq!(skipped.covered, 2);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].area, 10.0);
+    }
+
+    #[test]
     fn candidates_rank_by_area_and_merge_copies() {
         let small = texture("a", PSMT4, 16, 16, 10.0, false);
         let big = texture("b", PSMT8, 64, 32, 100.0, false);
         let copy = texture("c", PSMT4, 16, 16, 95.0, false);
         let mip = texture("d", PSMT4, 32, 32, 500.0, true);
-        let (c, skipped) = candidates(&[small, big, copy, mip]);
+        let (c, skipped) = candidates(&[small, big, copy, mip], &[]);
         assert_eq!(c.len(), 2);
         assert_eq!((c[0].entry.psm, c[0].area), (PSMT4, 105.0));
         assert_eq!((c[1].entry.tw, c[1].entry.th), (6, 5));
@@ -524,10 +580,13 @@ mod tests {
     fn export_then_build() {
         let dir = std::env::temp_dir().join(format!("gt4-pack-{}", std::process::id()));
         let (export_dir, enlarged, out) = (dir.join("e"), dir.join("t"), dir.join("p"));
-        let (c, _) = candidates(&[
-            texture("a", PSMT4, 16, 8, 50.0, false),
-            texture("b", PSMT4, 8, 8, 10.0, false),
-        ]);
+        let (c, _) = candidates(
+            &[
+                texture("a", PSMT4, 16, 8, 50.0, false),
+                texture("b", PSMT4, 8, 8, 10.0, false),
+            ],
+            &[],
+        );
         export(&c, 60.0, &export_dir).unwrap();
         let (_, _, exported) =
             crate::map::decode_png(&std::fs::read(export_dir.join("t0001.png")).unwrap()).unwrap();
