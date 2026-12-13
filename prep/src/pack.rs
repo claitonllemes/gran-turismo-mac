@@ -5,11 +5,14 @@
 //!
 //! - **Export** (`prep pack-export`): every indexed texture the run drew (PSMT4 or PSMT8 with a PSMCT32 CLUT, no
 //!   mipmaps: what `replacement_for` takes), one PNG per CLUT it was drawn with, the CLUT applied, named by rank of
-//!   screen area (`0001.png` is the largest). `export.tsv` beside them is a replacement manifest at scale 1: the keys
-//!   of each file. The region is the whole 2^TW x 2^TH texture, as the dump holds it.
-//! - **Build** (`prep pack-build`): the files put through the enlarger (the pick is which ones were enlarged) are
-//!   checked against the export (a whole scale, the same in both directions, at most 16), get the original's alpha
-//!   back when the enlarger dropped it, and are written with the pack's `manifest.tsv`.
+//!   screen area (`t0001.png` is the largest). The pictures are opaque, the colour only: the GS alpha is often a blend
+//!   factor, and an enlarger given it spoils the colour where it is low (#310). The alpha of the pictures that have one
+//!   goes to `alpha/` as grey PNGs. `export.tsv` is a replacement manifest at scale 1: the keys of each file. The
+//!   region is the whole 2^TW x 2^TH texture, as the dump holds it.
+//! - **Build** (`prep pack-build`): the files put through the enlarger (the pick is which ones were enlarged; the name
+//!   only has to hold `t0001` before the end or a character that is not a letter or a digit) are checked against the
+//!   export (a whole scale, the same in both directions, at most 16), get the original's alpha enlarged bilinear (or
+//!   none), and are written with the pack's `manifest.tsv`.
 //!
 //! The pictures are derived from the player's disc: they stay on their machine (the repository holds only this tool).
 
@@ -109,7 +112,7 @@ pub fn candidates(textures: &[Texture]) -> (Vec<Candidate>, Skipped) {
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
     let digits = out.len().to_string().len().max(4);
     for (rank, c) in out.iter_mut().enumerate() {
-        c.entry.file = format!("{:0digits$}.png", rank + 1);
+        c.entry.file = format!("t{:0digits$}.png", rank + 1);
     }
     (out, skipped)
 }
@@ -135,29 +138,48 @@ pub fn rgba(indices: &[u8], clut: &[u32]) -> Vec<u8> {
     out
 }
 
-/// Writes the candidates' pictures and `export.tsv` into `out`.
+/// Where the export keeps the alpha of the pictures that are not opaque, as grey PNGs of the same names.
+pub const ALPHA: &str = "alpha";
+
+/// Writes the candidates' pictures and `export.tsv` into `out`. The pictures are opaque (the colour only): the GS
+/// alpha is often a blend factor, not coverage, and an enlarger given it spoils the colour where it is low (#310). The
+/// alpha of each picture that is not opaque goes to `alpha/` for [`build`].
 pub fn export(candidates: &[Candidate], out: &Path) -> Result<()> {
-    std::fs::create_dir_all(out)?;
+    std::fs::create_dir_all(out.join(ALPHA))?;
     for c in candidates {
+        let mut colour = c.rgba.clone();
+        colour.chunks_exact_mut(4).for_each(|px| px[3] = 255);
         std::fs::write(
             out.join(&c.entry.file),
-            png::rgba(c.width, c.height, &c.rgba),
+            png::rgba(c.width, c.height, &colour),
         )?;
+        if c.rgba.chunks_exact(4).any(|px| px[3] != 255) {
+            let alpha: Vec<u8> = c.rgba.chunks_exact(4).map(|px| px[3]).collect();
+            std::fs::write(
+                out.join(ALPHA).join(&c.entry.file),
+                png::grey(c.width, c.height, &alpha),
+            )?;
+        }
     }
     let entries: Vec<Entry> = candidates.iter().map(|c| c.entry.clone()).collect();
     std::fs::write(out.join(EXPORT), manifest::write(&entries))?;
     Ok(())
 }
 
-/// The enlarged file for an exported one: the same stem, alone or followed by a character that is not a letter or a
-/// digit (enlargers add suffixes such as `-gigapixel-4x`). `None` when there is none; an error when there are several.
+/// The enlarged file for an exported one: a file whose name holds the stem (`t0043`) followed by the end or by a
+/// character that is not a letter or a digit (enlargers add prefixes and suffixes such as `-gigapixel-4x`). `None` when
+/// there is none; an error when there are several.
 pub fn enlarged_for(stem: &str, files: &[PathBuf]) -> Result<Option<PathBuf>> {
     let hits: Vec<&PathBuf> = files
         .iter()
         .filter(|f| {
             let name = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            name.strip_prefix(stem)
-                .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+            name.match_indices(stem).any(|(at, _)| {
+                name[at + stem.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphanumeric())
+            })
         })
         .collect();
     match hits.as_slice() {
@@ -174,13 +196,14 @@ pub fn enlarged_for(stem: &str, files: &[PathBuf]) -> Result<Option<PathBuf>> {
     }
 }
 
-/// One enlarged picture checked against its original. Returns the scale and the picture, with the original's alpha
-/// (enlarged bilinear) when the enlarger wrote it opaque and the original is not.
+/// One enlarged picture checked against its original's size. Returns the scale and the picture with its alpha set:
+/// the original's alpha enlarged bilinear when there is one (`alpha`, one byte per texel), opaque otherwise. The
+/// enlarger's own alpha is never used.
 pub fn check(
-    original: (usize, usize, &[u8]),
+    original: (usize, usize, Option<&[u8]>),
     enlarged: (usize, usize, Vec<u8>),
-) -> Result<(usize, Vec<u8>, bool)> {
-    let (ow, oh, orig) = original;
+) -> Result<(usize, Vec<u8>)> {
+    let (ow, oh, alpha) = original;
     let (w, h, mut pixels) = enlarged;
     let scale = w / ow;
     if scale == 0 || w != scale * ow || h != scale * oh || scale > MAX_SCALE {
@@ -188,31 +211,31 @@ pub fn check(
             "{w} x {h} is not {ow} x {oh} times a whole number (at most {MAX_SCALE})"
         )));
     }
-    let opaque = |p: &[u8]| p.chunks_exact(4).all(|px| px[3] == 255);
-    let restored = opaque(&pixels) && !opaque(orig);
-    if restored {
-        let alpha = |x: usize, y: usize| orig[(y * ow + x) * 4 + 3] as f32;
-        for y in 0..h {
-            let fy = ((y as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, (oh - 1) as f32);
-            let (y0, ty) = (fy.floor() as usize, fy.fract());
-            let y1 = (y0 + 1).min(oh - 1);
-            for x in 0..w {
-                let fx = ((x as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, (ow - 1) as f32);
-                let (x0, tx) = (fx.floor() as usize, fx.fract());
-                let x1 = (x0 + 1).min(ow - 1);
-                let top = alpha(x0, y0) * (1.0 - tx) + alpha(x1, y0) * tx;
-                let bottom = alpha(x0, y1) * (1.0 - tx) + alpha(x1, y1) * tx;
-                pixels[(y * w + x) * 4 + 3] = (top * (1.0 - ty) + bottom * ty).round() as u8;
-            }
+    let Some(alpha) = alpha else {
+        pixels.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+        return Ok((scale, pixels));
+    };
+    let at = |x: usize, y: usize| alpha[y * ow + x] as f32;
+    for y in 0..h {
+        let fy = ((y as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, (oh - 1) as f32);
+        let (y0, ty) = (fy.floor() as usize, fy.fract());
+        let y1 = (y0 + 1).min(oh - 1);
+        for x in 0..w {
+            let fx = ((x as f32 + 0.5) / scale as f32 - 0.5).clamp(0.0, (ow - 1) as f32);
+            let (x0, tx) = (fx.floor() as usize, fx.fract());
+            let x1 = (x0 + 1).min(ow - 1);
+            let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+            let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+            pixels[(y * w + x) * 4 + 3] = (top * (1.0 - ty) + bottom * ty).round() as u8;
         }
     }
-    Ok((scale, pixels, restored))
+    Ok((scale, pixels))
 }
 
 /// What [`build`] did.
 #[derive(Debug, Default)]
 pub struct Built {
-    /// Exported file, scale, alpha restored.
+    /// Exported file, scale, alpha taken from the original.
     pub files: Vec<(String, usize, bool)>,
     /// Exported files with no enlarged picture (not picked).
     pub left: usize,
@@ -236,21 +259,29 @@ pub fn build(export_dir: &Path, enlarged_dir: &Path, out: &Path) -> Result<Built
             built.left += 1;
             continue;
         };
-        let (ow, oh, orig) = crate::map::decode_png(&std::fs::read(export_dir.join(&e.file))?)?;
-        if (ow, oh) != (e.width as usize, e.rows as usize) {
-            return Err(invalid(format!(
-                "{}: {ow} x {oh}, the export says {} x {}",
-                e.file, e.width, e.rows
-            )));
-        }
+        let (ow, oh) = (e.width as usize, e.rows as usize);
+        let alpha = match std::fs::read(export_dir.join(ALPHA).join(&e.file)) {
+            Ok(png) => {
+                let (w, grey) = crate::texdump::grey_png(&png)
+                    .ok_or_else(|| invalid(format!("{}/{}: not a grey PNG", ALPHA, e.file)))?;
+                if w != ow || grey.len() != ow * oh {
+                    return Err(invalid(format!(
+                        "{}/{}: not {ow} x {oh} as the export says",
+                        ALPHA, e.file
+                    )));
+                }
+                Some(grey)
+            }
+            Err(_) => None,
+        };
         let enlarged = crate::map::decode_png(&std::fs::read(&path)?)?;
-        let (scale, pixels, restored) = check((ow, oh, &orig), enlarged)
+        let (scale, pixels) = check((ow, oh, alpha.as_deref()), enlarged)
             .map_err(|err| invalid(format!("{}: {err}", path.display())))?;
         std::fs::write(
             out.join(&e.file),
             png::rgba_small(ow * scale, oh * scale, &pixels),
         )?;
-        built.files.push((e.file.clone(), scale, restored));
+        built.files.push((e.file.clone(), scale, alpha.is_some()));
         entries.push(Entry {
             scale: scale as u32,
             ..e
@@ -282,7 +313,7 @@ mod tests {
             cluts: vec![Clut {
                 id: "c".into(),
                 cpsm: PSMCT32,
-                entries: (0..n).map(|i| 0x8000_0000 | i).collect(),
+                entries: (0..n).map(|i| (0x40 + (i & 0x40)) << 24 | i).collect(),
                 area,
             }],
             area,
@@ -301,7 +332,7 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!((c[0].entry.psm, c[0].area), (PSMT4, 105.0));
         assert_eq!((c[1].entry.tw, c[1].entry.th), (6, 5));
-        assert_eq!(c[0].entry.file, "0001.png");
+        assert_eq!(c[0].entry.file, "t0001.png");
         assert_eq!(skipped.mipmapped, 1);
     }
 
@@ -315,30 +346,37 @@ mod tests {
 
     #[test]
     fn enlarged_names_match_by_stem() {
-        let files: Vec<PathBuf> = ["0001-gigapixel-4x.png", "00012.png", "0002.png"]
-            .iter()
-            .map(PathBuf::from)
-            .collect();
+        let files: Vec<PathBuf> = [
+            "000002223t0001-topaz-upscale-4x.png",
+            "t00012.png",
+            "t0002.png",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
         assert_eq!(
-            enlarged_for("0001", &files).unwrap(),
-            Some(PathBuf::from("0001-gigapixel-4x.png"))
+            enlarged_for("t0001", &files).unwrap(),
+            Some(PathBuf::from("000002223t0001-topaz-upscale-4x.png"))
         );
-        assert_eq!(enlarged_for("0003", &files).unwrap(), None);
-        let twice = vec![PathBuf::from("0002.png"), PathBuf::from("0002 copy.png")];
-        assert!(enlarged_for("0002", &twice).is_err());
+        assert_eq!(
+            enlarged_for("t0002", &files).unwrap(),
+            Some(PathBuf::from("t0002.png"))
+        );
+        assert_eq!(enlarged_for("t0003", &files).unwrap(), None);
+        let twice = vec![PathBuf::from("t0002.png"), PathBuf::from("t0002 copy.png")];
+        assert!(enlarged_for("t0002", &twice).is_err());
     }
 
     #[test]
-    fn check_takes_whole_scales_and_restores_alpha() {
-        let orig = [0, 0, 0, 255, 0, 0, 0, 0];
-        assert!(check((2, 1, &orig), (5, 2, vec![255; 40])).is_err());
-        assert!(check((2, 1, &orig), (4, 3, vec![255; 48])).is_err());
-        let (scale, px, restored) = check((2, 1, &orig), (8, 4, vec![255; 128])).unwrap();
-        assert_eq!((scale, restored), (4, true));
-        assert_eq!(px[3], 255);
-        assert_eq!(px[7 * 4 + 3], 0);
-        let (_, _, restored) = check((2, 1, &[0; 8].map(|_| 255)), (4, 2, vec![255; 32])).unwrap();
-        assert!(!restored);
+    fn check_takes_whole_scales_and_the_original_alpha() {
+        let alpha = [255u8, 0];
+        assert!(check((2, 1, Some(&alpha)), (5, 2, vec![255; 40])).is_err());
+        assert!(check((2, 1, Some(&alpha)), (4, 3, vec![255; 48])).is_err());
+        let (scale, px) = check((2, 1, Some(&alpha)), (8, 4, vec![9; 128])).unwrap();
+        assert_eq!(scale, 4);
+        assert_eq!((px[0], px[3], px[7 * 4 + 3]), (9, 255, 0));
+        let (_, px) = check((2, 1, None), (4, 2, vec![7; 32])).unwrap();
+        assert!(px.chunks_exact(4).all(|p| p[3] == 255 && p[0] == 7));
     }
 
     #[test]
@@ -350,25 +388,27 @@ mod tests {
             texture("b", PSMT4, 8, 8, 10.0, false),
         ]);
         export(&c, &export_dir).unwrap();
+        let (_, _, exported) =
+            crate::map::decode_png(&std::fs::read(export_dir.join("t0001.png")).unwrap()).unwrap();
+        assert!(exported.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(export_dir.join(ALPHA).join("t0001.png").exists());
         std::fs::create_dir_all(&enlarged).unwrap();
-        let px: Vec<u8> = c[0]
-            .rgba
-            .chunks_exact(4)
-            .flat_map(|p| [p, p].concat())
-            .collect();
-        // Rows doubled too: 32 x 16.
+        // Each texel doubled both ways: 32 x 16, opaque as an enlarger would write it.
         let mut big = Vec::new();
-        for row in px.chunks_exact(32 * 4) {
-            big.extend_from_slice(row);
-            big.extend_from_slice(row);
+        for row in exported.chunks_exact(16 * 4) {
+            let wide: Vec<u8> = row.chunks_exact(4).flat_map(|p| [p, p].concat()).collect();
+            big.extend_from_slice(&wide);
+            big.extend_from_slice(&wide);
         }
-        std::fs::write(enlarged.join("0001-up.png"), png::rgba(32, 16, &big)).unwrap();
+        std::fs::write(enlarged.join("x-t0001-up.png"), png::rgba(32, 16, &big)).unwrap();
         let built = build(&export_dir, &enlarged, &out).unwrap();
-        assert_eq!(built.files, vec![("0001.png".to_string(), 2, false)]);
+        assert_eq!(built.files, vec![("t0001.png".to_string(), 2, true)]);
         assert_eq!(built.left, 1);
+        let (_, _, packed) =
+            crate::map::decode_png(&std::fs::read(out.join("t0001.png")).unwrap()).unwrap();
+        assert_eq!(packed[3], c[0].rgba[3]);
         let m =
             manifest::parse(&std::fs::read_to_string(out.join(manifest::FILE)).unwrap()).unwrap();
-        assert_eq!(m.len(), 1);
         assert_eq!((m[0].scale, m[0].region_key), (2, c[0].entry.region_key));
         std::fs::remove_dir_all(&dir).ok();
     }

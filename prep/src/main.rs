@@ -73,15 +73,15 @@ uso: prep <comando> ...
   pack-export <dump> <folder> [--from <frame>] [--min-area <percent>]
                                       texture pack candidates (#255) from a texture
                                       dump: each indexed texture and CLUT drawn from
-                                      frame <from> on, as PNG ranked by screen area
-                                      (0001.png the largest), and export.tsv with
+                                      frame <from> on, as opaque PNG ranked by area
+                                      (t0001.png the largest), and export.tsv with
                                       their keys; --min-area drops what covered less
                                       than that share of the textured area
   pack-build <export> <enlarged> <pack>
                                       the pack from the files picked and enlarged
-                                      (same name as exported, a suffix allowed): a
-                                      whole scale checked, alpha restored when the
-                                      enlarger dropped it, manifest.tsv written
+                                      (any name holding the exported one, t0043):
+                                      a whole scale checked, the original alpha
+                                      applied, manifest.tsv written
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
@@ -599,7 +599,7 @@ fn pack_build(export: &str, enlarged: &str, pack: &str) -> Result<(), Error> {
         println!(
             "{file}\t{scale}x{}",
             if *restored {
-                "\talpha restored from the original"
+                "\talpha from the original"
             } else {
                 ""
             }
