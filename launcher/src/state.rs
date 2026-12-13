@@ -394,22 +394,32 @@ impl Backend {
             command.args(["--upscale", "metalfx"]);
         }
         // Sharp text (#243), always on: the folder of `prep fonts`, while it is there, in the chosen
-        // text font (#262); the original set when the Outfit one could not be made.
+        // text font (#262); the original set when the Outfit one could not be made. Then the
+        // texture packs (#255), after the fonts so the fonts win where both replace a texture.
         let fonts = self.fonts_dir();
         let set = [settings.text_font.set(), prep::fonts::Set::Original]
             .into_iter()
             .find(|&set| prep::fonts::is_current(&fonts, set));
+        let mut replace = Vec::new();
         match set {
             Some(set) => {
                 if set != settings.text_font.set() {
                     log::warn!("{} has no current Outfit fonts", fonts.display());
                 }
-                command.env("PS2_HW_REPLACE", fonts);
+                replace.push(fonts);
                 if let Some(name) = set.env() {
                     command.env("PS2_HW_REPLACE_SET", name);
                 }
             }
             None => log::warn!("{} has no current sharp fonts", fonts.display()),
+        }
+        let packs = crate::packs::list(&crate::packs::dir(&self.root));
+        if !packs.is_empty() {
+            log::info!("texture packs: {}", packs.len());
+        }
+        replace.extend(packs);
+        if let Some(value) = crate::packs::replace_value(&replace) {
+            command.env("PS2_HW_REPLACE", value);
         }
         // Colour grading (#246): the folder the game's menu lists, and the chosen LUT while its file is there.
         let luts = crate::luts::dir(&self.root);

@@ -287,14 +287,13 @@ namespace {
 
 struct Table {
     id<MTLDevice> device = nil;
-    std::string dir;
     std::vector<std::unique_ptr<Replacement>> all;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> sizes;
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t>, std::vector<Replacement *>> by_clut;
 };
 Table *g_table = nullptr;  // made once by start(), never freed: the loader thread may outlive the renderer
 
-// The loader thread: each file decoded, put in a private texture by a blit on a queue of its own, then published.
+// The loader thread: each file decoded, put in a private texture by a blit on a queue of its own, then published. `todo` comes from the folder `dir`.
 void load(id<MTLDevice> device, std::string dir, std::vector<Replacement *> todo) {
     @autoreleasepool {
         const auto t0 = std::chrono::steady_clock::now();
@@ -305,7 +304,7 @@ void load(id<MTLDevice> device, std::string dir, std::vector<Replacement *> todo
         for (Replacement *r : todo) {
             @autoreleasepool {
                 std::string error;
-                if (!decode_file(dir + "/" + r->e.file, r->e, texels, error)) {
+                if (!decode_file(r->dir + "/" + r->e.file, r->e, texels, error)) {
                     std::fprintf(stderr, "[hw] replacement %s: %s\n", r->e.file.c_str(), error.c_str());
                     continue;
                 }
@@ -349,54 +348,77 @@ void load(id<MTLDevice> device, std::string dir, std::vector<Replacement *> todo
 // 6 MB at 4x and the sixteen are 100 MB, which a race never needs.
 constexpr std::size_t kLazyBytes = 4u << 20;
 
-bool start(id<MTLDevice> device, const std::string &dir) {
-    if (g_table) return true;
-    std::vector<Entry> entries;
+namespace {
+
+// One folder's manifests, appended to `entries`. False (printed) when it has none or one does not parse; `entries` is left as it was then.
+bool read_folder(const std::string &dir, std::vector<Entry> &entries) {
+    // The fonts' set (#262): PS2_HW_REPLACE_SET=outfit reads manifest.outfit.tsv in place of manifest.tsv where the folder has one (the fonts'); a pack has only
+    // manifest.tsv. The map's is read either way.
+    std::string first = "manifest.tsv";
+    if (const char *set = std::getenv("PS2_HW_REPLACE_SET"); set && *set) {
+        const std::string name = std::string("manifest.") + set + ".tsv";
+        if (std::ifstream(dir + "/" + name)) first = name;
+    }
+    std::vector<Entry> got;
     bool any = false;
-    // The fonts' set (#262): PS2_HW_REPLACE_SET=outfit reads manifest.outfit.tsv in place of manifest.tsv; the map is
-    // shared by both.
-    std::string fonts = "manifest.tsv";
-    if (const char *set = std::getenv("PS2_HW_REPLACE_SET"); set && *set) fonts = std::string("manifest.") + set + ".tsv";
-    for (const std::string &name : {fonts, std::string("manifest.map.tsv")}) {
+    for (const std::string &name : {first, std::string("manifest.map.tsv")}) {
         std::ifstream in(dir + "/" + name, std::ios::binary);
         if (!in) continue;
         std::stringstream text;
         text << in.rdbuf();
         std::string error;
-        if (!parse_manifest(text.str(), entries, error)) {
-            std::fprintf(stderr, "[hw] replacements: %s/%s, %s\n", dir.c_str(), name.c_str(), error.c_str());
+        if (!parse_manifest(text.str(), got, error)) {
+            std::fprintf(stderr, "[hw] replacements: %s/%s, %s; the folder is skipped\n", dir.c_str(), name.c_str(), error.c_str());
             return false;
         }
         any = true;
     }
     if (!any) {
-        std::fprintf(stderr, "[hw] replacements: no %s/%s\n", dir.c_str(), fonts.c_str());
+        std::fprintf(stderr, "[hw] replacements: no %s/%s; the folder is skipped\n", dir.c_str(), first.c_str());
         return false;
     }
-    auto *t = new Table;
+    for (Entry &e : got) entries.push_back(std::move(e));
+    return true;
+}
+
+}  // namespace
+
+bool start(id<MTLDevice> device, const std::string &dirs) {
+    if (g_table) return true;
+    auto t = std::make_unique<Table>();
     t->device = device;
-    t->dir = dir;
-    std::vector<Replacement *> todo;
-    for (Entry &e : entries) {
-        auto r = std::make_unique<Replacement>();
-        r->e = std::move(e);
-        r->lazy = static_cast<std::size_t>(r->e.width) * r->e.scale * r->e.rows * r->e.scale * 4 > kLazyBytes;
-        t->sizes.emplace(r->e.psm, r->e.tw, r->e.th);
-        t->by_clut[{r->e.psm, r->e.tw, r->e.th, r->e.clut_key}].push_back(r.get());
-        if (!r->lazy) {
-            r->requested.store(true);
-            todo.push_back(r.get());
+    std::vector<std::pair<std::string, std::vector<Replacement *>>> todo;  // per folder, in order
+    for (std::size_t at = 0; at <= dirs.size();) {
+        std::size_t end = dirs.find(':', at);
+        if (end == std::string::npos) end = dirs.size();
+        const std::string dir = dirs.substr(at, end - at);
+        at = end + 1;
+        std::vector<Entry> entries;
+        if (dir.empty() || !read_folder(dir, entries)) continue;
+        todo.emplace_back(dir, std::vector<Replacement *>{});
+        for (Entry &e : entries) {
+            auto r = std::make_unique<Replacement>();
+            r->e = std::move(e);
+            r->dir = dir;
+            r->lazy = static_cast<std::size_t>(r->e.width) * r->e.scale * r->e.rows * r->e.scale * 4 > kLazyBytes;
+            t->sizes.emplace(r->e.psm, r->e.tw, r->e.th);
+            t->by_clut[{r->e.psm, r->e.tw, r->e.th, r->e.clut_key}].push_back(r.get());
+            if (!r->lazy) {
+                r->requested.store(true);
+                todo.back().second.push_back(r.get());
+            }
+            t->all.push_back(std::move(r));
         }
-        t->all.push_back(std::move(r));
     }
-    g_table = t;
-    std::thread(load, device, dir, std::move(todo)).detach();
+    if (todo.empty()) return false;
+    g_table = t.release();
+    for (auto &[dir, list] : todo) std::thread(load, device, dir, std::move(list)).detach();
     return true;
 }
 
 void request(Replacement *r) {
     if (!g_table || !r->lazy || r->requested.exchange(true)) return;
-    std::thread(load, g_table->device, g_table->dir, std::vector<Replacement *>{r}).detach();
+    std::thread(load, g_table->device, r->dir, std::vector<Replacement *>{r}).detach();
 }
 
 bool sized(std::uint32_t psm, std::uint32_t tw, std::uint32_t th) { return g_table && g_table->sizes.count({psm, tw, th}) != 0; }

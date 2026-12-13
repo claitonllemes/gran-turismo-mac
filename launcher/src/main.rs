@@ -10,6 +10,7 @@ mod luts;
 mod memcard;
 mod options;
 mod overlay;
+mod packs;
 mod pad;
 mod prepare;
 mod screens;
