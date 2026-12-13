@@ -151,7 +151,9 @@ inline PageSet pages_exact(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw
     return s;
 }
 
-// The pages of a transfer's rectangle: w x h pixels from (x, y), each coordinate wrapping at 2048 as the GS's transfer does.
+// The pages of a transfer's rectangle: w x h pixels from (x, y), each coordinate wrapping at 2048 as the GS's transfer does. To the block (pages_exact, #314): GT4's
+// 16x16 CT32 upload at block 0x3E68 writes page 0x1F3 only; pages_of's next page, which its 640x2048 view at 0x3E80 draws every frame, was written back for it (a wait
+// for the GPU) one frame in three on the Times Square straight.
 inline PageSet transfer_pages(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) {
     PageSet s;
     if (!w || !h) return s;
@@ -159,7 +161,7 @@ inline PageSet transfer_pages(std::uint32_t psm, std::uint32_t bp, std::uint32_t
     const std::uint32_t xs[2][2] = {{x, std::min<std::uint32_t>(x + w, 2048) - 1}, {0, x + w > 2048 ? x + w - 2048 - 1 : 0}};
     const std::uint32_t ys[2][2] = {{y, std::min<std::uint32_t>(y + h, 2048) - 1}, {0, y + h > 2048 ? y + h - 2048 - 1 : 0}};
     for (int i = 0; i < (x + w > 2048 ? 2 : 1); ++i)
-        for (int j = 0; j < (y + h > 2048 ? 2 : 1); ++j) s |= pages_of(psm, bp, bw, xs[i][0], ys[j][0], xs[i][1], ys[j][1]);
+        for (int j = 0; j < (y + h > 2048 ? 2 : 1); ++j) s |= pages_exact(psm, bp, bw, xs[i][0], ys[j][0], xs[i][1], ys[j][1]);
     return s;
 }
 

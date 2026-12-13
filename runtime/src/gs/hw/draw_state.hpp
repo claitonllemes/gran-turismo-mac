@@ -337,6 +337,11 @@ struct Target {
     } copies[6];
 };
 
+// A rectangle of a target in GS pixels, inclusive: what load_rects loads from GS memory.
+struct PixRect {
+    std::uint32_t x0, y0, x1, y1;
+};
+
 // GS memory as 256-byte blocks (16384 of them), for the schedule's hazards (#90, step 3). A page set is too coarse there: the scene buffer and the palette scratch start at a base
 // that is not a whole page, so every 64x32 tile spans two physical pages and neighbouring tiles share one. A tile's logical page is 32 whole blocks.
 struct BlockSet {
@@ -457,6 +462,8 @@ struct Totals {
     std::uint64_t t_made = 0, t_grown = 0, t_dropped = 0, t_max = 0, t_draw_pages = 0, t_taken = 0;
     std::uint64_t t_uploads = 0, t_upload_pages = 0, t_uploads_over = 0, t_copies = 0, t_copy_pages = 0, t_copies_over = 0, t_cpu_draws = 0, t_cpu_pages = 0, t_cpu_over = 0,
                   t_invalidated = 0;
+    // (#314) Host uploads a target took on the GPU instead of a write-back (times, pages, rectangles loaded), and those loaded before the upload had all its pixels.
+    std::uint64_t t_up_gpu = 0, t_up_gpu_pages = 0, t_up_gpu_rects = 0, t_up_early = 0;
     std::uint64_t z_inpass = 0, z_compute = 0;  // Z32 page rectangles written inside a draw pass / by a compute dispatch (#92)
     std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0, t_tex_from = 0;
     // Texture contents (#80): versions recomputed because a page changed, by kind (a content hash of pages that only GS memory wrote, or the write serial of pages a target drew).
@@ -564,6 +571,15 @@ struct Draws {
     PageSet synced;
     const char *why_read = "";  // what the write-back for a CPU read is for (PS2_HW_STALE's log)
     id<MTLBuffer> back_pages = nil;  // the write-back's staging buffer
+    // (#314) Host uploads over part of a page a target owns that the target takes on the GPU: noted at TRXDIR (the target's GS pixel rectangles the upload lands on, flat in
+    // up_rects), loaded from GS memory once the upload's pixels are there (apply_uploads). Cleared, never freed: no allocation per upload once grown.
+    struct Upload {
+        Target *t;
+        PageSet pages;
+        std::uint32_t first, n;  // its rectangles in up_rects
+    };
+    std::vector<Upload> ups;
+    std::vector<PixRect> up_rects;
     std::uint32_t next_target = 1;
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
     // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
@@ -1053,6 +1069,10 @@ bool keeps_no_high_byte(const Target *t);
 void check_stale(const PageSet &pages, const char *what, const Target *self = nullptr);
 void z24_to_memory(const PageSet &pages, bool all = false);
 void load_pages(Target &t, const PageSet &all, bool count = true);
+void load_rects(Target &t, const PixRect *rects, std::size_t n, id<MTLTexture> with_depth, id<MTLTexture> with_color);
+PageSet upload_to_owners(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw,
+                         std::uint32_t rrh);
+void apply_uploads(bool early);
 void ensure(Target &t, const PageSet &touched);
 std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size);
 std::uint32_t memory_value(const Target &t, std::uint32_t texel);

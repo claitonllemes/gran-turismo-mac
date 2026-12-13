@@ -128,6 +128,8 @@ void display_mode(bool field);
 void flush();
 // TRXDIR was written (#80): a host upload or a local copy is about to write GS memory over its destination, a download to read its source.
 void transfer(const State &s, std::uint64_t dir);
+// The last pixel of a host upload reached GS memory: the pages a target took from the upload (#314) load it now.
+void upload_done();
 // GS memory was replaced as a whole (a state load, a reset): every page is GS memory's and no target holds any.
 void memory_loaded();
 // Pages back into GS memory (#84, #88). A download of pages a target owns reads them back from the target at the scale, one GS pixel per target pixel at its centre, before GS

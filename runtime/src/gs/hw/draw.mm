@@ -7,6 +7,19 @@ namespace ps2::gs::hwdraw {
 
 bool g_on = false;
 
+namespace {
+
+// (#314) Every entry point but upload_done: an upload a target takes whose pixels did not all come before the GS took something else is loaded now.
+inline void uploads_now() {
+    if (!g->ups.empty()) apply_uploads(true);
+}
+
+}  // namespace
+
+void upload_done() {
+    if (g && !g->ups.empty()) apply_uploads(false);
+}
+
 bool start(const Options &o) {
     if (g) return true;
     if (!hwmetal::active()) return false;
@@ -305,6 +318,7 @@ bool start(const Options &o) {
 
 bool before(const State &st, const Vertex *v, int count) {
     if (!g) return false;
+    uploads_now();
     if (TexDump *td = texdump(); td && texdump_prim(*td, st, v, count)) return true;
     checkpoint();
     if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
@@ -766,6 +780,7 @@ void after() {
 
 void flush() {
     if (!g) return;
+    uploads_now();
     tone_end();
     ++g->epoch;
     settle("present");
@@ -826,6 +841,7 @@ void display_mode(bool field) {
 
 void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if (!g) return;
+    uploads_now();
     if (TexDump *td = texdump()) texdump_vblank(*td);
     if (color32()) note_shown(regs);
     display_mode((regs.smode2 & 3u) == 3u);
@@ -882,6 +898,7 @@ bool page_target(std::uint32_t page, PageTarget &out) {
 
 void transfer(const State &s, std::uint64_t dir) {
     if (!g) return;
+    uploads_now();
     tone_end();
     ++g->epoch;
     Draws &D = *g;
@@ -918,6 +935,7 @@ void transfer(const State &s, std::uint64_t dir) {
     if (dir == 0 || dir == 2) {
         const PageSet dst = hwpages::transfer_pages(dpsm, dbp, dbw, dsax, dsay, rrw, rrh);
         // What the transfer leaves of a page a target owns is GS memory's from here on: the target's pixels go back first (#97).
+        PageSet kept;  // pages whose owner takes the upload (#314): still the owner's afterwards
         if (D.options.cpu_off) {
             // Pages the rectangle covers whole need nothing back; the rest of a page it only partly writes is GS memory's from here on, so the target's pixels go back first.
             PageSet partial = dst;
@@ -925,6 +943,8 @@ void transfer(const State &s, std::uint64_t dir) {
             page_dims(dpsm, pw, ph);
             const std::uint32_t X0 = (dsax + pw - 1) / pw * pw, Y0 = (dsay + ph - 1) / ph * ph, X1 = (dsax + rrw) / pw * pw, Y1 = (dsay + rrh) / ph * ph;
             if (dsax + rrw <= dbw * 64u && X1 > X0 && Y1 > Y0) partial = dst.without(hwpages::pages_of(dpsm, dbp, dbw, X0, Y0, X1 - 1, Y1 - 1));
+            // (#314) A host upload in the owner's layout is the owner's to take on the GPU: no write-back, no wait.
+            if (dir == 0) kept = upload_to_owners(partial, dbp, dbw, dpsm, dsax, dsay, rrw, rrh), partial.remove(kept);
             D.why_read = "transfer destination";
             static const bool dbg = std::getenv("PS2_HW_STALE") != nullptr;
             if (dbg) {
@@ -942,7 +962,7 @@ void transfer(const State &s, std::uint64_t dir) {
             }
             write_back(partial, Back::Read);
         }
-        const bool over = memory_write(dst) != 0;
+        const bool over = memory_write(dst.without(kept)) != 0;
         if (dir == 0) ++T.t_uploads, T.t_upload_pages += dst.count(), T.t_uploads_over += over;
         else T.t_copy_pages += dst.count(), T.t_copies_over += over;
     }
@@ -950,6 +970,7 @@ void transfer(const State &s, std::uint64_t dir) {
 
 void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     if (!g) return;
+    uploads_now();
     if (tone_take(nullptr, nullptr, 0, tex0, texclut)) return;
     ++g->epoch, clut_load_impl(tex0, texclut);
 }
@@ -962,6 +983,7 @@ void memory_loaded() {
     settle("memory");
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
     D.dl_src = PageSet{}, D.dl_pieces.clear();
+    D.ups.clear(), D.up_rects.clear();  // the uploads' pixels are gone with the memory they were in
     clut_from_state();
     each_target([](Target &t) { t.valid = PageSet{}; });
     for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.serial[p] = ++D.clock;
@@ -974,7 +996,9 @@ void memory_loaded() {
 }
 
 void download_now() {
-    if (!g || !g->dl_src.any()) return;
+    if (!g) return;
+    uploads_now();
+    if (!g->dl_src.any()) return;
     tone_end();
     const PageSet src = g->dl_src;
     g->dl_src = PageSet{};
@@ -983,7 +1007,9 @@ void download_now() {
 }
 
 bool download_defer() {
-    if (!g || !g->dl_src.any()) return false;
+    if (!g) return false;
+    uploads_now();
+    if (!g->dl_src.any()) return false;
     Draws &D = *g;
     tone_end();
     const PageSet want = D.dl_src;
@@ -1082,6 +1108,7 @@ void download_resolve_end() {
 
 void save_memory() {
     if (!g) return;
+    uploads_now();
     tone_end();
     ++g->epoch;
     PageSet all;
@@ -1091,6 +1118,7 @@ void save_memory() {
 
 void compare_memory() {
     if (!g) return;
+    uploads_now();
     PageSet all;
     for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
     write_back(all, Back::Compare);
@@ -1243,6 +1271,11 @@ int finish() {
             "%llu valid target pages invalidated; %llu pages loaded from GS memory into targets in %llu passes (%llu whose newest contents were in another target: a GPU conversion in a real run, #81)\n",
             u(T.t_uploads), u(T.t_upload_pages), u(T.t_uploads_over), u(T.t_copies), u(T.t_copy_pages), u(T.t_copies_over), u(T.t_cpu_draws), u(T.t_cpu_pages), u(T.t_cpu_over),
             u(T.t_invalidated), u(T.t_loaded), u(T.t_loads), u(T.t_loaded_other));
+        if (T.t_up_gpu)
+            std::fprintf(
+                stderr,
+                "[hw] host uploads over part of an owned page taken by the owner on the GPU (#314): %llu (%llu pages, %llu rectangles), %llu before all their pixels came\n",
+                u(T.t_up_gpu), u(T.t_up_gpu_pages), u(T.t_up_gpu_rects), u(T.t_up_early));
         std::fprintf(
             stderr,
             "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",

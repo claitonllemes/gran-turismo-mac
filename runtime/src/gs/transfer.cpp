@@ -320,8 +320,12 @@ void feed_image_now(const std::uint8_t *data, std::size_t bytes) {
 }
 
 void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    const bool was = g_transfer.active;
     feed_image_now(data, bytes);
-    if ((g_state.trxdir & 3u) == 0) record::step(record::Step::image);
+    if ((g_state.trxdir & 3u) == 0) {
+        if (was && !g_transfer.active) hwdraw::upload_done();  // (#314) a target that took the upload loads it now
+        record::step(record::Step::image);
+    }
 }
 
 void local_copy() {

@@ -300,20 +300,14 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
-    struct R {
-        std::uint32_t x0, y0, x1, y1;
-    };
-    std::vector<R> rects;
-    std::uint32_t bx0 = ~0u, by0 = ~0u, bx1 = 0, by1 = 0;
+    std::vector<PixRect> rects;
     hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
         if (!want.test(p)) return;
         const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph;
-        const R r{x0, y0, std::min(x0 + pw, t.w1) - 1, std::min(y0 + ph, t.h1) - 1};
+        const PixRect r{x0, y0, std::min(x0 + pw, t.w1) - 1, std::min(y0 + ph, t.h1) - 1};
         rects.push_back(r);
-        bx0 = std::min(bx0, r.x0), by0 = std::min(by0, r.y0), bx1 = std::max(bx1, r.x1), by1 = std::max(by1, r.y1);
     });
     if (rects.empty()) return;
-    const std::uint32_t bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
     if (kind == 1 && D.defer_z && D.load_pso_zi && D.load_cs && D.hint_color && !D.hint_atlas) {
         // A strip of the colour-tile loop (#90): its work waits for the pass over its target, so its Z pages are written there too, at settle(), instead of ending the pass now. The
         // pixels are decoded now (GS memory is current now) into a buffer of their own, rectangle after rectangle, and go into the arena when the work is recorded.
@@ -324,7 +318,7 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         auto zr = std::make_shared<std::vector<ZR>>();
         const double dsx = D.options.scale_x, dsy = D.options.scale_y;
         const std::uint32_t dzmax = z_max(t.psm);
-        for (const R &r : rects) {
+        for (const PixRect &r : rects) {
             const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
             const std::uint32_t X0 = lo(r.x0, dsx), Y0 = lo(r.y0, dsy);
             const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, dsx), static_cast<std::uint32_t>(t.tex.width)),
@@ -398,11 +392,28 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         if (count) ++D.totals.t_loads, D.totals.t_loaded += want.count();
         return;
     }
-    const Staged load = stage_alloc(static_cast<std::size_t>(bw) * bh * 4);
+    load_rects(t, rects.data(), rects.size(), D.hint_depth, D.hint_color);
+    if (!count) return;
+    ++D.totals.t_loads;
+    D.totals.t_loaded += want.count();
+}
+
+// Loads the GS pixel rectangles `rects` of `t` (within its w1 x h1) from GS memory into its texture at the scale: each is decoded at 1x the way a checked draw stages it
+// (frame_rgba, Z as the depth attachment holds it) into the staging arena, one after the other, and drawn under its own scissor, every target pixel reading the GS pixel it
+// belongs to. A colour target's rectangles join the draw pass on it whose depth attachment is `with_depth`; a depth target's join the pass on `with_color` when `with_depth` is
+// the target itself; otherwise they are a pass of their own (Z32: a compute dispatch, #92).
+void load_rects(Target &t, const PixRect *rects, std::size_t n, id<MTLTexture> with_depth, id<MTLTexture> with_color) {
+    Draws &D = *g;
+    std::size_t words = 0;
+    for (std::size_t i = 0; i < n; ++i) words += static_cast<std::size_t>(rects[i].x1 - rects[i].x0 + 1) * (rects[i].y1 - rects[i].y0 + 1);
+    if (!words) return;
+    const int kind = !t.depth ? 0 : t.psm == PSMZ32 ? 1 : 2;
+    const Staged load = stage_alloc(words * 4);
     std::uint32_t *dst = reinterpret_cast<std::uint32_t *>(load.ptr);
     const std::uint32_t zmax = z_max(t.psm);
     const double zdiv = z_div(t.psm);
-    for (const R &r : rects)
+    for (std::size_t i = 0; i < n; ++i) {
+        const PixRect &r = rects[i];
         for (std::uint32_t y = r.y0; y <= r.y1; ++y)
             for (std::uint32_t x = r.x0; x <= r.x1; ++x) {
                 std::uint32_t v;
@@ -415,41 +426,43 @@ void load_pages(Target &t, const PageSet &all, bool count) {
                         std::memcpy(&v, &f, 4);
                     }
                 }
-                dst[static_cast<std::size_t>(y - by0) * bw + (x - bx0)] = v;
+                *dst++ = v;
             }
+    }
+    const double sx = D.options.scale_x, sy = D.options.scale_y;
+    const std::uint32_t tw = static_cast<std::uint32_t>(t.tex.width), th = static_cast<std::uint32_t>(t.tex.height);
+    // Target pixel X belongs to GS pixel floor((X + 0.5) / scale): the target pixels of GS pixels [x0, x1] are [lo(x0), lo(x1 + 1)).
+    const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
     if (kind == 1 && D.load_cs) {
-        D.totals.z_compute += rects.size();
+        D.totals.z_compute += n;
         id<MTLComputeCommandEncoder> ce = comp_enc();
         [ce setComputePipelineState:D.load_cs];
-        const double csx = D.options.scale_x, csy = D.options.scale_y;
-        const LoadArgs cargs{static_cast<float>(csx), static_cast<float>(csy), bx0, by0, bw, 0};
-        [ce setBytes:&cargs length:sizeof cargs atIndex:0];
-        [ce setBuffer:load.buf offset:load.off atIndex:1];
         [ce setTexture:t.tex atIndex:0];
         wrote(t.tex);
-        for (const R &r : rects) {
-            const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
-            const std::uint32_t X0 = lo(r.x0, csx), Y0 = lo(r.y0, csy);
-            const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, csx), static_cast<std::uint32_t>(t.tex.width)),
-                                Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, csy), static_cast<std::uint32_t>(t.tex.height));
+        std::size_t off = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const PixRect &r = rects[i];
+            const std::uint32_t gw = r.x1 - r.x0 + 1, at = static_cast<std::uint32_t>(off);
+            off += static_cast<std::size_t>(gw) * (r.y1 - r.y0 + 1);
+            const std::uint32_t X0 = lo(r.x0, sx), Y0 = lo(r.y0, sy), X1 = std::min(lo(r.x1 + 1, sx), tw), Y1 = std::min(lo(r.y1 + 1, sy), th);
             if (X1 <= X0 || Y1 <= Y0) continue;
+            const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), r.x0, r.y0, gw, 0};
+            [ce setBytes:&args length:sizeof args atIndex:0];
+            [ce setBuffer:load.buf offset:load.off + static_cast<std::size_t>(at) * 4 atIndex:1];
             const std::uint32_t rect[4] = {X0, Y0, X1 - X0, Y1 - Y0};
             [ce setBytes:rect length:sizeof rect atIndex:2];
             [ce dispatchThreads:MTLSizeMake(X1 - X0, Y1 - Y0, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         }
-        if (!count) return;
-        ++D.totals.t_loads;
-        D.totals.t_loaded += want.count();
         return;
     }
     // A colour target's loads join the draw pass that follows them (same attachments); the others are passes of their own.
     id<MTLRenderCommandEncoder> enc;
     id<MTLRenderPipelineState> pso = D.load_pso[kind];
     if (kind == 0) {
-        enc = draw_enc(t.tex, D.hint_depth, "pages");
-        if (D.hint_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
-    } else if (kind == 2 && D.hint_depth == t.tex && D.hint_color) {
-        enc = draw_enc(D.hint_color, t.tex, "pages");  // the draw's own depth target: its pass has both attachments
+        enc = draw_enc(t.tex, with_depth, "pages");
+        if (with_depth) pso = D.load_pso_d, [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, false)];
+    } else if (kind == 2 && with_depth == t.tex && with_color) {
+        enc = draw_enc(with_color, t.tex, "pages");  // the draw's own depth target: its pass has both attachments
         pso = D.load_pso_z;
     } else {
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -464,27 +477,148 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         }
         enc = pass_enc(pass, @"Pages from GS memory");
     }
-    [enc setViewport:MTLViewport{0.0, 0.0, double(t.tex.width), double(t.tex.height), 0.0, 1.0}];
+    [enc setViewport:MTLViewport{0.0, 0.0, double(tw), double(th), 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];
     [enc setRenderPipelineState:pso];
     if (kind == 2) [enc setDepthStencilState:depth_state(MTLCompareFunctionAlways, true)];
-    [enc setFragmentBuffer:load.buf offset:load.off atIndex:1];
-    const double sx = D.options.scale_x, sy = D.options.scale_y;
-    const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), bx0, by0, bw, 0};
-    [enc setFragmentBytes:&args length:sizeof args atIndex:0];
-    for (const R &r : rects) {
-        // Target pixel X belongs to GS pixel floor((X + 0.5) / scale).
-        const auto lo = [](std::uint32_t v, double s) { return static_cast<std::uint32_t>(std::max(0.0, std::ceil(v * s - 0.5))); };
-        const std::uint32_t X0 = lo(r.x0, sx), Y0 = lo(r.y0, sy);
-        const std::uint32_t X1 = std::min<std::uint32_t>(lo(r.x1 + 1, sx), static_cast<std::uint32_t>(t.tex.width)),
-                            Y1 = std::min<std::uint32_t>(lo(r.y1 + 1, sy), static_cast<std::uint32_t>(t.tex.height));
+    std::size_t off = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const PixRect &r = rects[i];
+        const std::uint32_t gw = r.x1 - r.x0 + 1, at = static_cast<std::uint32_t>(off);
+        off += static_cast<std::size_t>(gw) * (r.y1 - r.y0 + 1);
+        const std::uint32_t X0 = lo(r.x0, sx), Y0 = lo(r.y0, sy), X1 = std::min(lo(r.x1 + 1, sx), tw), Y1 = std::min(lo(r.y1 + 1, sy), th);
         if (X1 <= X0 || Y1 <= Y0) continue;
+        const LoadArgs args{static_cast<float>(sx), static_cast<float>(sy), r.x0, r.y0, gw, 0};
+        [enc setFragmentBytes:&args length:sizeof args atIndex:0];
+        [enc setFragmentBuffer:load.buf offset:load.off + static_cast<std::size_t>(at) * 4 atIndex:1];
         [enc setScissorRect:MTLScissorRect{X0, Y0, X1 - X0, Y1 - Y0}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
-    if (!count) return;
-    ++D.totals.t_loads;
-    D.totals.t_loaded += want.count();
+}
+
+// (#314) A host upload that writes only part of a page a target owns used to write the target's pixels back first (#97), each one a wait for the GPU: at 3.25x on the
+// Times Square straight two such waits a frame halved the frame rate. Where the upload writes the page in the owner's own layout, the owner keeps the page instead, as if it had
+// drawn the upload: the rectangles it lands on are loaded from GS memory into the target once the upload's pixels are there (apply_uploads), in order with the recorded work,
+// and no other pixel of the target changes. GS memory keeps the upload and is behind the target elsewhere on the page, as after any draw.
+// Unlike #114's merge (removed in #234), nothing is partial: the target holds the newest of every pixel it covers, so no reader needs to know about uploads.
+namespace {
+
+// The largest target (in pages, 512 KiB at 1x) that takes a host upload over part of its pages.
+constexpr std::uint32_t kUploadPages = 64;
+
+// A host upload in `dpsm` writes whole words of the layout a target of `psm` keeps: the same format, or CT32 into CT24 (a CT24 target keeps the byte above its 24 bits) or Z32
+// into Z24 (a Z24 target keeps no byte above them). A CT24 or Z24 upload leaves GS memory's high byte, which a CT24 target may hold newer; a T8H / T4HL / T4HH upload writes
+// part of each word.
+bool upload_layout(std::uint32_t dpsm, std::uint32_t psm) { return dpsm == psm || (psm == PSMCT24 && dpsm == PSMCT32) || (psm == PSMZ24 && dpsm == PSMZ32); }
+
+// The GS pixel rectangles of `t` that the upload's rectangle writes in `pages`, appended to `out`, horizontal neighbours merged. Each block (256 bytes) the upload touches is a
+// rectangle of the same size in the target, whose layout inside a block is the same: block j of the target's logical page L is at block t.bp + 32 L + j of GS memory, and
+// L repeats every 512 pages in a target taller than GS memory. False (nothing appended) when the upload cannot be mapped that way or would take too many rectangles.
+bool upload_rects(const Target &t, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh,
+                  const PageSet &pages, std::vector<PixRect> &out) {
+    constexpr std::size_t kMaxRects = 256;
+    if (!upload_layout(dpsm, t.psm) || !dbw || !t.bw || !rrw || !rrh || dsax + rrw > dbw * 64u || dsay + rrh > 2048u) return false;
+    std::uint32_t pw, ph, bkw, bkh;
+    page_dims(t.psm, pw, ph);
+    hwpages::block_dims(t.psm, bkw, bkh);
+    const std::uint32_t pr = hwpages::per_row(t.bw, pw), logical = pr * ((t.h1 + ph - 1) / ph);
+    // Where block j sits in a page of this layout, in blocks.
+    std::uint8_t bx_of[32], by_of[32];
+    for (std::uint32_t by = 0; by < ph / bkh; ++by)
+        for (std::uint32_t bx = 0; bx < pw / bkw; ++bx) {
+            std::uint32_t a, bytes, bits;
+            pixel_bits(t.psm, 0, pw / 64, bx * bkw, by * bkh, a, bytes, bits);
+            const std::uint32_t j = (a >> 8) & 31u;
+            bx_of[j] = static_cast<std::uint8_t>(bx), by_of[j] = static_cast<std::uint8_t>(by);
+        }
+    const std::size_t first = out.size();
+    const std::uint32_t ux1 = dsax + rrw - 1, uy1 = dsay + rrh - 1;
+    for (std::uint32_t by = dsay / bkh; by <= uy1 / bkh; ++by)
+        for (std::uint32_t bx = dsax / bkw; bx <= ux1 / bkw; ++bx) {
+            std::uint32_t a, bytes, bits;
+            pixel_bits(dpsm, dbp, dbw, bx * bkw, by * bkh, a, bytes, bits);
+            const std::uint32_t block = (a >> 8) & 0x3FFFu;
+            if (!pages.test(block >> 5)) continue;
+            const std::uint32_t rel = (block - t.bp) & 0x3FFFu, j = rel & 31u;
+            // The part of the block the upload writes, as an offset in the block and a size.
+            const std::uint32_t x0 = std::max(dsax, bx * bkw), y0 = std::max(dsay, by * bkh), x1 = std::min(ux1, bx * bkw + bkw - 1), y1 = std::min(uy1, by * bkh + bkh - 1);
+            for (std::uint32_t L = rel >> 5; L < logical; L += kPages) {
+                const std::uint32_t tx = (L % pr) * pw + bx_of[j] * bkw + (x0 - bx * bkw), ty = (L / pr) * ph + by_of[j] * bkh + (y0 - by * bkh);
+                if (tx >= t.w1 || ty >= t.h1) continue;
+                out.push_back({tx, ty, std::min(tx + (x1 - x0), t.w1 - 1), std::min(ty + (y1 - y0), t.h1 - 1)});
+                if (out.size() - first > kMaxRects * 4) {
+                    out.resize(first);
+                    return false;
+                }
+            }
+        }
+    // Horizontal neighbours of the same rows are one rectangle (a row of blocks of an aligned upload is one).
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), [](const PixRect &a, const PixRect &b) {
+        return a.y0 != b.y0 ? a.y0 < b.y0 : a.y1 != b.y1 ? a.y1 < b.y1 : a.x0 < b.x0;
+    });
+    std::size_t k = first;
+    for (std::size_t i = first; i < out.size(); ++i) {
+        if (k > first && out[k - 1].y0 == out[i].y0 && out[k - 1].y1 == out[i].y1 && out[k - 1].x1 + 1 == out[i].x0) out[k - 1].x1 = out[i].x1;
+        else out[k++] = out[i];
+    }
+    out.resize(k);
+    if (k - first > kMaxRects) {
+        out.resize(first);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+// At TRXDIR of a host upload, before its pixels reach GS memory: the pages of `partial` (pages it writes in part) whose owner can take the upload are its from here on, as after
+// a draw, and their rectangles wait in Draws::ups. Returns those pages; the rest of `partial` is written back as before.
+PageSet upload_to_owners(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw,
+                         std::uint32_t rrh) {
+    Draws &D = *g;
+    PageSet kept, seen;
+    partial.each([&](std::uint32_t p) {
+        Target *t = D.owner[p];
+        if (!t || seen.test(p) || D.synced.test(p)) return;
+        PageSet mine;  // the pages of `partial` this owner has newer than GS memory
+        partial.each([&](std::uint32_t q) {
+            if (D.owner[q] == t && !D.synced.test(q)) mine.set(q);
+        });
+        seen |= mine;
+        // Only GT4's small render-to-texture targets (64x64 to 320x224, up to 35 pages) take uploads. Its full-width buffers (640x224 at 0x1E40 and 0x2700, 640x2048 at
+        // 0x3E80) are old memory that textures are uploaded into: kept, those textures were read through the target and the race's draws left their runs (#103: 62 -> 8 million
+        // of 64 continued, GPU +2.2 ms per frame at 3.25x, #314).
+        if (t->pages.count() > kUploadPages) return;
+        if (!t->tex || !upload_layout(dpsm, t->psm)) return;
+        const std::size_t first = D.up_rects.size();
+        if (!upload_rects(*t, dbp, dbw, dpsm, dsax, dsay, rrw, rrh, mine, D.up_rects)) return;
+        D.ups.push_back({t, mine, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(D.up_rects.size() - first)});
+        kept |= mine;
+        drawn(*t, mine);
+    });
+    return kept;
+}
+
+// The waiting uploads' rectangles go into their targets, from GS memory as the uploads left it. `early`: before an upload had all its pixels (the GS took something else first):
+// the rectangle's pixels not written yet are GS memory's older ones; counted.
+void apply_uploads(bool early) {
+    Draws &D = *g;
+    Totals &T = D.totals;
+    for (const Draws::Upload &u : D.ups) {
+        Target &t = *u.t;
+        before_write(t, u.pages);
+        if ((!D.deferred.empty() || D.atlas.dirty.any()) &&
+            (pages_hit(D.def_w, u.pages) || pages_hit(D.def_r, u.pages) || pages_hit(D.def_cw, u.pages) || u.pages.intersects(D.atlas.dirty)))
+            settle("upload");
+        // Into the open draw pass when it has the target as its attachment, so the pass goes on; else a pass of its own.
+        id<MTLTexture> depth = nil, color = nil;
+        if (D.rec_enc && !t.depth && D.rec_color == t.tex) depth = D.rec_depth;
+        if (D.rec_enc && t.depth && D.rec_depth == t.tex) depth = t.tex, color = D.rec_color;
+        load_rects(t, D.up_rects.data() + u.first, u.n, depth, color);
+        ++T.t_up_gpu, T.t_up_gpu_pages += u.pages.count(), T.t_up_gpu_rects += u.n, T.t_up_early += early;
+    }
+    D.ups.clear();
+    D.up_rects.clear();
 }
 
 // Before a draw touches `touched` in `t`: the pages it does not hold are loaded from GS memory. Where another target owns one, the newest contents are that target's: GS memory

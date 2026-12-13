@@ -157,7 +157,7 @@ Measuring traps:
 - Cold archive: when `hwdraw::pipelines_cached()` is false, `run_window` starts the renderer (minutes of ubershader
   compile) on its own thread before emulation and shows a wait card through the overlay; closing early loses it.
 
-### GS memory model: targets and pages (#80, #84, #88, #97, #101, #105, #113, #256)
+### GS memory model: targets and pages (#80, #84, #88, #97, #101, #105, #113, #256, #314)
 
 - GS memory is 512 pages of 8 KiB (`pages.hpp`). Each target has the pages it covers and holds (`valid`); each page
   has an owner (the target a GPU draw last wrote it in, or GS memory) and a write serial. A GPU draw takes its pages
@@ -176,6 +176,17 @@ Measuring traps:
   write-back, so all CPU work that reads GS memory writes back what it needs first (`Back::Read`): textures decoded
   from GS memory, the source of a local copy, pages a transfer only partly writes, everything a CPU-rendered draw
   touches (`cpu_draw`). `z24_to_memory` brings a Z24 target's pages back in one wait.
+- Host uploads into an owner's layout (#314, `upload_to_owners`): an upload that writes part of a page a target owns,
+  in that target's format (or CT32 into CT24, Z32 into Z24), is the owner's, as if it had drawn it: no write-back.
+  At TRXDIR each block the upload writes is mapped to the target's GS pixels (`upload_rects`); once the last pixel
+  reaches GS memory (`hwdraw::upload_done`, or the next entry point) those rectangles are loaded into the target
+  (`load_rects`, in the open pass when it is on the target). Unlike #114's merge, nothing is partial, so readers
+  need no special case. Other formats (T8/T4 over a CT32 target, CT32 over a Z target) and targets over 64 pages
+  still write back and wait: GT4's full-width buffers' old memory receives textures, and kept, those textures were
+  read through the target and the race's draws left their runs; its 640x2048 view at 0x3E80 cost +0.8 ms of GPU per
+  frame at 3.25x (a pass over its 2080x6656 texture per upload) to save 0.3 ms of waits.
+- A transfer's pages are counted to the block (#314, `transfer_pages` uses `pages_exact`): with a base inside a
+  page, `pages_of`'s next page was written back for nothing.
 - Z24 targets are Depth32Float and do not keep the byte above 24 bits, which GT4 reads back. Z24-owned pages count as
   owned by nobody for texture planning; conversions into a destination that keeps that byte take GS memory's byte,
   staged when planned (`ConvPer::hb`, #101).
