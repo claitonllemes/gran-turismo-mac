@@ -9,10 +9,12 @@
 //!   factor, and an enlarger given it spoils the colour where it is low (#310). The alpha of the pictures that have one
 //!   goes to `alpha/` as grey PNGs. `export.tsv` is a replacement manifest at scale 1: the keys of each file. The
 //!   region is the whole 2^TW x 2^TH texture, as the dump holds it.
+//!   `list.tsv` holds each file's share of the screen area, in rank order.
 //! - **Build** (`prep pack-build`): the files put through the enlarger (the pick is which ones were enlarged; the name
 //!   only has to hold `t0001` before the end or a character that is not a letter or a digit) are checked against the
-//!   export (a whole scale, the same in both directions, at most 16), get the original's alpha enlarged bilinear (or
-//!   none), and are written with the pack's `manifest.tsv`.
+//!   export (a whole scale, the same in both directions, at most 16), textures larger than 64 x 64 in the tail of the
+//!   export's `list.tsv` (past 95% of the screen area: seen small) reduced to 2x for GPU memory, get the original's
+//!   alpha enlarged bilinear (or none), and are written with the pack's `manifest.tsv`.
 //!
 //! The pictures are derived from the player's disc: they stay on their machine (the repository holds only this tool).
 
@@ -28,6 +30,17 @@ use crate::{Result, invalid, png};
 pub const EXPORT: &str = "export.tsv";
 /// The largest enlargement a pack takes (the map's limit).
 pub const MAX_SCALE: usize = 16;
+/// The export's list: each file's format, size, share of the textured screen area and screen box, in rank order.
+pub const LIST: &str = "list.tsv";
+/// The share of the screen area (percent) the largest textures keep the enlarger's scale for. The rest, the tail,
+/// is seen small: there a large texture goes into the pack at most [`LARGE_SCALE`].
+pub const KEEP_SHARE: f64 = 95.0;
+/// Textures with more texels than this (larger than 64 x 64) in the tail go into the pack at most [`LARGE_SCALE`]:
+/// they hold most of a pack's GPU memory (New York, #310: ~500 MB with all of them at 4x, ~215 MB with these at 2x),
+/// while the small tiles keep the enlarger's scale.
+pub const LARGE_TEXELS: usize = 64 * 64;
+/// The scale a large texture of the tail is reduced to, when its enlargement is a whole multiple of it.
+pub const LARGE_SCALE: usize = 2;
 
 /// One texture and CLUT the run drew, a pack candidate.
 pub struct Candidate {
@@ -141,11 +154,48 @@ pub fn rgba(indices: &[u8], clut: &[u32]) -> Vec<u8> {
 /// Where the export keeps the alpha of the pictures that are not opaque, as grey PNGs of the same names.
 pub const ALPHA: &str = "alpha";
 
-/// Writes the candidates' pictures and `export.tsv` into `out`. The pictures are opaque (the colour only): the GS
-/// alpha is often a blend factor, not coverage, and an enlarger given it spoils the colour where it is low (#310). The
-/// alpha of each picture that is not opaque goes to `alpha/` for [`build`].
-pub fn export(candidates: &[Candidate], out: &Path) -> Result<()> {
+/// The [`LIST`] text: a header, then one line per candidate with its share of `total` (all candidates' area).
+pub fn list(candidates: &[Candidate], total: f64) -> String {
+    let mut text = String::from("file\tpsm\tsize\tarea %\tscreen box\n");
+    for c in candidates {
+        let (x0, y0, x1, y1) = c.screen.unwrap_or_default();
+        text += &format!(
+            "{}\t{}\t{}x{}\t{:.2}\t{x0},{y0} {x1},{y1}\n",
+            c.entry.file,
+            if c.entry.psm == PSMT8 { "T8" } else { "T4" },
+            c.width,
+            c.height,
+            c.area * 100.0 / total.max(1.0)
+        );
+    }
+    text
+}
+
+/// The files of a [`LIST`] in the tail: those ranked after the files before them already cover [`KEEP_SHARE`]
+/// percent of the screen area.
+pub fn tail(list: &str) -> std::collections::HashSet<String> {
+    let mut covered = 0.0;
+    let mut out = std::collections::HashSet::new();
+    for line in list.lines().skip(1) {
+        let mut cols = line.split('\t');
+        let (Some(file), Some(share)) = (cols.next(), cols.nth(2)) else {
+            continue;
+        };
+        if covered >= KEEP_SHARE {
+            out.insert(file.to_string());
+        }
+        covered += share.parse::<f64>().unwrap_or(0.0);
+    }
+    out
+}
+
+/// Writes the candidates' pictures, `export.tsv` and [`LIST`] into `out`; `total` is the area of all candidates,
+/// those left out included. The pictures are opaque (the colour only): the GS alpha is often a blend factor, not
+/// coverage, and an enlarger given it spoils the colour where it is low (#310). The alpha of each picture that is
+/// not opaque goes to `alpha/` for [`build`].
+pub fn export(candidates: &[Candidate], total: f64, out: &Path) -> Result<()> {
     std::fs::create_dir_all(out.join(ALPHA))?;
+    std::fs::write(out.join(LIST), list(candidates, total))?;
     for c in candidates {
         let mut colour = c.rgba.clone();
         colour.chunks_exact_mut(4).for_each(|px| px[3] = 255);
@@ -232,17 +282,61 @@ pub fn check(
     Ok((scale, pixels))
 }
 
+/// An enlarged picture of a large texture (more than [`LARGE_TEXELS`]) reduced to [`LARGE_SCALE`] by averaging
+/// each block of texels, when its scale is a whole multiple of it; any other picture is returned as it is. [`build`]
+/// calls it for the tail only. The alpha is not looked at: [`check`] sets it afterwards from the original.
+pub fn fit(original: (usize, usize), enlarged: (usize, usize, Vec<u8>)) -> (usize, usize, Vec<u8>) {
+    let (ow, oh) = original;
+    let (w, h, pixels) = enlarged;
+    let scale = if ow > 0 { w / ow } else { 0 };
+    if ow * oh <= LARGE_TEXELS
+        || scale <= LARGE_SCALE
+        || w != scale * ow
+        || h != scale * oh
+        || scale % LARGE_SCALE != 0
+        || pixels.len() != w * h * 4
+    {
+        return (w, h, pixels);
+    }
+    let f = scale / LARGE_SCALE;
+    let (nw, nh) = (ow * LARGE_SCALE, oh * LARGE_SCALE);
+    let mut out = vec![0u8; nw * nh * 4];
+    for y in 0..nh {
+        for x in 0..nw {
+            let mut sum = [0u32; 4];
+            for sy in y * f..(y + 1) * f {
+                for sx in x * f..(x + 1) * f {
+                    let i = (sy * w + sx) * 4;
+                    sum.iter_mut()
+                        .zip(&pixels[i..i + 4])
+                        .for_each(|(s, &p)| *s += p as u32);
+                }
+            }
+            let n = (f * f) as u32;
+            let o = (y * nw + x) * 4;
+            for c in 0..4 {
+                out[o + c] = ((sum[c] + n / 2) / n) as u8;
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
 /// What [`build`] did.
 #[derive(Debug, Default)]
 pub struct Built {
-    /// Exported file, scale, alpha taken from the original.
-    pub files: Vec<(String, usize, bool)>,
+    /// Exported file, scale in the pack, scale of the enlarged picture, alpha taken from the original.
+    pub files: Vec<(String, usize, usize, bool)>,
     /// Exported files with no enlarged picture (not picked).
     pub left: usize,
 }
 
-/// Builds a pack into `out` from an export folder and the enlarger's output folder.
+/// Builds a pack into `out` from an export folder and the enlarger's output folder. Large textures in the tail of
+/// the export's [`LIST`] go in at most [`LARGE_SCALE`]; an export without a list keeps every scale.
 pub fn build(export_dir: &Path, enlarged_dir: &Path, out: &Path) -> Result<Built> {
+    let tail = std::fs::read_to_string(export_dir.join(LIST))
+        .map(|l| tail(&l))
+        .unwrap_or_default();
     let text = std::fs::read_to_string(export_dir.join(EXPORT))
         .map_err(|e| invalid(format!("{}: {e}", export_dir.join(EXPORT).display())))?;
     let exported = manifest::parse(&text)?;
@@ -275,13 +369,21 @@ pub fn build(export_dir: &Path, enlarged_dir: &Path, out: &Path) -> Result<Built
             Err(_) => None,
         };
         let enlarged = crate::map::decode_png(&std::fs::read(&path)?)?;
+        let from = if ow > 0 { enlarged.0 / ow } else { 0 };
+        let enlarged = if tail.contains(&e.file) {
+            fit((ow, oh), enlarged)
+        } else {
+            enlarged
+        };
         let (scale, pixels) = check((ow, oh, alpha.as_deref()), enlarged)
             .map_err(|err| invalid(format!("{}: {err}", path.display())))?;
         std::fs::write(
             out.join(&e.file),
             png::rgba_small(ow * scale, oh * scale, &pixels),
         )?;
-        built.files.push((e.file.clone(), scale, alpha.is_some()));
+        built
+            .files
+            .push((e.file.clone(), scale, from, alpha.is_some()));
         entries.push(Entry {
             scale: scale as u32,
             ..e
@@ -380,6 +482,45 @@ mod tests {
     }
 
     #[test]
+    fn the_tail_starts_once_the_files_before_cover_the_keep_share() {
+        let list = "file\tpsm\tsize\tarea %\tscreen box\n\
+                    t0001.png\tT4\t128x128\t60.00\t0,0 1,1\n\
+                    t0002.png\tT8\t64x64\t34.99\t0,0 1,1\n\
+                    t0003.png\tT4\t256x128\t0.05\t0,0 1,1\n\
+                    t0004.png\tT4\t256x128\t0.04\t0,0 1,1\n\
+                    t0005.png\tT4\t16x16\t0.01\t0,0 1,1\n";
+        let tail = tail(list);
+        assert_eq!(tail.len(), 2);
+        assert!(tail.contains("t0004.png") && tail.contains("t0005.png"));
+    }
+
+    #[test]
+    fn large_textures_fit_at_most_large_scale() {
+        // 128 x 64 at 4x (512 x 256), texels alternating 0 and 200 along x: reduced to 2x, each pair averaged.
+        let (ow, oh) = (128, 64);
+        let px: Vec<u8> = (0..ow * 4 * oh * 4)
+            .flat_map(|i| [if i % 2 == 0 { 0 } else { 200 }; 4])
+            .collect();
+        let (w, h, out) = fit((ow, oh), (ow * 4, oh * 4, px.clone()));
+        assert_eq!((w, h), (ow * 2, oh * 2));
+        assert!(out.iter().all(|&v| v == 100));
+        // 6x reduces too (by 3); 3x, 2x and small textures stay as they are.
+        assert_eq!(
+            fit((ow, oh), (ow * 6, oh * 6, vec![1; ow * 6 * oh * 6 * 4])).0,
+            ow * 2
+        );
+        assert_eq!(
+            fit((ow, oh), (ow * 3, oh * 3, vec![1; ow * 3 * oh * 3 * 4])).0,
+            ow * 3
+        );
+        assert_eq!(fit((64, 64), (256, 256, vec![1; 256 * 256 * 4])).0, 256);
+        assert_eq!(
+            fit((ow, oh), (ow * 2, oh * 2, vec![1; ow * 2 * oh * 2 * 4])).0,
+            ow * 2
+        );
+    }
+
+    #[test]
     fn export_then_build() {
         let dir = std::env::temp_dir().join(format!("gt4-pack-{}", std::process::id()));
         let (export_dir, enlarged, out) = (dir.join("e"), dir.join("t"), dir.join("p"));
@@ -387,7 +528,7 @@ mod tests {
             texture("a", PSMT4, 16, 8, 50.0, false),
             texture("b", PSMT4, 8, 8, 10.0, false),
         ]);
-        export(&c, &export_dir).unwrap();
+        export(&c, 60.0, &export_dir).unwrap();
         let (_, _, exported) =
             crate::map::decode_png(&std::fs::read(export_dir.join("t0001.png")).unwrap()).unwrap();
         assert!(exported.chunks_exact(4).all(|p| p[3] == 255));
@@ -402,7 +543,7 @@ mod tests {
         }
         std::fs::write(enlarged.join("x-t0001-up.png"), png::rgba(32, 16, &big)).unwrap();
         let built = build(&export_dir, &enlarged, &out).unwrap();
-        assert_eq!(built.files, vec![("t0001.png".to_string(), 2, true)]);
+        assert_eq!(built.files, vec![("t0001.png".to_string(), 2, 2, true)]);
         assert_eq!(built.left, 1);
         let (_, _, packed) =
             crate::map::decode_png(&std::fs::read(out.join("t0001.png")).unwrap()).unwrap();

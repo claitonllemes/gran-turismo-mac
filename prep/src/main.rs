@@ -80,8 +80,10 @@ uso: prep <comando> ...
   pack-build <export> <enlarged> <pack>
                                       the pack from the files picked and enlarged
                                       (any name holding the exported one, t0043):
-                                      a whole scale checked, the original alpha
-                                      applied, manifest.tsv written
+                                      a whole scale checked, textures larger than
+                                      64x64 past 95% of the area (list.tsv) reduced
+                                      to 2x, the original alpha applied,
+                                      manifest.tsv written
   font-score <iso> <file.font> [text]  scores every outline font on this Mac against
                                       a GT4 font (method B fit), best first; `text`
                                       keeps only faces whose name contains it
@@ -565,27 +567,13 @@ fn pack_export(dump: &str, folder: &str, rest: &[&str]) -> Result<(), Error> {
     let total: f64 = candidates.iter().map(|c| c.area).sum();
     let all = candidates.len();
     candidates.retain(|c| c.area * 100.0 >= min_area * total);
-    prep::pack::export(&candidates, Path::new(folder))?;
-    println!("file\tpsm\tsize\tarea %\tscreen box");
-    for c in &candidates {
-        let (x0, y0, x1, y1) = c.screen.unwrap_or_default();
-        println!(
-            "{}\t{}\t{}x{}\t{:.2}\t{x0},{y0} {x1},{y1}",
-            c.entry.file,
-            if c.entry.psm == prep::tex1::PSMT8 {
-                "T8"
-            } else {
-                "T4"
-            },
-            c.width,
-            c.height,
-            c.area * 100.0 / total.max(1.0)
-        );
-    }
+    prep::pack::export(&candidates, total, Path::new(folder))?;
+    print!("{}", prep::pack::list(&candidates, total));
     println!(
-        "{} of {all} candidates in {folder} ({}); left out: {} mipmapped, {} without a PSMCT32 CLUT, {} without a picture",
+        "{} of {all} candidates in {folder} ({}, {}); left out: {} mipmapped, {} without a PSMCT32 CLUT, {} without a picture",
         candidates.len(),
         prep::pack::EXPORT,
+        prep::pack::LIST,
         skipped.mipmapped,
         skipped.not_ct32,
         skipped.no_picture
@@ -595,9 +583,14 @@ fn pack_export(dump: &str, folder: &str, rest: &[&str]) -> Result<(), Error> {
 
 fn pack_build(export: &str, enlarged: &str, pack: &str) -> Result<(), Error> {
     let built = prep::pack::build(Path::new(export), Path::new(enlarged), Path::new(pack))?;
-    for (file, scale, restored) in &built.files {
+    for (file, scale, from, restored) in &built.files {
         println!(
-            "{file}\t{scale}x{}",
+            "{file}\t{scale}x{}{}",
+            if from != scale {
+                format!(" (enlarged {from}x)")
+            } else {
+                String::new()
+            },
             if *restored {
                 "\talpha from the original"
             } else {
