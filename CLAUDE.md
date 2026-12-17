@@ -3,7 +3,7 @@
 Native GT4 for macOS (Apple Silicon) by static recompilation: the game's R5900 code is translated to C++ and compiled on
 the player's Mac; the rest of the PS2 is a C++ runtime that draws with Metal. Repo: `claitonllemes/gran-turismo-mac`.
 Reference numbers and decisions live in issues, not here: epic #132 (gameplay options), epic #63 (hardware GS
-renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its rules, loaded when you work there.
+renderer), #17 and #45 (speed numbers). Each area's own CLAUDE.md loads when you work there.
 
 ## Workflow
 
@@ -24,14 +24,13 @@ renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its
 
 ## Reading discipline (token cost)
 
-- Locate before reading: `grep -n` for the symbol, then read about 80 lines around it. Read a file's header comment
-  before the file. Never print a whole large file, and do not read again a range already read in this session.
-- A CLAUDE.md that is already loaded is never read again by hand. `docs/` files are read one section at a time
-  (`grep -n "^#" docs/<file>.md`).
+- Locate before reading: `grep -n` the symbol, then read about 80 lines around it. Read a file's header comment first.
+  Never print a large file or re-read a range already read this session.
+- A loaded CLAUDE.md is never re-read by hand. Read `docs/` files one section at a time (`grep -n "^#" docs/<file>.md`).
 - Issues: `tools/issue <n>` (body, last 5 comments trimmed, sub-issues), `tools/issue list [terms]`; never
   `gh issue view --comments` or `gh issue list --limit 300 --json`.
 - Builds and tests: `tools/build [cpp|test|fmt|prep|launcher|package]`, or `tools/build run <label> -- <cmd>`.
-- Subagents only for wide searches. Brief them with file:line pointers, and ask for a short answer.
+- Subagents only for wide searches, briefed with file:line pointers; ask for a short answer.
 
 ## Engineering rules
 
@@ -42,12 +41,13 @@ renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its
   sound choices: no per-frame allocation, no CPU readback in the hot path, work batched on the GPU.
 - Do not propose rewriting languages or the build system: C++ for recomp/runtime/runner, Objective-C++ only as the
   Metal bridge, Rust for `prep/`, `package/` and the GPUI `launcher/`, CMake for the C++ build.
-- Quality target on the user's M3 Pro: 1080p locked 60 fps as the floor (GPU <= 8 ms per frame), 4K60 as the ceiling.
-  Nothing above that is a target; do not mention 120 Hz / 120 fps in issues.
+- Quality target on the user's M3 Pro: 1080p locked 60 fps as the floor, 4K60 as the ceiling. The frame period is
+  max(CPU, GPU) (#322): keep GPU <= 8 ms at 1080p as headroom for quality options (#319), and report frame time (headless
+  wall ms per frame) with the CPU side, not GPU busy alone. Nothing above that is a target; no 120 Hz / 120 fps in issues.
 - Formatting: C++ / Objective-C++ through `clang-format -i` (`--dry-run --Werror` must pass on touched files), Rust
   through `cargo fmt`. A table whose rows carry meaning goes between `// clang-format off: <why>` and
   `// clang-format on`. A commit that only reformats goes into `.git-blame-ignore-revs`.
-- Context files have size caps (root 6 KB, nested CLAUDE.md 8 KB), checked by the pre-commit hook in `tools/hooks/`.
+- Size caps for context files: root CLAUDE.md 6 KB, nested 8 KB (pre-commit hook, `tools/hooks/`).
 
 ## Layout
 
@@ -56,7 +56,7 @@ renderer), #17 and #45 (speed numbers). Each area has its own CLAUDE.md with its
 - `runner/`: `gt4-run` window, audio, controller and the in-game menu (SDL2 + CAMetalLayer).
 - `gt4/`: native hooks in C++, listed by address in `gt4/hooks/<disc code>.txt`.
 - `prep/` (Rust): reads the ISO, translates, explores, compiles the game. `package/` (Rust): `.app` and DMG.
-  `launcher/` (Rust, GPUI): the player-facing UI. `docs/`: how each part works, read on demand (`testing.md`: headless runs, states, menu paths).
+  `launcher/` (Rust, GPUI): the player-facing UI. `docs/`: how each part works, read on demand (`testing.md`: headless runs, states).
 
 ## Build and run
 
