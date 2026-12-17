@@ -924,19 +924,29 @@ fn advanced(
                 p,
                 "texture-filter",
                 t("Filtro de texturas", "Texture filtering"),
-                t(
-                    "Menos cintilação em pistas, muros e placas distantes.",
-                    "Less shimmer on distant roads, walls and signs.",
-                ),
+                if settings.texture_filter_costly() {
+                    t(
+                        "Pesa na GPU nesta qualidade: pode ficar abaixo de 60 fps. Em Padrão cabe.",
+                        "Heavy on the GPU at this quality: it may drop below 60 fps. It fits at \
+                         Standard.",
+                    )
+                } else {
+                    t(
+                        "Menos cintilação em pistas, muros e placas distantes.",
+                        "Less shimmer on distant roads, walls and signs.",
+                    )
+                },
                 t(
                     "Gera mipmaps das texturas que o jogo desenhava sem eles e filtra em ângulo \
-                     rasante com 4 ou 8 amostras. 8 amostras é mais nítido e custa um pouco mais \
-                     de GPU. Desligado, a imagem fica como no console. Vale na próxima corrida \
-                     aberta.",
+                     rasante com 4 ou 8 amostras. As duas custam cerca de 2 ms de GPU por quadro: \
+                     cabe na qualidade Padrão, passa do limite na Alta e não deixa a Ultra em 60 \
+                     fps (medido em Nova York). Desligado, a imagem fica como no console. Vale na \
+                     próxima vez que o jogo abrir.",
                     "Builds mipmaps for the textures the game drew without them and filters at \
-                     grazing angles with 4 or 8 taps. 8 taps is sharper and costs a little more \
-                     GPU. Off, the picture stays as on the console. It applies the next time the \
-                     game starts.",
+                     grazing angles with 4 or 8 taps. Both cost about 2 ms of GPU per frame: it \
+                     fits at Standard quality, goes past the budget at High and does not keep \
+                     Ultra at 60 fps (measured on New York). Off, the picture stays as on the \
+                     console. It applies the next time the game starts.",
                 ),
                 texture_filter_menu(p, settings, cx),
             ),
