@@ -236,7 +236,8 @@ Measuring traps:
   `tex_sample_auto` takes the level from the screen derivatives of (u, v) in target pixels (so a larger target is
   minified less) and averages up to n taps along the major axis, trilinear; n = 1 is trilinear only. Where the
   texture is not minified (major axis <= 1 texel per target pixel) it reads the GS's way. Departs from the GS picture,
-  so the checked runs never use it. Cost and look: #309.
+  so the checked runs never use it. Cost and look: #309. The launcher's Advanced > Texture filtering (#319: off, 4 or 8
+  taps; off by default, no variable set) passes the value; it is not in the in-game menu.
 - CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
   as 0x80).
 - Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,

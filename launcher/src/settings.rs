@@ -53,6 +53,43 @@ impl TextFont {
     }
 }
 
+/// Generated mipmaps and anisotropic taps for the textures the game drew without mipmaps (#309, #319):
+/// `PS2_HW_AUTOMIP=<taps>`. Off by default: the GS's own picture stays the reference. `launcher.json` keeps
+/// it as `off`, `taps4` or `taps8`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextureFilter {
+    #[default]
+    Off,
+    Taps4,
+    Taps8,
+}
+
+impl TextureFilter {
+    pub const ALL: [TextureFilter; 3] = [
+        TextureFilter::Off,
+        TextureFilter::Taps4,
+        TextureFilter::Taps8,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextureFilter::Off => t("Desligado", "Off"),
+            TextureFilter::Taps4 => t("4 amostras", "4 taps"),
+            TextureFilter::Taps8 => t("8 amostras", "8 taps"),
+        }
+    }
+
+    /// The `PS2_HW_AUTOMIP` value, `None` while off (the variable is then not set).
+    pub fn taps(self) -> Option<u32> {
+        match self {
+            TextureFilter::Off => None,
+            TextureFilter::Taps4 => Some(4),
+            TextureFilter::Taps8 => Some(8),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -72,6 +109,9 @@ pub struct Settings {
     /// Beyond the PS2, but on by default (#159): at 1080p and above the PS2's dither grain and 5-bit banding show
     /// as defects, as widescreen and 480p are on by default too. Off gives the console's picture back.
     pub color32: bool,
+    /// Generated mipmaps and anisotropic taps on minified textures (`PS2_HW_AUTOMIP`, #319): off by default, as
+    /// the GS's picture stays the reference and #309 did not judge the shimmer in motion.
+    pub texture_filter: TextureFilter,
     /// Races fill a screen that is not 16:9, such as a MacBook's in full screen (16:10), with the HUD kept at 16:9
     /// (`gt4-run --aspect auto`, #136): the race takes the window's shape, from 16:10 to 16:9. Needs widescreen.
     /// Off by default, like the other gameplay options (epic #132).
@@ -121,6 +161,7 @@ impl Default for Settings {
             widescreen: true,
             progressive: true,
             color32: true,
+            texture_filter: TextureFilter::Off,
             fill_screen: false,
             fullscreen: false,
             text_font: TextFont::Original,
@@ -452,6 +493,9 @@ impl Settings {
         if self.color32 {
             parts.push("32-bit colour".into());
         }
+        if let Some(taps) = self.texture_filter.taps() {
+            parts.push(format!("texture filtering ({taps} taps)"));
+        }
         if self.fills_screen() {
             parts.push("races fill the screen".into());
         }
@@ -533,6 +577,18 @@ mod tests {
     }
 
     #[test]
+    fn texture_filter_is_kept_by_name_and_off_sets_no_taps() {
+        let settings: Settings = serde_json::from_str(r#"{"texture_filter": "taps8"}"#).unwrap();
+        assert_eq!(settings.texture_filter.taps(), Some(8));
+        assert_eq!(
+            serde_json::to_value(&settings).unwrap()["texture_filter"],
+            "taps8"
+        );
+        assert_eq!(TextureFilter::Taps4.taps(), Some(4));
+        assert_eq!(Settings::default().texture_filter.taps(), None);
+    }
+
+    #[test]
     fn missing_fields_take_defaults() {
         // A settings file from before #62: `scale` and `hardware_renderer` are gone, the saved MetalFX stays.
         let settings: Settings =
@@ -543,6 +599,7 @@ mod tests {
         assert!(settings.widescreen);
         assert!(settings.progressive);
         assert!(settings.color32);
+        assert_eq!(settings.texture_filter, TextureFilter::Off);
         assert!(!settings.fill_screen);
         assert!(!settings.fullscreen);
         assert_eq!(settings.controller, Pad::XboxOne);

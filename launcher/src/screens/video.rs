@@ -12,7 +12,7 @@ use prep::tr;
 
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
-use crate::settings::{Quality, Settings, TextFont};
+use crate::settings::{Quality, Settings, TextFont, TextureFilter};
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, note};
@@ -816,6 +816,64 @@ fn text_font_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) 
         }))
 }
 
+/// A button with the chosen texture filtering (#319); its choices in a menu, a check on the chosen one.
+fn texture_filter_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let _ = p;
+    let current = settings.texture_filter;
+    let launcher = cx.entity();
+    any(Button::new("texture-filter")
+        .accessibility_label(tr!(
+            "Mudar o filtro de texturas: {}",
+            "Change Texture filtering: {}",
+            current.label()
+        ))
+        .rounded(px(9.))
+        .h(px(34.))
+        .pl(px(14.))
+        .pr(px(10.))
+        .min_w(px(112.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .w_full()
+                .child(div().text_size(px(14.)).child(current.label()))
+                .child(img(crate::art::icon(Icon::Open, Shade::Muted)).size(px(15.))),
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.min_w(px(160.));
+            for filter in TextureFilter::ALL {
+                let launcher = launcher.clone();
+                let chosen = filter == current;
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .w_full()
+                            .child(div().flex_none().size(px(15.)).when(chosen, |slot| {
+                                slot.child(
+                                    img(crate::art::icon(Icon::Check, Shade::Ink)).size(px(15.)),
+                                )
+                            }))
+                            .child(div().flex_1().child(filter.label()))
+                    })
+                    .on_click(move |_, _, cx| {
+                        launcher.update(cx, |this, cx| {
+                            change(this, cx, |s| s.texture_filter = filter)
+                        });
+                    }),
+                );
+            }
+            menu
+        }))
+}
+
 /// The image options past the console's picture, folded by default: the header names the ones
 /// that are on, so their state shows without unfolding.
 fn advanced(
@@ -826,6 +884,10 @@ fn advanced(
 ) -> AnyElement {
     let on: Vec<&str> = [
         (settings.color32, t("Cor de 32 bits", "32-bit colour")),
+        (
+            settings.texture_filter != TextureFilter::Off,
+            t("Filtro de texturas", "Texture filtering"),
+        ),
         (settings.progressive, "480p"),
         (settings.upscale(), "MetalFX"),
     ]
@@ -857,6 +919,26 @@ fn advanced(
                 true,
                 |s, on| s.color32 = on,
                 cx,
+            ),
+            option_row(
+                p,
+                "texture-filter",
+                t("Filtro de texturas", "Texture filtering"),
+                t(
+                    "Menos cintilação em pistas, muros e placas distantes.",
+                    "Less shimmer on distant roads, walls and signs.",
+                ),
+                t(
+                    "Gera mipmaps das texturas que o jogo desenhava sem eles e filtra em ângulo \
+                     rasante com 4 ou 8 amostras. 8 amostras é mais nítido e custa um pouco mais \
+                     de GPU. Desligado, a imagem fica como no console. Vale na próxima corrida \
+                     aberta.",
+                    "Builds mipmaps for the textures the game drew without them and filters at \
+                     grazing angles with 4 or 8 taps. 8 taps is sharper and costs a little more \
+                     GPU. Off, the picture stays as on the console. It applies the next time the \
+                     game starts.",
+                ),
+                texture_filter_menu(p, settings, cx),
             ),
             toggle(
                 p,

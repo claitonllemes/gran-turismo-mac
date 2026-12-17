@@ -390,6 +390,10 @@ impl Backend {
         if settings.color32 {
             command.env("PS2_HW_COLOR32", "1");
         }
+        // Generated mipmaps and anisotropic taps (#309, #319): the variable is left out while off.
+        if let Some(taps) = settings.texture_filter.taps() {
+            command.env("PS2_HW_AUTOMIP", taps.to_string());
+        }
         if settings.upscale() {
             command.args(["--upscale", "metalfx"]);
         }
