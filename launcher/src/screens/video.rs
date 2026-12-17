@@ -926,9 +926,9 @@ fn advanced(
                 t("Filtro de texturas", "Texture filtering"),
                 if settings.texture_filter_costly() {
                     t(
-                        "Pesa na GPU nesta qualidade: pode ficar abaixo de 60 fps. Em Padrão cabe.",
-                        "Heavy on the GPU at this quality: it may drop below 60 fps. It fits at \
-                         Standard.",
+                        "Pesa na GPU no Ultra: pode ficar abaixo de 60 fps. Em Padrão e Alta não.",
+                        "Heavy on the GPU at Ultra: it may drop below 60 fps. Not at Standard or \
+                         High.",
                     )
                 } else {
                     t(
@@ -938,14 +938,16 @@ fn advanced(
                 },
                 t(
                     "Gera mipmaps das texturas que o jogo desenhava sem eles e filtra em ângulo \
-                     rasante com 4 ou 8 amostras. As duas custam cerca de 2 ms de GPU por quadro: \
-                     cabe na qualidade Padrão, passa do limite na Alta e não deixa a Ultra em 60 \
+                     rasante com 4 ou 8 amostras. Custa cerca de 2 ms de GPU por quadro em Padrão \
+                     e Alta, que o resto do emulador esconde: a taxa de quadros não muda. No Ultra \
+                     a GPU é o limite e o custo passa de 4 ms, o bastante para ficar abaixo de 60 \
                      fps (medido em Nova York). Desligado, a imagem fica como no console. Vale na \
                      próxima vez que o jogo abrir.",
                     "Builds mipmaps for the textures the game drew without them and filters at \
-                     grazing angles with 4 or 8 taps. Both cost about 2 ms of GPU per frame: it \
-                     fits at Standard quality, goes past the budget at High and does not keep \
-                     Ultra at 60 fps (measured on New York). Off, the picture stays as on the \
+                     grazing angles with 4 or 8 taps. It costs about 2 ms of GPU per frame at \
+                     Standard and High, which the rest of the emulator hides: the frame rate does \
+                     not change. At Ultra the GPU is the limit and the cost passes 4 ms, enough to \
+                     fall below 60 fps (measured on New York). Off, the picture stays as on the \
                      console. It applies the next time the game starts.",
                 ),
                 texture_filter_menu(p, settings, cx),

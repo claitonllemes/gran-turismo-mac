@@ -467,10 +467,12 @@ impl Settings {
         .collect()
     }
 
-    /// Texture filtering is on at a quality where it takes the GPU past its 8 ms floor (#319): about +2 ms per
-    /// frame, so 6.5 ms at Standard (inside it) but 9.6 ms at High and 17-18 ms at Ultra, measured on New York.
+    /// Texture filtering is on at a quality where it lowers the frame rate (#319): the filter adds about 2 ms of GPU
+    /// per frame at Standard and High, hidden behind the emulation thread's ~12.5 ms (frame time 12.2-13.3 ms either
+    /// way on New York), but +4 to +5 ms at Ultra, where the GPU is the limit: 13.3 ms off, 17.0 (4 taps) and 17.9
+    /// (8 taps) on, past the 16.7 ms of 60 fps.
     pub fn texture_filter_costly(&self) -> bool {
-        self.texture_filter != TextureFilter::Off && self.quality != Quality::Standard
+        self.texture_filter != TextureFilter::Off && self.quality == Quality::Ultra
     }
 
     /// Whether `gt4-run` gets `--aspect auto`: the setting, which needs the game's 16:9 picture.
@@ -592,14 +594,14 @@ mod tests {
         );
         assert_eq!(TextureFilter::Taps4.taps(), Some(4));
         assert_eq!(Settings::default().texture_filter.taps(), None);
-        // The cost warning: only with the filter on, and only above Standard quality.
+        // The cost warning: only with the filter on, and only at Ultra quality.
         let mut costly = Settings::default();
         assert!(!costly.texture_filter_costly(), "off never warns");
         costly.texture_filter = TextureFilter::Taps4;
         costly.quality = Quality::Standard;
         assert!(!costly.texture_filter_costly());
         costly.quality = Quality::High;
-        assert!(costly.texture_filter_costly());
+        assert!(!costly.texture_filter_costly());
         costly.quality = Quality::Ultra;
         assert!(costly.texture_filter_costly());
     }
