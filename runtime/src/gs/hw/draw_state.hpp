@@ -609,6 +609,7 @@ struct Draws {
         std::shared_ptr<const std::vector<std::uint32_t>> pixels;
         std::uint32_t w = 0, h = 0;
         std::uint32_t max_alpha = 0;  // the largest texel alpha, to know whether As can pass 0x80 (a fixed-function blend needs C <= 1)
+        std::uint32_t gen = 0;  // #309: levels below the base the runtime built from it (PS2_HW_AUTOMIP); 0 for a texture with the game's own levels
         const hwreplace::Replacement *repl = nullptr;  // #240: the replacement whose keys this texture has; drawn with it (kTsrc 5) once its file is loaded
     };
     std::unordered_map<std::uint64_t, TexEntry> textures;
@@ -1092,6 +1093,9 @@ std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bo
 bool indexed(std::uint32_t psm);
 std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std::uint32_t mx);
 bool mip_supported(const Cfg &c);
+// #309 (PS2_HW_AUTOMIP=<n>, off by default): the levels the runtime builds for a bilinear MXL 0 texture (0: none), and n, the most taps along a pixel's major axis (1: trilinear only).
+std::uint32_t auto_mip_levels(const Cfg &c);
+std::uint32_t automip_option();
 Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t *clut, bool indices = false, bool upload = true);
 bool checked_run();
 std::uint32_t pixel_address(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);

@@ -50,16 +50,54 @@ std::uint32_t texture_extent(std::uint32_t log2, int mode, std::uint32_t mn, std
 
 // A mipmapped texture is drawn when its levels are what an MTLTexture's are: level n is the base halved n times (CLAMP regions included) and the texture has that many levels.
 // The draws that are not (a region that does not halve, a small texture with a deep MXL) are left to the CPU renderer and counted.
-bool mip_supported(const Cfg &c) {
+static bool mip_chain_ok(const Cfg &c, std::uint32_t mxl) {
     const std::uint32_t w0 = texture_extent(c.tw, c.wms, c.minu, c.maxu), h0 = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-    for (std::uint32_t n = 1; n <= c.mxl; ++n) {
+    for (std::uint32_t n = 1; n <= mxl; ++n) {
         const std::uint32_t wn = texture_extent(c.tw > n ? c.tw - n : 0u, c.wms, c.minu >> n, c.maxu >> n),
                             hn = texture_extent(c.th > n ? c.th - n : 0u, c.wmt, c.minv >> n, c.maxv >> n);
         if (wn != std::max(w0 >> n, 1u) || hn != std::max(h0 >> n, 1u)) return false;
     }
     std::uint32_t natural = 1;
     for (std::uint32_t m = std::max(w0, h0); m > 1; m >>= 1) ++natural;
-    return c.mxl < natural;
+    return mxl < natural;
+}
+
+bool mip_supported(const Cfg &c) { return mip_chain_ok(c, c.mxl); }
+
+// #309: PS2_HW_AUTOMIP=<n> (off by default; the GS picture stays the reference). The game never made mipmaps for most of its textures (#311: 94% of the New York race's area is MXL 0,
+// linear), so a minified road or wall is level 0 sampled far apart: it aliases and shimmers. A bilinear MXL 0 texture then gets a chain built from level 0 when it is made (a box
+// filter, once per key), and its draws choose the level from the screen derivatives; n > 1 also takes up to n taps along the major axis (anisotropic). Game runs only (a checked run
+// compares against the GS's own picture).
+std::uint32_t automip_option() {
+    static const std::uint32_t n = [] {
+        const char *e = std::getenv("PS2_HW_AUTOMIP");
+        return e && *e ? std::min<std::uint32_t>(static_cast<std::uint32_t>(std::strtoul(e, nullptr, 10)), 16u) : 0u;
+    }();
+    return n;
+}
+
+std::uint32_t auto_mip_levels(const Cfg &c) {
+    if (!automip_option() || g->options.check || !c.tme || c.mxl || !c.bilinear) return 0;
+    const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
+    std::uint32_t natural = 1;
+    for (std::uint32_t m = std::max(w, h); m > 1; m >>= 1) ++natural;
+    const std::uint32_t mxl = std::min(natural - 1, 7u);
+    return mxl && mip_chain_ok(c, mxl) ? mxl : 0u;
+}
+
+// One level down by a box filter (a texel is the mean of the 2x2 above it; a side of 1 stays 1), channel by channel.
+static std::shared_ptr<std::vector<std::uint32_t>> halve_level(const std::vector<std::uint32_t> &src, std::uint32_t sw, std::uint32_t sh) {
+    const std::uint32_t dw = std::max(sw >> 1, 1u), dh = std::max(sh >> 1, 1u);
+    auto out = std::make_shared<std::vector<std::uint32_t>>(static_cast<std::size_t>(dw) * dh);
+    for (std::uint32_t y = 0; y < dh; ++y)
+        for (std::uint32_t x = 0; x < dw; ++x) {
+            const std::uint32_t x0 = std::min(2 * x, sw - 1), x1 = std::min(2 * x + 1, sw - 1), y0 = std::min(2 * y, sh - 1), y1 = std::min(2 * y + 1, sh - 1);
+            const std::uint32_t p[4] = {src[y0 * sw + x0], src[y0 * sw + x1], src[y1 * sw + x0], src[y1 * sw + x1]};
+            std::uint32_t o = 0;
+            for (std::uint32_t sft = 0; sft < 32; sft += 8) o |= (((p[0] >> sft & 255u) + (p[1] >> sft & 255u) + (p[2] >> sft & 255u) + (p[3] >> sft & 255u) + 2u) >> 2) << sft;
+            (*out)[y * dw + x] = o;
+        }
+    return out;
 }
 
 // Level n of a texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory; `max_alpha` takes the largest texel alpha. `clut` is the
@@ -180,7 +218,9 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     // The key's time (#74) is for replays: a game run (no CPU rasteriser) takes the clock only with PS2_HW_WAITS (two clock reads per textured draw were 0.8% of its thread, #100).
     const bool timed = !D.options.cpu_off || g_trace_waits;
     const auto tk0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    const std::uint32_t levels = c.mxl + 1;
+    const std::uint32_t src_levels = c.mxl + 1;
+    const std::uint32_t gen = !indices && upload ? auto_mip_levels(c) : 0u;  // #309: levels built from level 0 (c.mxl is 0 then)
+    const std::uint32_t levels = src_levels + gen;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
     std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
                             c.ta0 | (c.aem ? 0x100u : 0u) | (static_cast<std::uint64_t>(c.ta1) << 9));
@@ -205,7 +245,8 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     const auto level_h = [&](std::uint32_t n) { return std::max(h >> n, 1u); };
     // The contents of each level's pages by their write serials: no hashing on a draw, only when GS memory wrote them since the last look (#80).
     bool from_targets = false;
-    for (std::uint32_t n = 0; n < levels; ++n) {
+    if (gen) key = mix(key, 0xA070C0ull + gen);
+    for (std::uint32_t n = 0; n < src_levels; ++n) {
         if (n) key = mix(key, c.lvtbp[n] | (static_cast<std::uint64_t>(c.lvtbw[n]) << 16) | (static_cast<std::uint64_t>(n) << 24));
         bool drawn = false;
         key = mix(key, source_version(c.tpsm, c.lvtbp[n], c.lvtbw[n], level_w(n), level_h(n), drawn));
@@ -238,7 +279,8 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     const auto t0 = timed ? tk1 : std::chrono::steady_clock::now();
     std::uint32_t max_alpha = 0;
     std::vector<std::shared_ptr<std::vector<std::uint32_t>>> level_pixels;
-    for (std::uint32_t n = 0; n < levels; ++n) level_pixels.push_back(decode_level(c, n, level_w(n), level_h(n), max_alpha, clut, indices));
+    for (std::uint32_t n = 0; n < src_levels; ++n) level_pixels.push_back(decode_level(c, n, level_w(n), level_h(n), max_alpha, clut, indices));
+    for (std::uint32_t n = src_levels; n < levels; ++n) level_pixels.push_back(halve_level(*level_pixels[n - 1], level_w(n - 1), level_h(n - 1)));
     if (indices) max_alpha = 255;  // the palette's alphas are not known here
     const auto t1 = std::chrono::steady_clock::now();
     D.totals.tex_loop_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
@@ -283,6 +325,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     e.w = w;
     e.h = h;
     e.max_alpha = max_alpha;
+    e.gen = gen;
     if (keep_pixels || check) e.pixels = level_pixels[0];
     else if (D.replace && !indices) e.repl = replacement_for(c, clut);
     D.totals.tex_up_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t1).count();

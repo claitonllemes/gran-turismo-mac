@@ -229,6 +229,14 @@ Measuring traps:
 - Mipmaps (#73): LOD per PS2 pixel (Q carried to the integer GS pixel with screen derivatives); MMIN 2/4 round the LOD
   (decided, the GS manual is silent); levels from MIPTBP1/2, clamped to MXL; `kMip` is a function constant. Levels
   that do not halve stay on the CPU renderer. MTBA is not implemented: GT4 never sets it.
+- Generated mipmaps and anisotropic taps (#309, `PS2_HW_AUTOMIP=<n>`, off by default, game runs only): the game never
+  made mipmaps for most textures (#311), so a minified road or wall is level 0 sampled far apart. A bilinear MXL 0
+  texture decoded from GS memory (kTsrc 0) gets a box-filtered chain from level 0 when it is made (`auto_mip_levels`,
+  once per key, `TexEntry::gen`; +1/3 of the texture's memory). Its draws set bit 9 of `Draw.mip` (bits 10-14 = n) and
+  `tex_sample_auto` takes the level from the screen derivatives of (u, v) in target pixels (so a larger target is
+  minified less) and averages up to n taps along the major axis, trilinear; n = 1 is trilinear only. Where the
+  texture is not minified (major axis <= 1 texel per target pixel) it reads the GS's way. Departs from the GS picture,
+  so the checked runs never use it. Cost and look: #309.
 - CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
   as 0x80).
 - Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,

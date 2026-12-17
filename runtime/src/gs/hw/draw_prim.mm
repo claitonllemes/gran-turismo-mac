@@ -500,7 +500,10 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         u.zmul = c.zte && !z32 ? static_cast<float>(1.0 / z_div(c.zpsm)) : 0.5f;
         u.fogcol = c.fogcol, u.aref = c.aref, u.fix = c.fix, u.fbmsk = c.fbmsk, u.scanmsk = static_cast<std::uint32_t>(c.scanmsk), u.zmax = z_max(c.zpsm);
         u.texw = 1u << c.tw, u.texh = 1u << c.th, u.minu = c.minu, u.maxu = c.maxu, u.minv = c.minv, u.maxv = c.maxv;
+        // #309: a decoded texture with levels built from its own (PS2_HW_AUTOMIP): bit 9 = the level comes from the screen derivatives, bits 10-14 = the most taps along the major axis.
+        const std::uint32_t auto_levels = c.tme && !c.mxl && plan.tsrc == 0u && plan.tex ? plan.tex->gen : 0u;
         if (c.tme && c.mxl) u.mip = c.mxl | (c.mmin << 3) | ((c.lcm ? 1u : 0u) << 6) | (c.lshift << 7), u.mipk = c.k;
+        else if (auto_levels) u.mip = auto_levels | (5u << 3) | (1u << 9) | (automip_option() << 10), u.mipk = 0;
 
         // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
         PipeKey keys[2];
@@ -573,7 +576,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 k.fst = c.fst;
                 k.wms = static_cast<std::uint32_t>(c.wms);
                 k.wmt = static_cast<std::uint32_t>(c.wmt);
-                k.mip = c.mxl != 0;
+                k.mip = c.mxl != 0 || auto_levels != 0;
                 k.tsrc = plan.tsrc;
             }
             if (!k.abe) k.abcd = 0;

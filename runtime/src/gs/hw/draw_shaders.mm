@@ -547,8 +547,29 @@ inline int4 tex_sample_l(texture2d<uint> tex, uint lv, bool linear, float u, flo
     return int4(clamp(top + (bottom - top) * fy + 0.5, 0.0, 255.0));
 }
 
+// #309 (PS2_HW_AUTOMIP): a texture whose levels the runtime built from level 0. `al` = (level from the screen derivatives, taps along the major axis or 0 where the texture is not
+// minified, major axis in texels of level 0 per target pixel). Not minified: the GS's own read. Otherwise trilinear, averaged over the taps spread along the major axis.
+inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, constant Draw &d, St s, thread const Mem &m) {
+    if (al.y < 1.0) return tex_sample_l(tex, 0, s.bilinear, u, v, d, s, m);
+    const uint mxl = d.mip & 7u;
+    const float l = clamp(al.x, 0.0, float(mxl));
+    const uint lv = uint(floor(l));
+    const float fr = l - float(lv);
+    const uint n = uint(al.y);
+    float4 acc = float4(0.0);
+    for (uint i = 0; i < n; ++i) {
+        const float t = (float(i) + 0.5) / float(n) - 0.5;
+        const float uu = u + al.z * t, vv = v + al.w * t;
+        float4 a = float4(tex_sample_l(tex, lv, true, uu, vv, d, s, m));
+        if (fr > 0.0 && lv < mxl) a += (float4(tex_sample_l(tex, lv + 1, true, uu, vv, d, s, m)) - a) * fr;
+        acc += a;
+    }
+    return int4(clamp(acc / float(n) + 0.5, 0.0, 255.0));
+}
+
 // The GS's texture read with mipmaps, as the CPU renderer's sample_mip: `q` is Q at the PS2 pixel (1 with UV).
-inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, constant Draw &d, St s, thread const Mem &m) {
+inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, float4 al, constant Draw &d, St s, thread const Mem &m) {
+    if ((d.mip >> 9) & 1u) return tex_sample_auto(tex, u, v, al, d, s, m);
     const uint mxl = d.mip & 7u, mmin = (d.mip >> 3) & 7u;
     const float kf = float(d.mipk) * 0.0625;
     const float lod = ((d.mip >> 6) & 1u) ? kf : -log2(abs(q)) * float(1u << ((d.mip >> 7) & 3u)) + kf;
@@ -583,6 +604,16 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         const float2 dg = floor(in.position.xy / float2(d.sx, d.sy)) - gc;
         lq = q + dfdx(q) * d.sx * dg.x + dfdy(q) * d.sy * dg.y;
         if (lq == 0.0) lq = 1.0;
+    }
+    // #309: the level and the taps from the screen derivatives (in target pixels, so a larger target is minified less). Taken before any discard; the bit is uniform per draw.
+    float4 alod = float4(0.0);
+    if (s.tme && s.mip && ((d.mip >> 9) & 1u)) {
+        const float dq = in.stq.z != 0.0 ? in.stq.z : 1.0;
+        const float2 uv = s.fst ? in.stq.xy / 16.0 : in.stq.xy / dq * float2(d.texw, d.texh);
+        const float2 px = dfdx(uv), py = dfdy(uv);
+        const float lx = length(px), ly = length(py), pmax = max(lx, ly), pmin = max(min(lx, ly), 1e-6);
+        const float n = clamp(ceil(pmax / pmin), 1.0, float(max((d.mip >> 10) & 31u, 1u)));
+        alod = float4(log2(max(pmax / n, 1e-6)), pmax > 1.0 ? n : 0.0, lx >= ly ? px : py);
     }
 #if PS2_DEBUG_VIEW
     // The views change only draws textured from what the game uploaded (its own pictures: kTsrc 0, 1 and 5), never a draw that reads a target (copies,
@@ -683,7 +714,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
 #else
         const int4 t = copy         ? copy_texel(in.position.xy, d, m)
 #endif
-                       : s.mip        ? tex_sample_mip(tex, u, v, lq, d, s, m)
+                       : s.mip        ? tex_sample_mip(tex, u, v, lq, alod, d, s, m)
                        : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m)
                                       : tex_sample(tex, u, v, d, s, m);
         if (s.tfx == 0) {
