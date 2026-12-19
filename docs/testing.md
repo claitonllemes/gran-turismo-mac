@@ -13,6 +13,11 @@ and about 40 s per 9000 frames at `PS2_SCALE=1` on the Arcade path.
 
 - `--press <frame>:<button>[:<hold frames>]`, one flag per press. zsh does not split a variable holding several
   `--press` flags: write them out or use an array, and write `"${f}:cross"` in loops.
+- A headless run has no VU or render thread (`run_window` starts them, `runner/window.cpp`): EE, VU1, the GS front end
+  and the Metal encode share one thread, so wall ms per frame is the serial sum of all of them, not the windowed frame
+  period (#322). `PS2_HW_WAITS=1` adds about 15% of the samples in clock reads: never use it for CPU time. A claim
+  about the 60 fps floor comes from a windowed run with `PS2_SPEED_LOG=1`: busy ms per thread is (100 - `idle emu` /
+  `vu` / `gs`) x 16.7 ms, and the render thread (`gs`) is the critical one (8.0-8.5 ms on New York and Tokyo at 2.5x).
 - `--frames N` stops at frame N. `--frames-dir <dir> --frame-every N` dumps frames; the folder must exist. Dumps are
   the GS frame, not the window's presentation, and `--frames-dir` turns off the threads, so never use it in timing runs.
 - `--save-state <frame>:<file>` keeps only the last flag given, and a state at the last frame of `--frames` is never
@@ -34,6 +39,10 @@ representative course is the first step of a per-course GPU survey.
 
 A state carries the button setup of the save it was made from (Cross accelerates; the player's RT may not), and every
 game update changes the state version, which refuses older slots.
+
+On 2026-12-17 `states/` no longer existed; the recipe below remade `newyork-12700.state`, `tokyo-12800.state` and
+`newyork-grid-12200.state` (the New York grid, cars still, countdown) in `~/Library/Application Support/GT4-dev/issue322/`
+(#322). Save the grid with the New York presses minus `12300:cross`, `--save-state 12200:<file> --frames 12300`.
 
 City courses (#229), about a minute each: Arcade on an empty card with the Ford Ka, at the 1080p defaults (2.5x,
 COLOR32, widescreen, progressive). The Arcade path below, then `7600:down 7700:cross` (City Courses); New York
