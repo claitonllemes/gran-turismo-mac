@@ -61,6 +61,8 @@ void set_color_lut(const ColorLut *lut);
 void set_color_lut_amount(float amount);
 // Saturation after the LUT (#253), 0.5 to 1.5; 1 leaves the colour. Any thread.
 void set_color_saturation(float saturation);
+// Contrast (#333), 0.5 to 1.5; 1 leaves the colour. Any thread.
+void set_color_contrast(float contrast);
 // The window pass's effects (#252), 0 to 1 each, 0 off. Any thread.
 void set_display_effects(float sharpen, float vignette, float grain, float crt, float bloom);
 // The window pass on a picture into an offscreen out_w x out_h target, read back as RGBA (ps2::window_pass), `passes` times, with the

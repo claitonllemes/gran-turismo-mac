@@ -432,6 +432,9 @@ impl Backend {
         if settings.saturation() != 100 {
             command.args(["--saturation", &settings.saturation().to_string()]);
         }
+        if settings.contrast() != 100 {
+            command.args(["--contrast", &settings.contrast().to_string()]);
+        }
         for (name, value) in settings.effects() {
             command.args([format!("--{name}"), value.to_string()]);
         }

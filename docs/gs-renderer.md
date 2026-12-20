@@ -358,7 +358,7 @@ Measuring traps:
   is snapshotted; the presenter deinterlaces (yadif/bwdif rules, past fields only) and scales with Lanczos-3. Any
   later write over the buffer cancels it. MetalFX from 640x448 was rejected (halos around text).
 - Window pass effects (`fit_fx_fs`): LUT (eight lattice reads blended in fp32, not the texture filter), saturation,
-  sharpen, vignette, grain, CRT. They run after read-out, so dumps, gs-replay and the frame gate never see them. With
+  contrast (#333: S-curve on luma, `a = (c - 1) * 1.4`, colour scaled by f(l)/l and held under 1, 0 and 1 fixed; 0.065 ms of GPU at 1080p with or without it), sharpen, vignette, grain, CRT. They run after read-out, so dumps, gs-replay and the frame gate never see them. With
   nothing set the pass is plain `fit_fs`.
 - Bloom (#332, `--bloom`, off by default): `present` makes the glow once per game frame, only while it is on, from the
   picture the window will show (after #329's downscale): `bloom_pre_fs` (threshold 0.82 in linear light with a soft knee,

@@ -1,4 +1,4 @@
-//! The Video section of Settings: the window and fullscreen, quality, text font, colour grading (LUT, saturation),
+//! The Video section of Settings: the window and fullscreen, quality, text font, colour grading (LUT, saturation, contrast),
 //! MetalFX and the other image effects, and Advanced (32-bit colour, 480p), each in a panel that folds (`video_folds`).
 //! The rows, folds and the sidebar it sits in are in `settings.rs`.
 
@@ -256,6 +256,25 @@ fn colour(
         ),
         option_row(
             p,
+            "contrast",
+            t("Contraste", "Contrast"),
+            t(
+                "Uma curva em S na luminosidade da imagem.",
+                "An S-curve on the picture's brightness.",
+            ),
+            t(
+                "100% deixa a imagem como está. Acima disso as sombras ficam mais fundas e as \
+                 luzes sobem; abaixo, a imagem fica mais lisa. Mantém o matiz e não estoura as \
+                 luzes. Vem depois da saturação. O menu do jogo (Esc) também tem, em Tela.",
+                "100% leaves the picture as it is. Above that shadows deepen and highlights \
+                 rise; below it the picture flattens. It keeps the hue and does not clip the \
+                 highlights. It comes after the saturation. The game's menu (Esc) has it too, \
+                 under Display.",
+            ),
+            contrast_menu(p, settings, cx),
+        ),
+        option_row(
+            p,
             "lut-folder",
             t("Pasta das LUTs", "LUT folder"),
             t(
@@ -289,6 +308,9 @@ fn colour(
             " · saturation {}%",
             settings.saturation()
         );
+    }
+    if settings.contrast() != 100 {
+        summary += &tr!(" · contraste {}%", " · contrast {}%", settings.contrast());
     }
     fold(
         p,
@@ -651,6 +673,34 @@ fn saturation_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>)
                     launcher.update(cx, |this, cx| {
                         change(this, cx, |s| s.saturation = saturation)
                     });
+                }),
+            );
+        }
+        menu
+    }))
+}
+
+/// The contrast's menu (#333), 150% down to 50% in steps of 10.
+fn contrast_menu(p: &Palette, settings: &Settings, cx: &mut Context<Launcher>) -> AnyElement {
+    let muted = p.muted;
+    let current = settings.contrast();
+    let launcher = cx.entity();
+    any(menu_button(
+        "contrast-menu",
+        format!("{current}%"),
+        tr!("Mudar o contraste: {}%", "Change contrast: {}%", current),
+        false,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.min_w(px(140.)).max_h(px(360.)).scrollable(true);
+        for contrast in (5..=15).rev().map(|step| step * 10) {
+            let launcher = launcher.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(contrast == current, format!("{contrast}%"), None, muted)
+                })
+                .on_click(move |_, _, cx| {
+                    launcher.update(cx, |this, cx| change(this, cx, |s| s.contrast = contrast));
                 }),
             );
         }

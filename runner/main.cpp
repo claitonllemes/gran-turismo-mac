@@ -48,7 +48,7 @@ int usage() {
                          "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
                          "              [--patches file] [--record-input file] [--play-input file]\n"
                          "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
-                         "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent]\n"
+                         "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent] [--contrast percent]\n"
                          "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent]\n");
     return 2;
 }
@@ -128,6 +128,13 @@ int main(int argc, char **argv) {
             if (*end != '\0' || percent < 50 || percent > 150) return usage();
             grade.saturation = static_cast<int>(percent);
         }
+        // Contrast after the saturation (#333), 50 to 150.
+        else if (a == "--contrast" && i + 1 < argc) {
+            char *end = nullptr;
+            const long percent = std::strtol(argv[++i], &end, 10);
+            if (*end != '\0' || percent < 50 || percent > 150) return usage();
+            grade.contrast = static_cast<int>(percent);
+        }
         // The window pass's effects (#252), 0 to 100 each, 0 off.
         else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt" || a == "--bloom") && i + 1 < argc) {
             char *end = nullptr;
@@ -173,6 +180,8 @@ int main(int argc, char **argv) {
     ps2::set_color_lut_amount(static_cast<float>(grade.amount) / 100.0f);
     ps2::set_color_saturation(static_cast<float>(grade.saturation) / 100.0f);
     if (grade.saturation != 100) std::fprintf(stderr, "[grade] saturation %d%%\n", grade.saturation);
+    ps2::set_color_contrast(static_cast<float>(grade.contrast) / 100.0f);
+    if (grade.contrast != 100) std::fprintf(stderr, "[grade] contrast %d%%\n", grade.contrast);
     ps2::set_display_effects(grade.effects());
     if (grade.sharpen || grade.vignette || grade.grain || grade.crt || grade.bloom)
         std::fprintf(stderr, "[fx] sharpen %d%%, vignette %d%%, grain %d%%, crt %d%%, bloom %d%%\n", grade.sharpen, grade.vignette, grade.grain, grade.crt, grade.bloom);

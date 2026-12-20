@@ -237,6 +237,10 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 //   for them), as the check of the issue asks. `has_lut` 0 (a 1x1x1 texture bound) when only something else is on.
 // - Saturation (#253), around the colour's Rec.709 luma: below 1 plain, above 1 as vibrance, raised less where the colour is already
 //   saturated (by 1 - (max - min)), so that red bodywork and the HUD's pure colours do not clip; at 1 the colour is not touched.
+// - Contrast (#333): an S-curve on the colour's luma, applied after the saturation. The curve is f(l) = l + a (smoothstep(l) - l), with a = (contrast - 1) * 1.4
+//   (-0.7 to 0.7; a full smoothstep, a = 1, crushes the dark HUD gauges): above 1 it deepens shadows and lifts highlights around mid grey, below 1 the same curve mirrored (2 l - smoothstep(l)) flattens
+//   them; both keep 0 and 1 where they are and stay monotonic. The colour is scaled by f(l) / l, which keeps its hue and its ratios, and the
+//   scale is held where the brightest channel would pass 1, so a highlight never clips into another hue. At 1 the colour is not touched.
 // - Vignette (#252): darkens towards the corners of the picture, round on the screen (aspect-correct), 65 % darker in the corners at 100 %.
 // - Film grain (#252): luminance noise from a hash of the window pixel and the frame counter (no texture), triangular between -1 and 1,
 //   +-0.09 at 100 % and weaker in highlights.
@@ -249,7 +253,7 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 struct Fx {
     float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut;
     float sharpen; float vignette; float grain; float crt; float2 view; float lines; uint frame;
-    float bloom; float pad0; float pad1; float pad2;
+    float bloom; float contrast; float pad0; float pad1;
 };
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
@@ -300,6 +304,13 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         const float spread = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
         const float sat = k.saturation < 1.0 ? k.saturation : 1.0 + (k.saturation - 1.0) * saturate(1.0 - spread);
         c = l + (c - l) * sat;
+    }
+    if (k.contrast != 1.0) {
+        const float l = saturate(dot(c, float3(0.2126, 0.7152, 0.0722)));
+        const float a = clamp((k.contrast - 1.0) * 1.4, -0.7, 0.7);
+        const float f = l + a * (l * l * (3.0 - 2.0 * l) - l);
+        const float peak = max(c.r, max(c.g, c.b));
+        c *= min(f / max(l, 1.0 / 1024.0), 1.0 / max(peak, 1.0 / 1024.0));
     }
     if (k.vignette > 0.0) {
         const float2 shape = float2(k.view.x / k.view.y, 1.0);
@@ -466,6 +477,7 @@ struct GradeState {
     float domain_min[3] = {0.0f, 0.0f, 0.0f}, domain_scale[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<float> amount{1.0f};
     std::atomic<float> saturation{1.0f};  // #253
+    std::atomic<float> contrast{1.0f};    // #333
     // The effects (#252), 0 to 1 each; 0 is off.
     std::atomic<float> sharpen{0.0f}, vignette{0.0f}, grain{0.0f}, crt{0.0f}, bloom{0.0f};  // bloom: #332
     id<MTLTexture> none = nil;  // bound at the LUT's slot when no LUT is on (never read)
@@ -481,7 +493,7 @@ struct FxArgs {
     float view[2];
     float lines;
     std::uint32_t frame;
-    float bloom, pad[3];
+    float bloom, contrast, pad[2];
 };
 static_assert(sizeof(FxArgs) == 96, "FxArgs must match the MSL Fx");
 
@@ -628,7 +640,7 @@ void bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, BloomTex &b) {
 }
 
 // The window pass: `picture` fitted into `view` of `to` with the overlay over it. When `graded`, through the colour LUT when one is set with an
-// amount above 0 (#246), the saturation when it is not 100 % (#253) and the effects above 0 (#252), with `lines` the display's height in GS
+// amount above 0 (#246), the saturation and the contrast when they are not 100 % (#253, #333) and the effects above 0 (#252), with `lines` the display's height in GS
 // lines and `frame` the grain's seed, and `bloom` the glow of the picture (#332, nil when it was made with the bloom off); with none of them on it is the plain `fit_fs` pass, bound as before any of them existed.
 void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view, NSString *label,
               bool graded, std::uint32_t lines, std::uint32_t frame, id<MTLTexture> bloom = nil) {
@@ -639,6 +651,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
         std::lock_guard<std::mutex> lock(grade.mutex);
         const float amount = grade.amount.load(std::memory_order_relaxed);
         args.saturation = grade.saturation.load(std::memory_order_relaxed);
+        args.contrast = grade.contrast.load(std::memory_order_relaxed);
         args.sharpen = grade.sharpen.load(std::memory_order_relaxed);
         args.vignette = grade.vignette.load(std::memory_order_relaxed);
         args.grain = grade.grain.load(std::memory_order_relaxed);
@@ -651,7 +664,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
             args.last = static_cast<float>(grade.texture.width - 1);
             args.amount = amount;
         }
-        on = args.has_lut || args.saturation != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f || args.bloom > 0.0f;
+        on = args.has_lut || args.saturation != 1.0f || args.contrast != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f || args.bloom > 0.0f;
         if (on && !lut) {
             if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
             lut = grade.none;
@@ -1335,6 +1348,8 @@ void set_color_lut(const ColorLut *lut) {
 void set_color_lut_amount(float amount) { grade.amount.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed); }
 
 void set_color_saturation(float saturation) { grade.saturation.store(std::clamp(saturation, 0.5f, 1.5f), std::memory_order_relaxed); }
+
+void set_color_contrast(float contrast) { grade.contrast.store(std::clamp(contrast, 0.5f, 1.5f), std::memory_order_relaxed); }
 
 void set_display_effects(float sharpen, float vignette, float grain, float crt, float bloom) {
     grade.sharpen.store(std::clamp(sharpen, 0.0f, 1.0f), std::memory_order_relaxed);

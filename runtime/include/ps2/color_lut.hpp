@@ -36,6 +36,9 @@ void set_color_lut_amount(float amount);
 // Saturation (#253), applied after the LUT and before the overlay, with or without a LUT: 0.5 to 1.5, 1 leaves the colour (and with
 // no LUT either the window pass is the plain one). Above 1 it works as vibrance: colours that are already saturated rise less.
 void set_color_saturation(float saturation);
+// Contrast (#333), an S-curve on the luma after the saturation, hue kept and highlights not clipped: 0.5 (flatter) to 1.5 (deeper), 1 leaves the
+// colour. Any thread.
+void set_color_contrast(float contrast);
 
 // Post-processing effects of the window pass (#252), after the colour grade and before the menu overlay, display-only like the LUT:
 // each 0 to 1, 0 off; with all at 0, no LUT and the saturation at 1 the window pass is the plain one. Any thread.

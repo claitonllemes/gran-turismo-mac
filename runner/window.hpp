@@ -19,6 +19,7 @@ struct ColorGrade {
     std::string luts_dir, lut;
     int amount = 100;
     int saturation = 100;
+    int contrast = 100;  // --contrast, #333
     int sharpen = 0, vignette = 0, grain = 0, crt = 0, bloom = 0;
     ps2::DisplayEffects effects() const {
         return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f, static_cast<float>(crt) / 100.0f,

@@ -126,6 +126,9 @@ pub struct Settings {
     /// Saturation after the LUT, with or without one (#253): percent, 50 to 150, 100 leaves the
     /// colours (`gt4-run --saturation`).
     pub saturation: u32,
+    /// Contrast after the saturation (#333): percent, 50 to 150, 100 leaves the colours
+    /// (`gt4-run --contrast`).
+    pub contrast: u32,
     /// The window pass's effects (#252): percent, 0 (off, the default) to 100 each
     /// (`gt4-run --sharpen`, `--vignette`, `--grain`, `--crt`, `--bloom`). The bloom (#332) costs GPU
     /// every frame, so it stays off until chosen.
@@ -170,6 +173,7 @@ impl Default for Settings {
             lut: None,
             lut_amount: 100,
             saturation: 100,
+            contrast: 100,
             sharpen: 0,
             vignette: 0,
             grain: 0,
@@ -455,6 +459,10 @@ impl Settings {
         self.saturation.clamp(50, 150)
     }
 
+    pub fn contrast(&self) -> u32 {
+        self.contrast.clamp(50, 150)
+    }
+
     /// The effects that are on (#252), in the window pass's order: `gt4-run`'s flag without the
     /// dashes and the intensity in percent.
     pub fn effects(&self) -> Vec<(&'static str, u32)> {
@@ -519,6 +527,9 @@ impl Settings {
         }
         if self.saturation() != 100 {
             parts.push(format!("saturation {}%", self.saturation()));
+        }
+        if self.contrast() != 100 {
+            parts.push(format!("contrast {}%", self.contrast()));
         }
         for (name, value) in self.effects() {
             parts.push(format!("{name} {value}%"));
@@ -673,6 +684,15 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"saturation": 400}"#).unwrap();
         assert_eq!(settings.saturation(), 150);
         assert!(settings.describe().contains("saturation 150%"));
+    }
+
+    #[test]
+    fn contrast_defaults_and_clamps() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.contrast(), 100);
+        let settings: Settings = serde_json::from_str(r#"{"contrast": 10}"#).unwrap();
+        assert_eq!(settings.contrast(), 50);
+        assert!(settings.describe().contains("contrast 50%"));
     }
 
     #[test]

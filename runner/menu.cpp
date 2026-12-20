@@ -56,6 +56,7 @@ std::vector<std::string> g_luts;
 std::string g_lut;
 int g_lut_amount = 100;
 int g_saturation = 100;  // #253, 50-150
+int g_contrast = 100;    // #333, 50-150
 // The window pass's effects (#252), 0-100 each, 0 off.
 int g_sharpen = 0, g_vignette = 0, g_grain = 0, g_crt = 0, g_bloom = 0;
 
@@ -343,7 +344,18 @@ const Option kOptions[] = {
          g_saturation = std::clamp(g_saturation + step * 10, 50, 150);
          ps2::set_color_saturation(static_cast<float>(g_saturation) / 100.0f);
      }},
-    // The effects (#252, #332), after the colours, in the order the window pass runs them (the bloom, in the pass, comes before the colours).
+    {.section = kDisplay, .label_pt = "Contraste", .label_en = "Contrast",
+     .hint_pt = "Uma curva em S na luminosidade, depois da saturação: acima de 100% aprofunda as sombras e levanta as luzes, abaixo suaviza. "
+                "Mantém o matiz e não estoura. Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "An S-curve on brightness, after the saturation: above 100% it deepens shadows and lifts highlights, below it flattens. "
+                "It keeps the hue and does not clip. It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return percent(g_contrast); },
+     .change = [](int step) {
+         g_contrast = std::clamp(g_contrast + step * 10, 50, 150);
+         ps2::set_color_contrast(static_cast<float>(g_contrast) / 100.0f);
+     }},
+        // The effects (#252, #332), after the colours, in the order the window pass runs them (the bloom, in the pass, comes before the colours).
     {.section = kDisplay, .label_pt = "Nitidez", .label_en = "Sharpen",
      .hint_pt = "Realça os detalhes, mais nas texturas que nas bordas. Com MetalFX, que já realça, comece baixo. "
                 "Vale até fechar o jogo; o launcher guarda a escolha.",
@@ -572,6 +584,7 @@ void init(const Config &config, Actions actions) {
     g_lut = config.lut;
     g_lut_amount = std::clamp(config.lut_amount, 0, 100);
     g_saturation = std::clamp(config.saturation, 50, 150);
+    g_contrast = std::clamp(config.contrast, 50, 150);
     g_sharpen = std::clamp(config.sharpen, 0, 100);
     g_vignette = std::clamp(config.vignette, 0, 100);
     g_grain = std::clamp(config.grain, 0, 100);

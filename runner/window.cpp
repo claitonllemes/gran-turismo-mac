@@ -717,6 +717,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.lut = grade.lut;
     config.lut_amount = grade.amount;
     config.saturation = grade.saturation;
+    config.contrast = grade.contrast;
     config.sharpen = grade.sharpen, config.vignette = grade.vignette, config.grain = grade.grain, config.crt = grade.crt, config.bloom = grade.bloom;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;

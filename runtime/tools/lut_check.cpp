@@ -3,9 +3,9 @@
 //   lut-check --write-test-luts <dir>
 //       writes identity-33.cube, warm-33.cube and mono-33.cube (generated test LUTs, never committed)
 //   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]
-//             [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]
+//             [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]
 //       runs each frame (a --frames-dir dump) through the window pass at WxH (default 1920x1080, a scaled fit like the window's),
-//       once plain and once through the LUT (none with `off`), the saturation (50-150, #253) and the effects (0-100, #252; --lines
+//       once plain and once through the LUT (none with `off`), the saturation (50-150, #253), the contrast (50-150, #333) and the effects (0-100, #252; --lines
 //       is the display's height in GS lines for the CRT's scanlines, default 448), and prints how many pixels differ and by how
 //       much at most; --out keeps the graded pictures as PPM. --time runs each pass that many times, back to back into a private
 //       target, and prints the GPU time of one plain pass and of one graded pass.
@@ -28,7 +28,7 @@ namespace {
 int usage() {
     std::fprintf(stderr, "usage: lut-check --write-test-luts <dir>\n"
                          "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]\n"
-                         "                 [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]\n");
+                         "                 [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]\n");
     return 2;
 }
 
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     std::string cube = argv[1], out_dir;
     std::vector<std::string> frames;
     std::uint32_t ow = 1920, oh = 1080;
-    float amount = 1.0f, saturation = 1.0f;
+    float amount = 1.0f, saturation = 1.0f, contrast = 1.0f;
     ps2::DisplayEffects fx;
     std::uint32_t lines = 448;
     int passes = 0;
@@ -111,6 +111,8 @@ int main(int argc, char **argv) {
             amount = std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0);
         } else if (a == "--saturation" && i + 1 < argc) {
             saturation = std::clamp(std::atof(argv[++i]) / 100.0, 0.5, 1.5);
+        } else if (a == "--contrast" && i + 1 < argc) {
+            contrast = std::clamp(std::atof(argv[++i]) / 100.0, 0.5, 1.5);
         } else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt" || a == "--bloom") && i + 1 < argc) {
             const float v = static_cast<float>(std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0));
             (a == "--sharpen" ? fx.sharpen : a == "--vignette" ? fx.vignette : a == "--grain" ? fx.grain : a == "--crt" ? fx.crt : fx.bloom) = v;
@@ -138,6 +140,7 @@ int main(int argc, char **argv) {
     ps2::set_color_lut(cube != "off" ? &lut : nullptr);
     ps2::set_color_lut_amount(amount);
     ps2::set_color_saturation(saturation);
+    ps2::set_color_contrast(contrast);
     ps2::set_display_effects(fx);
     if (!out_dir.empty()) std::filesystem::create_directories(out_dir);
 
