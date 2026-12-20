@@ -14,13 +14,13 @@ renderer), #17 and #45 (speed numbers). Each area's own CLAUDE.md loads when you
   `packaging`, `docs`) with the commits and what was verified. If the work had no issue, open one and close it.
 - Link sub-issues only through the API (`gh api .../issues/<epic>/sub_issues`), never as a list in a body.
 - A change to a file another session is editing waits for that session to commit: check `git status` first.
-- The user verifies every change themself. Do not launch the launcher or the game, drive their UI or take
-  screenshots unless asked: build it, run the unit tests it touches, and say it is not checked in the app.
+- Check a change yourself, in the game window (`gt4-run --window`) whenever it needs one (always allowed). Do not
+  drive the launcher's UI unasked. Build, run the tests it touches, say what was not checked.
 - Report outcomes as: improves / does not improve / still undecided. Read the issues that hold numbers before measuring.
 - One game window or timing run at a time across all sessions. Take the lock first with
   `mkdir "$HOME/Library/Application Support/GT4/run.lock"`, write your PID to `run.lock/pid`, remove it when the run
-  ends; a lock whose PID is dead is stale. While it is held, verify headless or wait. Open a window only when the check
-  needs one, and say which configuration each run is before opening it.
+  ends; a lock whose PID is dead is stale. While it is held, wait. Never two tests at once, nothing else on the
+  machine during a run (garbage numbers). Say which configuration each run is.
 
 ## Reading discipline (token cost)
 
