@@ -13,15 +13,16 @@
 // states_dir: where the menu keeps its quick states, or empty for none; stamp_file: the prep.stamp those states belong to
 // Colour grading (#246): the folder the in-game menu lists .cube LUTs from (--luts), the file name of the LUT the window starts with
 // (already set with ps2::set_color_lut; empty for none), its intensity in percent (--lut-amount) and the saturation in percent
-// (--saturation, #253); the effects in percent, 0 off (--sharpen, --vignette, --grain, --crt, #252). The menu changes them live and
+// (--saturation, #253); the effects in percent, 0 off (--sharpen, --vignette, --grain, --crt, #252; --bloom, #332). The menu changes them live and
 // keeps nothing: the launcher's choice holds at the next start.
 struct ColorGrade {
     std::string luts_dir, lut;
     int amount = 100;
     int saturation = 100;
-    int sharpen = 0, vignette = 0, grain = 0, crt = 0;
+    int sharpen = 0, vignette = 0, grain = 0, crt = 0, bloom = 0;
     ps2::DisplayEffects effects() const {
-        return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f, static_cast<float>(crt) / 100.0f};
+        return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f, static_cast<float>(crt) / 100.0f,
+                static_cast<float>(bloom) / 100.0f};
     }
 };
 

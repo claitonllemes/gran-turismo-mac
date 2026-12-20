@@ -360,6 +360,12 @@ Measuring traps:
 - Window pass effects (`fit_fx_fs`): LUT (eight lattice reads blended in fp32, not the texture filter), saturation,
   sharpen, vignette, grain, CRT. They run after read-out, so dumps, gs-replay and the frame gate never see them. With
   nothing set the pass is plain `fit_fs`.
+- Bloom (#332, `--bloom`, off by default): `present` makes the glow once per game frame, only while it is on, from the
+  picture the window will show (after #329's downscale): `bloom_pre_fs` (threshold 0.82 in linear light with a soft knee,
+  taken down by area to 1/4), two 13-tap dual-filter downsamples (1/8, 1/16), two tent-filter mixes back up, into
+  RGBA16Float targets in the slot (`Slot::bloom`), published with the picture (`Shown::bloom`). `fit_fx_fs` adds it in
+  linear light after sharpen and before the LUT. +0.17-0.20 ms GPU at 1080p, all five passes and the window pass. The
+  HUD is part of the picture, so bright HUD parts glow too; the menu overlay comes after and does not.
 
 
 ### Tried and not kept

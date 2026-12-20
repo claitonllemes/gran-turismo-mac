@@ -57,7 +57,7 @@ std::string g_lut;
 int g_lut_amount = 100;
 int g_saturation = 100;  // #253, 50-150
 // The window pass's effects (#252), 0-100 each, 0 off.
-int g_sharpen = 0, g_vignette = 0, g_grain = 0, g_crt = 0;
+int g_sharpen = 0, g_vignette = 0, g_grain = 0, g_crt = 0, g_bloom = 0;
 
 // Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
 // preferred languages, English when neither is there.
@@ -259,11 +259,11 @@ std::string percent(int value) { return std::to_string(value) + "%"; }
 // An effect's intensity (#252): Off at 0, else the percent.
 std::string effect_value(int value) { return value ? percent(value) : std::string(t("Desligado", "Off")); }
 
-// One step of an effect's intensity, applied to the window pass at once with the other three.
+// One step of an effect's intensity, applied to the window pass at once with the others.
 void step_effect(int &value, int step) {
     value = std::clamp(value + step * 10, 0, 100);
-    ps2::set_display_effects(
-        {static_cast<float>(g_sharpen) / 100.0f, static_cast<float>(g_vignette) / 100.0f, static_cast<float>(g_grain) / 100.0f, static_cast<float>(g_crt) / 100.0f});
+    ps2::set_display_effects({static_cast<float>(g_sharpen) / 100.0f, static_cast<float>(g_vignette) / 100.0f, static_cast<float>(g_grain) / 100.0f,
+                              static_cast<float>(g_crt) / 100.0f, static_cast<float>(g_bloom) / 100.0f});
 }
 
 // clang-format off: the options table keeps one line per field group and its lambdas inline.
@@ -343,7 +343,7 @@ const Option kOptions[] = {
          g_saturation = std::clamp(g_saturation + step * 10, 50, 150);
          ps2::set_color_saturation(static_cast<float>(g_saturation) / 100.0f);
      }},
-    // The effects (#252), after the colours, in the order the window pass runs them.
+    // The effects (#252, #332), after the colours, in the order the window pass runs them (the bloom, in the pass, comes before the colours).
     {.section = kDisplay, .label_pt = "Nitidez", .label_en = "Sharpen",
      .hint_pt = "Realça os detalhes, mais nas texturas que nas bordas. Com MetalFX, que já realça, comece baixo. "
                 "Vale até fechar o jogo; o launcher guarda a escolha.",
@@ -352,6 +352,14 @@ const Option kOptions[] = {
      .control = draw::Control::stepper,
      .value = [] { return effect_value(g_sharpen); },
      .change = [](int step) { step_effect(g_sharpen, step); }},
+    {.section = kDisplay, .label_pt = "Brilho (bloom)", .label_en = "Bloom",
+     .hint_pt = "Um brilho suave ao redor das partes muito claras: faróis, sol, reflexos. O HUD claro também brilha. Custa GPU a cada quadro. "
+                "Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "A soft glow around the very bright parts: headlights, the sun, reflections. The bright HUD glows too. It costs GPU every frame. "
+                "It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_bloom); },
+     .change = [](int step) { step_effect(g_bloom, step); }},
     {.section = kDisplay, .label_pt = "Vinheta", .label_en = "Vignette",
      .hint_pt = "Escurece os cantos da imagem. Vale até fechar o jogo; o launcher guarda a escolha.",
      .hint_en = "Darkens the corners of the picture. It lasts until the game closes; the launcher keeps the choice.",
@@ -568,6 +576,7 @@ void init(const Config &config, Actions actions) {
     g_vignette = std::clamp(config.vignette, 0, 100);
     g_grain = std::clamp(config.grain, 0, 100);
     g_crt = std::clamp(config.crt, 0, 100);
+    g_bloom = std::clamp(config.bloom, 0, 100);
     g_pt = detect_portuguese();
 }
 

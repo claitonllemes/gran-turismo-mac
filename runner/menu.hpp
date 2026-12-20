@@ -50,7 +50,7 @@ struct Config {
     int lut_amount = 100;
     int saturation = 100;
     // The window pass's effects in percent, 0 off (#252).
-    int sharpen = 0, vignette = 0, grain = 0, crt = 0;
+    int sharpen = 0, vignette = 0, grain = 0, crt = 0, bloom = 0;
 };
 
 void init(const Config &config, Actions actions);

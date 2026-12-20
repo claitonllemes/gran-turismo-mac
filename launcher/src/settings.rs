@@ -127,11 +127,13 @@ pub struct Settings {
     /// colours (`gt4-run --saturation`).
     pub saturation: u32,
     /// The window pass's effects (#252): percent, 0 (off, the default) to 100 each
-    /// (`gt4-run --sharpen`, `--vignette`, `--grain`, `--crt`).
+    /// (`gt4-run --sharpen`, `--vignette`, `--grain`, `--crt`, `--bloom`). The bloom (#332) costs GPU
+    /// every frame, so it stays off until chosen.
     pub sharpen: u32,
     pub vignette: u32,
     pub grain: u32,
     pub crt: u32,
+    pub bloom: u32,
     pub controls: Controls,
     /// Which controller Controls shows.
     pub controller: Pad,
@@ -172,6 +174,7 @@ impl Default for Settings {
             vignette: 0,
             grain: 0,
             crt: 0,
+            bloom: 0,
             controls: Controls::default(),
             controller: Pad::default(),
             sidebar_collapsed: false,
@@ -457,6 +460,7 @@ impl Settings {
     pub fn effects(&self) -> Vec<(&'static str, u32)> {
         [
             ("sharpen", self.sharpen),
+            ("bloom", self.bloom),
             ("vignette", self.vignette),
             ("grain", self.grain),
             ("crt", self.crt),
@@ -676,8 +680,12 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(settings.effects().is_empty());
         let settings: Settings =
-            serde_json::from_str(r#"{"sharpen": 30, "crt": 400, "grain": 0}"#).unwrap();
-        assert_eq!(settings.effects(), [("sharpen", 30), ("crt", 100)]);
+            serde_json::from_str(r#"{"sharpen": 30, "crt": 400, "grain": 0, "bloom": 20}"#)
+                .unwrap();
+        assert_eq!(
+            settings.effects(),
+            [("sharpen", 30), ("bloom", 20), ("crt", 100)]
+        );
         assert!(settings.describe().contains("crt 100%"));
         let saved: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();

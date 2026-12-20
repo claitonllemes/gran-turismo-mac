@@ -44,6 +44,7 @@ struct DisplayEffects {
     float vignette = 0.0f;  // darker corners
     float grain = 0.0f;     // film grain, new at every display tick
     float crt = 0.0f;       // scanlines on the game's output lines and an aperture-grille mask
+    float bloom = 0.0f;     // a soft glow around the bright parts (#332), added before the colour grade
 };
 void set_display_effects(const DisplayEffects &effects);
 

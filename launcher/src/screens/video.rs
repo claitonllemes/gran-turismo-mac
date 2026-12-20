@@ -304,9 +304,9 @@ fn colour(
     )
 }
 
-/// The window pass's effects (#252): sharpen, vignette, film grain and CRT, each from Off to 100%,
-/// in the order the game applies them, after the colours. Off by default; the game's menu (Esc)
-/// has the same four rows to compare while driving, without keeping them.
+/// The window pass's effects (#252, #332): sharpen, bloom, vignette, film grain and CRT, each from
+/// Off to 100%, in the order the game applies them. Off by default; the game's menu (Esc) has the
+/// same rows to compare while driving, without keeping them.
 fn effects(
     this: &Launcher,
     p: &Palette,
@@ -336,6 +336,29 @@ fn effects(
                 t("nitidez", "sharpen"),
                 settings.sharpen,
                 |s, v| s.sharpen = v,
+                cx,
+            ),
+        ),
+        option_row(
+            p,
+            "bloom",
+            t("Brilho (bloom)", "Bloom"),
+            t(
+                "Um brilho suave ao redor das partes muito claras.",
+                "A soft glow around the very bright parts.",
+            ),
+            t(
+                "Faróis, sol e reflexos espalham um brilho; cenas escuras não mudam. O HUD claro \
+                 também brilha. Custa cerca de 0,2 ms de GPU por quadro a 1080p.",
+                "Headlights, the sun and reflections spill a glow; dark scenes do not change. \
+                 The bright HUD glows too. It costs about 0.2 ms of GPU per frame at 1080p.",
+            ),
+            effect_menu(
+                p,
+                "bloom-menu",
+                t("brilho", "bloom"),
+                settings.bloom,
+                |s, v| s.bloom = v,
                 cx,
             ),
         ),
@@ -410,6 +433,7 @@ fn effects(
             .map(|&(name, value)| {
                 let label = match name {
                     "sharpen" => t("Nitidez", "Sharpen"),
+                    "bloom" => t("Brilho", "Bloom"),
                     "vignette" => t("Vinheta", "Vignette"),
                     "grain" => t("Granulação", "Grain"),
                     _ => "CRT",

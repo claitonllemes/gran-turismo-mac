@@ -62,7 +62,7 @@ void set_color_lut_amount(float amount);
 // Saturation after the LUT (#253), 0.5 to 1.5; 1 leaves the colour. Any thread.
 void set_color_saturation(float saturation);
 // The window pass's effects (#252), 0 to 1 each, 0 off. Any thread.
-void set_display_effects(float sharpen, float vignette, float grain, float crt);
+void set_display_effects(float sharpen, float vignette, float grain, float crt, float bloom);
 // The window pass on a picture into an offscreen out_w x out_h target, read back as RGBA (ps2::window_pass), `passes` times, with the
 // GPU time of one pass (their span over their number, into a private target) in `gpu_ms` when given. Waits for the GPU.
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::uint32_t lines,

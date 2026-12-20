@@ -3,7 +3,7 @@
 //   lut-check --write-test-luts <dir>
 //       writes identity-33.cube, warm-33.cube and mono-33.cube (generated test LUTs, never committed)
 //   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]
-//             [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--lines n] [--time passes] [--out dir]
+//             [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]
 //       runs each frame (a --frames-dir dump) through the window pass at WxH (default 1920x1080, a scaled fit like the window's),
 //       once plain and once through the LUT (none with `off`), the saturation (50-150, #253) and the effects (0-100, #252; --lines
 //       is the display's height in GS lines for the CRT's scanlines, default 448), and prints how many pixels differ and by how
@@ -28,7 +28,7 @@ namespace {
 int usage() {
     std::fprintf(stderr, "usage: lut-check --write-test-luts <dir>\n"
                          "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]\n"
-                         "                 [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--lines n] [--time passes] [--out dir]\n");
+                         "                 [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]\n");
     return 2;
 }
 
@@ -111,9 +111,9 @@ int main(int argc, char **argv) {
             amount = std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0);
         } else if (a == "--saturation" && i + 1 < argc) {
             saturation = std::clamp(std::atof(argv[++i]) / 100.0, 0.5, 1.5);
-        } else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt") && i + 1 < argc) {
+        } else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt" || a == "--bloom") && i + 1 < argc) {
             const float v = static_cast<float>(std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0));
-            (a == "--sharpen" ? fx.sharpen : a == "--vignette" ? fx.vignette : a == "--grain" ? fx.grain : fx.crt) = v;
+            (a == "--sharpen" ? fx.sharpen : a == "--vignette" ? fx.vignette : a == "--grain" ? fx.grain : a == "--crt" ? fx.crt : fx.bloom) = v;
         } else if (a == "--lines" && i + 1 < argc) {
             lines = static_cast<std::uint32_t>(std::max(1, std::atoi(argv[++i])));
         } else if (a == "--time" && i + 1 < argc) {

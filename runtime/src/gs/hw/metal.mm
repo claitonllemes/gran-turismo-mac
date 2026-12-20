@@ -161,6 +161,58 @@ fragment float4 down_fs(VOut in [[stage_in]], texture2d<float, access::read> t [
     return float4(saturate(acc / (k.x * k.y)), 1.0);
 }
 
+// Bloom (#332), three small passes once per game frame on the picture the window pass will show, into half-float targets at 1/4, 1/8 and 1/16 of it
+// (the glow's linear light). `bloom_pre_fs` takes the picture down by area to 1/4 (k source texels per output pixel, as down_fs does) keeping only what is
+// above a threshold: per texel in linear light (square of the colour), the part of the luma above `kBloomThreshold` with a soft knee, the colour scaled to
+// it, so only near-white texels (lamps, headlights, the sun, bright reflections, white paint in full light) feed the glow, and the daylit sky and
+// everything below it stay out (a threshold of 0.5 lifted the sky into a haze on Tokyo, #332); a dark scene feeds nothing. `kBloomGain` is the
+// glow's weight at the top strength, picked on the Tokyo and New York race frames.
+// `bloom_down_fs` is the 13-tap dual-filter downsample (a wide, flicker-free low-pass: a single bright texel moving by a pixel moves the glow smoothly).
+// `bloom_up_fs` mixes a level with the tent-filtered (3x3) next level down: 1/4 = 1/2 + 1/4 + 1/4 of the three levels, a glow with a tight core and a
+// wide skirt. The window pass samples the 1/4 result with the linear filter and adds it in linear light (`fit_fx_fs`).
+constant float kBloomThreshold = 0.82, kBloomKnee = 0.18, kBloomGain = 3.5;
+
+fragment float4 bloom_pre_fs(VOut in [[stage_in]], texture2d<float, access::read> t [[texture(0)]], constant float2 &k [[buffer(0)]]) {
+    const float2 a = floor(in.position.xy) * k, b = a + k;
+    const int2 last = int2(t.get_width(), t.get_height()) - 1;
+    float3 acc = float3(0.0);
+    for (int y = int(floor(a.y)); float(y) < b.y; ++y) {
+        const float wy = min(float(y + 1), b.y) - max(float(y), a.y);
+        for (int x = int(floor(a.x)); float(x) < b.x; ++x) {
+            const float wx = min(float(x + 1), b.x) - max(float(x), a.x);
+            const float3 c = t.read(uint2(min(x, last.x), min(y, last.y))).rgb;
+            const float3 lin = c * c;
+            const float l = dot(lin, float3(0.2126, 0.7152, 0.0722));
+            const float q = clamp(l - kBloomThreshold + kBloomKnee, 0.0, 2.0 * kBloomKnee);
+            const float over = max(q * q / (4.0 * kBloomKnee), l - kBloomThreshold);
+            acc += (wx * wy) * lin * (over / max(l, 1e-4));
+        }
+    }
+    return float4(acc / (k.x * k.y), 1.0);
+}
+
+fragment float4 bloom_down_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    const float2 d = 1.0 / float2(t.get_width(), t.get_height()), u = in.uv;
+    const float3 e = t.sample(s, u).rgb;
+    const float3 corners = t.sample(s, u + d * float2(-2.0, -2.0)).rgb + t.sample(s, u + d * float2(2.0, -2.0)).rgb +
+                           t.sample(s, u + d * float2(-2.0, 2.0)).rgb + t.sample(s, u + d * float2(2.0, 2.0)).rgb;
+    const float3 edges = t.sample(s, u + d * float2(0.0, -2.0)).rgb + t.sample(s, u + d * float2(-2.0, 0.0)).rgb +
+                         t.sample(s, u + d * float2(2.0, 0.0)).rgb + t.sample(s, u + d * float2(0.0, 2.0)).rgb;
+    const float3 inner = t.sample(s, u + d * float2(-1.0, -1.0)).rgb + t.sample(s, u + d * float2(1.0, -1.0)).rgb +
+                         t.sample(s, u + d * float2(-1.0, 1.0)).rgb + t.sample(s, u + d * float2(1.0, 1.0)).rgb;
+    return float4(e * 0.125 + corners * 0.03125 + edges * 0.0625 + inner * 0.125, 1.0);
+}
+
+fragment float4 bloom_up_fs(VOut in [[stage_in]], texture2d<float> low [[texture(0)]], texture2d<float> base [[texture(1)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    const float2 d = 1.0 / float2(low.get_width(), low.get_height()), u = in.uv;
+    const float3 tent = (4.0 * low.sample(s, u).rgb + 2.0 * (low.sample(s, u + float2(d.x, 0.0)).rgb + low.sample(s, u - float2(d.x, 0.0)).rgb +
+                                                            low.sample(s, u + float2(0.0, d.y)).rgb + low.sample(s, u - float2(0.0, d.y)).rgb) +
+                         (low.sample(s, u + d).rgb + low.sample(s, u - d).rgb + low.sample(s, u + float2(d.x, -d.y)).rgb + low.sample(s, u + float2(-d.x, d.y)).rgb)) / 16.0;
+    return float4(0.5 * base.sample(s, u).rgb + 0.5 * tent, 1.0);
+}
+
 fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]], constant uint2 &osize [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = t.sample(s, in.uv).rgb;
@@ -177,6 +229,8 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 //   FidelityFX CAS's (no code taken): the weight of the neighbours shrinks with the room the local minimum and maximum leave before
 //   black and white, relative to the maximum, so a hard edge (minimum near 0 or maximum near 1) and a flat area are pushed less than
 //   texture detail, and the result never leaves the local range by much. At 100 % the neighbours weigh -0.2 each, CAS's strongest.
+// - Bloom (#332): the glow of the bright parts, made once per game frame by `bloom_pre_fs` / `bloom_down_fs` / `bloom_up_fs` above, added in linear
+//   light before the grade; `bloom` is its strength, 0 off (no texture is read).
 // - Colour grade (#246): the colour through a 3D LUT (RGBA16Float, red along x), mixed with the colour by `amount`. The eight lattice points
 //   around the colour are read and blended in fp32 rather than sampled with the texture filter, whose fixed-point weights could move pixels
 //   by a step: an identity LUT then gives the picture back exactly (its points are k / (N - 1), exact in half, and every step below is exact
@@ -195,6 +249,7 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 struct Fx {
     float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut;
     float sharpen; float vignette; float grain; float crt; float2 view; float lines; uint frame;
+    float bloom; float pad0; float pad1; float pad2;
 };
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
@@ -206,7 +261,8 @@ static uint pcg(uint v) {
 }
 
 fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]],
-                          texture3d<float, access::read> lut [[texture(2)]], constant uint2 &osize [[buffer(0)]], constant Fx &k [[buffer(1)]]) {
+                          texture3d<float, access::read> lut [[texture(2)]], texture2d<float> bloom [[texture(3)]], constant uint2 &osize [[buffer(0)]],
+                          constant Fx &k [[buffer(1)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float3 c = t.sample(s, in.uv).rgb;
     if (k.sharpen > 0.0) {
@@ -217,6 +273,10 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         const float3 room = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, float3(1.0 / 1024.0))));
         const float3 w = room * (-0.2 * k.sharpen);
         c = (c + w * (up + down + left + right)) / (1.0 + 4.0 * w);
+    }
+    if (k.bloom > 0.0) {
+        // The glow (#332), added in linear light (the square of the colour, as the passes that made it) before the grade, so a LUT shapes it too.
+        c = sqrt(c * c + (kBloomGain * k.bloom) * bloom.sample(s, in.uv).rgb);
     }
     if (k.has_lut != 0) {
         const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
@@ -269,6 +329,12 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
 }
 )MSL";
 
+// The bloom's targets (#332): 1/4, 1/8 and 1/16 of the picture, then the two levels mixed back up; `out()` is the glow the window pass adds.
+struct BloomTex {
+    id<MTLTexture> t[5] = {};  // down 1/4, 1/8, 1/16; up 1/8, 1/4
+    id<MTLTexture> out() const { return t[4]; }
+};
+
 // One frame in flight: its read-out, the GS memory staging texture behind it, the woven picture (window without MetalFX) and MetalFX's output.
 // The CPU writes `stage` only after the frame that used it last has completed (the in-flight semaphore). The picture a slot publishes (read-out,
 // weave or MetalFX output) stays untouched until the slot comes round again, three presents later; the display link's queue holds at most two
@@ -277,6 +343,7 @@ struct Slot {
     id<MTLTexture> picture = nil, stage = nil, scene = nil, fx_out = nil;
     id<MTLTexture> down_out = nil;  // the picture taken down to the window's area (#329)
     id<MTLTexture> movie_mid = nil, movie_out = nil;  // a movie's picture scaled across, then down (#154)
+    BloomTex bloom;                                   // the glow of the picture, when the bloom is on (#332)
 };
 
 // One window pass in flight (#61): its copy of the menu overlay. The CPU writes it only after the pass that used it last has completed.
@@ -292,6 +359,7 @@ struct Shown {
     float aspect = 4.0f / 3.0f;
     std::uint64_t seq = 0;
     std::uint32_t lines = 448;
+    id<MTLTexture> bloom = nil;  // the picture's glow (#332), made with it when the bloom was on, else nil
 };
 
 constexpr int kPacingBuckets = 64;
@@ -310,6 +378,7 @@ struct Backend {
     id<MTLRenderPipelineState> scene_rgba = nil;    // -> the woven picture, MetalFX's input
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
     id<MTLRenderPipelineState> fit_fx_bgra = nil;   // -> the drawable, through the colour grade and effects (#246, #252)
+    id<MTLRenderPipelineState> bloom_pre = nil, bloom_down = nil, bloom_up = nil;  // the bloom's passes, into RGBA16Float (#332)
     id<MTLRenderPipelineState> down_bgra = nil;     // a picture larger than its area in the window -> that area (#329)
     id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
@@ -394,7 +463,7 @@ struct GradeState {
     std::atomic<float> amount{1.0f};
     std::atomic<float> saturation{1.0f};  // #253
     // The effects (#252), 0 to 1 each; 0 is off.
-    std::atomic<float> sharpen{0.0f}, vignette{0.0f}, grain{0.0f}, crt{0.0f};
+    std::atomic<float> sharpen{0.0f}, vignette{0.0f}, grain{0.0f}, crt{0.0f}, bloom{0.0f};  // bloom: #332
     id<MTLTexture> none = nil;  // bound at the LUT's slot when no LUT is on (never read)
 };
 GradeState grade;
@@ -408,8 +477,9 @@ struct FxArgs {
     float view[2];
     float lines;
     std::uint32_t frame;
+    float bloom, pad[3];
 };
-static_assert(sizeof(FxArgs) == 80, "FxArgs must match the MSL Fx");
+static_assert(sizeof(FxArgs) == 96, "FxArgs must match the MSL Fx");
 
 id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t> &half, std::uint32_t n) {
     MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
@@ -484,9 +554,13 @@ void build_pipelines() {
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->fit_fx_bgra = make_pipeline(lib, @"fit_fx_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->down_bgra = make_pipeline(lib, @"down_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
+        g->bloom_pre = make_pipeline(lib, @"bloom_pre_fs", MTLPixelFormatRGBA16Float, archive, fresh);
+        g->bloom_down = make_pipeline(lib, @"bloom_down_fs", MTLPixelFormatRGBA16Float, archive, fresh);
+        g->bloom_up = make_pipeline(lib, @"bloom_up_fs", MTLPixelFormatRGBA16Float, archive, fresh);
         g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
-        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->down_bgra && g->movie_deint && g->movie_scale;
+        const bool all =
+            g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->down_bgra && g->bloom_pre && g->bloom_down && g->bloom_up && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -530,11 +604,30 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
     [enc endEncoding];
 }
 
+// The bloom's passes (#332) on `src`, into `b` (made or remade when the size changes): threshold and take down by area to 1/4, two dual-filter
+// downsamples to 1/8 and 1/16, then up again, mixing each level with the one below. Five passes of at most a quarter of the picture's pixels
+// (0.17-0.20 ms at 1080p with the window pass, measured in #332), once per game frame and only while the bloom is on.
+void bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, BloomTex &b) {
+    const std::uint32_t w1 = std::max(1u, static_cast<std::uint32_t>((src.width + 3) / 4)), h1 = std::max(1u, static_cast<std::uint32_t>((src.height + 3) / 4));
+    const std::uint32_t w2 = std::max(1u, (w1 + 1) / 2), h2 = std::max(1u, (h1 + 1) / 2), w3 = std::max(1u, (w2 + 1) / 2), h3 = std::max(1u, (h2 + 1) / 2);
+    const std::uint32_t ws[5] = {w1, w2, w3, w2, w1}, hs[5] = {h1, h2, h3, h2, h1};
+    for (int i = 0; i < 5; ++i)
+        if (!b.t[i] || b.t[i].width != ws[i] || b.t[i].height != hs[i])
+            b.t[i] = texture(MTLPixelFormatRGBA16Float, ws[i], hs[i], MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+    auto view = [&](int i) { return MTLViewport{0, 0, double(ws[i]), double(hs[i]), 0, 1}; };
+    const float k[2] = {static_cast<float>(double(src.width) / w1), static_cast<float>(double(src.height) / h1)};
+    draw_picture(cb, g->bloom_pre, src, nil, b.t[0], MTLLoadActionDontCare, view(0), k, sizeof k, @"Bloom threshold");
+    draw_picture(cb, g->bloom_down, b.t[0], nil, b.t[1], MTLLoadActionDontCare, view(1), k, sizeof k, @"Bloom down 1/8");
+    draw_picture(cb, g->bloom_down, b.t[1], nil, b.t[2], MTLLoadActionDontCare, view(2), k, sizeof k, @"Bloom down 1/16");
+    draw_picture(cb, g->bloom_up, b.t[2], b.t[1], b.t[3], MTLLoadActionDontCare, view(3), k, sizeof k, @"Bloom up 1/8");
+    draw_picture(cb, g->bloom_up, b.t[3], b.t[0], b.t[4], MTLLoadActionDontCare, view(4), k, sizeof k, @"Bloom up 1/4");
+}
+
 // The window pass: `picture` fitted into `view` of `to` with the overlay over it. When `graded`, through the colour LUT when one is set with an
 // amount above 0 (#246), the saturation when it is not 100 % (#253) and the effects above 0 (#252), with `lines` the display's height in GS
-// lines and `frame` the grain's seed; with none of them on it is the plain `fit_fs` pass, bound as before any of them existed.
+// lines and `frame` the grain's seed, and `bloom` the glow of the picture (#332, nil when it was made with the bloom off); with none of them on it is the plain `fit_fs` pass, bound as before any of them existed.
 void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> overlay, const std::uint32_t osize[2], id<MTLTexture> to, MTLViewport view, NSString *label,
-              bool graded, std::uint32_t lines, std::uint32_t frame) {
+              bool graded, std::uint32_t lines, std::uint32_t frame, id<MTLTexture> bloom = nil) {
     id<MTLTexture> lut = nil;
     FxArgs args{};
     bool on = false;
@@ -546,6 +639,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
         args.vignette = grade.vignette.load(std::memory_order_relaxed);
         args.grain = grade.grain.load(std::memory_order_relaxed);
         args.crt = grade.crt.load(std::memory_order_relaxed);
+        if (bloom) args.bloom = grade.bloom.load(std::memory_order_relaxed);  // a picture shown without its glow (the bloom was off when it was made) shows none
         if (grade.texture && amount > 0.0f) {
             lut = grade.texture;
             args.has_lut = 1;
@@ -553,7 +647,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
             args.last = static_cast<float>(grade.texture.width - 1);
             args.amount = amount;
         }
-        on = args.has_lut || args.saturation != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f;
+        on = args.has_lut || args.saturation != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f || args.bloom > 0.0f;
         if (on && !lut) {
             if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
             lut = grade.none;
@@ -573,6 +667,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
     [enc setFragmentTexture:picture atIndex:0];
     [enc setFragmentTexture:overlay ? overlay : picture atIndex:1];
     [enc setFragmentTexture:lut atIndex:2];
+    [enc setFragmentTexture:bloom ? bloom : picture atIndex:3];  // never read at bloom 0
     [enc setFragmentBytes:osize length:sizeof(std::uint32_t) * 2 atIndex:0];
     [enc setFragmentBytes:&args length:sizeof args atIndex:1];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -1012,12 +1107,18 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
             g->previous = picture;
             g->previous_halved = src.halved;
         }
+        // The glow of what the window will show (#332), only while the bloom is on: the picture alone when it is off.
+        id<MTLTexture> glow = nil;
+        if (shown && grade.bloom.load(std::memory_order_relaxed) > 0.0f) {
+            bloom_encode(cb, shown, slot.bloom);
+            glow = slot.bloom.out();
+        }
         finish(cb);
         [cb commit];
         // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A picture no tick took yet is dropped.
         std::lock_guard<std::mutex> mail(g->mail_mutex);
         if (g->mail_full) g->dropped.fetch_add(1);
-        g->mail = Shown{shown, aspect, ++g->mail_seq, src.height};
+        g->mail = Shown{shown, aspect, ++g->mail_seq, src.height, glow};
         g->mail_full = true;
     }
     return true;
@@ -1092,7 +1193,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
             b->next_dslot = (b->next_dslot + 1) % kFramesInFlight;
             std::uint32_t osize[2] = {0, 0};
             id<MTLTexture> overlay = overlay_for(slot, osize);
-            fit_pass(cb, f.texture, overlay, osize, drawable.texture, view, @"Fit", true, f.lines, static_cast<std::uint32_t>(b->ticks.load(std::memory_order_relaxed)));
+            fit_pass(cb, f.texture, overlay, osize, drawable.texture, view, @"Fit", true, f.lines, static_cast<std::uint32_t>(b->ticks.load(std::memory_order_relaxed)), f.bloom);
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] window pass: %s\n", done.error.localizedDescription.UTF8String);
@@ -1231,11 +1332,12 @@ void set_color_lut_amount(float amount) { grade.amount.store(std::clamp(amount, 
 
 void set_color_saturation(float saturation) { grade.saturation.store(std::clamp(saturation, 0.5f, 1.5f), std::memory_order_relaxed); }
 
-void set_display_effects(float sharpen, float vignette, float grain, float crt) {
+void set_display_effects(float sharpen, float vignette, float grain, float crt, float bloom) {
     grade.sharpen.store(std::clamp(sharpen, 0.0f, 1.0f), std::memory_order_relaxed);
     grade.vignette.store(std::clamp(vignette, 0.0f, 1.0f), std::memory_order_relaxed);
     grade.grain.store(std::clamp(grain, 0.0f, 1.0f), std::memory_order_relaxed);
     grade.crt.store(std::clamp(crt, 0.0f, 1.0f), std::memory_order_relaxed);
+    grade.bloom.store(std::clamp(bloom, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::uint32_t lines,
@@ -1252,7 +1354,11 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
         const MTLViewport view{0.0, 0.0, double(out_w), double(out_h), 0.0, 1.0};
         id<MTLCommandBuffer> cb = [g->queue commandBuffer];
         cb.label = @"Window pass check";
-        fit_pass(cb, picture, nil, osize, to, view, @"Fit check", graded, lines, frame);
+        // The bloom's glow (#332) is made from the picture before the pass, as `present` does, when the bloom is on and the pass is graded.
+        BloomTex glow;
+        const bool bloomed = graded && grade.bloom.load(std::memory_order_relaxed) > 0.0f;
+        if (bloomed) bloom_encode(cb, picture, glow);
+        fit_pass(cb, picture, nil, osize, to, view, @"Fit check", graded, lines, frame, bloomed ? glow.out() : nil);
         [cb commit];
         [cb waitUntilCompleted];
         if (cb.status == MTLCommandBufferStatusCompleted) {
@@ -1276,10 +1382,15 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
             constexpr int kGroup = 10;
             const int groups = (passes + kGroup - 1) / kGroup;
             id<MTLCommandBuffer> first = nil, last = nil;
+            BloomTex timed_glow;
             for (int i = 0; i < groups; ++i) {
                 id<MTLCommandBuffer> t = [g->queue commandBuffer];
                 t.label = @"Window pass timing";
-                for (int j = 0; j < kGroup; ++j) fit_pass(t, source, nil, osize, target, view, @"Fit timing", graded, lines, frame + static_cast<std::uint32_t>(j));
+                // With the bloom on, each timed pass includes making the glow: the frame's worst case (the game's frame and the display tick together).
+                for (int j = 0; j < kGroup; ++j) {
+                    if (bloomed) bloom_encode(t, source, timed_glow);
+                    fit_pass(t, source, nil, osize, target, view, @"Fit timing", graded, lines, frame + static_cast<std::uint32_t>(j), bloomed ? timed_glow.out() : nil);
+                }
                 [t commit];
                 if (!first) first = t;
                 last = t;
