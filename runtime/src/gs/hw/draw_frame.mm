@@ -442,6 +442,14 @@ void et_report() {
     std::map<std::string, Agg> by_key;
     Agg by_kind[4];
     double frames = 0, window = 0;
+    // (#346) The slowest sampled frames with their costliest encoder keys: the sums below mix the seconds that drop with the calm ones.
+    struct Slow {
+        std::uint64_t no;
+        double window, gpu_ms;
+        std::uint64_t draws;
+        std::vector<std::pair<std::string, double>> top;  // key, charged ms
+    };
+    std::vector<Slow> slow;
     std::lock_guard<std::mutex> lock(D.rec_mutex);
     for (const Draws::FrameRec &f : D.frame_recs) {
         if (f.draws < 50) continue;
@@ -452,8 +460,10 @@ void et_report() {
         for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
         std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[3] < b->t[3]; });
         std::uint64_t prev = first;
+        std::map<std::string, double> frame_charge;
         for (const Draws::ETime::Rec *r : recs) {
             const double charge = r->t[3] > prev ? static_cast<double>(r->t[3] - prev) * ms_per_tick : 0.0;
+            frame_charge[r->key] += charge;
             const double frag = static_cast<double>(r->t[3] - r->t[2]) * ms_per_tick, vert = static_cast<double>(r->t[1] - r->t[0]) * ms_per_tick;
             for (Agg *a : {&by_key[r->key], &by_kind[r->kind]}) a->n += 1, a->charge += charge, a->frag += frag, a->vert += vert;
             by_key[r->key].kind = r->kind;
@@ -480,6 +490,11 @@ void et_report() {
         }
         window += static_cast<double>(prev - first) * ms_per_tick;
         frames += 1;
+        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, {}};
+        s.top.assign(frame_charge.begin(), frame_charge.end());
+        std::sort(s.top.begin(), s.top.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        if (s.top.size() > 4) s.top.resize(4);
+        slow.push_back(std::move(s));
     }
     if (frames == 0) {
         std::fprintf(stderr, "[hw] encoder timestamps (#94): no frame with 50+ draws was sampled\n");
@@ -505,6 +520,17 @@ void et_report() {
     for (std::size_t i = 0; i < rows.size() && i < 40; ++i)
         std::fprintf(stderr, "[hw]   %-86s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms, shared %6.2f ms\n", rows[i].first.c_str(),
                      rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames, rows[i].second.shared / frames);
+    std::sort(slow.begin(), slow.end(), [](const Slow &a, const Slow &b) { return a.window > b.window; });
+    std::size_t over8 = 0;
+    for (const Slow &s : slow) over8 += s.window > 8.0;
+    std::fprintf(stderr, "[hw] slowest sampled frames (#346): %zu of %zu with first start to last end over 8 ms; frame number, window ms, draws, charged ms by encoder:\n", over8,
+                 slow.size());
+    for (std::size_t i = 0; i < slow.size() && i < 24; ++i) {
+        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms  %llu draws ", static_cast<unsigned long long>(slow[i].no), slow[i].window,
+                     static_cast<unsigned long long>(slow[i].draws));
+        for (const auto &t : slow[i].top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
+        std::fprintf(stderr, "\n");
+    }
 }
 
 void wait_totals(double &all_ms, double &semaphore_ms) {
