@@ -10,6 +10,8 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 
 > **Work in progress.** What is open and what is done lives in the [issues](https://github.com/claitonllemes/gran-turismo-mac/issues). The original plan is [epic #1](https://github.com/claitonllemes/gran-turismo-mac/issues/1) and the gameplay options are [epic #132](https://github.com/claitonllemes/gran-turismo-mac/issues/132), both closed.
 
+**Enjoying it?** A ⭐ on this repository helps other Mac players find it. One click, nothing else.
+
 ## What you get
 
 - A launcher that picks your ISO, prepares the game and plays it, with no command line.
