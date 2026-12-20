@@ -10,4 +10,4 @@ Loaded when working in `runner/`. The in-game menu and controls are described in
   empty one).
 - A game launched from a shell is not frontmost and runs slow (App Nap, occluded surface skips presents): windowed fps
   is unreliable. Measure from a save state with `--load-state`, or headless.
-- Never open a game window without asking the user, and only under the run lock (root CLAUDE.md).
+- Opening a game window is allowed whenever a check needs one, one run at a time under the run lock (root CLAUDE.md).
