@@ -29,7 +29,11 @@ bool start(const Options &o) {
         d->options = o;
         d->base_y = o.scale_y;
         d->device = hwmetal::device();
-        d->queue = hwmetal::queue();
+        // (#339) The frame command buffers get a queue of their own. On the window passes' queue a frame buffer's completion reached the CPU ~13 ms after the GPU ended it
+        // while the GPU was nearly idle (one write-back per frame waits for it: 30 fps), though a buffer on the write-back queue below completes in 0.25 ms. PS2_HW_SHARED_QUEUE=1
+        // puts them back on the shared one to compare. Metal orders tracked resources across queues.
+        d->queue = std::getenv("PS2_HW_SHARED_QUEUE") ? hwmetal::queue() : [d->device newCommandQueue];
+        d->queue.label = @"GS frames";
         d->back_queue = [d->device newCommandQueue];
         d->back_queue.label = @"GS write-backs";
         d->ring = hwmetal::vertex_ring_buffer();
