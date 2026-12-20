@@ -135,6 +135,11 @@ void load_clut(std::uint64_t tex0) {
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t texclut = static_cast<std::uint32_t>(g_state.texclut);
+    std::uint32_t block[256];
+    if (!csm && read_clut_block(cpsm == 0 ? PSMCT32 : cpsm, cbp, eight, block)) {
+        for (std::uint32_t i = 0; i < entries; ++i) g_state.clut[eight ? i : ((csa & 15u) * 16u + i) & 255u] = block[i];
+        return;
+    }
     for (std::uint32_t i = 0; i < entries; ++i) {
         std::uint32_t x, y;
         if (csm) {

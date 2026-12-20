@@ -94,6 +94,8 @@ std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std
 void pixel_bits(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t &a, std::uint32_t &bytes, std::uint32_t &bits);
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
 void write_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t value);
+// The 16 or 256 colours of a storage-mode-0 CLUT block, as read_pixel gives them one by one; false when the format is not covered (#323).
+bool read_clut_block(std::uint32_t cpsm, std::uint32_t cbp, bool eight, std::uint32_t *out);
 
 struct DisplayRegs {
     std::uint64_t pmode, smode2, dispfb[2], display[2];

@@ -393,6 +393,39 @@ std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, 
     }
 }
 
+// The CLUT block CLD loads in storage mode 0 (#323): `entries` colours (16, or 256 in the 8-bit swizzle), as read_pixel (cpsm, cbp, 1, x, y) gives them one by one, with the page
+// address worked out once (a 16x16 block of 32 or 16 bit pixels is inside the buffer's first page). The formats it does not cover (and a 24-bit CLUT) return false.
+bool read_clut_block(std::uint32_t cpsm, std::uint32_t cbp, bool eight, std::uint32_t *out) {
+    const std::uint32_t entries = eight ? 256u : 16u;
+    auto coord = [&](std::uint32_t i, std::uint32_t &x, std::uint32_t &y) {
+        if (eight) {
+            const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+            x = j & 15u, y = j >> 4;
+        } else {
+            x = i & 7u, y = i >> 3;
+        }
+    };
+    std::uint32_t x, y;
+    switch (cpsm) {
+    case PSMCT32: {
+        const std::uint32_t base = page_address(cbp, 1, 0, 0, 64, 32);
+        for (std::uint32_t i = 0; i < entries; ++i) coord(i, x, y), out[i] = get<std::uint32_t>(base + g_off32[y][x]);
+        return true;
+    }
+    case PSMCT16: {
+        const std::uint32_t base = page_address(cbp, 1, 0, 0, 64, 64);
+        for (std::uint32_t i = 0; i < entries; ++i) coord(i, x, y), out[i] = get<std::uint16_t>(base + g_off16[y][x]);
+        return true;
+    }
+    case PSMCT16S: {
+        const std::uint32_t base = page_address(cbp, 1, 0, 0, 64, 64);
+        for (std::uint32_t i = 0; i < entries; ++i) coord(i, x, y), out[i] = get<std::uint16_t>(base + g_off16s[y][x]);
+        return true;
+    }
+    default: return false;
+    }
+}
+
 void write_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t value) { write_px(psm, bp, bw, x, y, value); }
 
 void write_image(const std::uint8_t *data, std::uint32_t qwords) { feed_image(data, static_cast<std::size_t>(qwords) * 16); }
