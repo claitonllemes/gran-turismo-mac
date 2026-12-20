@@ -237,10 +237,6 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 //   for them), as the check of the issue asks. `has_lut` 0 (a 1x1x1 texture bound) when only something else is on.
 // - Saturation (#253), around the colour's Rec.709 luma: below 1 plain, above 1 as vibrance, raised less where the colour is already
 //   saturated (by 1 - (max - min)), so that red bodywork and the HUD's pure colours do not clip; at 1 the colour is not touched.
-// - Contrast (#333): an S-curve on the colour's luma, applied after the saturation. The curve is f(l) = l + a (smoothstep(l) - l), with a = (contrast - 1) * 1.4
-//   (-0.7 to 0.7; a full smoothstep, a = 1, crushes the dark HUD gauges): above 1 it deepens shadows and lifts highlights around mid grey, below 1 the same curve mirrored (2 l - smoothstep(l)) flattens
-//   them; both keep 0 and 1 where they are and stay monotonic. The colour is scaled by f(l) / l, which keeps its hue and its ratios, and the
-//   scale is held where the brightest channel would pass 1, so a highlight never clips into another hue. At 1 the colour is not touched.
 // - Vignette (#252): darkens towards the corners of the picture, round on the screen (aspect-correct), 65 % darker in the corners at 100 %.
 // - Film grain (#252): luminance noise from a hash of the window pixel and the frame counter (no texture), triangular between -1 and 1,
 //   +-0.09 at 100 % and weaker in highlights.
@@ -249,6 +245,10 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 //   Three quarters of the light both take is given back. Below 3 window pixels per game line the scanlines fade out, gone at 2.5, and the
 //   mask stays: at 1080p (448 lines, 2.4 pixels each) the lines beat with the pixel grid every ~5 lines however they are filtered
 //   (measured on a flat grey frame: line peaks 122-145, troughs 81-105; at 1440p 135-149 and 77-92, at 4K 145-153 and 73-81).
+// - Contrast (#333): an S-curve on the colour's luma, the last stage before the overlay (after every other effect). The curve is f(l) = l + a (smoothstep(l) - l), with a = (contrast - 1) * 1.4
+//   (-0.7 to 0.7; a full smoothstep, a = 1, crushes the dark HUD gauges): above 1 it deepens shadows and lifts highlights around mid grey, below 1 the same curve mirrored (2 l - smoothstep(l)) flattens
+//   them; both keep 0 and 1 where they are and stay monotonic. The colour is scaled by f(l) / l, which keeps its hue and its ratios, and the
+//   scale is held where the brightest channel would pass 1, so a highlight never clips into another hue. At 1 the colour is not touched.
 // The menu overlay comes last and keeps its own colours.
 struct Fx {
     float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut;
@@ -269,6 +269,15 @@ static uint pcg(uint v) {
     const uint s = v * 747796405u + 2891336453u;
     const uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
     return (w >> 22u) ^ w;
+}
+
+// The contrast curve (#333), its own function so that it stays one block apart from the other effects.
+static float3 contrast_curve(float3 c, float contrast) {
+    const float l = saturate(dot(c, float3(0.2126, 0.7152, 0.0722)));
+    const float a = clamp((contrast - 1.0) * 1.4, -0.7, 0.7);
+    const float f = l + a * (l * l * (3.0 - 2.0 * l) - l);
+    const float peak = max(c.r, max(c.g, c.b));
+    return c * min(f / max(l, 1.0 / 1024.0), 1.0 / max(peak, 1.0 / 1024.0));
 }
 
 fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]],
@@ -305,13 +314,6 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         const float sat = k.saturation < 1.0 ? k.saturation : 1.0 + (k.saturation - 1.0) * saturate(1.0 - spread);
         c = l + (c - l) * sat;
     }
-    if (k.contrast != 1.0) {
-        const float l = saturate(dot(c, float3(0.2126, 0.7152, 0.0722)));
-        const float a = clamp((k.contrast - 1.0) * 1.4, -0.7, 0.7);
-        const float f = l + a * (l * l * (3.0 - 2.0 * l) - l);
-        const float peak = max(c.r, max(c.g, c.b));
-        c *= min(f / max(l, 1.0 / 1024.0), 1.0 / max(peak, 1.0 / 1024.0));
-    }
     if (k.vignette > 0.0) {
         const float2 shape = float2(k.view.x / k.view.y, 1.0);
         const float r = length((in.uv - 0.5) * shape) / length(0.5 * shape);  // 1 in the corners
@@ -336,6 +338,7 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         const float kept = (1.0 - 0.5 * depth) * (1.0 - 2.0 * m / 3.0);  // the mean light left
         c *= (1.0 - depth * (1.0 - beam)) * mask / (0.25 + 0.75 * kept);
     }
+    if (k.contrast != 1.0) c = contrast_curve(c, k.contrast);
     if (osize.x != 0) {
         const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
         c = mix(c, o.rgb, o.a);
