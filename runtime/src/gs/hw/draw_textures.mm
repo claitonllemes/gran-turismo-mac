@@ -22,19 +22,28 @@ std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bo
     return r | (g << 8) | (b << 16) | (a << 24);
 }
 
-// A content hash of a set of pages of GS memory.
+// A content hash of a set of pages of GS memory. It is only a version key (#324): each page is read as four independent
+// multiply-xor lanes (the serial chain ran at the multiply latency, not at memory speed) and the lanes are mixed at the end.
 std::uint64_t hash_pages(const PageSet &pages) {
     const std::uint8_t *m = memory();
     std::uint64_t h = 0x84222325CBF29CE4ull;
     pages.each([&](std::uint32_t p) {
         h = mix(h, p);
         const std::uint8_t *at = m + static_cast<std::size_t>(p) * 8192;
-        for (std::size_t i = 0; i < 8192; i += 8) {
-            std::uint64_t v;
-            std::memcpy(&v, at + i, 8);
-            h = (h ^ v) * 0x100000001B3ull;
-            h ^= h >> 29;
+        std::uint64_t l0 = 0x9E3779B97F4A7C15ull, l1 = 0xC2B2AE3D27D4EB4Full, l2 = 0x165667B19E3779F9ull, l3 = 0x85EBCA77C2B2AE63ull;
+        for (std::size_t i = 0; i < 8192; i += 32) {
+            std::uint64_t v[4];
+            std::memcpy(v, at + i, 32);
+            l0 = (l0 ^ v[0]) * 0x100000001B3ull;
+            l1 = (l1 ^ v[1]) * 0x100000001B3ull;
+            l2 = (l2 ^ v[2]) * 0x100000001B3ull;
+            l3 = (l3 ^ v[3]) * 0x100000001B3ull;
+            l0 ^= l0 >> 29;
+            l1 ^= l1 >> 29;
+            l2 ^= l2 >> 29;
+            l3 ^= l3 >> 29;
         }
+        h = mix(mix(mix(mix(h, l0), l1), l2), l3);
     });
     return h;
 }
