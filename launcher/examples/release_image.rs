@@ -29,7 +29,7 @@ const M: f32 = 44.;
 const G: f32 = 16.;
 const CW: f32 = (W - 2. * M - 11. * G) / 12.;
 const RH: f32 = (H - 2. * M - 5. * G) / 6.;
-const PAD: f32 = 30.;
+const PAD: f32 = 36.;
 const RADIUS: f32 = 28.;
 
 // Neutral palette.
@@ -304,7 +304,7 @@ fn legend(items: Vec<(AnyElement, &str)>) -> Div {
                 .items_center()
                 .gap(px(7.))
                 .child(swatch)
-                .child(text(name, 13., 16., FontWeight::MEDIUM, c(GREY))),
+                .child(text(name, 13., 16., FontWeight::MEDIUM, c(0x8e8e93))),
         );
     }
     d
@@ -429,8 +429,16 @@ fn list(items: &[&str]) -> Div {
 }
 
 /// A text card: the bare icon and the title, then the list.
-fn notes(col: f32, row: f32, glyph: &str, kicker: &str, title: &str, items: &[&str]) -> Div {
-    card(col, row, 3., 2.)
+fn notes(
+    col: f32,
+    row: f32,
+    rs: f32,
+    glyph: &str,
+    kicker: &str,
+    title: &str,
+    items: &[&str],
+) -> Div {
+    card(col, row, 3., rs)
         .gap(px(28.))
         .child(
             div()
@@ -449,187 +457,741 @@ fn notes(col: f32, row: f32, glyph: &str, kicker: &str, title: &str, items: &[&s
         .child(list(items))
 }
 
-struct Poster;
+/// The dark hero card: copy and the big number on the left, a chart on the right. Where it sits
+/// and how wide its chart is are the poster's choice.
+struct Hero<'a> {
+    at: (f32, f32, f32, f32),
+    chart_w: f32,
+    big_px: f32,
+    /// The number leads: the title steps down to a card title, the number takes the most room with
+    /// its label under it, and the second stat is left out (the chart carries it).
+    lead: bool,
+    /// The lead number's unit, set small and quiet beside it.
+    unit: &'a str,
+    kicker: &'a str,
+    title: &'a str,
+    caption: &'a str,
+    over: &'a str,
+    big: &'a str,
+    value: &'a str,
+    what: &'a str,
+}
 
-impl Render for Poster {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let inner = cols(3.) - 2. * PAD;
+/// A hero led by its number gets more room at the edges, and between its copy and its chart.
+fn hero_pad(lead: bool) -> f32 {
+    if lead { 52. } else { PAD }
+}
 
-        // The hero: HDR, on a dark card in the centre.
-        let hero_h = rows(4.) - 2. * 40.;
-        let chart_w = 360.;
-        let hdr = card(3., 0., 6., 4.)
-            .bg(c(NIGHT))
-            .p(px(40.))
-            .flex_row()
-            .justify_between()
+fn hero_gap(lead: bool) -> f32 {
+    if lead { 72. } else { 40. }
+}
+
+/// The chart's height inside a hero `rs` rows tall.
+fn hero_chart_h(rs: f32, lead: bool) -> f32 {
+    rows(rs) - 2. * hero_pad(lead)
+}
+
+/// How far the unit's box is lifted so its baseline meets the figures' (a share of the figures'
+/// size, found by eye on Outfit).
+const UNIT_LIFT: f32 = 0.0;
+
+/// The hero's numbers, at the foot of its copy column.
+fn hero_numbers(h: &Hero) -> Div {
+    let white = c(0xf5f5f7);
+    let grey = c(0x8e8e93);
+    if h.lead {
+        // A line box of 0.8 em: the figures have no descenders, so the label sits close under them.
+        // The unit sits on the figures' baseline, a third their size and in a quiet grey.
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
             .child(
                 div()
-                    .w(px(cols(6.) - 80. - chart_w - 40.))
                     .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(eyebrow("New output", c(0x8e8e93)))
-                            .child(div().mt(px(8.)).child(text("HDR", 64., 66., FontWeight::SEMIBOLD, c(0xf5f5f7))))
-                            .child(div().mt(px(12.)).child(text(
-                                "Headlights, the sun and reflections rise above paper white on an XDR display.",
-                                18.,
-                                25.,
-                                FontWeight::NORMAL,
-                                c(0xa1a1a6),
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(text("Highlights up to", 16., 20., FontWeight::MEDIUM, c(0x8e8e93)))
-                            .child(text("5x", 112., 112., FontWeight::SEMIBOLD, c(0xf5f5f7)))
-                            .child(div().mt(px(14.)).h(px(1.)).bg(c(0x2c2c2e)))
-                            .child(div().mt(px(14.)).child(stat(
-                                "0.04 ms",
-                                "on the GPU at 1080p",
-                                c(0xf5f5f7),
-                                c(0x8e8e93),
-                            ))),
-                    ),
+                    .items_end()
+                    .gap(px(6.))
+                    .child(text(
+                        h.big,
+                        h.big_px,
+                        h.big_px * 0.8,
+                        FontWeight::SEMIBOLD,
+                        white,
+                    ))
+                    .child(div().pb(px(h.big_px * UNIT_LIFT)).child(text(
+                        h.unit,
+                        h.big_px * 0.32,
+                        h.big_px * 0.32,
+                        FontWeight::MEDIUM,
+                        c(0x636366),
+                    ))),
             )
-            .child(div().flex().items_end().child(hdr_chart(chart_w, hero_h)));
+            .child(text(h.over, 18., 24., FontWeight::NORMAL, grey));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(text(h.over, 16., 20., FontWeight::MEDIUM, grey))
+        .child(text(h.big, h.big_px, h.big_px, FontWeight::SEMIBOLD, white))
+        .child(div().mt(px(14.)).h(px(1.)).bg(c(0x2c2c2e)))
+        .child(div().mt(px(14.)).child(stat(h.value, h.what, white, grey)))
+}
 
-        // The four side cards share one shape: copy, picture, a hairline and the number.
-        let side = |col: f32, row: f32, top: Div, art: AnyElement, value: &str, what: &str| {
-            card(col, row, 3., 3.)
+fn hero(h: Hero, chart: AnyElement) -> Div {
+    let (col, row, cs, rs) = h.at;
+    card(col, row, cs, rs)
+        .bg(c(NIGHT))
+        .p(px(hero_pad(h.lead)))
+        .flex_row()
+        .justify_between()
+        .child(
+            div()
+                .w(px(cols(cs)
+                    - 2. * hero_pad(h.lead)
+                    - h.chart_w
+                    - hero_gap(h.lead)))
+                .flex()
+                .flex_col()
                 .justify_between()
-                .child(top)
-                .child(art)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
-                        .child(div().h(px(1.)).bg(c(HAIR)))
-                        .child(stat(value, what, c(INK), c(GREY))),
+                        .child(eyebrow(h.kicker, c(0x8e8e93)))
+                        .child(div().mt(px(if h.lead { 6. } else { 8. })).child(text(
+                            h.title,
+                            if h.lead { 28. } else { 64. },
+                            if h.lead { 32. } else { 66. },
+                            FontWeight::SEMIBOLD,
+                            c(0xf5f5f7),
+                        )))
+                        .child(div().mt(px(if h.lead { 8. } else { 12. })).child(text(
+                            h.caption,
+                            if h.lead { 16. } else { 18. },
+                            if h.lead { 22. } else { 25. },
+                            FontWeight::NORMAL,
+                            c(if h.lead { 0x8e8e93 } else { 0xa1a1a6 }),
+                        ))),
                 )
-        };
+                .child(hero_numbers(&h)),
+        )
+        .child(div().flex().items_end().child(chart))
+}
 
-        let bloom = side(
-            0.,
-            0.,
-            copy(
-                "New effect",
-                "Bloom",
-                "A soft glow around the brightest parts of the frame.",
-            ),
+/// A side card (3 x 3): copy, picture, a hairline and the number.
+fn side(col: f32, row: f32, top: Div, art: AnyElement, value: &str, what: &str) -> Div {
+    card(col, row, 3., 3.)
+        .justify_between()
+        .child(top)
+        .child(art)
+        .child(foot(value, what))
+}
+
+/// A card's closing fact: a quiet line under the picture, well below the title in weight, so the
+/// title stays the card's one focus.
+fn foot(value: &str, what: &str) -> Div {
+    div()
+        .flex()
+        .items_end()
+        .gap(px(8.))
+        .child(text(value, 18., 22., FontWeight::SEMIBOLD, c(INK)))
+        .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(bloom_art(inner, 124.))
-                .child(legend(vec![
-                    (bar_swatch("#d1d1d6"), "Scene"),
-                    (bar_swatch("#1d1d1f"), "Light"),
-                    (glow_swatch(), "Glow"),
-                ]))
-                .into_any_element(),
-            "0.2 ms",
-            "on the GPU at 1080p",
+                .pb(px(1.))
+                .child(text(what, 14., 18., FontWeight::NORMAL, c(GREY))),
+        )
+}
+
+/// A picture with its legend under it.
+fn with_legend(art: AnyElement, items: Vec<(AnyElement, &str)>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(art)
+        .child(legend(items))
+        .into_any_element()
+}
+
+fn page(cards: Vec<Div>) -> Div {
+    div()
+        .relative()
+        .size_full()
+        .bg(c(PAGE))
+        .font_family("Outfit")
+        .children(cards)
+}
+
+/// 0.5.0: HDR, bloom, contrast, texture filtering, the area downscale.
+fn poster_0_5_0() -> Div {
+    let inner = cols(3.) - 2. * PAD;
+    let hdr = hero(
+        Hero {
+            at: (3., 0., 6., 4.),
+            chart_w: 320.,
+            big_px: 160.,
+            lead: true,
+            unit: "x",
+            kicker: "New output",
+            title: "HDR",
+            caption: "Headlights, the sun and reflections rise above paper white on an XDR display.",
+            over: "brighter than paper white",
+            big: "5",
+            value: "0.04 ms",
+            what: "on the GPU at 1080p",
+        },
+        hdr_chart(320., hero_chart_h(4., true)),
+    );
+    let bloom = side(
+        0.,
+        0.,
+        copy(
+            "New effect",
+            "Bloom",
+            "A soft glow around the brightest parts of the frame.",
+        ),
+        with_legend(
+            bloom_art(inner, 124.),
+            vec![
+                (bar_swatch("#d1d1d6"), "Scene"),
+                (bar_swatch("#1d1d1f"), "Light"),
+                (glow_swatch(), "Glow"),
+            ],
+        ),
+        "0.2 ms",
+        "on the GPU at 1080p",
+    );
+    let contrast = side(
+        0.,
+        3.,
+        copy(
+            "New control",
+            "Contrast",
+            "An S-curve on luma that keeps the hue.",
+        ),
+        with_legend(
+            contrast_art(inner, 124.),
+            vec![
+                (line_swatch("#1d1d1f", 3., false), "150 %"),
+                (line_swatch("#aeaeb2", 1.5, true), "100 %"),
+                (line_swatch("#aeaeb2", 2., false), "50 %"),
+            ],
+        ),
+        "50-150 %",
+        "100 % leaves it untouched",
+    );
+    let mip = side(
+        9.,
+        0.,
+        copy(
+            "Texture filtering",
+            "Smoother distance",
+            "Mipmaps and anisotropic filtering.",
+        ),
+        mip_art(96.),
+        "-50 %",
+        "option cost at 5x",
+    );
+    let down = side(
+        9.,
+        3.,
+        copy(
+            "Resolution scaling",
+            "Cleaner downscale",
+            "Every pixel averaged, none skipped.",
+        ),
+        downscale_art(96.),
+        "1 pass",
+        "box filter by area",
+    );
+    let work = notes(
+        3.,
+        4.,
+        2.,
+        GAUGE,
+        "Performance",
+        "Less work per frame",
+        &[
+            "Faster palette loads and uploads",
+            "Page hashing in four parallel lanes",
+            "Movie setup returns early",
+        ],
+    );
+    let fixes = notes(
+        6.,
+        4.,
+        2.,
+        BUG,
+        "Reliability",
+        "Fixes",
+        &[
+            "The window closes without aborting",
+            "Large views no longer stall the GPU",
+        ],
+    );
+    page(vec![hdr, bloom, contrast, mip, down, work, fixes])
+}
+
+/// 0.4.0: one story, the GPU time of the scene passes, so a wide hero across the top with the
+/// quality levels beside it, and four equal cards under them.
+fn poster_0_4_0() -> Div {
+    let inner = cols(3.) - 2. * PAD;
+    let chart_w = 520.;
+    let gpu = hero(
+        Hero {
+            at: (0., 0., 8., 3.),
+            chart_w,
+            big_px: 160.,
+            lead: true,
+            unit: "%",
+            kicker: "Renderer",
+            title: "Lighter on the GPU",
+            caption: "Fewer pass breaks, less work per draw.",
+            over: "less GPU time at Ultra, 4K",
+            big: "27",
+            value: "7.30 ms",
+            what: "at High, under the 8 ms budget",
+        },
+        gpu_chart(chart_w, hero_chart_h(3., true)),
+    );
+    // Beside the hero, so it takes the hero's margins and the top lines of both cards meet.
+    let quality = card(8., 0., 4., 3.)
+        .p(px(hero_pad(true)))
+        .justify_between()
+        .child(copy(
+            "Settings > Video",
+            "Quality levels",
+            "Named by quality, each with the size the game is drawn at.",
+        ))
+        .child(quality_art(cols(4.) - 2. * hero_pad(true), 150.))
+        .child(foot("High", "the new default, 3.25x"));
+    let ultra = side(
+        0.,
+        3.,
+        copy(
+            "New level",
+            "Ultra, native 4K",
+            "Drawn at 5x, 3200 x 2240, now inside a 60 fps frame.",
+        ),
+        frame_art(inner, 124.),
+        "11.81 ms",
+        "of a 16.7 ms frame",
+    );
+    let slow = side(
+        3.,
+        3.,
+        copy(
+            "Diagnostics",
+            "Slow seconds logged",
+            "Every second under 58 fps is written to the game log.",
+        ),
+        slow_art(inner, 124.),
+        "[slow]",
+        "in logs/gt4-run.log",
+    );
+    let hang = side(
+        6.,
+        3.,
+        copy(
+            "Fix",
+            "No loading-screen hang",
+            "The game froze when the sound and I/O chip ran out of memory.",
+        ),
+        memory_art(inner),
+        "3 → 0",
+        "camera modules left in memory",
+    );
+    // The same shape as the cards beside it: copy, the list where their picture sits, the number.
+    let carry = side(
+        9.,
+        3.,
+        copy(
+            "Updating",
+            "Your settings carry over",
+            "The old resolutions map onto the new levels.",
+        ),
+        list(&[
+            "1080p becomes Standard",
+            "1440p and 4K become High",
+            "MetalFX is its own switch",
+            "Memory card and quick-saves kept",
+        ])
+        .into_any_element(),
+        "Automatic",
+        "on the first launch",
+    );
+    page(vec![gpu, quality, ultra, slow, hang, carry])
+}
+
+/// 0.4.0 hero: GPU ms per frame on Tokyo R246 at each quality, as thin bars in the HDR chart's
+/// manner: 0.3.0 in grey over 0.4.0 in the gradient, against the 8 ms budget and the 16.7 ms frame.
+fn gpu_chart(w: f32, h: f32) -> AnyElement {
+    const DATA: [(&str, &str, f32, f32); 3] = [
+        ("Standard", "2.5x", 7.70, 6.80),
+        ("High", "3.25x", 8.08, 7.30),
+        ("Ultra", "5x", 16.16, 11.81),
+    ];
+    let max = 18.;
+    let top = 34.;
+    let bar = 8.;
+    // The series legend sits under the bars, out of the way of the budget and 60 fps labels.
+    let foot = 28.;
+    let row_h = (h - top - foot) / 3.;
+    let vcol = 76.;
+    let x_of = |ms: f32| ms / max * (w - vcol);
+    let mut body = format!(
+        "<defs><linearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='{w}' y2='0'>\
+         <stop offset='0' stop-color='#{HOT:06x}'/><stop offset='0.55' stop-color='#{WARM:06x}'/>\
+         <stop offset='1' stop-color='#{BRIGHT:06x}'/></linearGradient></defs>"
+    );
+    for ms in [8., 16.7] {
+        let x = x_of(ms);
+        body += &format!(
+            "<line x1='{x}' y1='{}' x2='{x}' y2='{}' stroke='#ffffff' stroke-opacity='0.4' stroke-width='1.25' \
+             stroke-dasharray='3 5'/>",
+            top - 8.,
+            h - foot
         );
-        let contrast = side(
-            0.,
-            3.,
-            copy(
-                "New control",
-                "Contrast",
-                "An S-curve on luma that keeps the hue.",
-            ),
+    }
+    let mut labels = Vec::new();
+    for (i, (name, scale, before, after)) in DATA.iter().enumerate() {
+        let y0 = top + i as f32 * row_h + 34.;
+        for (y, ms, fill) in [
+            (y0, *before, "#3a3a3d".to_string()),
+            (y0 + bar + 8., *after, "url(#g)".to_string()),
+        ] {
+            body += &format!(
+                "<rect x='0' y='{y}' width='{}' height='{bar}' rx='{}' fill='#ffffff' fill-opacity='0.05'/>\
+                 <rect x='0' y='{y}' width='{}' height='{bar}' rx='{}' fill='{fill}'/>",
+                w - vcol,
+                bar / 2.,
+                x_of(ms),
+                bar / 2.
+            );
+        }
+        labels.push(
             div()
+                .absolute()
+                .left_0()
+                .top(px(y0 - 30.))
                 .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(contrast_art(inner, 124.))
-                .child(legend(vec![
-                    (line_swatch("#1d1d1f", 3., false), "150 %"),
-                    (line_swatch("#aeaeb2", 1.5, true), "100 %"),
-                    (line_swatch("#aeaeb2", 2., false), "50 %"),
-                ]))
-                .into_any_element(),
-            "50-150 %",
-            "100 % leaves it untouched",
+                .items_end()
+                .gap(px(8.))
+                .child(text(name, 15., 20., FontWeight::MEDIUM, c(0xd1d1d6)))
+                .child(text(scale, 13., 17., FontWeight::NORMAL, c(0x636366))),
         );
-        let mip = side(
-            9.,
-            0.,
-            copy(
-                "Texture filtering",
-                "Smoother distance",
-                "Mipmaps and anisotropic filtering.",
-            ),
-            mip_art(96.),
-            "-50 %",
-            "option cost at 5x",
+        labels.push(div().absolute().right_0().top(px(y0 - 4.)).child(text(
+            &format!("{before:.2}"),
+            12.,
+            15.,
+            FontWeight::MEDIUM,
+            c(0x8e8e93),
+        )));
+        labels.push(
+            div()
+                .absolute()
+                .right_0()
+                .top(px(y0 + bar + 4.))
+                .child(text(
+                    &format!("{after:.2} ms"),
+                    12.,
+                    15.,
+                    FontWeight::SEMIBOLD,
+                    c(0xf5f5f7),
+                )),
         );
-        let down = side(
-            9.,
-            3.,
-            copy(
-                "Resolution scaling",
-                "Cleaner downscale",
-                "Every pixel averaged, none skipped.",
-            ),
-            downscale_art(96.),
-            "1 pass",
-            "box filter by area",
-        );
-
-        // Bottom centre: the smaller news.
-        let work = notes(
-            3.,
-            4.,
-            GAUGE,
-            "Performance",
-            "Less work per frame",
-            &[
-                "Faster palette loads and uploads",
-                "Page hashing in four parallel lanes",
-                "Movie setup returns early",
-            ],
-        );
-        let fixes = notes(
-            6.,
-            4.,
-            BUG,
-            "Reliability",
-            "Fixes",
-            &[
-                "The window closes without aborting",
-                "Large views no longer stall the GPU",
-            ],
-        );
-
+    }
+    let line_label = |ms: f32, s: &str| {
         div()
-            .relative()
-            .size_full()
-            .bg(c(PAGE))
-            .font_family("Outfit")
-            .child(hdr)
-            .child(bloom)
-            .child(contrast)
-            .child(mip)
-            .child(down)
-            .child(work)
-            .child(fixes)
+            .absolute()
+            .right(px(w - x_of(ms) + 6.))
+            .top(px(top - 30.))
+            .child(text(s, 13., 16., FontWeight::MEDIUM, c(0x8e8e93)))
+    };
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(div().absolute().left_0().top_0().child(svg(w, h, &body)))
+        .children(labels)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .flex()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(bar_swatch("#3a3a3d"))
+                        .child(text("0.3.0", 13., 16., FontWeight::MEDIUM, c(0xa1a1a6))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(glow_swatch())
+                        .child(text("0.4.0", 13., 16., FontWeight::MEDIUM, c(0xf5f5f7))),
+                ),
+        )
+        .child(line_label(8., "Budget  8 ms"))
+        .child(line_label(16.7, "60 fps"))
+        .into_any_element()
+}
+
+/// The `[slow]` log (#294), as one dial: the second's frame rate, its marker fallen into the
+/// zone under 58 fps. The footer says where such a second is written. The fps is drawn, not taken
+/// from a run.
+fn slow_art(w: f32, h: f32) -> AnyElement {
+    const FPS: f32 = 46.8;
+    // 40 fps at the left end, 60 at the right.
+    let r = (h - 14.).min(w / 2. - 30.);
+    let (cx, cy) = (w / 2., h - 6.);
+    let ang = |fps: f32| (180. - (fps - 40.) / 20. * 180.).to_radians();
+    let pt = |a: f32, rr: f32| (cx + rr * a.cos(), cy - rr * a.sin());
+    let arc = |from: f32, to: f32, colour: &str| {
+        let ((x1, y1), (x2, y2)) = (pt(ang(from), r), pt(ang(to), r));
+        format!(
+            "<path d='M{x1:.2} {y1:.2} A{r} {r} 0 0 1 {x2:.2} {y2:.2}' stroke='{colour}' \
+             stroke-width='12' stroke-linecap='round'/>"
+        )
+    };
+    // The slow zone in a pale red, the smooth zone in grey, the marker on the rim.
+    let mut body = arc(40., 57.3, "#ffd6de") + &arc(58.7, 60., "#d1d1d6");
+    let (mx, my) = pt(ang(FPS), r);
+    body += &format!(
+        "<circle cx='{mx:.2}' cy='{my:.2}' r='9' fill='#{HOT:06x}' stroke='#ffffff' stroke-width='3'/>"
+    );
+    let (lx, ly) = pt(ang(58.), r + 18.);
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(div().absolute().left_0().top_0().child(svg(w, h, &body)))
+        .child(
+            div()
+                .absolute()
+                .left(px(cx - 60.))
+                .w(px(120.))
+                .bottom(px(4.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(text("46.8", 34., 36., FontWeight::SEMIBOLD, c(INK)))
+                .child(text("fps", 12., 14., FontWeight::MEDIUM, c(0x8e8e93))),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(lx - 4.))
+                .top(px(ly - 8.))
+                .child(text("58", 12., 14., FontWeight::SEMIBOLD, c(0x8e8e93))),
+        )
+        .into_any_element()
+}
+
+/// Quality levels: one circle drawn at each level's pixel density, so the step from coarse to
+/// smooth is what the eye sees. The cells across a tile follow the levels' scales (2.5x, 3.25x,
+/// 5x); the true outline sits faintly over the pixels. High, the default, is drawn in ink.
+fn quality_art(w: f32, h: f32) -> AnyElement {
+    const LEVELS: [(&str, &str, f32, bool); 3] = [
+        ("Standard", "1600 x 1120", 7., false),
+        ("High", "2080 x 1456", 9., true),
+        ("Ultra", "3200 x 2240", 14., false),
+    ];
+    let label_h = 40.;
+    let t = (h - label_h).min((w - 2. * 20.) / 3.);
+    let mut row = div().flex().justify_between().w(px(w));
+    for (name, res, n, main) in LEVELS {
+        let cell = t / n;
+        let (cx, cy, r) = (t * 0.5, t * 0.5, t * 0.36);
+        let ink = if main { "#1d1d1f" } else { "#aeaeb2" };
+        let mut body = format!("<rect width='{t}' height='{t}' rx='10' fill='#f5f5f7'/>");
+        for i in 0..n as usize {
+            for j in 0..n as usize {
+                let (x, y) = (i as f32 * cell, j as f32 * cell);
+                let (px_, py_) = (x + cell / 2. - cx, y + cell / 2. - cy);
+                if px_ * px_ + py_ * py_ <= r * r {
+                    body += &format!(
+                        "<rect x='{x}' y='{y}' width='{cell}' height='{cell}' fill='{ink}' \
+                         stroke='#f5f5f7' stroke-width='0.75'/>"
+                    );
+                }
+            }
+        }
+        body += &format!(
+            "<circle cx='{cx}' cy='{cy}' r='{r}' stroke='#ff375f' stroke-width='1.25' \
+             stroke-dasharray='3 3'/>"
+        );
+        row = row.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(svg(t, t, &body))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(text(
+                            name,
+                            14.,
+                            17.,
+                            if main {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            },
+                            if main { c(INK) } else { c(GREY) },
+                        ))
+                        .child(text(res, 12., 15., FontWeight::NORMAL, c(0x8e8e93))),
+                ),
+        );
+    }
+    row.into_any_element()
+}
+
+/// Ultra: a display showing what the level is, native 4K (its drawing size under it) with a
+/// 60 fps badge; the footer gives the frame time that earns the badge.
+fn frame_art(w: f32, h: f32) -> AnyElement {
+    let stand = 16.;
+    let sh = h - stand;
+    let sw = (sh * 1.6).min(w);
+    let x0 = (w - sw) / 2.;
+    let body = format!(
+        "<rect x='{x0}' y='0' width='{sw}' height='{sh}' rx='12' fill='#{INK:06x}'/>\
+         <rect x='{}' y='{sh}' width='20' height='{}' fill='#aeaeb2'/>\
+         <rect x='{}' y='{}' width='64' height='4' rx='2' fill='#aeaeb2'/>",
+        w / 2. - 10.,
+        stand - 4.,
+        w / 2. - 32.,
+        h - 4.
+    );
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(div().absolute().left_0().top_0().child(svg(w, h, &body)))
+        .child(
+            div()
+                .absolute()
+                .left(px(x0))
+                .w(px(sw))
+                .top_0()
+                .h(px(sh))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .pt(px(14.))
+                .child(text("4K", 40., 42., FontWeight::SEMIBOLD, c(0xf5f5f7)))
+                .child(text(
+                    "3200 x 2240",
+                    11.,
+                    14.,
+                    FontWeight::MEDIUM,
+                    c(0x8e8e93),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(x0 + sw - 60.))
+                .top(px(8.))
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(8.))
+                .bg(c(HOT))
+                .child(text("60 fps", 11., 14., FontWeight::SEMIBOLD, c(0xffffff))),
+        )
+        .into_any_element()
+}
+
+/// The loading hang (#306) as two memory bars, one per version, like a storage bar. At boot the
+/// game loads the EyeToy camera module three times to look for a camera; 0.3.0 never unloaded
+/// those copies, so the IOP's memory was full and a later load froze the game. 0.4.0 unloads
+/// them, so the space stays free. Proportions are drawn, not measured.
+fn memory_art(w: f32) -> AnyElement {
+    const GAME: f32 = 0.7;
+    const COPY: f32 = 0.1;
+    let bar_h = 22.;
+    let gap = 3.;
+    let row = |version: &str, status: &str, status_c: u32, copies: usize| {
+        let game_w = w * GAME;
+        let mut body =
+            format!("<rect x='0' y='0' width='{game_w}' height='{bar_h}' rx='6' fill='#d1d1d6'/>");
+        let mut x = game_w + gap;
+        let copy_w = w * COPY - gap;
+        for _ in 0..copies {
+            body += &format!(
+                "<rect x='{x}' y='0' width='{copy_w}' height='{bar_h}' rx='4' fill='#{HOT:06x}'/>"
+            );
+            x += copy_w + gap;
+        }
+        if x < w {
+            body += &format!(
+                "<rect x='{}' y='0.75' width='{}' height='{}' rx='6' stroke='#aeaeb2' \
+                 stroke-width='1.5' stroke-dasharray='3 3'/>",
+                x + 0.75,
+                w - x - 1.5,
+                bar_h - 1.5
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(text(version, 13., 16., FontWeight::SEMIBOLD, c(INK)))
+                    .child(text(status, 13., 16., FontWeight::SEMIBOLD, c(status_c))),
+            )
+            .child(svg(w, bar_h, &body))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(row("0.3.0", "Full, froze", HOT, 3))
+        .child(row("0.4.0", "Room to spare", GREY, 0))
+        .child(legend(vec![
+            (bar_swatch("#d1d1d6"), "Game"),
+            (bar_swatch(&format!("#{HOT:06x}")), "Camera module copy"),
+            (line_swatch("#aeaeb2", 1.5, true), "Free"),
+        ]))
+        .into_any_element()
+}
+
+struct Poster {
+    version: String,
+}
+
+impl Render for Poster {
+    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        match self.version.as_str() {
+            "0.4.0" => poster_0_4_0(),
+            "0.5.0" => poster_0_5_0(),
+            other => page(vec![]).child(text(
+                &format!("No poster for {other}"),
+                30.,
+                36.,
+                FontWeight::SEMIBOLD,
+                c(INK),
+            )),
+        }
     }
 }
 
 fn main() {
-    let seconds: u64 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(15);
+    let mut args = std::env::args().skip(1);
+    let version = args.next().unwrap_or_else(|| "0.5.0".to_string());
+    let seconds: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(15);
     gpui_platform::application().run(move |cx: &mut App| {
         let fonts = [
             include_bytes!("../assets/fonts/Outfit-Light.ttf").as_slice(),
@@ -648,7 +1210,7 @@ fn main() {
                 titlebar: None,
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Poster),
+            |_, cx| cx.new(|_| Poster { version }),
         )
         .expect("window");
         cx.activate(true);

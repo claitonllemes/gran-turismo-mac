@@ -53,10 +53,12 @@ Builds the engine kit and the launcher, assembles `Gran Turismo 4.app` (Info.pli
 
 A release issue (label `packaging`) lists what the version brings. Then: the version in `launcher/Cargo.toml` (commit `Release <version>: launcher version`), the app and DMG above, an annotated tag `v<version>` ("Gran Turismo 4 for macOS <version>"), and a GitHub release with the DMG and the release image.
 
-Every release has a release image at the top of its notes: a bento grid of what is new, drawn by [`launcher/examples/release_image.rs`](../launcher/examples/release_image.rs) and captured by `tools/release-image.sh <out.png>` (3200 x 1800 on a Retina display). For a new version, change the cards' content and keep the look:
+Every release has a release image at the top of its notes: a bento grid of what is new, drawn by [`launcher/examples/release_image.rs`](../launcher/examples/release_image.rs) and captured by `tools/release-image.sh <version> <out.png>` (3200 x 1800 on a Retina display; each version's poster is its own function). For a new version, add a poster and keep the look:
 
 - Neutral: page `#f5f5f7`, white cards, graphite text. The one warm gradient (orange to pink) marks only the most important things: the hero's highlight and a new effect's light.
-- The biggest news gets the biggest card (a dark hero in the centre); the others share one shape: label, title, caption, a vector picture and, where there is one, the measured number under a hairline.
+- The biggest news gets the biggest card (a dark hero), led by its number: the number is the largest thing on the page, its unit small and grey on the baseline, the title a card title. The others share one shape: label, title, caption, a picture and a quiet closing fact (value and label on one line, no hairline).
+- One focus per card, the rest clearly smaller and quieter; equal-weight numbers side by side are out.
+- Each card has its own drawing, simple and didactic (a dial, a display, memory bars, pixel tiles), labelled on the picture where it can be instead of a legend. Two cards never share a drawing or a shape.
 - Pictures are vectors only (charts, curves, pixels), drawn in the hero chart's language; never frames of the game. Icons are the launcher's Lucide set in `launcher/assets/icons/` at stroke 1.75; lists use check marks, no dividers. No version or title block: the release page already says it.
 
 The image is never committed. It waits in `GT4-dev/release-<version>/`, is uploaded as a release asset and shown in the notes from its download URL; the folder is deleted once the release is published.
