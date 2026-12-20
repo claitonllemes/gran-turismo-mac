@@ -46,6 +46,7 @@ constant bool kUber     [[function_constant(26)]];  // the ubershader: the discr
 constant bool kMip      [[function_constant(27)]];  // the texture has mipmaps (TEX1.MXL > 0): the level is chosen per pixel from Q
 constant uint kTsrc     [[function_constant(28)]];  // where the texels come from (#81, #82): see View
 constant uint kScanmsk  [[function_constant(29)]];  // SCANMSK: 0 none, 2 even rows not drawn, 3 odd rows not drawn (#280: no discard in a pipeline without it)
+constant uint kAutoMip  [[function_constant(31)]];  // with kMip: 0 the game's levels; else the runtime's (#309, #326), whose level and taps come from the screen derivatives, not from Q and TEX1: 1 manual taps, 2 the hardware sampler (#320) with REPEAT, 3 with CLAMP
 constant bool kSnap0    [[function_constant(30)]];  // the GS-pixel-centre offset is zero on both axes (1x, odd whole scales): see shade (#299)
 
 struct GsVertex { uint x, y, z, rgba, f; float q, s, t; uint u, v; };
@@ -81,7 +82,7 @@ constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagP
 struct St {
     uint prim, fpsm, atst, abcd, tfx, wms, wmt, ztst;
     bool iip, fge, abe, pabe, colclamp, ate, fail_draw, date, datm, fba, zwrite, rgb_only, tme, tcc, bilinear, fst, colorwrite, mip;
-    uint tsrc;
+    uint tsrc, automip;
 };
 
 inline St gs_state(constant Draw &d) {
@@ -114,6 +115,7 @@ inline St gs_state(constant Draw &d) {
     // A specialised pipeline that writes no colour has an empty colour write mask; the ubershader's has all four channels, so it hands the destination back.
     s.colorwrite = kUber ? (f & kFlagColorWrite) != 0 : true;
     s.mip = kUber ? (d.mip & 7u) != 0 : kMip;
+    s.automip = kUber ? (((d.mip >> 9) & 1u) ? (((d.mip >> 15) & 1u) ? 2u + ((d.mip >> 16) & 1u) : 1u) : 0u) : kAutoMip;   // #326: a pipeline of generated levels has no code for the game's
     s.tsrc = 0;
     return s;
 }
@@ -551,12 +553,12 @@ inline int4 tex_sample_l(texture2d<uint> tex, uint lv, bool linear, float u, flo
 // minified, major axis in texels of level 0 per target pixel). Not minified: the GS's own read. Otherwise trilinear, averaged over the taps spread along the major axis.
 inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, float4 grad, texture2d<float> htex, sampler hs0, sampler hs1, constant Draw &d, St s, thread const Mem &m) {
     if (al.y < 1.0) return tex_sample_l(tex, 0, s.bilinear, u, v, d, s, m);
-    if ((d.mip >> 15) & 1u) {
+    if (s.automip >= 2u) {
         // #320 (PS2_HW_AUTOMIP_HW): the hardware's trilinear, anisotropic read of the generated chain, in the same texel units: REPEAT or CLAMP on both axes (the host checks), the centre of
         // a texel at +0.5 as the manual taps have it. The gradients are the screen derivatives of the texels of level 0 taken before any discard (grad = d/dx, d/dy).
         const float2 sz = float2(float(d.texw), float(d.texh));
         const float2 uv = float2(u, v) / sz;
-        const float4 c = ((d.mip >> 16) & 1u) ? htex.sample(hs1, uv, gradient2d(grad.xy / sz, grad.zw / sz)) : htex.sample(hs0, uv, gradient2d(grad.xy / sz, grad.zw / sz));
+        const float4 c = s.automip == 3u ? htex.sample(hs1, uv, gradient2d(grad.xy / sz, grad.zw / sz)) : htex.sample(hs0, uv, gradient2d(grad.xy / sz, grad.zw / sz));
         return int4(clamp(c * 255.0 + 0.5, 0.0, 255.0));
     }
     const uint mxl = d.mip & 7u;
@@ -577,7 +579,7 @@ inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, fl
 
 // The GS's texture read with mipmaps, as the CPU renderer's sample_mip: `q` is Q at the PS2 pixel (1 with UV).
 inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, float4 al, float4 grad, texture2d<float> htex, sampler hs0, sampler hs1, constant Draw &d, St s, thread const Mem &m) {
-    if ((d.mip >> 9) & 1u) return tex_sample_auto(tex, u, v, al, grad, htex, hs0, hs1, d, s, m);
+    if (s.automip != 0u) return tex_sample_auto(tex, u, v, al, grad, htex, hs0, hs1, d, s, m);
     const uint mxl = d.mip & 7u, mmin = (d.mip >> 3) & 7u;
     const float kf = float(d.mipk) * 0.0625;
     const float lod = ((d.mip >> 6) & 1u) ? kf : -log2(abs(q)) * float(1u << ((d.mip >> 7) & 3u)) + kf;
@@ -606,7 +608,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, texture2d<fl
     // Q at the PS2 pixel itself, not at the fragment, so that the level does not change with the scale: Q is linear on the screen, so the screen derivatives carry it from the
     // fragment centre (GS coordinate position / scale - 0.5) to the integer GS pixel the CPU renderer evaluates at. Taken before any discard (derivatives need every lane).
     float lq = 1.0;
-    if (s.tme && s.mip && !s.fst) {
+    if (s.tme && s.mip && s.automip == 0u && !s.fst) {
         const float q = in.stq.z;
         const float2 gc = in.position.xy / float2(d.sx, d.sy) - 0.5;
         const float2 dg = floor(in.position.xy / float2(d.sx, d.sy)) - gc;
@@ -615,7 +617,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, texture2d<fl
     }
     // #309: the level and the taps from the screen derivatives (in target pixels, so a larger target is minified less). Taken before any discard; the bit is uniform per draw.
     float4 alod = float4(0.0), agrad = float4(0.0);
-    if (s.tme && s.mip && ((d.mip >> 9) & 1u)) {
+    if (s.tme && s.mip && s.automip != 0u) {
         const float dq = in.stq.z != 0.0 ? in.stq.z : 1.0;
         const float2 uv = s.fst ? in.stq.xy / 16.0 : in.stq.xy / dq * float2(d.texw, d.texh);
         const float2 px = dfdx(uv), py = dfdy(uv);

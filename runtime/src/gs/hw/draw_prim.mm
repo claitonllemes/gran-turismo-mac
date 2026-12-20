@@ -581,6 +581,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 k.wms = static_cast<std::uint32_t>(c.wms);
                 k.wmt = static_cast<std::uint32_t>(c.wmt);
                 k.mip = c.mxl != 0 || auto_levels != 0;
+                // #326: the way the generated levels are read is the pipeline's (the code for the other ways is not in it); the same test sets bits 15 and 16 of Draw.mip (the ubershader reads them).
+                if (c.mxl == 0 && auto_levels != 0) k.automip = plan.tex->hview && c.wms == c.wmt && c.wms <= 1 ? 2u + (c.wms == 1 ? 1u : 0u) : 1u;
                 k.tsrc = plan.tsrc;
             }
             if (!k.abe) k.abcd = 0;

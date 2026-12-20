@@ -242,8 +242,14 @@ Measuring traps:
   sampler (bit 15 of `Draw.mip`, bit 16 = CLAMP; `TexEntry::hview` is the chain as RGBA8Unorm, bound at fragment
   texture 11, samplers 0 and 1 with `maxAnisotropy` = n, gradients from the same derivatives); `PS2_HW_AUTOMIP_HW=0`
   keeps the manual taps. Look: mean difference from the manual taps 0.15-0.3 per channel on New York at 2.5x. Cost at
-  5x, New York race, headless: the option costs +5.3 ms of GPU per command buffer with the hardware sampler against
-  +7.2 with 8 manual taps, but +5.2 with n = 1 either way, so the taps are not what the option costs (#320).
+  5x, New York race, headless: the option cost +5.3 ms of GPU per command buffer with the hardware sampler against
+  +7.2 with 8 manual taps, but +5.2 with n = 1 either way, so the taps are not what it cost (#320). #326: the cause was
+  the pipeline variant, not the sampling. A mip pipeline carried the game's own mip code (`lq`, `tex_sample_mip`) and
+  the code of every way to read the chain; `PipeKey::automip` (kAutoMip, constant 31: 1 manual taps, 2 hardware REPEAT,
+  3 hardware CLAMP) now gives a generated-levels draw a pipeline with only its own way (+3.1 -> +1.6 ms at 5x). What
+  remains is the screen-derivative block (`dfdx`/`dfdy` of the UVs before any discard): with the minified read forced
+  off and that block kept it is +1.5 ms, with it removed +0 (texture memory and the chain cost nothing); taking the
+  squares before the roots and moving the level decision to the texture unit (`calculate_unclamped_lod`) gained nothing.
 - CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
   as 0x80).
 - Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,
