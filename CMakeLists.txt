@@ -136,6 +136,11 @@ target_link_libraries(gs-replay PRIVATE ps2runtime)
 add_executable(replace-check runtime/tools/replace_check.cpp)
 target_link_libraries(replace-check PRIVATE ps2runtime)
 
+# transfer-check: host-to-local uploads write the same GS memory as one write_pixel per pixel (#325)
+add_executable(transfer-check runtime/tools/transfer_check.cpp)
+target_link_libraries(transfer-check PRIVATE ps2runtime)
+target_include_directories(transfer-check PRIVATE runtime/src)
+
 # lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)

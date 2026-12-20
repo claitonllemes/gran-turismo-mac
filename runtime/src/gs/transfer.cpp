@@ -235,8 +235,66 @@ void transfer_pixel(std::uint32_t value) {
     }
 }
 
+// The formats a host-to-local upload writes without reading the destination first (#325): the element type, the page's size in pixels and the table of byte offsets of a pixel
+// inside its page. The others (4-bit, the 24-bit and the upper-byte formats) read the word they change and keep the per-pixel write.
+template <std::uint32_t Psm>
+struct RowFormat {
+    static constexpr bool kRows = false;
+};
+template <>
+struct RowFormat<PSMCT32> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint32_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 32;
+    static const std::uint32_t *row(std::uint32_t y) { return g_off32[y]; }
+};
+template <>
+struct RowFormat<PSMZ32> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint32_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 32;
+    static const std::uint32_t *row(std::uint32_t y) { return g_offz32[y]; }
+};
+template <>
+struct RowFormat<PSMCT16> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint16_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 64;
+    static const std::uint32_t *row(std::uint32_t y) { return g_off16[y]; }
+};
+template <>
+struct RowFormat<PSMCT16S> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint16_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 64;
+    static const std::uint32_t *row(std::uint32_t y) { return g_off16s[y]; }
+};
+template <>
+struct RowFormat<PSMZ16> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint16_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 64;
+    static const std::uint32_t *row(std::uint32_t y) { return g_offz16[y]; }
+};
+template <>
+struct RowFormat<PSMZ16S> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint16_t;
+    static constexpr std::uint32_t kPw = 64, kPh = 64;
+    static const std::uint32_t *row(std::uint32_t y) { return g_offz16s[y]; }
+};
+template <>
+struct RowFormat<PSMT8> {
+    static constexpr bool kRows = true;
+    using Elem = std::uint8_t;
+    static constexpr std::uint32_t kPw = 128, kPh = 64;
+    static const std::uint32_t *row(std::uint32_t y) { return g_off8[y]; }
+};
+
 // Host-to-local pixels of 4, 8, 16 or 32 bits (#104): the same writes in the same order as transfer_pixel makes one by one, with the transfer registers decoded once per
-// call, each value read at its fixed width (a memcpy of a variable size was a call to memmove per pixel) and the write inlined for the format.
+// call, each value read at its fixed width (a memcpy of a variable size was a call to memmove per pixel) and the write inlined for the format. The formats of RowFormat
+// work a row at a time (#325): the offset table's row is picked once per row and the page address once per page crossed, so the pixels of a run cost one table read and one
+// store each. A transfer wraps at 2048 pixels, which is a multiple of every page width, so a run never has to straddle the wrap.
 template <std::uint32_t Psm, std::uint32_t Bits>
 void feed_run(const std::uint8_t *data, std::size_t bytes) {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
@@ -247,19 +305,46 @@ void feed_run(const std::uint8_t *data, std::size_t bytes) {
     std::uint32_t x = g_transfer.x, y = g_transfer.y;
     bool active = true;
     const std::size_t count = bytes * 8 / Bits;
-    for (std::size_t i = 0; i < count && active; ++i) {
-        std::uint32_t v;
-        if constexpr (Bits == 32) std::memcpy(&v, data + i * 4, 4);
-        else if constexpr (Bits == 16) {
+    auto value_at = [&](std::size_t i) -> std::uint32_t {
+        if constexpr (Bits == 32) {
+            std::uint32_t v;
+            std::memcpy(&v, data + i * 4, 4);
+            return v;
+        } else if constexpr (Bits == 16) {
             std::uint16_t h;
             std::memcpy(&h, data + i * 2, 2);
-            v = h;
-        } else if constexpr (Bits == 8) v = data[i];
-        else v = (data[i / 2] >> ((i & 1u) * 4)) & 15u;
-        write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, v);
-        if (++x >= rrw) {
-            x = 0;
-            if (++y >= rrh) active = false;
+            return h;
+        } else if constexpr (Bits == 8) return data[i];
+        else return (data[i / 2] >> ((i & 1u) * 4)) & 15u;
+    };
+    std::size_t i = 0;
+    if constexpr (RowFormat<Psm>::kRows) {
+        using F = RowFormat<Psm>;
+        while (i < count && active) {
+            const std::uint32_t ypos = (dsay + y) & 0x7FFu;
+            const std::uint32_t *row = F::row(ypos & (F::kPh - 1));
+            std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(rrw - x, count - i));  // the pixels of this row
+            const bool row_ends = n == rrw - x;
+            const std::uint32_t row_n = n;
+            while (n) {
+                const std::uint32_t xpos = (dsax + x + (row_n - n)) & 0x7FFu;
+                const std::uint32_t base = page_address(dbp, dbw, xpos, ypos, F::kPw, F::kPh);
+                const std::uint32_t run = std::min(n, F::kPw - (xpos & (F::kPw - 1)));
+                for (std::uint32_t k = 0; k < run; ++k) put<typename F::Elem>(base + row[(xpos + k) & (F::kPw - 1)], static_cast<typename F::Elem>(value_at(i + k)));
+                i += run, n -= run;
+            }
+            if (row_ends) {
+                x = 0;
+                if (++y >= rrh) active = false;
+            } else x += row_n;
+        }
+    } else {
+        for (; i < count && active; ++i) {
+            write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, value_at(i));
+            if (++x >= rrw) {
+                x = 0;
+                if (++y >= rrh) active = false;
+            }
         }
     }
     g_transfer.x = x, g_transfer.y = y, g_transfer.active = active;
