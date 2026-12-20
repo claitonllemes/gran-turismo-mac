@@ -574,6 +574,16 @@ void show_speed() {
                (r1.vblank - r0.vblank) * per, (r1.present - r0.present) * per, (r1.download - r0.download) * per, (r1.gpu_wait - r0.gpu_wait) * per,
                (r1.sema_wait - r0.sema_wait) * per);
     }
+    // Always on with the hardware renderer (#339): per frame command buffer, the ms from its commit to the driver starting it (queue, and the longest), the driver's start to
+    // the GPU's (sched), the GPU's run, and the GPU's end to the completion handler (callback, and the longest; the in-flight semaphore is signalled there), then the state
+    // that could pile up over a session. A second below 60 fps whose waits are on a buffer that completes late says here which part is long.
+    if (after.render.cb_n > before.render.cb_n) {
+        const ps2::RenderProfile &r0 = before.render, &r1 = after.render;
+        const double per = 1.0 / static_cast<double>(r1.cb_n - r0.cb_n);
+        append("  cb ms: queue %.1f (max %.1f) sched %.1f run %.1f callback %.1f (max %.1f) | targets %u gpu mem %.0f MB", (r1.cb_queue - r0.cb_queue) * per, r1.cb_queue_max,
+               (r1.cb_sched - r0.cb_sched) * per, (r1.cb_run - r0.cb_run) * per, (r1.cb_callback - r0.cb_callback) * per, r1.cb_callback_max, static_cast<unsigned>(r1.targets),
+               r1.alloc_mb);
+    }
     // The display link's pacing over this second (#61): the interval between presented frames, in ms, and the ticks that repeated a picture or lost one.
     {
         std::uint32_t counts[64], total = 0;

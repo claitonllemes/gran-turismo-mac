@@ -151,6 +151,11 @@ bool wait_display_tick(std::uint64_t after, int timeout_ms);
 struct RenderProfile {
     bool on = false;
     double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0, gpu_wait = 0, sema_wait = 0;
+    // Always on, hardware renderer only (#339): the frame command buffers' time split into the wait to start (queue), driver to GPU start (sched), GPU run and the late
+    // completion handler (callback), running totals in ms over cb_n buffers; the two maxima are those since the last call; the state that could pile up.
+    std::uint64_t cb_n = 0;
+    double cb_queue = 0, cb_sched = 0, cb_run = 0, cb_callback = 0, cb_queue_max = 0, cb_callback_max = 0, alloc_mb = 0;
+    std::uint32_t targets = 0;
 };
 RenderProfile render_profile();
 std::uint64_t primitives_drawn();

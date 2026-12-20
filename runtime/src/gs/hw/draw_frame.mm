@@ -3,6 +3,8 @@
 
 #include "draw_state.hpp"
 
+#import <QuartzCore/QuartzCore.h>
+
 namespace ps2::gs::hwdraw::detail {
 
 id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) {
@@ -27,6 +29,32 @@ std::atomic<std::uint64_t> g_wait_total_us{0}, g_sema_total_us{0};
 void add_wait(double ms) {
     g_wait_frame_ms += ms;
     g_wait_total_us.fetch_add(static_cast<std::uint64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
+
+// Where a frame command buffer's time goes (#339), running totals in microseconds read by the speed line from another thread: `queue` is the commit until the driver starts
+// it (it waits behind other work or a dependency), `sched` the driver's start until the GPU's, `run` the GPU's own time, `callback` the GPU's end until the completion
+// handler runs (the in-flight semaphore is signalled there, so a late handler is a late buffer). The maxima are those since the speed line last read them.
+std::atomic<std::uint64_t> g_cb_n{0}, g_cb_queue_us{0}, g_cb_sched_us{0}, g_cb_run_us{0}, g_cb_callback_us{0}, g_cb_queue_max_us{0}, g_cb_callback_max_us{0};
+std::atomic<std::uint32_t> g_target_count{0};  // colour and depth targets alive, set at each commit
+
+void bump_max(std::atomic<std::uint64_t> &max, std::uint64_t v) {
+    std::uint64_t seen = max.load(std::memory_order_relaxed);
+    while (v > seen && !max.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {}
+}
+
+// From a frame command buffer's completion handler; `committed` is CACurrentMediaTime() just before its commit (the same clock as the buffer's own times).
+void note_cb(double committed, id<MTLCommandBuffer> b) {
+    const double now = CACurrentMediaTime(), kernel_start = b.kernelStartTime, start = b.GPUStartTime, end = b.GPUEndTime;
+    if (!(kernel_start > 0) || !(end > start)) return;
+    const auto us = [](double seconds) { return seconds > 0 ? static_cast<std::uint64_t>(seconds * 1e6) : std::uint64_t{0}; };
+    const std::uint64_t queue = us(kernel_start - committed), callback = us(now - end);
+    g_cb_n.fetch_add(1, std::memory_order_relaxed);
+    g_cb_queue_us.fetch_add(queue, std::memory_order_relaxed);
+    g_cb_sched_us.fetch_add(us(start - kernel_start), std::memory_order_relaxed);
+    g_cb_run_us.fetch_add(us(end - start), std::memory_order_relaxed);
+    g_cb_callback_us.fetch_add(callback, std::memory_order_relaxed);
+    bump_max(g_cb_queue_max_us, queue);
+    bump_max(g_cb_callback_max_us, callback);
 }
 
 // The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
@@ -114,7 +142,10 @@ void submit(bool wait_done) {
     std::vector<Draws::ETime::Enc> encs;
     id<MTLCounterSampleBuffer> sbuf = nil;
     if (D.et.on) encs = std::move(D.et.encs[D.slot]), D.et.encs[D.slot].clear(), sbuf = D.et.buf[D.slot];
+    g_target_count.store(static_cast<std::uint32_t>(D.colors.size() + D.depths.size()), std::memory_order_relaxed);
+    const double committed = CACurrentMediaTime();
     [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        note_cb(committed, b);
         hwmetal::gpu_span(b);
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
@@ -479,6 +510,18 @@ void et_report() {
 void wait_totals(double &all_ms, double &semaphore_ms) {
     all_ms = static_cast<double>(g_wait_total_us.load(std::memory_order_relaxed)) / 1000.0;
     semaphore_ms = static_cast<double>(g_sema_total_us.load(std::memory_order_relaxed)) / 1000.0;
+}
+
+CbTotals cb_totals() {
+    CbTotals t;
+    const auto ms = [](const std::atomic<std::uint64_t> &us) { return static_cast<double>(us.load(std::memory_order_relaxed)) / 1000.0; };
+    t.n = g_cb_n.load(std::memory_order_relaxed);
+    t.queue_ms = ms(g_cb_queue_us), t.sched_ms = ms(g_cb_sched_us), t.run_ms = ms(g_cb_run_us), t.callback_ms = ms(g_cb_callback_us);
+    t.queue_max_ms = static_cast<double>(g_cb_queue_max_us.exchange(0, std::memory_order_relaxed)) / 1000.0;
+    t.callback_max_ms = static_cast<double>(g_cb_callback_max_us.exchange(0, std::memory_order_relaxed)) / 1000.0;
+    t.targets = g_target_count.load(std::memory_order_relaxed);
+    if (g && g->device) t.alloc_mb = static_cast<double>(g->device.currentAllocatedSize) / (1024.0 * 1024.0);
+    return t;
 }
 
 void waits_report() {

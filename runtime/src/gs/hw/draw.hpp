@@ -172,4 +172,14 @@ void waits_report();
 // Running totals of the drawing thread's GPU waits in ms (all of them, and the in-flight semaphore alone); zero without PS2_HW_WAITS.
 void wait_totals(double &all_ms, double &semaphore_ms);
 
+// Where the frame command buffers' time goes (#339), always on: running totals over every completed buffer in ms (`n` buffers), the maxima since the last call, and the
+// state that could pile up over a session: targets alive and the device's allocated memory.
+struct CbTotals {
+    std::uint64_t n = 0;
+    double queue_ms = 0, sched_ms = 0, run_ms = 0, callback_ms = 0, queue_max_ms = 0, callback_max_ms = 0;
+    std::uint32_t targets = 0;
+    double alloc_mb = 0;
+};
+CbTotals cb_totals();
+
 }

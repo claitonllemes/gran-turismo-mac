@@ -29,6 +29,11 @@ void resize_window(std::uint32_t width, std::uint32_t height) {
 
 RenderProfile render_profile() {
     RenderProfile p;
+    if (hwdraw::g_on) {
+        const hwdraw::CbTotals c = hwdraw::cb_totals();
+        p.cb_n = c.n, p.cb_queue = c.queue_ms, p.cb_sched = c.sched_ms, p.cb_run = c.run_ms, p.cb_callback = c.callback_ms;
+        p.cb_queue_max = c.queue_max_ms, p.cb_callback_max = c.callback_max_ms, p.targets = c.targets, p.alloc_mb = c.alloc_mb;
+    }
     if (!g_trace_msgs) return p;
     const auto ms = [](int slot) { return static_cast<double>(g_msg_time[slot].ns.load(std::memory_order_relaxed)) / 1e6; };
     p.on = true;
