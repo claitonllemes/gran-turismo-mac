@@ -396,3 +396,9 @@ Measuring traps:
   only. MetalFX temporal with triangle-only Halton jitter and zero motion vectors (the GS has none) smears moving cars
   and fences and costs 5.4-7.4 ms at 4K, so 4K saves nothing over 3.25x + spatial; camera-only vectors would smear the
   player's car.
+- MetalPerformanceShaders for the image passes (#331): `MPSImageLanczosScale` takes 0.51 ms against `down_fs`'s 0.19 ms
+  (3.25x to 1080p; 0.89 against 0.29 at 5x) and rings on the HUD (51k pixels overshoot the area result by more than
+  6 levels, against none); `MPSImageBilinearScale` is fast (0.05 ms) but skips samples above 2:1. `MPSImageGaussianBlur`
+  on a 1/4 copy is 0.02 ms under a two-pass MSL blur (same output within 1 level), which is under 0.3% of the 8 ms
+  budget and vanishes next to the 4x reduce (0.12 ms) that feeds it; `MPSImageGaussianPyramid` equals a 4-pass
+  dual-filter chain. Not linked: no pass gains, and the framework would be one more link for prep's kit.
