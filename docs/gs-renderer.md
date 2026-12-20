@@ -8,7 +8,7 @@ The GS is drawn by the GPU's own rasteriser through Metal (epic #63): `runtime/s
 
 ## MetalFX
 
-With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the picture read out at the internal resolution is not stretched up to the window: Apple's `MTLFXSpatialScaler` scales it to the size of the image in the window, on the same command buffer as the read-out, and the game menu is drawn on top. MetalFX only upscales: a picture that already fills the window, or one whose sizes MetalFX rejects, goes out through the linear fit.
+With `gt4-run --upscale metalfx` (the launcher's MetalFX option), the picture read out at the internal resolution is not stretched up to the window: Apple's `MTLFXSpatialScaler` scales it to the size of the image in the window, on the same command buffer as the read-out, and the game menu is drawn on top. MetalFX only upscales: a picture that already fills the window, or one whose sizes MetalFX rejects, goes out through the linear fit. A picture larger than its area in the window on both axes (3.25x on a 1080p display, small windows) is first taken down to that area by `down_fs` (#329): the mean of the source over each output pixel's footprint, one pass, after the read-out and before the window pass; it is on whether or not MetalFX is, and every other picture is untouched.
 
 ## How the hardware renderer works
 

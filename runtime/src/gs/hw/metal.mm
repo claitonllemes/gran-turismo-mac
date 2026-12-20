@@ -49,7 +49,8 @@ constexpr int kFramesInFlight = 3;
 // The presentation pipelines (#87). `readout` is the PCRTC: every picture pixel reads one texel of a target (at the scale) or of the GS memory
 // staging texture (1x), floor(origin + position * k); `scene` is the interlace weave (the previous read-out blended in, as the CPU path's
 // copy_frame does: the per-channel average rounded down) and the MetalFX input; `fit` samples with a linear filter to fill the fitted rectangle
-// of the window, with the menu overlay over it; `fit_fx` also runs the player's colour grade and effects first (#246, #253, #252).
+// of the window, with the menu overlay over it; `fit_fx` also runs the player's colour grade and effects first (#246, #253, #252); `down` takes a
+// picture larger than its area in the window down to it by area (#329).
 NSString *const kSource = @R"MSL(
 #include <metal_stdlib>
 using namespace metal;
@@ -138,6 +139,26 @@ fragment float4 movie_scale_fs(VOut in [[stage_in]], texture2d<float, access::re
         wsum += w;
     }
     return float4(saturate(acc / wsum), 1.0);
+}
+
+// The picture taken down to its area in the window (#329), one pass: every output pixel is the mean of the source over its footprint
+// [o * k, (o + 1) * k), k source texels per output pixel on each axis, each texel weighted by how much of it the footprint covers (a box filter
+// that skips no sample, which the linear fit does once the ratio passes 2:1, and does not ring as Lanczos does on the hard edges of the HUD and
+// the banners; measured on race frames in #329). Only for a ratio above 1 on both axes (`present`), so the loops run 2-3 times at 3.25x to 1080p.
+fragment float4 down_fs(VOut in [[stage_in]], texture2d<float, access::read> t [[texture(0)]], constant float2 &k [[buffer(0)]]) {
+    const float2 a = floor(in.position.xy) * k, b = a + k;
+    const int2 last = int2(t.get_width(), t.get_height()) - 1;
+    float3 acc = float3(0.0);
+    for (int y = int(floor(a.y)); float(y) < b.y; ++y) {
+        const float wy = min(float(y + 1), b.y) - max(float(y), a.y);
+        float3 row = float3(0.0);
+        for (int x = int(floor(a.x)); float(x) < b.x; ++x) {
+            const float wx = min(float(x + 1), b.x) - max(float(x), a.x);
+            row += wx * t.read(uint2(min(x, last.x), min(y, last.y))).rgb;
+        }
+        acc += wy * row;
+    }
+    return float4(saturate(acc / (k.x * k.y)), 1.0);
 }
 
 fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]], constant uint2 &osize [[buffer(0)]]) {
@@ -254,6 +275,7 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
 // pictures (#115), so a queued picture is never the one being drawn.
 struct Slot {
     id<MTLTexture> picture = nil, stage = nil, scene = nil, fx_out = nil;
+    id<MTLTexture> down_out = nil;  // the picture taken down to the window's area (#329)
     id<MTLTexture> movie_mid = nil, movie_out = nil;  // a movie's picture scaled across, then down (#154)
 };
 
@@ -288,6 +310,7 @@ struct Backend {
     id<MTLRenderPipelineState> scene_rgba = nil;    // -> the woven picture, MetalFX's input
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
     id<MTLRenderPipelineState> fit_fx_bgra = nil;   // -> the drawable, through the colour grade and effects (#246, #252)
+    id<MTLRenderPipelineState> down_bgra = nil;     // a picture larger than its area in the window -> that area (#329)
     id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
     bool ok = false;
@@ -460,9 +483,10 @@ void build_pipelines() {
         g->scene_rgba = make_pipeline(lib, @"scene_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->fit_fx_bgra = make_pipeline(lib, @"fit_fx_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
+        g->down_bgra = make_pipeline(lib, @"down_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
-        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->movie_deint && g->movie_scale;
+        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->down_bgra && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -967,11 +991,23 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
                 g->scaler.inputContentHeight = H;
                 [g->scaler encodeToCommandBuffer:cb];
                 shown = slot.fx_out;
-            } else if (blend) {
-                if (!slot.scene || slot.scene.width != W || slot.scene.height != H)
-                    slot.scene = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
-                draw_picture(cb, g->scene_rgba, picture, g->previous, slot.scene, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
-                shown = slot.scene;
+            } else {
+                if (blend) {
+                    if (!slot.scene || slot.scene.width != W || slot.scene.height != H)
+                        slot.scene = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+                    draw_picture(cb, g->scene_rgba, picture, g->previous, slot.scene, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+                    shown = slot.scene;
+                }
+                // Larger than its area in the window on both axes (and not MetalFX's case, which only upscales): taken down by area, after the read-out
+                // and before the window pass (#329). Any other picture goes to the window pass as it is.
+                if (W > vw && H > vh) {
+                    if (!slot.down_out || slot.down_out.width != vw || slot.down_out.height != vh)
+                        slot.down_out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+                    const float k[2] = {static_cast<float>(double(W) / vw), static_cast<float>(double(H) / vh)};
+                    draw_picture(cb, g->down_bgra, shown, nil, slot.down_out, MTLLoadActionDontCare, MTLViewport{0, 0, double(vw), double(vh), 0, 1}, k, sizeof k,
+                                 @"Area downscale");
+                    shown = slot.down_out;
+                }
             }
             g->previous = picture;
             g->previous_halved = src.halved;

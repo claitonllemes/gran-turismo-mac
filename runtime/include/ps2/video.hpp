@@ -1,13 +1,12 @@
 #pragma once
 
-// Display-only video options set by the runner: edge AA and MetalFX flags (set_video_options), and the picture and window aspect queries
+// Display-only video options set by the runner: the MetalFX flag (set_video_options), and the picture and window aspect queries
 // (set_wide_query, set_fill_query, picture_aspect). The state behind them lives in src/system.cpp.
 
 #include <cstdint>
 
 namespace ps2 {
 // Display-only options, independent of emulated GS state and save states.
-constexpr std::uint32_t kVideoEdgeAa = 1u << 0;
 // Upscale the picture to the window with MetalFX's spatial scaler instead of the blit shader's filter.
 constexpr std::uint32_t kVideoMetalFx = 1u << 1;
 void set_video_options(std::uint32_t options);
