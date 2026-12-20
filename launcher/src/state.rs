@@ -4,7 +4,7 @@
 //! runs on the interface thread.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
@@ -347,7 +347,18 @@ impl Backend {
         // The previous game's log stays in `gt4-run.prev.log`: whoever opens it again
         // after a crash does not lose what happened.
         crate::logs::rotate(&log_path);
-        let log = fs::File::create(&log_path).map_err(|e| e.to_string())?;
+        let mut log = fs::File::create(&log_path).map_err(|e| e.to_string())?;
+        // The header says which build and settings this session ran with (#342).
+        let header = crate::logs::session_header(
+            &crate::logs::now(),
+            self.build.as_ref(),
+            stamp::Stamp::read(&self.root)
+                .and_then(|stamp| stamp.build)
+                .as_ref(),
+            &settings.describe(),
+        );
+        log.write_all(header.as_bytes())
+            .map_err(|e| e.to_string())?;
 
         let mut command = Command::new(layout.runner());
         command

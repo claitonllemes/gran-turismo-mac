@@ -65,7 +65,7 @@ pub fn init(root: &Path) {
     }));
 }
 
-/// `x.log` vira `x.prev.log`; o anterior a ele some.
+/// `x.log` becomes `x.prev.log`; the one before it is gone.
 pub fn rotate(path: &Path) {
     if path.is_file() {
         let _ = fs::rename(path, path.with_extension("prev.log"));
@@ -86,6 +86,33 @@ pub fn startup(root: &Path, engine: &str, build: Option<&prep::version::Build>) 
         prep::i18n::lang(),
         root.display()
     );
+}
+
+/// The first lines of `gt4-run.log`, written by the launcher before it starts the runner (#342):
+/// which engine build ran, which build prepared the game, when the session started and with
+/// which settings. A log rotated to `gt4-run.prev.log` keeps saying where it came from.
+pub fn session_header(
+    started: &str,
+    engine: Option<&prep::version::Build>,
+    prepared: Option<&prep::version::Build>,
+    settings: &str,
+) -> String {
+    let build = |b: Option<&prep::version::Build>| b.map_or("unknown".to_string(), |b| b.to_text());
+    format!(
+        "== gt4-run session ==\n\
+         started: {started}\n\
+         engine: build {}\n\
+         prepared with: build {}\n\
+         settings: {settings}\n\
+         ==\n",
+        build(engine),
+        build(prepared),
+    )
+}
+
+/// The local date and time, with the offset: `2026-12-20 15:14:21 -0300`.
+pub fn now() -> String {
+    command("date", &["+%Y-%m-%d %H:%M:%S %z"])
 }
 
 /// Opens the logs folder in Finder.
@@ -328,7 +355,7 @@ fn system(summary: &str, crashes: usize) -> String {
          memory: {}\n\
          crash reports (7 days): {crashes}\n\
          \n{summary}\n",
-        command("date", &["+%Y-%m-%d %H:%M:%S %z"]),
+        now(),
         env!("CARGO_PKG_VERSION"),
         prep::i18n::lang(),
         macos(),
@@ -391,6 +418,33 @@ mod tests {
     }
 
     #[test]
+    fn session_header_names_builds_time_and_settings() {
+        let engine = prep::version::Build::parse("400 2fb2d8b").unwrap();
+        let prepared = prep::version::Build::parse("395 c82d5ec dirty").unwrap();
+        let header = session_header(
+            "2026-12-20 15:14:21 -0300",
+            Some(&engine),
+            Some(&prepared),
+            "high quality (3.25x), MetalFX, fullscreen",
+        );
+        assert_eq!(
+            header,
+            "== gt4-run session ==\n\
+             started: 2026-12-20 15:14:21 -0300\n\
+             engine: build 400 2fb2d8b\n\
+             prepared with: build 395 c82d5ec dirty\n\
+             settings: high quality (3.25x), MetalFX, fullscreen\n\
+             ==\n"
+        );
+        let unknown = session_header("now", None, None, "window");
+        assert!(unknown.contains("engine: build unknown\n"), "{unknown}");
+        assert!(
+            unknown.contains("prepared with: build unknown\n"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
     fn the_player_is_taken_out() {
         let redact = Redact::new(
             b"/Users/ana.souza/",
@@ -444,19 +498,31 @@ mod tests {
         let root = std::env::temp_dir().join(format!("gt4-export-test-{}", std::process::id()));
         fs::create_dir_all(dir(&root)).unwrap();
         let home = std::env::var("HOME").unwrap();
+        let header = session_header(
+            "now",
+            None,
+            None,
+            &format!("LUT {home}/GT4/luts/a.cube at 50%"),
+        );
         fs::write(
             dir(&root).join("gt4-run.log"),
-            format!("[ee] stopped in {home}/GT4"),
+            format!("{header}[ee] stopped in {home}/GT4"),
         )
         .unwrap();
+        fs::write(dir(&root).join("gt4-run.prev.log"), &header).unwrap();
         fs::create_dir_all(dir(&root).join("prep")).unwrap();
         fs::write(dir(&root).join("prep/cmake.log"), "-- Configuring done").unwrap();
         fs::write(root.join("launcher.json"), "{}").unwrap();
         let bundle = root.join("out");
         fill(&root, "disco: SCUS-97328", &bundle).unwrap();
+        let redacted = session_header("now", None, None, "LUT ~/GT4/luts/a.cube at 50%");
         assert_eq!(
             fs::read_to_string(bundle.join("logs/gt4-run.log")).unwrap(),
-            "[ee] stopped in ~/GT4"
+            format!("{redacted}[ee] stopped in ~/GT4")
+        );
+        assert_eq!(
+            fs::read_to_string(bundle.join("logs/gt4-run.prev.log")).unwrap(),
+            redacted
         );
         assert!(bundle.join("logs/prep/cmake.log").is_file());
         assert!(bundle.join("launcher.json").is_file());
