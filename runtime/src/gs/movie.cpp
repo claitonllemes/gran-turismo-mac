@@ -62,6 +62,12 @@ std::array<Hist, 4> g_hist;  // ring, g_hist_n valid, newest at g_hist_at
 int g_hist_n = 0, g_hist_at = 0;
 std::uint64_t g_period = 0, g_serial = 0, g_use = 0;
 Stats g_stats;
+// What draw() decides for a primitive that cannot be a movie copy depends only on the setup registers (g_setup_generation) and on which buffers and
+// uploads are live; written() then has nothing left to cancel. After such a primitive, the next one under the same setup and the same live set does
+// the same (nothing), so it returns at once. g_epoch counts the events that make a buffer or an upload live (the only ones written() reacts to).
+std::uint64_t g_epoch = 1;
+std::uint32_t g_idle_generation = 0;
+std::uint64_t g_idle_epoch = 0;
 
 std::uint32_t pages_for(std::uint32_t psm, std::uint32_t bw, std::uint32_t rows) {
     const std::uint32_t ph = (psm == PSMCT16 || psm == PSMCT16S || psm == PSMZ16 || psm == PSMZ16S) ? 64u : 32u;
@@ -140,6 +146,7 @@ bool snapshot(Buffer &b, const Context &c, bool blend) {
 }  // namespace
 
 void draw(const State &s, int needed) {
+    if (g_setup_generation == g_idle_generation && g_epoch == g_idle_epoch) return;
     const std::uint32_t type = static_cast<std::uint32_t>(s.prim) & 7u;
     const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : s.prmode;
     const Context &c = s.ctx[(attr >> 9) & 1u];
@@ -147,13 +154,16 @@ void draw(const State &s, int needed) {
     const std::uint32_t fpsm = static_cast<std::uint32_t>(c.frame >> 24) & 0x3Fu, fbmsk = static_cast<std::uint32_t>(c.frame >> 32);
     // Only colour the PCRTC shows matters: GT4 clears the alpha of the next field buffer with alpha-only sprites.
     const std::uint32_t shown_bits = (fpsm == PSMCT16 || fpsm == PSMCT16S) ? 0x80F8F8F8u : 0x00FFFFFFu;
-    if ((fbmsk & shown_bits) == shown_bits) return;
+    if ((fbmsk & shown_bits) == shown_bits) {
+        g_idle_generation = g_setup_generation, g_idle_epoch = g_epoch;
+        return;
+    }
     const std::uint32_t scx0 = static_cast<std::uint32_t>(c.scissor) & 0x7FFu, scx1 = static_cast<std::uint32_t>(c.scissor >> 16) & 0x7FFu;
     const std::uint32_t scy0 = static_cast<std::uint32_t>(c.scissor >> 32) & 0x7FFu, scy1 = static_cast<std::uint32_t>(c.scissor >> 48) & 0x7FFu;
     const std::uint32_t p0 = fbp, p1 = fbp + pages_for(fpsm, fbw, scy1 + 1);
 
     // Is it a 1:1 opaque copy of a texture?
-    bool movie = false;
+    bool movie = false, possible = false;  // possible: the setup allows a copy, the vertices decide
     const std::uint64_t tex0 = c.tex0, test = c.test, alpha = c.alpha, tex1 = c.tex1;
     const std::uint32_t tpsm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const bool tme = (attr >> 4) & 1u, fge = (attr >> 5) & 1u, abe = (attr >> 6) & 1u, fst = (attr >> 8) & 1u;
@@ -165,6 +175,7 @@ void draw(const State &s, int needed) {
     if ((type >= 3 && type <= 6) && tme && !fge && (tpsm == PSMCT32 || tpsm == PSMCT24) && (fpsm == PSMCT32 || fpsm == PSMCT24) && (tfx == 0 || tfx == 1) && (tex1 & 0x1E0u) == 0 &&
         (!abe || (alpha & 0xFFu) == 0x44u) && !(s.pabe & 1u) && (!(test & 1u) || ((test >> 1) & 7u) == 1u) && !((test >> 14) & 1u) && (!((test >> 16) & 1u) || ztst == 1u) &&
         ((static_cast<std::uint32_t>(c.clamp) & 3u) != 3u) && ((static_cast<std::uint32_t>(c.clamp >> 2) & 3u) != 3u)) {
+        possible = true;
         const std::uint32_t ofx = static_cast<std::uint32_t>(c.xyoffset) & 0xFFFFu, ofy = static_cast<std::uint32_t>(c.xyoffset >> 32) & 0xFFFFu;
         const double tw = static_cast<double>(1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 26) & 0xFu));
         const double th = static_cast<double>(1u << std::min<std::uint32_t>(10, static_cast<std::uint32_t>(tex0 >> 30) & 0xFu));
@@ -198,7 +209,10 @@ void draw(const State &s, int needed) {
 
     // Whatever else writes colour there: buffers it overlaps are cancelled (another movie buffer being drawn keeps itself).
     written(p0, p1, movie ? fbp : ~0u);
-    if (!movie) return;
+    if (!movie) {
+        if (!possible) g_idle_generation = g_setup_generation, g_idle_epoch = g_epoch;
+        return;
+    }
     ++g_stats.copies;
 
     Buffer *buf = nullptr;
@@ -249,6 +263,7 @@ void draw(const State &s, int needed) {
         *buf = Buffer{};
         buf->px.swap(keep);
         buf->used = true;
+        ++g_epoch;
         buf->fbp = fbp, buf->fbw = fbw, buf->psm = fpsm, buf->pages0 = p0, buf->pages1 = p1, buf->period = g_period, buf->tex0 = tex0;
         buf->a = a, buf->b = b, buf->c = cc, buf->d = d;
         buf->sx0 = scx0, buf->sx1 = scx1, buf->sy0 = scy0, buf->sy1 = scy1;
@@ -299,6 +314,7 @@ void transfer(const State &s, std::uint64_t dir) {
     if (cx0 >= cx1 || cy0 >= cy1) return;
     Uploads *up = uploads(dbp, dbw, dpsm, true);
     up->any = true;
+    ++g_epoch;
     up->rows = std::max(up->rows, dy + rh);
     for (std::uint32_t cy = cy0; cy < cy1; ++cy)
         for (std::uint32_t cx = cx0; cx < cx1; ++cx) {
@@ -349,6 +365,7 @@ int fields(const DisplaySource &src, Field (&out)[4]) {
 }
 
 void reset() {
+    ++g_epoch;
     for (Buffer &b : g_buf) b.used = b.complete = false;
     for (Uploads &u : g_up) u.used = false;
     g_hist_n = 0;
