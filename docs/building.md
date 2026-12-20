@@ -51,7 +51,7 @@ Builds the engine kit and the launcher, assembles `Gran Turismo 4.app` (Info.pli
 
 ## Release
 
-A release issue (label `packaging`) lists what the version brings. Then: the version in `launcher/Cargo.toml` (commit `Release <version>: launcher version`), the app and DMG above, an annotated tag `v<version>` ("Gran Turismo 4 for macOS <version>"), and a GitHub release with the DMG and the release image.
+A release issue (label `packaging`) lists what the version brings. Then: the version in `launcher/Cargo.toml` (commit `Release <version>: launcher version`), the app and DMG above, an annotated tag `v<version>` ("Gran Turismo 4 for macOS <version>"), and a GitHub release with the DMG and the release image. Asset names say which file is the game: the DMG is uploaded as `Gran-Turismo-4-macOS-<version>.dmg` and the image as `whats-new.png` (no version, no "release" in its name: a `release-<version>.png` was downloaded more often than the game). The notes open with the image, then a **Download** line naming the DMG and saying to open it and drag the app into Applications.
 
 Every release has a release image at the top of its notes: a bento grid of what is new, drawn by [`launcher/examples/release_image.rs`](../launcher/examples/release_image.rs) and captured by `tools/release-image.sh <version> <out.png>` (3200 x 1800 on a Retina display; each version's poster is its own function). To check a change, add the changed card's `card()` arguments (`tools/release-image.sh 0.4.0 out.png 0,3,3,3`): the output is only that card, at most 640 px, a fraction of the full image's cost to look at. Agree on a new drawing in one sentence before rendering it. For a new version, add a poster and keep the look:
 
@@ -61,7 +61,7 @@ Every release has a release image at the top of its notes: a bento grid of what 
 - Each card has its own drawing, simple and didactic (a dial, a display, memory bars, pixel tiles), labelled on the picture where it can be instead of a legend. Two cards never share a drawing or a shape.
 - Pictures are vectors only (charts, curves, pixels), drawn in the hero chart's language; never frames of the game. Icons are the launcher's Lucide set in `launcher/assets/icons/` at stroke 1.75; lists use check marks, no dividers. No version or title block: the release page already says it.
 
-The image is never committed. It waits in `GT4-dev/release-<version>/`, is uploaded as a release asset and shown in the notes from its download URL; the folder is deleted once the release is published.
+The image is never committed. It waits in `GT4-dev/release-<version>/`, is uploaded as the release asset `whats-new.png` and shown in the notes from its download URL (GitHub has no other upload path for it); the folder is deleted once the release is published.
 
 ## Repository layout
 
