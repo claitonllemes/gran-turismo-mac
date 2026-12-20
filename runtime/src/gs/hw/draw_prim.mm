@@ -281,10 +281,14 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // CLUT entries that live where the draw writes are copied out first (#82).
         before_write(color, color_pages);
         if (zt && !c.zmsk) before_write(*zt, z_pages);
+        // What a tall view takes as written (#318); the colour-tile loop's draws go into the atlas, which copies a whole slot back: the pages.
+        const DrawnRect cbox{
+            c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1), static_cast<std::uint32_t>(r.y1)},
+            zbox{c.zpsm, c.zbp, c.fbw, cbox.x0, cbox.y0, cbox.x1, cbox.y1};
         // After a draw on the GPU, its pages are the targets'.
         const auto mark = [&] {
-            drawn(color, color_pages);
-            if (zt && !c.zmsk) drawn(*zt, z_pages);
+            drawn(color, color_pages, rt.atlas ? nullptr : &cbox);
+            if (zt && !c.zmsk) drawn(*zt, z_pages, &zbox);
             if (rt.atlas) D.atlas.dirty |= color_pages;
             D.drew = true;
         };
@@ -913,18 +917,23 @@ bool draw_fast(const Vertex *v, int count) {
     D.pending.active = false;
     if (R.atlas) atlas_cover(c, r);
     // drawn(), cheaper on the run's pages: they are this target's already and no other target holds them.
-    const auto mark = [&](Target &t, const PageSet &pages, const PageSet &fresh, PageSet &run_pages) {
+    const auto mark = [&](Target &t, const PageSet &pages, const PageSet &fresh, PageSet &run_pages, const DrawnRect *box) {
         if (fresh.any()) {
-            drawn(t, pages);
+            drawn(t, pages, box);
             run_pages |= fresh;
             return;
         }
         bump(pages);
         D.synced.remove(pages);
+        if (t.tall) {
+            if (box) stale_rect(t, *box);
+            else pages.each([&](std::uint32_t p) { D.stale.set_run(p * 32u, 32); });
+        }
         T.t_draw_pages += pages.count();
     };
-    mark(color, color_pages, new_color, R.cpages);
-    if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages);
+    const DrawnRect cbox{c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1}, zbox{c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1};
+    mark(color, color_pages, new_color, R.cpages, R.atlas ? nullptr : &cbox);
+    if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages, &zbox);
     if (R.atlas) D.atlas.dirty |= color_pages;
     D.drew = true;
     if (B.verts.size() >= 65536) flush_batch("full");

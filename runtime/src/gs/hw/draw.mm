@@ -832,6 +832,7 @@ void rescale(double sy, bool field) {
     submit(false);
     for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.expect[p] = nullptr, D.serial[p] = ++D.clock;
     D.synced = PageSet{};
+    D.stale = BlockSet{};
     D.dl_src = PageSet{}, D.dl_pieces.clear();
     D.colors.clear(), D.depths.clear();
     D.all_stale = true;
@@ -998,11 +999,12 @@ void memory_loaded() {
     settle("memory");
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
     D.dl_src = PageSet{}, D.dl_pieces.clear();
-    D.ups.clear(), D.up_rects.clear();  // the uploads' pixels are gone with the memory they were in
+    D.ups.clear(), D.up_rects.clear(), D.up_blocks.clear();  // the uploads' pixels are gone with the memory they were in
     clut_from_state();
     each_target([](Target &t) { t.valid = PageSet{}; });
     for (std::uint32_t p = 0; p < kPages; ++p) D.owner[p] = nullptr, D.serial[p] = ++D.clock;
     D.synced = PageSet{};
+    D.stale = BlockSet{};
     if (D.options.check_targets) {
         D.shadow.assign(memory(), memory() + kMemorySize);
         D.marked = PageSet{};

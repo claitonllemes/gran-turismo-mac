@@ -559,6 +559,13 @@ bool uv_box_pages(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, s
     return true;
 }
 
+// (#318) A palette that is a pointer into a tall view is read from GS memory instead, except for the colour-tile loop's own draws (#90), which take their palette from the
+// scratch the view holds, and for draws into a view.
+static bool tall_clut_wanted(const Target &color) {
+    const Draws::Tone &K = g->tone;
+    return !color.tall && !(K.on && K.phase != Draws::Tone::Phase::Idle);
+}
+
 // The source of each page of a textured draw's texture, and how the shader reads it. False leaves the draw to the CPU renderer (counted).
 bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan &pl, const Vertex *v, int nverts) {
     Draws &D = *g;
@@ -597,6 +604,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     }
     // GS memory has every page the texture reads: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
     const auto from_memory = [&] {
+        if (idx && tall_clut_wanted(color)) clut_from_tall_views();
         pl.clut_drawn = idx && plan_clut(c, pl, color, zt);
         pl.tsrc = pl.clut_drawn ? 1u : 0u;
         pl.tex = texture_for(c, checked, D.clut_values, pl.clut_drawn);
@@ -614,6 +622,27 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         return pl.tex != nullptr;
     };
     if (owners.empty()) return from_memory();
+    // (#318) A target taller than GS memory (GT4's 640x2048 views) keeps host uploads, and its pages alias each other in GS memory (logical pages L and L + 512 are one page
+    // there): a texture read through it came out a few levels off, and wrong where a page had not been loaded into its bottom rows. Such a texture is decoded from GS memory.
+    // The view's blocks that are newer than GS memory (Draws::stale) are written back first, page by page, and only the pages the texture reads such a block in: most of what
+    // the view holds is the host's own uploads, which GS memory has.
+    if (std::any_of(owners.begin(), owners.end(), [](const Target *o) { return o->tall; })) {
+        PageSet held, view;
+        tp.each([&](std::uint32_t p) {
+            Target *o = D.owner[p];
+            if (!o || keeps_no_high_byte(o)) return;
+            if (!o->tall) held.set(p);
+            else if (!D.synced.test(p)) view.set(p);
+        });
+        // A view's page is written back only where the texture reads a block the view has newer than GS memory.
+        held |= stale_pages_of(view, c.tpsm, tw, th, c.mxl, c.lvtbp, c.lvtbw);
+        if (held.any()) {
+            g->why_read = "texture over a tall view";
+            write_back(held, Back::Read);
+        }
+        if (z24) z24_to_memory(tp, true);
+        return from_memory();
+    }
     if (c.mxl) {
         ++T.x_left_mip;
         note_left("mipmapped", c, tp);
@@ -719,6 +748,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             seed(*o, own, false);
         }
     }
+    if (idx && tall_clut_wanted(color)) clut_from_tall_views();
     if (idx) pl.clut_drawn = plan_clut(c, pl, color, zt);
     // Read in place when the texture has the target's layout: the same format class and page width, a whole number of pages in, inside the target. A texture whose
     // 2^TW x 2^TH extent is larger than the target but whose UVs reach only texels inside it (one range per axis, no wrap) is read in place too (#125): the car select

@@ -331,6 +331,7 @@ struct Target {
     mutable std::uint32_t clut_reads = 0;  // CLUT loads that took entries from it: a small target drawn over between such loads is a palette scratch (#90, step 3)
     // (#105) A small target written back for a CPU read before: every frame command buffer that writes it copies its texture into a shared buffer as its last work (one per arena
     // slot), so the next write-back reads that copy instead of a GPU round trip.
+    bool tall = false;  // (#318) taller than GS memory: its logical pages repeat every 512 (GT4's 640x2048 views); set when it is made or grown
     bool eager = false;
     struct Copy {
         BufferRef buf = nil;
@@ -367,6 +368,13 @@ struct BlockSet {
             return false;
         });
     }
+    void clear_run(std::uint32_t first, std::uint32_t n) {
+        words(first, n, [&](std::uint32_t i, std::uint64_t m) {
+            w[i] &= ~m;
+            return false;
+        });
+    }
+    bool test(std::uint32_t block) const { return (w[(block % kBlocks) >> 6] >> (block & 63u)) & 1u; }
     bool any_run(std::uint32_t first, std::uint32_t n) const {
         return words(first, n, [&](std::uint32_t i, std::uint64_t m) { return (w[i] & m) != 0; });
     }
@@ -572,6 +580,10 @@ struct Draws {
     // Pages a target owns whose GS memory copy is current too: written back at 1x for a download or a state save (#84, #88). The owner keeps them (its texture holds them at
     // the scale); the next write anywhere takes them out of this set.
     PageSet synced;
+    // (#318) The blocks of the pages a tall view owns where the view is newer than GS memory. A page of such a view is not `synced` while any draw wrote it, but most of its blocks
+    // are GS memory's own (the host uploads its textures into them, the colour-tile loop draws over a few): a CPU read of GS memory writes the page back only where it touches one of
+    // these. Set where the view draws, cleared where an upload the view took lands, a write-back or a write of GS memory. Meaningful only for pages a tall view owns.
+    BlockSet stale;
     const char *why_read = "";  // what the write-back for a CPU read is for (PS2_HW_STALE's log)
     id<MTLBuffer> back_pages = nil;  // the write-back's staging buffer
     // (#314) Host uploads over part of a page a target owns that the target takes on the GPU: noted at TRXDIR (the target's GS pixel rectangles the upload lands on, flat in
@@ -580,9 +592,11 @@ struct Draws {
         Target *t;
         PageSet pages;
         std::uint32_t first, n;  // its rectangles in up_rects
+        std::uint32_t bfirst, bn;  // the blocks it fills whole in up_blocks (a tall view's: they are GS memory's from then on, #318)
     };
     std::vector<Upload> ups;
     std::vector<PixRect> up_rects;
+    std::vector<std::uint16_t> up_blocks;
     std::uint32_t next_target = 1;
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
     // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
@@ -1073,7 +1087,15 @@ id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write);
 void eager_copies();
 void bump(const PageSet &pages);
 void checkpoint();
-void drawn(Target &t, const PageSet &pages);
+// The part of a draw's buffer a draw wrote, in GS pixels of its own layout: what marks a tall view's blocks stale (#318). Without one, the whole of the pages is.
+struct DrawnRect {
+    std::uint32_t psm, bp, bw, x0, y0, x1, y1;
+};
+void drawn(Target &t, const PageSet &pages, const DrawnRect *box = nullptr, bool no_stale = false);
+void stale_rect(const Target &t, const DrawnRect &box);
+// The pages of `pages` that hold a stale block (a tall view newer than GS memory) among those the w x h pixels of a texture read at (psm, lvtbp[n], lvtbw[n]), halved for each
+// of its levels 0..mxl.
+PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
 std::uint64_t memory_write(const PageSet &pages);
 bool keeps_no_high_byte(const Target *t);
 void check_stale(const PageSet &pages, const char *what, const Target *self = nullptr);
@@ -1120,6 +1142,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
 
 // Defined in draw_clut.mm.
 void snapshot_clut(int which, bool all);
+bool clut_from_tall_views();
 void before_write(Target &t, const PageSet &pages);
 void compact_clut();
 void clut_from_state();

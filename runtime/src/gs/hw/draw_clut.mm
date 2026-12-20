@@ -118,6 +118,53 @@ void clut_from_state() {
     ++D.clut_gen;
 }
 
+// (#318) CLUT entries that are pointers into a target taller than GS memory (GT4's 640 x 2048 views, which keep host uploads) become the values GS memory has: a page holding an
+// entry's block that the view has newer than GS memory is written back first (`synced` after). A draw reading such a palette then decodes the texture with it, as when no target
+// owns the palette's pages; through the pointers the same texture came out a few levels off. Returns whether any entry changed.
+bool clut_from_tall_views() {
+    Draws &D = *g;
+    std::vector<std::uint8_t> tall(D.clut_srcs.size(), 0);
+    each_target([&](Target &t) {
+        if (!t.tall) return;
+        for (std::size_t s = 0; s < D.clut_srcs.size(); ++s)
+            if (t.tex == D.clut_srcs[s].tex) tall[s] = 1;
+    });
+    // Only the entries' own blocks matter: a page is written back when one of them is newer in the view than in GS memory.
+    PageSet held;
+    bool any = false;
+    for (const Draws::ClutEntry &e : D.clut)
+        if (e.src >= 0 && tall[static_cast<std::size_t>(e.src)]) {
+            any = true;
+            if (D.stale.test(e.v >> 8)) held.set((e.v >> 13) % kPages);
+        }
+    if (!any) return false;
+    if (held.any()) {
+        g->why_read = "palette in a tall view";
+        write_back(held, Back::Read);
+        g->why_read = "";
+    }
+    const std::uint8_t *mem = memory();
+    for (std::uint32_t i = 0; i < 512; ++i) {
+        Draws::ClutEntry &e = D.clut[i];
+        if (e.src < 0 || !tall[static_cast<std::size_t>(e.src)]) continue;
+        std::uint32_t v;
+        if (e.half) {
+            std::uint16_t h;
+            std::memcpy(&h, mem + e.v, 2);
+            v = h;
+        } else {
+            std::memcpy(&v, mem + e.v, 4);
+            if (e.rgb) v &= 0xFFFFFFu;
+        }
+        e = {-1, v, e.half, e.rgb};
+        D.clut_values[i] = v;
+    }
+    std::fill(std::begin(D.clut_stamp), std::end(D.clut_stamp), 0ull);  // no CLUT load's memo may take these entries for its own
+    ++D.clut_gen;
+    compact_clut();
+    return true;
+}
+
 // The CLUT entries an indexed texture reads for the shader: their values, or their GS addresses in one source (a snapshot is made first when they come from several, or some are
 // values). Returns whether any came from a target.
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt) {

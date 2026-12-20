@@ -185,6 +185,18 @@ Measuring traps:
   still write back and wait: GT4's full-width buffers' old memory receives textures, and kept, those textures were
   read through the target and the race's draws left their runs; its 640x2048 view at 0x3E80 cost +0.8 ms of GPU per
   frame at 3.25x (a pass over its 2080x6656 texture per upload) to save 0.3 ms of waits.
+- Tall views (#318; `Target::tall`, taller than GS memory: GT4's three 640x2048 views, whose first 64x32 is the
+  colour-tile loop's palette scratch, and where the host uploads its textures and palettes) do take uploads, with a
+  pass over the rectangles' area only. What reads such a view goes through GS memory, never the view's texture (read
+  through it, a texture came out a few levels off): a texture is decoded from GS memory, a CLUT entry that points
+  into the view becomes the value GS memory has (`clut_from_tall_views`). `Draws::stale` is the block set (256-byte
+  blocks) where a view is newer than GS memory: a draw marks its rectangle, an upload the view took (loaded whole
+  blocks) and a write-back clear it, a page that came from another target is stale whole. A reader writes a page back
+  only when a block it reads is stale (`stale_pages_of`: texture and mip blocks; a palette's entries), so one wait
+  per frame on the Times Square straight (the palette scratch's page, read by textures at 0x300D and 0x3047, which
+  the host uploaded there) became none. Pages are written back whole. The loop's atlas draws and every draw without
+  a rectangle mark whole pages. Needs `load_rects` and `record_conv` to drop a depth attachment smaller than the
+  target: its pass area is cut to it (a 640x448 scene depth buffer lost the rectangles below y 448, #318).
 - A transfer's pages are counted to the block (#314, `transfer_pages` uses `pages_exact`): with a base inside a
   page, `pages_of`'s next page was written back for nothing.
 - Z24 targets are Depth32Float and do not keep the byte above 24 bits, which GT4 reads back. Z24-owned pages count as
