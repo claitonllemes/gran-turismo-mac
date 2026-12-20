@@ -878,6 +878,10 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
         });
         std::erase_if(g->wrote_at, [&](const auto &e) { return e.second + Draws::kSlots < g->cb_seq && !live.count(e.first); });
     }
+    if (g->et.on) {
+        g->cur.alloc_mb = static_cast<double>(g->device.currentAllocatedSize) / (1024.0 * 1024.0);
+        g->cur.targets = static_cast<std::uint32_t>(g->colors.size() + g->depths.size());
+    }
     if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
     g->cur = {};
     checkpoint();

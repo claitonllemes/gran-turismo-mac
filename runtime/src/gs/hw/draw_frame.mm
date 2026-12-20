@@ -448,6 +448,8 @@ void et_report() {
         double window, gpu_ms;
         std::uint64_t draws;
         double busy = 0, max_gap = 0, frag = 0;  // ms: some encoder running (union), longest stretch with none, sum of fragment spans
+        double alloc_mb = 0, alloc_delta = 0;  // GPU memory at the frame's end and its change since the frame recorded before
+        std::uint32_t targets = 0;
         std::vector<std::pair<std::string, double>> top;  // key, charged ms
     };
     std::vector<Slow> slow;
@@ -491,7 +493,11 @@ void et_report() {
         }
         window += static_cast<double>(prev - first) * ms_per_tick;
         frames += 1;
-        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, 0.0, 0.0, 0.0, {}};
+        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, 0.0, 0.0, 0.0, f.alloc_mb, 0.0, f.targets, {}};
+        {
+            const std::size_t at = static_cast<std::size_t>(&f - D.frame_recs.data());
+            s.alloc_delta = at ? f.alloc_mb - D.frame_recs[at - 1].alloc_mb : 0.0;
+        }
         {
             // Idle or slow? The union of [first sample, end] over the frame's encoders is the time the GPU had an encoder running; the rest of the window is the GPU waiting
             // (for a dependency, another queue, the CPU). A slow pass shows as long spans, a stall as idle time between them.
@@ -543,12 +549,13 @@ void et_report() {
     std::fprintf(
         stderr,
         "[hw] slowest sampled frames (#346): %zu of %zu with first start to last end over 8 ms; per frame: window, GPU running (an encoder active), idle (none), longest idle "
-        "gap, fragment work, draws, charged ms by encoder:\n",
+        "gap, fragment work, draws, GPU memory and its change since the frame before, targets alive, charged ms by encoder:\n",
         over8, slow.size());
     for (std::size_t i = 0; i < slow.size() && i < 24; ++i) {
         const Slow &s = slow[i];
-        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms: running %6.2f, idle %6.2f (longest gap %6.2f), fragment %6.2f, %llu draws ", static_cast<unsigned long long>(s.no),
-                     s.window, s.busy, s.window - s.busy, s.max_gap, s.frag, static_cast<unsigned long long>(s.draws));
+        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms: running %6.2f, idle %6.2f (longest gap %6.2f), fragment %6.2f, %llu draws, GPU memory %.0f MB (%+.1f), %u targets ",
+                     static_cast<unsigned long long>(s.no), s.window, s.busy, s.window - s.busy, s.max_gap, s.frag, static_cast<unsigned long long>(s.draws), s.alloc_mb,
+                     s.alloc_delta, s.targets);
         for (const auto &t : s.top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
         std::fprintf(stderr, "\n");
     }

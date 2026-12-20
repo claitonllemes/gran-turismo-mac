@@ -781,6 +781,8 @@ struct Draws {
     struct FrameRec {
         std::uint64_t no = 0, draw_passes = 0, other_passes = 0, blits = 0, draws = 0, cbs = 0, calls = 0, draw_ld = 0, draw_st = 0, other_ld = 0, other_st = 0;
         double gpu_ms = 0.0;
+        double alloc_mb = 0.0;  // device.currentAllocatedSize at the frame's end (only with PS2_HW_ETIME, #346)
+        std::uint32_t targets = 0;  // colour and depth targets alive at the frame's end (same)
     };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
     // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
