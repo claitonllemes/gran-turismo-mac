@@ -503,7 +503,11 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         // #309: a decoded texture with levels built from its own (PS2_HW_AUTOMIP): bit 9 = the level comes from the screen derivatives, bits 10-14 = the most taps along the major axis.
         const std::uint32_t auto_levels = c.tme && !c.mxl && plan.tsrc == 0u && plan.tex ? plan.tex->gen : 0u;
         if (c.tme && c.mxl) u.mip = c.mxl | (c.mmin << 3) | ((c.lcm ? 1u : 0u) << 6) | (c.lshift << 7), u.mipk = c.k;
-        else if (auto_levels) u.mip = auto_levels | (5u << 3) | (1u << 9) | (automip_option() << 10), u.mipk = 0;
+        else if (auto_levels) {
+            u.mip = auto_levels | (5u << 3) | (1u << 9) | (automip_option() << 10), u.mipk = 0;
+            // #320: bit 15 = the hardware sampler reads it (plain REPEAT or CLAMP on both axes, no region), bit 16 = CLAMP.
+            if (plan.tex->hview && c.wms == c.wmt && c.wms <= 1) u.mip |= (1u << 15) | (c.wms == 1 ? 1u << 16 : 0u);
+        }
 
         // The pipeline keys of the draws, and the counts of how each blends (once per primitive, whichever pipeline draws it).
         PipeKey keys[2];
@@ -702,7 +706,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                         flush_batch("state");
                         D.keep_held = false;
                     }
-                    B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.pso = pso_a, B.dstate = ds_a, B.per = per;
+                    B.color = bcolor, B.depth = depth ? zt->tex : nil, B.zsrc = zsrc, B.tex = ttex, B.htex = tex ? tex->hview : nil, B.pso = pso_a, B.dstate = ds_a, B.per = per;
                     B.two = pair, B.pso2 = pair ? pso : nil, B.dstate2 = pair ? ds : nil;
                     if (pair) B.v2 = v;
                     B.ox = rt.ox, B.oy = rt.oy, B.vw = vw, B.vh = vh, B.defer = defer_this;

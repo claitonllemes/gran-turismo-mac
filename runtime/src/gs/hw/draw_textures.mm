@@ -85,6 +85,14 @@ std::uint32_t automip_option() {
     return n;
 }
 
+bool automip_hw() {
+    static const bool on = [] {
+        const char *e = std::getenv("PS2_HW_AUTOMIP_HW");
+        return automip_option() && !(e && *e == '0');  // on with PS2_HW_AUTOMIP; PS2_HW_AUTOMIP_HW=0 keeps the manual taps
+    }();
+    return on;
+}
+
 std::uint32_t auto_mip_levels(const Cfg &c) {
     if (!automip_option() || g->options.check || !c.tme || c.mxl || !c.bilinear) return 0;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
@@ -302,7 +310,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     // Private, shader-read only, filled by blits: the GPU keeps it compressed (#63).
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
     td.mipmapLevelCount = levels;
-    td.usage = MTLTextureUsageShaderRead;
+    td.usage = MTLTextureUsageShaderRead | (gen && automip_hw() ? MTLTextureUsagePixelFormatView : 0);
     td.storageMode = MTLStorageModePrivate;
     id<MTLTexture> t = [D.device newTextureWithDescriptor:td];
     std::size_t bytes = 0;
@@ -335,6 +343,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     e.h = h;
     e.max_alpha = max_alpha;
     e.gen = gen;
+    if (gen && automip_hw()) e.hview = [t newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm];
     if (keep_pixels || check) e.pixels = level_pixels[0];
     else if (D.replace && !indices) e.repl = replacement_for(c, clut);
     D.totals.tex_up_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t1).count();

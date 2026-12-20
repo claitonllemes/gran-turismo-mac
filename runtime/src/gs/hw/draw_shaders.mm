@@ -549,8 +549,16 @@ inline int4 tex_sample_l(texture2d<uint> tex, uint lv, bool linear, float u, flo
 
 // #309 (PS2_HW_AUTOMIP): a texture whose levels the runtime built from level 0. `al` = (level from the screen derivatives, taps along the major axis or 0 where the texture is not
 // minified, major axis in texels of level 0 per target pixel). Not minified: the GS's own read. Otherwise trilinear, averaged over the taps spread along the major axis.
-inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, constant Draw &d, St s, thread const Mem &m) {
+inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, float4 grad, texture2d<float> htex, sampler hs0, sampler hs1, constant Draw &d, St s, thread const Mem &m) {
     if (al.y < 1.0) return tex_sample_l(tex, 0, s.bilinear, u, v, d, s, m);
+    if ((d.mip >> 15) & 1u) {
+        // #320 (PS2_HW_AUTOMIP_HW): the hardware's trilinear, anisotropic read of the generated chain, in the same texel units: REPEAT or CLAMP on both axes (the host checks), the centre of
+        // a texel at +0.5 as the manual taps have it. The gradients are the screen derivatives of the texels of level 0 taken before any discard (grad = d/dx, d/dy).
+        const float2 sz = float2(float(d.texw), float(d.texh));
+        const float2 uv = float2(u, v) / sz;
+        const float4 c = ((d.mip >> 16) & 1u) ? htex.sample(hs1, uv, gradient2d(grad.xy / sz, grad.zw / sz)) : htex.sample(hs0, uv, gradient2d(grad.xy / sz, grad.zw / sz));
+        return int4(clamp(c * 255.0 + 0.5, 0.0, 255.0));
+    }
     const uint mxl = d.mip & 7u;
     const float l = clamp(al.x, 0.0, float(mxl));
     const uint lv = uint(floor(l));
@@ -568,8 +576,8 @@ inline int4 tex_sample_auto(texture2d<uint> tex, float u, float v, float4 al, co
 }
 
 // The GS's texture read with mipmaps, as the CPU renderer's sample_mip: `q` is Q at the PS2 pixel (1 with UV).
-inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, float4 al, constant Draw &d, St s, thread const Mem &m) {
-    if ((d.mip >> 9) & 1u) return tex_sample_auto(tex, u, v, al, d, s, m);
+inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, float4 al, float4 grad, texture2d<float> htex, sampler hs0, sampler hs1, constant Draw &d, St s, thread const Mem &m) {
+    if ((d.mip >> 9) & 1u) return tex_sample_auto(tex, u, v, al, grad, htex, hs0, hs1, d, s, m);
     const uint mxl = d.mip & 7u, mmin = (d.mip >> 3) & 7u;
     const float kf = float(d.mipk) * 0.0625;
     const float lod = ((d.mip >> 6) & 1u) ? kf : -log2(abs(q)) * float(1u << ((d.mip >> 7) & 3u)) + kf;
@@ -592,7 +600,7 @@ inline int4 tex_sample_mip(texture2d<uint> tex, float u, float v, float q, float
 // The whole of the GS's per-pixel path for a fragment. `dstf` is the framebuffer fetch (only meaningful when `fetch`); returns
 // the colour to store, discards when the GS would not write anything. With kFixed the blend and the frame mask are the pipeline's
 // (blend equation and colour write mask): the colour is the source colour and `cf` is C.
-inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf, bool fetch, thread float &cf, thread const Mem &m) {
+inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, texture2d<float> htex, sampler hs0, sampler hs1, float4 dstf, bool fetch, thread float &cf, thread const Mem &m) {
     St s = gs_state(d);
     s.tsrc = kUber ? m.w->tsrc : kTsrc;
     // Q at the PS2 pixel itself, not at the fragment, so that the level does not change with the scale: Q is linear on the screen, so the screen derivatives carry it from the
@@ -606,7 +614,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         if (lq == 0.0) lq = 1.0;
     }
     // #309: the level and the taps from the screen derivatives (in target pixels, so a larger target is minified less). Taken before any discard; the bit is uniform per draw.
-    float4 alod = float4(0.0);
+    float4 alod = float4(0.0), agrad = float4(0.0);
     if (s.tme && s.mip && ((d.mip >> 9) & 1u)) {
         const float dq = in.stq.z != 0.0 ? in.stq.z : 1.0;
         const float2 uv = s.fst ? in.stq.xy / 16.0 : in.stq.xy / dq * float2(d.texw, d.texh);
@@ -614,6 +622,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
         const float lx = length(px), ly = length(py), pmax = max(lx, ly), pmin = max(min(lx, ly), 1e-6);
         const float n = clamp(ceil(pmax / pmin), 1.0, float(max((d.mip >> 10) & 31u, 1u)));
         alod = float4(log2(max(pmax / n, 1e-6)), pmax > 1.0 ? n : 0.0, lx >= ly ? px : py);
+        agrad = float4(px, py);
     }
 #if PS2_DEBUG_VIEW
     // The views change only draws textured from what the game uploaded (its own pictures: kTsrc 0, 1 and 5), never a draw that reads a target (copies,
@@ -714,7 +723,7 @@ inline float4 shade(VOut in, constant Draw &d, texture2d<uint> tex, float4 dstf,
 #else
         const int4 t = copy         ? copy_texel(in.position.xy, d, m)
 #endif
-                       : s.mip        ? tex_sample_mip(tex, u, v, lq, alod, d, s, m)
+                       : s.mip        ? tex_sample_mip(tex, u, v, lq, alod, agrad, htex, hs0, hs1, d, s, m)
                        : s.tsrc == 5u ? repl_sample(tex, ru, rv, u, v, d, s, m)
                                       : tex_sample(tex, u, v, d, s, m);
         if (s.tfx == 0) {
@@ -870,7 +879,7 @@ struct DualOut {
     float4 factor [[color(0), index(1)]];
 };
 
-fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], MEM_ARGS,
+fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], texture2d<float> htex [[texture(11)]], sampler hs0 [[sampler(0)]], sampler hs1 [[sampler(1)]], MEM_ARGS,
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     MEM_MAKE
     float cf = 0.0;
@@ -888,16 +897,16 @@ fragment DualOut fs_dual(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        o.color = shade(in, d, tex, float4(0.0), false, cf, m);
+        o.color = shade(in, d, tex, htex, hs0, hs1, float4(0.0), false, cf, m);
         if (s.zwrite) zt.write(uint4(z), p);
     } else {
-        o.color = shade(in, d, tex, float4(0.0), false, cf, m);
+        o.color = shade(in, d, tex, htex, hs0, hs1, float4(0.0), false, cf, m);
     }
     o.factor = float4(cf);
     return o;
 }
 
-fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], MEM_ARGS,
+fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], texture2d<float> htex [[texture(11)]], sampler hs0 [[sampler(0)]], sampler hs1 [[sampler(1)]], MEM_ARGS,
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     MEM_MAKE
     float unused = 0.0;
@@ -914,14 +923,14 @@ fragment float4 fs_plain(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, tex, float4(0.0), false, unused, m);
+        const float4 r = shade(in, d, tex, htex, hs0, hs1, float4(0.0), false, unused, m);
         if (s.zwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, tex, float4(0.0), false, unused, m);
+    return shade(in, d, tex, htex, hs0, hs1, float4(0.0), false, unused, m);
 }
 
-fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], float4 dst [[color(0)]], MEM_ARGS,
+fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], texture2d<uint> tex [[texture(1)]], texture2d<float> htex [[texture(11)]], sampler hs0 [[sampler(0)]], sampler hs1 [[sampler(1)]], float4 dst [[color(0)]], MEM_ARGS,
                          texture2d<uint, access::read_write> zt [[texture(0), raster_order_group(0), function_constant(kZ32)]]) {
     MEM_MAKE_DST
     float unused = 0.0;
@@ -938,11 +947,11 @@ fragment float4 fs_fetch(VOut in [[stage_in]], constant Draw &d [[buffer(1)]], t
         default: pass = z > old; break;
         }
         if (!pass) discard_fragment();
-        const float4 r = shade(in, d, tex, dst, true, unused, m);
+        const float4 r = shade(in, d, tex, htex, hs0, hs1, dst, true, unused, m);
         if (s.zwrite) zt.write(uint4(z), p);
         return r;
     }
-    return shade(in, d, tex, dst, true, unused, m);
+    return shade(in, d, tex, htex, hs0, hs1, dst, true, unused, m);
 }
 
 // Pages of GS memory loaded into a target at its scale (#80): a triangle over the whole target, cut to each page by the scissor; every target pixel reads the 1x pixel it

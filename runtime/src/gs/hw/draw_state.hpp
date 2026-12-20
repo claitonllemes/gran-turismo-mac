@@ -610,11 +610,13 @@ struct Draws {
         std::uint32_t w = 0, h = 0;
         std::uint32_t max_alpha = 0;  // the largest texel alpha, to know whether As can pass 0x80 (a fixed-function blend needs C <= 1)
         std::uint32_t gen = 0;  // #309: levels below the base the runtime built from it (PS2_HW_AUTOMIP); 0 for a texture with the game's own levels
+        id<MTLTexture> hview = nil;  // #320: with PS2_HW_AUTOMIP_HW, `tex` as RGBA8Unorm for the hardware sampler (generated levels only)
         const hwreplace::Replacement *repl = nullptr;  // #240: the replacement whose keys this texture has; drawn with it (kTsrc 5) once its file is loaded
     };
     std::unordered_map<std::uint64_t, TexEntry> textures;
     std::size_t texture_bytes = 0;
-    id<MTLTexture> dummy_tex = nil;
+    id<MTLTexture> dummy_tex = nil, dummy_h = nil;
+    id<MTLSamplerState> hw_sampler[2] = {nil, nil};  // #320: REPEAT and CLAMP, trilinear, anisotropy PS2_HW_AUTOMIP taps
     // #81, #82: the swizzle tables and their inverses (the MSL's kT* and kI*), on both sides; dummies for the unused source bindings; a copy of a region of a target that a
     // draw reads and writes (by pixel format: RGBA8Unorm, R32Uint, Depth32Float).
     id<MTLBuffer> tables = nil;
@@ -705,7 +707,7 @@ struct Draws {
         MTLScissorRect sc{};
         id<MTLBuffer> vbuf = nil;
         NSUInteger voff = 0;
-        __strong id<MTLTexture> tex[11] = {};  // fragment textures: 0 the Z32 target, 1 the texture, 2-10 the sources (bind_sources)
+        __strong id<MTLTexture> tex[12] = {};  // fragment textures: 0 the Z32 target, 1 the texture, 2-10 the sources (bind_sources), 11 its hardware-sampler view (#320)
         ViewUniforms view{};
         DrawUniforms v{};  // vertex and fragment buffer 1
         int clut_slot = 0;  // fragment buffer 4: 0 unknown, 1 no_clut, 2 the bytes of `clut`
@@ -798,7 +800,7 @@ struct Draws {
     std::vector<FrameRec> frame_recs;
     // The pending batch (#91): consecutive primitives with the same state are one draw call. Everything else that records GPU work flushes it first (`flush_batch`).
     struct Batch {
-        id<MTLTexture> color = nil, depth = nil, zsrc = nil, tex = nil;
+        id<MTLTexture> color = nil, depth = nil, zsrc = nil, tex = nil, htex = nil;  // htex: the texture's hardware-sampler view (#320)
         __strong id<MTLTexture> srcs[3] = {nil, nil, nil};
         id<MTLRenderPipelineState> pso = nil;
         id<MTLDepthStencilState> dstate = nil;
@@ -1096,6 +1098,8 @@ bool mip_supported(const Cfg &c);
 // #309 (PS2_HW_AUTOMIP=<n>, off by default): the levels the runtime builds for a bilinear MXL 0 texture (0: none), and n, the most taps along a pixel's major axis (1: trilinear only).
 std::uint32_t auto_mip_levels(const Cfg &c);
 std::uint32_t automip_option();
+// #320: with PS2_HW_AUTOMIP, a generated chain is sampled by the hardware sampler (trilinear, anisotropic) where its wrap is plain REPEAT or CLAMP; PS2_HW_AUTOMIP_HW=0 keeps the manual taps.
+bool automip_hw();
 Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t *clut, bool indices = false, bool upload = true);
 bool checked_run();
 std::uint32_t pixel_address(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);

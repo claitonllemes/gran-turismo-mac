@@ -137,6 +137,8 @@ void record_batch(Draws::Batch &b) {
         // The same for every batch: once per encoder.
         [enc setDepthClipMode:MTLDepthClipModeClamp];
         [enc setFragmentBuffer:D.tables offset:0 atIndex:3];
+        [enc setFragmentSamplerState:D.hw_sampler[0] atIndex:0];  // #320
+        [enc setFragmentSamplerState:D.hw_sampler[1] atIndex:1];
         k.valid = true;
     }
     // A slot of the scratch atlas (#90) moves the viewport and the scissor; the viewport keeps the size of the target the draw belongs to.
@@ -153,6 +155,10 @@ void record_batch(Draws::Batch &b) {
     }
     id<MTLTexture> tex = b.tex ? b.tex : D.dummy_tex;
     if (tex != k.tex[1]) [enc setFragmentTexture:tex atIndex:1], k.tex[1] = tex;
+    {
+        id<MTLTexture> htex = b.htex ? b.htex : D.dummy_h;  // #320
+        if (htex != k.tex[11]) [enc setFragmentTexture:htex atIndex:11], k.tex[11] = htex;
+    }
     if (!known || std::memcmp(&b.view, &k.view, sizeof b.view)) [enc setFragmentBytes:&b.view length:sizeof b.view atIndex:2], k.view = b.view;
     if (b.has_clut) {
         if (k.clut_slot != 2 || std::memcmp(b.clut, k.clut, sizeof b.clut)) {
@@ -208,7 +214,7 @@ void flush_batch(const char *why) {
     // Emptied in place: the vertex storage stays, the other fields are set when the next primitive starts a batch (B.prims is 0 until then).
     B.prims = 0;
     B.verts.clear();
-    B.color = B.depth = B.zsrc = B.tex = nil;
+    B.color = B.depth = B.zsrc = B.tex = B.htex = nil;
     B.srcs[0] = B.srcs[1] = B.srcs[2] = nil;
     B.pso = B.pso2 = nil;
     B.dstate = B.dstate2 = nil;

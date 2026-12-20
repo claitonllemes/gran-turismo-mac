@@ -238,6 +238,12 @@ Measuring traps:
   texture is not minified (major axis <= 1 texel per target pixel) it reads the GS's way. Departs from the GS picture,
   so the checked runs never use it. Cost and look: #309. The launcher's Advanced > Texture filtering (#319: off, 4 or 8
   taps; off by default, no variable set) passes the value; it is not in the in-game menu.
+  Since #320 a draw whose wrap is plain REPEAT or CLAMP on both axes (no region) reads the chain with the hardware
+  sampler (bit 15 of `Draw.mip`, bit 16 = CLAMP; `TexEntry::hview` is the chain as RGBA8Unorm, bound at fragment
+  texture 11, samplers 0 and 1 with `maxAnisotropy` = n, gradients from the same derivatives); `PS2_HW_AUTOMIP_HW=0`
+  keeps the manual taps. Look: mean difference from the manual taps 0.15-0.3 per channel on New York at 2.5x. Cost at
+  5x, New York race, headless: the option costs +5.3 ms of GPU per command buffer with the hardware sampler against
+  +7.2 with 8 manual taps, but +5.2 with n = 1 either way, so the taps are not what the option costs (#320).
 - CT24 targets keep GS memory's byte above the pixel as alpha (32-bit and T8 views read it; a CT24 pixel's alpha reads
   as 0x80).
 - Replacements (#240, `replace.mm`, `kTsrc` 5; `PS2_HW_REPLACE=<folder>` of `prep fonts`, `PS2_HW_NO_REPLACE=1` off,

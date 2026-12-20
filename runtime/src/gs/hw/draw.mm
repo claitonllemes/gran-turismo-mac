@@ -297,6 +297,18 @@ bool start(const Options &o) {
             td.usage = MTLTextureUsageShaderRead;
             td.storageMode = MTLStorageModePrivate;
             d->dummy_tex = [d->device newTextureWithDescriptor:td];  // bound to untextured draws, never read
+            MTLTextureDescriptor *th = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:false];
+            th.usage = MTLTextureUsageShaderRead;
+            th.storageMode = MTLStorageModePrivate;
+            d->dummy_h = [d->device newTextureWithDescriptor:th];  // #320: bound where no draw reads the hardware sampler's view
+            for (int wi = 0; wi < 2; ++wi) {
+                MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
+                sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
+                sd.mipFilter = MTLSamplerMipFilterLinear;
+                sd.sAddressMode = sd.tAddressMode = wi ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
+                sd.maxAnisotropy = std::max<std::uint32_t>(1u, std::min<std::uint32_t>(automip_option(), 16u));
+                d->hw_sampler[wi] = [d->device newSamplerStateWithDescriptor:sd];
+            }
             d->no_clut = [d->device newBufferWithLength:512 * 4 options:MTLResourceStorageModeShared];  // zeroed by Metal
         }
         if (!o.out.empty()) {
