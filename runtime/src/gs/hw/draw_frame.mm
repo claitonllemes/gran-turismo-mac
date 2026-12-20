@@ -447,6 +447,7 @@ void et_report() {
         std::uint64_t no;
         double window, gpu_ms;
         std::uint64_t draws;
+        double busy = 0, max_gap = 0, frag = 0;  // ms: some encoder running (union), longest stretch with none, sum of fragment spans
         std::vector<std::pair<std::string, double>> top;  // key, charged ms
     };
     std::vector<Slow> slow;
@@ -490,7 +491,23 @@ void et_report() {
         }
         window += static_cast<double>(prev - first) * ms_per_tick;
         frames += 1;
-        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, {}};
+        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, 0.0, 0.0, 0.0, {}};
+        {
+            // Idle or slow? The union of [first sample, end] over the frame's encoders is the time the GPU had an encoder running; the rest of the window is the GPU waiting
+            // (for a dependency, another queue, the CPU). A slow pass shows as long spans, a stall as idle time between them.
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> iv;
+            for (const Draws::ETime::Rec *r : recs) {
+                if (r->t[3] > r->t[0]) iv.push_back({r->t[0], r->t[3]});
+                const bool scene = r->kind == Draws::ETime::Draw || r->kind == Draws::ETime::Pass;
+                s.frag += static_cast<double>(r->t[3] - (scene ? r->t[2] : r->t[0])) * ms_per_tick;
+            }
+            std::sort(iv.begin(), iv.end());
+            std::uint64_t end = first;
+            for (const auto &p : iv) {
+                if (p.first > end) s.max_gap = std::max(s.max_gap, static_cast<double>(p.first - end) * ms_per_tick), end = p.first;
+                if (p.second > end) s.busy += static_cast<double>(p.second - end) * ms_per_tick, end = p.second;
+            }
+        }
         s.top.assign(frame_charge.begin(), frame_charge.end());
         std::sort(s.top.begin(), s.top.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
         if (s.top.size() > 4) s.top.resize(4);
@@ -523,13 +540,35 @@ void et_report() {
     std::sort(slow.begin(), slow.end(), [](const Slow &a, const Slow &b) { return a.window > b.window; });
     std::size_t over8 = 0;
     for (const Slow &s : slow) over8 += s.window > 8.0;
-    std::fprintf(stderr, "[hw] slowest sampled frames (#346): %zu of %zu with first start to last end over 8 ms; frame number, window ms, draws, charged ms by encoder:\n", over8,
-                 slow.size());
+    std::fprintf(
+        stderr,
+        "[hw] slowest sampled frames (#346): %zu of %zu with first start to last end over 8 ms; per frame: window, GPU running (an encoder active), idle (none), longest idle "
+        "gap, fragment work, draws, charged ms by encoder:\n",
+        over8, slow.size());
     for (std::size_t i = 0; i < slow.size() && i < 24; ++i) {
-        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms  %llu draws ", static_cast<unsigned long long>(slow[i].no), slow[i].window,
-                     static_cast<unsigned long long>(slow[i].draws));
-        for (const auto &t : slow[i].top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
+        const Slow &s = slow[i];
+        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms: running %6.2f, idle %6.2f (longest gap %6.2f), fragment %6.2f, %llu draws ", static_cast<unsigned long long>(s.no),
+                     s.window, s.busy, s.window - s.busy, s.max_gap, s.frag, static_cast<unsigned long long>(s.draws));
+        for (const auto &t : s.top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
         std::fprintf(stderr, "\n");
+    }
+    // The three slowest in full: every encoder with its start, vertex span, fragment span and the idle time before it, all in ms from the frame's first sample.
+    for (std::size_t i = 0; i < slow.size() && i < 3; ++i) {
+        const auto it = D.et.frames.find(slow[i].no);
+        if (it == D.et.frames.end()) continue;
+        std::vector<const Draws::ETime::Rec *> recs;
+        std::uint64_t first = ~0ull;
+        for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
+        std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[0] < b->t[0]; });
+        std::fprintf(stderr, "[hw]   frame %llu in full: start, vertex ms, fragment start, fragment ms, end, idle before (all ms from the first sample)\n",
+                     static_cast<unsigned long long>(slow[i].no));
+        std::uint64_t end = first;
+        for (const Draws::ETime::Rec *r : recs) {
+            const auto ms = [&](std::uint64_t a, std::uint64_t b) { return b > a ? static_cast<double>(b - a) * ms_per_tick : 0.0; };
+            std::fprintf(stderr, "[hw]     %7.2f  v %6.2f  f@%7.2f %6.2f  end %7.2f  idle %6.2f  %s\n", ms(first, r->t[0]), ms(r->t[0], r->t[1]), ms(first, r->t[2]),
+                         ms(r->t[2], r->t[3]), ms(first, r->t[3]), ms(end, r->t[0]), r->key.c_str());
+            end = std::max(end, r->t[3]);
+        }
     }
 }
 
