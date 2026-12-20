@@ -8,6 +8,7 @@
 #include "pages.hpp"
 #include "../movie.hpp"
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
@@ -56,6 +57,12 @@ NSString *const kSource = @R"MSL(
 using namespace metal;
 
 struct VOut { float4 position [[position]]; float2 uv; };
+
+// HDR output (#330): the picture is sRGB-encoded SDR; an extended-linear drawable (RGBA16Float, values above 1 reach the panel's headroom) gets it decoded.
+static float3 srgb_to_linear(float3 c) {
+    c = max(c, 0.0);
+    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
 
 vertex VOut picture_vs(uint vid [[vertex_id]]) {
     const float2 p = float2((vid << 1) & 2, vid & 2);
@@ -223,6 +230,17 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
     return float4(clamp(c, 0.0, 1.0), 1.0);
 }
 
+// The plain fit for an extended-linear drawable (#330): the picture and the overlay decoded to linear, no highlight expansion.
+fragment float4 fit_lin_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float, access::read> overlay [[texture(1)]], constant uint2 &osize [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float3 c = srgb_to_linear(saturate(t.sample(s, in.uv).rgb));
+    if (osize.x != 0) {
+        const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
+        c = mix(c, srgb_to_linear(saturate(o.rgb)), o.a);
+    }
+    return float4(c, 1.0);
+}
+
 // The window pass with anything on (#246, #253, #252): one pipeline for every combination, with uniform branches on each setting, so the binary
 // archive holds one pipeline and not one per combination. In order:
 // - Sharpen (#252): contrast-adaptive on the picture as it is sampled, from the four neighbours one picture texel away. The method is AMD
@@ -249,11 +267,15 @@ fragment float4 fit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]], 
 //   (-0.7 to 0.7; a full smoothstep, a = 1, crushes the dark HUD gauges): above 1 it deepens shadows and lifts highlights around mid grey, below 1 the same curve mirrored (2 l - smoothstep(l)) flattens
 //   them; both keep 0 and 1 where they are and stay monotonic. The colour is scaled by f(l) / l, which keeps its hue and its ratios, and the
 //   scale is held where the brightest channel would pass 1, so a highlight never clips into another hue. At 1 the colour is not touched.
+// - HDR (#330), when the drawable is extended linear (`linear` 1): the colour is decoded from sRGB to linear light, and highlights are
+//   expanded: pixels whose luma is near white are scaled by up to `headroom` (the display's current EDR headroom, 1 = none) times `hdr`
+//   (0 to 1), by the square of smoothstep(0.7, 1, luma), so bright whites (headlights, sun, flares) rise above paper white and saturated
+//   colours (red bodywork, luma 0.2) stay where they are. With `hdr` 0 or no headroom the picture is the SDR one, decoded.
 // The menu overlay comes last and keeps its own colours.
 struct Fx {
     float4 domain_min; float4 domain_scale; float last; float amount; float saturation; uint has_lut;
     float sharpen; float vignette; float grain; float crt; float2 view; float lines; uint frame;
-    float bloom; float contrast; float pad0; float pad1;
+    float bloom; float contrast; float headroom; float hdr; uint linear; uint pad0; uint pad1; uint pad2;
 };
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
@@ -339,6 +361,19 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         c *= (1.0 - depth * (1.0 - beam)) * mask / (0.25 + 0.75 * kept);
     }
     if (k.contrast != 1.0) c = contrast_curve(c, k.contrast);
+    if (k.linear != 0) {
+        const float luma = saturate(dot(saturate(c), float3(0.2126, 0.7152, 0.0722)));
+        float3 lin = srgb_to_linear(saturate(c));
+        if (k.hdr > 0.0 && k.headroom > 1.0) {
+            const float e = smoothstep(0.7, 1.0, luma);
+            lin *= 1.0 + (k.headroom - 1.0) * k.hdr * e * e;
+        }
+        if (osize.x != 0) {
+            const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
+            lin = mix(lin, srgb_to_linear(saturate(o.rgb)), o.a);
+        }
+        return float4(min(lin, max(k.headroom, 1.0)), 1.0);
+    }
     if (osize.x != 0) {
         const float4 o = overlay.read(min(uint2(in.uv * float2(osize)), osize - 1));
         c = mix(c, o.rgb, o.a);
@@ -397,6 +432,7 @@ struct Backend {
     id<MTLRenderPipelineState> fit_bgra = nil;      // -> the drawable
     id<MTLRenderPipelineState> fit_fx_bgra = nil;   // -> the drawable, through the colour grade and effects (#246, #252)
     id<MTLRenderPipelineState> bloom_pre = nil, bloom_down = nil, bloom_up = nil;  // the bloom's passes, into RGBA16Float (#332)
+    id<MTLRenderPipelineState> fit_lin_f16 = nil, fit_fx_f16 = nil;  // the same into an extended-linear RGBA16Float drawable (#330)
     id<MTLRenderPipelineState> down_bgra = nil;     // a picture larger than its area in the window -> that area (#329)
     id<MTLRenderPipelineState> movie_deint = nil, movie_scale = nil;  // a movie's fields -> its picture -> the window's size (#154)
     std::atomic<bool> built{false};
@@ -439,6 +475,11 @@ struct Backend {
     id<MTLTexture> fx_in = nil;  // the output is per slot (`Slot::fx_out`)
     std::uint32_t fx_in_w = 0, fx_in_h = 0, fx_out_w = 0, fx_out_h = 0;
     bool fx_refused = false;
+
+    // HDR output (#330): the display's EDR headroom now (changes with brightness and ambient light; refreshed every 30 ticks) and at most, and whether
+    // the layer is extended linear.
+    std::atomic<float> headroom{1.0f}, headroom_max{1.0f};
+    bool layer_linear = false;
 
     // Movie fields (#154), written by the CPU as they join the history: eight, so a field a command buffer still in flight reads (at most the
     // four newest of three presents) is never the one overwritten. `movie_frame` is the deinterlaced picture, drawn and read in one command buffer.
@@ -483,6 +524,7 @@ struct GradeState {
     std::atomic<float> contrast{1.0f};    // #333
     // The effects (#252), 0 to 1 each; 0 is off.
     std::atomic<float> sharpen{0.0f}, vignette{0.0f}, grain{0.0f}, crt{0.0f}, bloom{0.0f};  // bloom: #332
+    std::atomic<float> hdr{0.0f};  // #330: the strength of the highlight expansion; above 0 the layer is extended linear when the display has headroom
     id<MTLTexture> none = nil;  // bound at the LUT's slot when no LUT is on (never read)
 };
 GradeState grade;
@@ -496,9 +538,10 @@ struct FxArgs {
     float view[2];
     float lines;
     std::uint32_t frame;
-    float bloom, contrast, pad[2];
+    float bloom, contrast, headroom, hdr;
+    std::uint32_t linear, pad[3];
 };
-static_assert(sizeof(FxArgs) == 96, "FxArgs must match the MSL Fx");
+static_assert(sizeof(FxArgs) == 112, "FxArgs must match the MSL Fx");
 
 id<MTLTexture> lut_texture(id<MTLDevice> device, const std::vector<std::uint16_t> &half, std::uint32_t n) {
     MTLTextureDescriptor *d = [[MTLTextureDescriptor alloc] init];
@@ -572,14 +615,16 @@ void build_pipelines() {
         g->scene_rgba = make_pipeline(lib, @"scene_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->fit_bgra = make_pipeline(lib, @"fit_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->fit_fx_bgra = make_pipeline(lib, @"fit_fx_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
+        g->fit_lin_f16 = make_pipeline(lib, @"fit_lin_fs", MTLPixelFormatRGBA16Float, archive, fresh);
+        g->fit_fx_f16 = make_pipeline(lib, @"fit_fx_fs", MTLPixelFormatRGBA16Float, archive, fresh);
         g->down_bgra = make_pipeline(lib, @"down_fs", MTLPixelFormatBGRA8Unorm, archive, fresh);
         g->bloom_pre = make_pipeline(lib, @"bloom_pre_fs", MTLPixelFormatRGBA16Float, archive, fresh);
         g->bloom_down = make_pipeline(lib, @"bloom_down_fs", MTLPixelFormatRGBA16Float, archive, fresh);
         g->bloom_up = make_pipeline(lib, @"bloom_up_fs", MTLPixelFormatRGBA16Float, archive, fresh);
         g->movie_deint = make_pipeline(lib, @"movie_deint_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
         g->movie_scale = make_pipeline(lib, @"movie_scale_fs", MTLPixelFormatRGBA8Unorm, archive, fresh);
-        const bool all =
-            g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->down_bgra && g->bloom_pre && g->bloom_down && g->bloom_up && g->movie_deint && g->movie_scale;
+        const bool all = g->readout_rgba && g->scene_rgba && g->fit_bgra && g->fit_fx_bgra && g->fit_lin_f16 && g->fit_fx_f16 && g->down_bgra && g->bloom_pre && g->bloom_down &&
+                         g->bloom_up && g->movie_deint && g->movie_scale;
         if (fresh && archive && url && all) {
             if (![archive serializeToURL:url error:&error]) std::fprintf(stderr, "[hw] archive save: %s\n", error.localizedDescription.UTF8String);
         }
@@ -667,8 +712,21 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
             args.last = static_cast<float>(grade.texture.width - 1);
             args.amount = amount;
         }
-        on = args.has_lut || args.saturation != 1.0f || args.contrast != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f || args.bloom > 0.0f;
+        on = args.has_lut || args.saturation != 1.0f || args.contrast != 1.0f || args.sharpen > 0.0f || args.vignette > 0.0f || args.grain > 0.0f || args.crt > 0.0f ||
+             args.bloom > 0.0f;
         if (on && !lut) {
+            if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
+            lut = grade.none;
+        }
+    }
+    const bool linear = to.pixelFormat == MTLPixelFormatRGBA16Float;  // #330
+    if (linear) {
+        on = true;
+        args.linear = 1;
+        args.headroom = g->headroom.load(std::memory_order_relaxed);
+        args.hdr = graded ? grade.hdr.load(std::memory_order_relaxed) : 0.0f;
+        if (!lut) {
+            std::lock_guard<std::mutex> lock(grade.mutex);
             if (!grade.none) grade.none = lut_texture(g->device, std::vector<std::uint16_t>(4, 0), 1);
             lut = grade.none;
         }
@@ -683,7 +741,7 @@ void fit_pass(id<MTLCommandBuffer> cb, id<MTLTexture> picture, id<MTLTexture> ov
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(to, MTLLoadActionClear)];
     enc.label = label;
     [enc setViewport:view];
-    [enc setRenderPipelineState:g->fit_fx_bgra];
+    [enc setRenderPipelineState:linear ? g->fit_fx_f16 : g->fit_fx_bgra];
     [enc setFragmentTexture:picture atIndex:0];
     [enc setFragmentTexture:overlay ? overlay : picture atIndex:1];
     [enc setFragmentTexture:lut atIndex:2];
@@ -976,6 +1034,44 @@ void record_presented(Backend *b, double presented) {
     b->last_presented = presented;
 }
 
+// The headroom of the main screen (#330): above SDR white as a multiple of it. Both values are 1 on a display without EDR.
+void screen_headroom(float &now, float &most) {
+    NSScreen *screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+    now = screen ? static_cast<float>(screen.maximumExtendedDynamicRangeColorComponentValue) : 1.0f;
+    most = screen ? static_cast<float>(screen.maximumPotentialExtendedDynamicRangeColorComponentValue) : 1.0f;
+}
+
+void refresh_headroom(Backend *b) {
+    float now = 1.0f, most = 1.0f;
+    screen_headroom(now, most);
+    b->headroom.store(std::max(now, 1.0f), std::memory_order_relaxed);
+    b->headroom_max.store(std::max(most, 1.0f), std::memory_order_relaxed);
+}
+
+// The layer as the HDR option wants it (#330): RGBA16Float in the extended linear sRGB space with EDR content when the option is on and the display has
+// headroom, else the SDR BGRA8 as before. Called with `g->mutex` held.
+void apply_layer_mode() {
+    if (!g->layer) return;
+    refresh_headroom(g);
+    const bool want = grade.hdr.load(std::memory_order_relaxed) > 0.0f && g->headroom_max.load(std::memory_order_relaxed) > 1.0f;
+    if (want == g->layer_linear) return;
+    CAMetalLayer *l = g->layer;
+    if (want) {
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+        l.pixelFormat = MTLPixelFormatRGBA16Float;
+        l.wantsExtendedDynamicRangeContent = YES;
+        l.colorspace = space;
+        CGColorSpaceRelease(space);
+    } else {
+        l.wantsExtendedDynamicRangeContent = NO;
+        l.colorspace = nil;
+        l.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        g->headroom.store(1.0f, std::memory_order_relaxed);
+    }
+    g->layer_linear = want;
+    std::fprintf(stderr, "[hw] window output: %s\n", want ? "HDR (RGBA16Float, extended linear)" : "SDR (BGRA8)");
+}
+
 }
 
 bool init() {
@@ -1028,6 +1124,8 @@ bool attach_surface(void *layer, std::uint32_t width, std::uint32_t height) {
     g->layer = l;
     g->surface_w = width;
     g->surface_h = height;
+    g->layer_linear = false;
+    apply_layer_mode();
     start_display_link(l);
     return true;
 }
@@ -1156,7 +1254,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         const double iv = static_cast<double>(tick_now - tick_prev), old = b->tick_ns.load(std::memory_order_relaxed);
         b->tick_ns.store(old > 0.0 ? old * 0.95 + iv * 0.05 : iv, std::memory_order_relaxed);
     }
-    b->ticks.fetch_add(1);
+    if (b->ticks.fetch_add(1) % 30 == 0 && b->layer_linear) refresh_headroom(b);
     { std::lock_guard<std::mutex> lock(b->tick_mutex); }
     b->tick_cv.notify_all();
     @autoreleasepool {
@@ -1196,7 +1294,8 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
                 const std::uint32_t vh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(vw) / aspect));
                 const MTLViewport view{
                     static_cast<double>((sw - std::min(vw, sw)) / 2), static_cast<double>((sh - std::min(vh, sh)) / 2), static_cast<double>(vw), static_cast<double>(vh), 0.0, 1.0};
-                draw_picture(cb, b->fit_bgra, b->blank, overlay, drawable.texture, MTLLoadActionClear, view, osize, sizeof osize, @"Notice");
+                draw_picture(cb, drawable.texture.pixelFormat == MTLPixelFormatRGBA16Float ? b->fit_lin_f16 : b->fit_bgra, b->blank, overlay, drawable.texture, MTLLoadActionClear,
+                             view, osize, sizeof osize, @"Notice");
             } else {
                 id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(drawable.texture, MTLLoadActionClear)];
                 enc.label = @"Clear";
@@ -1362,12 +1461,28 @@ void set_display_effects(float sharpen, float vignette, float grain, float crt, 
     grade.bloom.store(std::clamp(bloom, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
+void set_hdr(float strength) {
+    grade.hdr.store(std::clamp(strength, 0.0f, 1.0f), std::memory_order_relaxed);
+    if (!g) return;
+    std::lock_guard<std::mutex> lock(g->mutex);
+    apply_layer_mode();
+}
+
+float hdr_headroom() {
+    float now = 1.0f, most = 1.0f;
+    screen_headroom(now, most);
+    return most;
+}
+
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::uint32_t lines,
                  std::uint32_t frame, std::vector<std::uint32_t> &out, int passes, double *gpu_ms) {
     if (!g || !rgba || !width || !height || !out_w || !out_h) return false;
     if (!pipelines_ready(true)) return false;
     passes = std::max(1, passes);
     bool done = false;
+    // HDR (#330): the graded timing pass draws into an RGBA16Float target like the extended-linear drawable, with the display's full headroom.
+    const bool hdr = graded && grade.hdr.load(std::memory_order_relaxed) > 0.0f && hdr_headroom() > 1.0f;
+    if (hdr) g->headroom.store(hdr_headroom(), std::memory_order_relaxed);
     @autoreleasepool {
         id<MTLTexture> picture = texture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead, MTLStorageModeShared);
         [picture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:rgba bytesPerRow:static_cast<NSUInteger>(width) * 4];
@@ -1394,7 +1509,7 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
         // Command buffers queued together overlap on the GPU, so their own start and end times would count the waits too.
         if (done && gpu_ms && passes > 1) {
             // The picture and the target private, as the game's read-out and the drawable are (a shared texture is laid out linearly).
-            id<MTLTexture> target = texture(MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+            id<MTLTexture> target = texture(hdr ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm, out_w, out_h, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
             id<MTLTexture> source = texture(MTLPixelFormatRGBA8Unorm, width, height, MTLTextureUsageShaderRead, MTLStorageModePrivate);
             id<MTLCommandBuffer> copy = [g->queue commandBuffer];
             id<MTLBlitCommandEncoder> blit = [copy blitCommandEncoder];

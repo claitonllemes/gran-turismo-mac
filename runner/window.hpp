@@ -21,6 +21,7 @@ struct ColorGrade {
     int saturation = 100;
     int contrast = 100;  // --contrast, #333
     int sharpen = 0, vignette = 0, grain = 0, crt = 0, bloom = 0;
+    int hdr = 0;  // percent, 0 off (--hdr, #330)
     ps2::DisplayEffects effects() const {
         return {static_cast<float>(sharpen) / 100.0f, static_cast<float>(vignette) / 100.0f, static_cast<float>(grain) / 100.0f, static_cast<float>(crt) / 100.0f,
                 static_cast<float>(bloom) / 100.0f};

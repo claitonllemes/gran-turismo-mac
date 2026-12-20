@@ -50,6 +50,10 @@ struct DisplayEffects {
     float bloom = 0.0f;     // a soft glow around the bright parts (#332), added before the colour grade
 };
 void set_display_effects(const DisplayEffects &effects);
+// HDR window output (#330): 0 to 1, 0 off; above 0 the window is extended-linear RGBA16Float and highlights are expanded into the display's EDR headroom.
+// With no headroom (the display has none) it does nothing. `hdr_headroom` is the most the main screen can reach as a multiple of SDR white, 1 for none.
+void set_hdr(float strength);
+float hdr_headroom();
 
 // The window pass on a picture, for checks (tools/lut-check, #246, #252): `rgba` (width x height) fitted to out_w x out_h with the
 // pipelines the display link draws with, through the LUT, saturation and effects set above when `graded`, read back as RGBA. No

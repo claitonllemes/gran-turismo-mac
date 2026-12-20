@@ -366,6 +366,12 @@ Measuring traps:
   RGBA16Float targets in the slot (`Slot::bloom`), published with the picture (`Shown::bloom`). `fit_fx_fs` adds it in
   linear light after sharpen and before the LUT. +0.17-0.20 ms GPU at 1080p, all five passes and the window pass. The
   HUD is part of the picture, so bright HUD parts glow too; the menu overlay comes after and does not.
+- HDR output (#330; `--hdr percent`, the menu's HDR row, off by default): above 0, on a display whose
+  `maximumPotentialExtendedDynamicRangeColorComponentValue` is above 1, `set_hdr` makes the layer `RGBA16Float` with
+  `wantsExtendedDynamicRangeContent` and the extended linear sRGB space (`apply_layer_mode`; off puts BGRA8 back). The window pass
+  (`fit_fx_fs` / `fit_lin_fs` pick by the target's format) decodes sRGB to linear and scales pixels near white (luma knee 0.7,
+  squared smoothstep) by up to `1 + (headroom - 1) * strength`; the headroom is `maximumExtendedDynamicRangeColorComponentValue`,
+  read every 30 ticks. Saturated colours (red bodywork) are left alone. Off, the SDR path is byte-identical. Dumps never see it.
 
 
 ### Tried and not kept

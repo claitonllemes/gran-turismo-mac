@@ -3,7 +3,7 @@
 //   lut-check --write-test-luts <dir>
 //       writes identity-33.cube, warm-33.cube and mono-33.cube (generated test LUTs, never committed)
 //   lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]
-//             [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]
+//             [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--hdr percent] [--lines n] [--time passes] [--out dir]
 //       runs each frame (a --frames-dir dump) through the window pass at WxH (default 1920x1080, a scaled fit like the window's),
 //       once plain and once through the LUT (none with `off`), the saturation (50-150, #253), the contrast (50-150, #333) and the effects (0-100, #252; --lines
 //       is the display's height in GS lines for the CRT's scanlines, default 448), and prints how many pixels differ and by how
@@ -26,9 +26,11 @@
 namespace {
 
 int usage() {
-    std::fprintf(stderr, "usage: lut-check --write-test-luts <dir>\n"
-                         "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]\n"
-                         "                 [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--lines n] [--time passes] [--out dir]\n");
+    std::fprintf(
+        stderr,
+        "usage: lut-check --write-test-luts <dir>\n"
+        "       lut-check <file.cube | off> <frame.ppm>... [--size WxH] [--amount percent] [--saturation percent]\n"
+        "                 [--contrast percent] [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--hdr percent] [--lines n] [--time passes] [--out dir]\n");
     return 2;
 }
 
@@ -103,6 +105,7 @@ int main(int argc, char **argv) {
     ps2::DisplayEffects fx;
     std::uint32_t lines = 448;
     int passes = 0;
+    float hdr = 0.0f;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--size" && i + 1 < argc) {
@@ -116,6 +119,8 @@ int main(int argc, char **argv) {
         } else if ((a == "--sharpen" || a == "--vignette" || a == "--grain" || a == "--crt" || a == "--bloom") && i + 1 < argc) {
             const float v = static_cast<float>(std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0));
             (a == "--sharpen" ? fx.sharpen : a == "--vignette" ? fx.vignette : a == "--grain" ? fx.grain : a == "--crt" ? fx.crt : fx.bloom) = v;
+        } else if (a == "--hdr" && i + 1 < argc) {
+            hdr = static_cast<float>(std::clamp(std::atof(argv[++i]) / 100.0, 0.0, 1.0));  // #330: the graded timing pass is HDR, and the share of the picture it lifts is printed
         } else if (a == "--lines" && i + 1 < argc) {
             lines = static_cast<std::uint32_t>(std::max(1, std::atoi(argv[++i])));
         } else if (a == "--time" && i + 1 < argc) {
@@ -142,6 +147,7 @@ int main(int argc, char **argv) {
     ps2::set_color_saturation(saturation);
     ps2::set_color_contrast(contrast);
     ps2::set_display_effects(fx);
+    ps2::set_hdr(hdr);
     if (!out_dir.empty()) std::filesystem::create_directories(out_dir);
 
     int failed = 0;
@@ -157,6 +163,16 @@ int main(int argc, char **argv) {
         if (!ps2::window_pass(rgba.data(), w, h, ow, oh, false, plain, lines) || !ps2::window_pass(rgba.data(), w, h, ow, oh, true, graded, lines)) {
             std::fprintf(stderr, "%s: the window pass failed (no Metal device?)\n", frame.c_str());
             return 1;
+        }
+        if (hdr > 0.0f) {
+            // Where #330's expansion would act: the share of the picture whose luma is above the 0.7 knee and above 0.95 (full lift), headroom now.
+            std::uint64_t knee = 0, top = 0;
+            for (const std::uint32_t px : rgba) {
+                const float l = (0.2126f * float(px & 0xFF) + 0.7152f * float((px >> 8) & 0xFF) + 0.0722f * float((px >> 16) & 0xFF)) / 255.0f;
+                knee += l > 0.7f, top += l > 0.95f;
+            }
+            std::printf("%s: luma above 0.7 on %.2f %% of the picture, above 0.95 on %.2f %% (display headroom up to %.2fx)\n", frame.c_str(),
+                        100.0 * double(knee) / double(rgba.size()), 100.0 * double(top) / double(rgba.size()), ps2::hdr_headroom());
         }
         if (passes) {
             std::vector<std::uint32_t> scratch;

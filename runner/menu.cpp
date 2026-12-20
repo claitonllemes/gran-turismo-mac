@@ -59,6 +59,7 @@ int g_saturation = 100;  // #253, 50-150
 int g_contrast = 100;    // #333, 50-150
 // The window pass's effects (#252), 0-100 each, 0 off.
 int g_sharpen = 0, g_vignette = 0, g_grain = 0, g_crt = 0, g_bloom = 0;
+int g_hdr = 0;  // #330
 
 // Portuguese or English by the launcher's rule (launcher/src/main.rs): GT4_LANG forces one, else the first of the two in the macOS
 // preferred languages, English when neither is there.
@@ -392,6 +393,19 @@ const Option kOptions[] = {
      .control = draw::Control::stepper,
      .value = [] { return effect_value(g_crt); },
      .change = [](int step) { step_effect(g_crt, step); }},
+    // HDR output (#330): last, after the effects it follows in the window pass; greyed out on a display with no EDR headroom.
+    {.section = kDisplay, .label_pt = "HDR", .label_en = "HDR",
+     .hint_pt = "Realces acima do branco do papel em telas com HDR (faróis, sol, reflexos); sem tela com margem, não faz nada. "
+                "Vale até fechar o jogo; o launcher guarda a escolha.",
+     .hint_en = "Highlights above paper white on displays with HDR headroom (headlights, sun, reflections); with no headroom it does nothing. "
+                "It lasts until the game closes; the launcher keeps the choice.",
+     .control = draw::Control::stepper,
+     .value = [] { return effect_value(g_hdr); },
+     .change = [](int step) {
+         g_hdr = std::clamp(g_hdr + step * 10, 0, 100);
+         ps2::set_hdr(static_cast<float>(g_hdr) / 100.0f);
+     },
+     .disabled = [] { return ps2::hdr_headroom() <= 1.0f; }},
 
     // Sound.
     {.section = kSound, .label_pt = "Volume", .label_en = "Volume", .hint_pt = "O volume do jogo, de 0 a 100%.",
@@ -590,6 +604,7 @@ void init(const Config &config, Actions actions) {
     g_grain = std::clamp(config.grain, 0, 100);
     g_crt = std::clamp(config.crt, 0, 100);
     g_bloom = std::clamp(config.bloom, 0, 100);
+    g_hdr = std::clamp(config.hdr, 0, 100);
     g_pt = detect_portuguese();
 }
 

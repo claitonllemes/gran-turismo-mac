@@ -138,6 +138,10 @@ void set_color_saturation(float saturation) { gs::hwmetal::set_color_saturation(
 
 void set_color_contrast(float contrast) { gs::hwmetal::set_color_contrast(std::clamp(contrast, 0.5f, 1.5f)); }
 
+void set_hdr(float strength) { gs::hwmetal::set_hdr(std::clamp(strength, 0.0f, 1.0f)); }
+
+float hdr_headroom() { return gs::hwmetal::hdr_headroom(); }
+
 void set_display_effects(const DisplayEffects &effects) { gs::hwmetal::set_display_effects(effects.sharpen, effects.vignette, effects.grain, effects.crt, effects.bloom); }
 
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::vector<std::uint32_t> &out,

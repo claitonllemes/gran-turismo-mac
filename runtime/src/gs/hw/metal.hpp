@@ -65,6 +65,11 @@ void set_color_saturation(float saturation);
 void set_color_contrast(float contrast);
 // The window pass's effects (#252), 0 to 1 each, 0 off. Any thread.
 void set_display_effects(float sharpen, float vignette, float grain, float crt, float bloom);
+// HDR window output (#330), 0 to 1, 0 off (the SDR drawable as before): above 0, on a display with EDR headroom, the layer becomes RGBA16Float in
+// extended linear sRGB and the window pass expands the picture's highlights by up to the headroom times this. Display-only. Any thread.
+void set_hdr(float strength);
+// The most the main screen's headroom can reach, a multiple of SDR white: 1 when the display has none (the option is then hidden and does nothing).
+float hdr_headroom();
 // The window pass on a picture into an offscreen out_w x out_h target, read back as RGBA (ps2::window_pass), `passes` times, with the
 // GPU time of one pass (their span over their number, into a private target) in `gpu_ms` when given. Waits for the GPU.
 bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t out_w, std::uint32_t out_h, bool graded, std::uint32_t lines,

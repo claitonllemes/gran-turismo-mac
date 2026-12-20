@@ -719,6 +719,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.saturation = grade.saturation;
     config.contrast = grade.contrast;
     config.sharpen = grade.sharpen, config.vignette = grade.vignette, config.grain = grade.grain, config.crt = grade.crt, config.bloom = grade.bloom;
+    config.hdr = grade.hdr;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
