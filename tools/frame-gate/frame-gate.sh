@@ -151,7 +151,7 @@ fi
 # Each is needed only when a run that uses it is selected; a missing car-select state skips that run.
 if echo "$RUNS" | grep -q '^state|' && [ ! -f "$GATE/memcard.ps2" ]; then
     [ "$update" = 1 ] || die "missing $GATE/memcard.ps2: run with --update"
-    cp "$GT4/memcard.ps2" "$GATE/memcard.ps2" || die "cannot copy memcard.ps2"
+    cp "$GT4/save.ps2" "$GATE/memcard.ps2" || die "cannot copy save.ps2 (the player's card)"
 fi
 if echo "$RUNS" | grep -q '^state|state/car-select|' && [ ! -f "$GATE/car-select.state" ] && [ "$update" = 1 ] \
     && [ -f "$GT4/states/slot1.state" ]; then
@@ -177,6 +177,8 @@ failed=0 changed_runs=0 total_frames=0 total_changed=0 stale=""
 at() {
     case "$1" in
         frame-gate/*) printf '%s/%s' "$DEV" "$1" ;;
+        states/*) # states/ was lost on 2026-12-17 (#322): the remade ones are in GT4-dev/issue322/
+            if [ ! -f "$GT4/$1" ] && [ -f "$DEV/issue322/${1#states/}" ]; then printf '%s/issue322/%s' "$DEV" "${1#states/}"; else printf '%s/%s' "$GT4" "$1"; fi ;;
         *) printf '%s/%s' "$GT4" "$1" ;;
     esac
 }
