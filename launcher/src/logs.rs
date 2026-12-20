@@ -1,7 +1,8 @@
 //! The launcher's log and the log bundle for reporting a problem.
 //!
 //! `logs/launcher.log` receives everything the launcher records (and panics);
-//! the previous run is kept in `launcher.prev.log`. The bundle is a `.zip` with
+//! the last five runs are kept as `launcher.log`, `launcher.1.log` ... `launcher.4.log`,
+//! newest first, and `gt4-run.log` works the same way (#343). The bundle is a `.zip` with
 //! the logs, the settings, the `prep` stamp, a summary of the Mac and the recent
 //! macOS crash reports, with the home folder and the user name taken out of every
 //! file (#148).
@@ -65,11 +66,66 @@ pub fn init(root: &Path) {
     }));
 }
 
-/// `x.log` becomes `x.prev.log`; the one before it is gone.
+/// How many sessions of a log are kept: the running one and `KEEP - 1` before it (#343).
+pub const KEEP: usize = 5;
+
+/// A session log over this size is cut when it is rotated, so one long session cannot fill the folder.
+pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+/// The part of a cut log that is kept from its start: the session header (#342) fits in it.
+const HEAD_BYTES: u64 = 2048;
+
+/// The rotated copy `n` of `x.log`: `x.1.log` is the session before the running one.
+fn slot(path: &Path, n: usize) -> PathBuf {
+    path.with_extension(format!("{n}.log"))
+}
+
+/// `x.log` becomes `x.1.log`, `x.1.log` becomes `x.2.log` and so on; with `KEEP` sessions the oldest goes.
 pub fn rotate(path: &Path) {
-    if path.is_file() {
-        let _ = fs::rename(path, path.with_extension("prev.log"));
+    rotate_with(path, KEEP, MAX_BYTES);
+}
+
+fn rotate_with(path: &Path, keep: usize, max_bytes: u64) {
+    // The single `x.prev.log` of older launchers is the session before this one.
+    let legacy = path.with_extension("prev.log");
+    if legacy.is_file() {
+        if slot(path, 1).exists() {
+            let _ = fs::remove_file(&legacy);
+        } else {
+            let _ = fs::rename(&legacy, slot(path, 1));
+        }
     }
+    if !path.is_file() || keep < 2 {
+        return;
+    }
+    let _ = cut(path, max_bytes);
+    let _ = fs::remove_file(slot(path, keep - 1));
+    for n in (1..keep - 1).rev() {
+        if slot(path, n).is_file() {
+            let _ = fs::rename(slot(path, n), slot(path, n + 1));
+        }
+    }
+    let _ = fs::rename(path, slot(path, 1));
+}
+
+/// Cuts a log over `max_bytes` to its first `HEAD_BYTES` (the header) and its end, where a problem shows.
+fn cut(path: &Path, max_bytes: u64) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = fs::metadata(path)?.len();
+    if len <= max_bytes || max_bytes <= HEAD_BYTES {
+        return Ok(());
+    }
+    let tail = max_bytes - HEAD_BYTES;
+    let mut file = fs::File::open(path)?;
+    let mut head = vec![0; HEAD_BYTES as usize];
+    file.read_exact(&mut head)?;
+    file.seek(SeekFrom::Start(len - tail))?;
+    let mut end = Vec::with_capacity(tail as usize);
+    file.read_to_end(&mut end)?;
+    let mut out = head;
+    out.extend_from_slice(format!("\n[... {} bytes cut ...]\n", len - max_bytes).as_bytes());
+    out.extend_from_slice(&end);
+    fs::write(path, out)
 }
 
 /// The first log line: version, Mac and where the data is.
@@ -90,7 +146,7 @@ pub fn startup(root: &Path, engine: &str, build: Option<&prep::version::Build>) 
 
 /// The first lines of `gt4-run.log`, written by the launcher before it starts the runner (#342):
 /// which engine build ran, which build prepared the game, when the session started and with
-/// which settings. A log rotated to `gt4-run.prev.log` keeps saying where it came from.
+/// which settings. A log rotated to `gt4-run.1.log` keeps saying where it came from.
 pub fn session_header(
     started: &str,
     engine: Option<&prep::version::Build>,
@@ -400,19 +456,87 @@ fn command(program: &str, args: &[&str]) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rotate_keeps_one_previous_log() {
-        let dir = std::env::temp_dir().join(format!("gt4-logs-test-{}", std::process::id()));
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gt4-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Six game starts: each writes its header into a fresh `gt4-run.log` after the launcher rotates.
+    #[test]
+    fn six_starts_leave_five_sessions_newest_first() {
+        let dir = temp("rotate");
         let log = dir.join("gt4-run.log");
-        fs::write(&log, "primeiro").unwrap();
+        for start in 1..=6 {
+            rotate(&log);
+            fs::write(
+                &log,
+                session_header(&format!("start {start}"), None, None, "w"),
+            )
+            .unwrap();
+        }
+        let started = |name: &str| {
+            fs::read_to_string(dir.join(name))
+                .unwrap()
+                .lines()
+                .nth(1)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(started("gt4-run.log"), "started: start 6");
+        for n in 1..KEEP {
+            assert_eq!(
+                started(&format!("gt4-run.{n}.log")),
+                format!("started: start {}", 6 - n)
+            );
+        }
+        assert_eq!(files(&dir, "log").len(), KEEP, "start 1 is gone");
+        assert!(!dir.join("gt4-run.5.log").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rotate_takes_in_the_prev_log_of_older_launchers() {
+        let dir = temp("legacy");
+        let log = dir.join("launcher.log");
+        fs::write(&log, "now").unwrap();
+        fs::write(dir.join("launcher.prev.log"), "before").unwrap();
         rotate(&log);
-        fs::write(&log, "segundo").unwrap();
-        rotate(&log);
-        assert!(!log.exists());
         assert_eq!(
-            fs::read_to_string(dir.join("gt4-run.prev.log")).unwrap(),
-            "segundo"
+            fs::read_to_string(dir.join("launcher.1.log")).unwrap(),
+            "now"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("launcher.2.log")).unwrap(),
+            "before"
+        );
+        assert!(!dir.join("launcher.prev.log").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_over_the_cap_keeps_its_header_and_its_end() {
+        let dir = temp("cap");
+        let log = dir.join("gt4-run.log");
+        let header = session_header("now", None, None, "w");
+        let mut text = header.clone().into_bytes();
+        text.resize(HEAD_BYTES as usize, b'.');
+        text.extend(std::iter::repeat_n(b'x', 20_000));
+        text.extend_from_slice(b"the crash");
+        fs::write(&log, &text).unwrap();
+        rotate_with(&log, KEEP, 10_000);
+        let kept = fs::read(dir.join("gt4-run.1.log")).unwrap();
+        assert!(kept.len() < 10_100, "{}", kept.len());
+        assert!(kept.starts_with(header.as_bytes()));
+        assert!(kept.ends_with(b"the crash"));
+        assert!(String::from_utf8_lossy(&kept).contains("bytes cut"));
+        // A session under the cap is not touched.
+        fs::write(&log, "small").unwrap();
+        rotate_with(&log, KEEP, 10_000);
+        assert_eq!(
+            fs::read_to_string(dir.join("gt4-run.1.log")).unwrap(),
+            "small"
         );
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -509,7 +633,9 @@ mod tests {
             format!("{header}[ee] stopped in {home}/GT4"),
         )
         .unwrap();
-        fs::write(dir(&root).join("gt4-run.prev.log"), &header).unwrap();
+        for n in 1..KEEP {
+            fs::write(dir(&root).join(format!("gt4-run.{n}.log")), &header).unwrap();
+        }
         fs::create_dir_all(dir(&root).join("prep")).unwrap();
         fs::write(dir(&root).join("prep/cmake.log"), "-- Configuring done").unwrap();
         fs::write(root.join("launcher.json"), "{}").unwrap();
@@ -520,10 +646,13 @@ mod tests {
             fs::read_to_string(bundle.join("logs/gt4-run.log")).unwrap(),
             format!("{redacted}[ee] stopped in ~/GT4")
         );
-        assert_eq!(
-            fs::read_to_string(bundle.join("logs/gt4-run.prev.log")).unwrap(),
-            redacted
-        );
+        for n in 1..KEEP {
+            assert_eq!(
+                fs::read_to_string(bundle.join(format!("logs/gt4-run.{n}.log"))).unwrap(),
+                redacted,
+                "session {n} is in the bundle, redacted"
+            );
+        }
         assert!(bundle.join("logs/prep/cmake.log").is_file());
         assert!(bundle.join("launcher.json").is_file());
         let system = fs::read_to_string(bundle.join("system.txt")).unwrap();

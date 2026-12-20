@@ -344,8 +344,8 @@ impl Backend {
         fs::write(&controls, settings.controls.to_text()).map_err(|e| e.to_string())?;
         fs::create_dir_all(layout.logs()).map_err(|e| e.to_string())?;
         let log_path = layout.logs().join("gt4-run.log");
-        // The previous game's log stays in `gt4-run.prev.log`: whoever opens it again
-        // after a crash does not lose what happened.
+        // The last five games' logs stay (`gt4-run.1.log` ... `gt4-run.4.log`): whoever opens
+        // the game again after a crash does not lose what happened.
         crate::logs::rotate(&log_path);
         let mut log = fs::File::create(&log_path).map_err(|e| e.to_string())?;
         // The header says which build and settings this session ran with (#342).
