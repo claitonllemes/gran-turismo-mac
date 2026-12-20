@@ -49,7 +49,7 @@ int usage() {
                          "              [--patches file] [--record-input file] [--play-input file]\n"
                          "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
                          "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent] [--contrast percent]\n"
-                         "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--hdr percent]\n");
+                         "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--hdr]\n");
     return 2;
 }
 
@@ -145,12 +145,8 @@ int main(int argc, char **argv) {
              : a == "--grain"    ? grade.grain
              : a == "--crt"      ? grade.crt
                                  : grade.bloom) = static_cast<int>(percent);
-        } else if (a == "--hdr" && i + 1 < argc) {
-            // HDR window output (#330), 0 to 100, 0 off.
-            char *end = nullptr;
-            const long percent = std::strtol(argv[++i], &end, 10);
-            if (*end != '\0' || percent < 0 || percent > 100) return usage();
-            grade.hdr = static_cast<int>(percent);
+        } else if (a == "--hdr") {
+            grade.hdr = 100;  // HDR window output (#330), on or off: the highlight lift always uses the display's whole headroom
         } else if (a == "--fullscreen") window = fullscreen = true;
         else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
@@ -190,7 +186,7 @@ int main(int argc, char **argv) {
     if (grade.contrast != 100) std::fprintf(stderr, "[grade] contrast %d%%\n", grade.contrast);
     ps2::set_display_effects(grade.effects());
     ps2::set_hdr(static_cast<float>(grade.hdr) / 100.0f);
-    if (grade.hdr) std::fprintf(stderr, "[fx] hdr %d%% (display headroom up to %.2fx)\n", grade.hdr, ps2::hdr_headroom());
+    if (grade.hdr) std::fprintf(stderr, "[fx] hdr on (display headroom up to %.2fx)\n", ps2::hdr_headroom());
     if (grade.sharpen || grade.vignette || grade.grain || grade.crt || grade.bloom)
         std::fprintf(stderr, "[fx] sharpen %d%%, vignette %d%%, grain %d%%, crt %d%%, bloom %d%%\n", grade.sharpen, grade.vignette, grade.grain, grade.crt, grade.bloom);
     if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options, grade)) return 1;

@@ -37,3 +37,15 @@ rm -rf "$L/run.lock"
 - Compare frames with `cmp` against a run of the installed binary (`$L/build/GT4.app/Contents/MacOS/gt4-run`), or
   use the frame gate skill, which relinks by itself (`--runner <scratchpad>/relink/gt4-run` reuses a forced relink).
 - No window unless the user asked for one; the user checks the change in the app.
+
+## Open a window for the user
+
+A bare relinked `gt4-run` has no per-app Home button setting, so the controller's Home press opens the macOS Games app
+(#120). To open a window for the user, copy the installed bundle into the scratchpad, put the relinked binary in it and
+sign it ad hoc, then run the binary inside it (same bundle identifier, so the setting applies; the log then says
+"setting lets the game take it"). The install itself is never written to:
+
+```bash
+rm -rf <scratchpad>/GT4.app; cp -R "$L/build/GT4.app" <scratchpad>/GT4.app
+cp <scratchpad>/relink/gt4-run <scratchpad>/GT4.app/Contents/MacOS/gt4-run && codesign --force --deep -s - <scratchpad>/GT4.app
+```

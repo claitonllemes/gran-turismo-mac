@@ -399,10 +399,10 @@ const Option kOptions[] = {
                 "Vale até fechar o jogo; o launcher guarda a escolha.",
      .hint_en = "Highlights above paper white on displays with HDR headroom (headlights, sun, reflections); with no headroom it does nothing. "
                 "It lasts until the game closes; the launcher keeps the choice.",
-     .control = draw::Control::stepper,
-     .value = [] { return effect_value(g_hdr); },
-     .change = [](int step) {
-         g_hdr = std::clamp(g_hdr + step * 10, 0, 100);
+     .control = draw::Control::toggle,
+     .on = [] { return g_hdr > 0; },
+     .change = [](int) {
+         g_hdr = g_hdr > 0 ? 0 : 100;
          ps2::set_hdr(static_cast<float>(g_hdr) / 100.0f);
      },
      .disabled = [] { return ps2::hdr_headroom() <= 1.0f; }},
