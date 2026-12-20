@@ -827,6 +827,9 @@ int run_window(const std::function<int()> &emulate) {
         if (ps2::render_pending(true, {}, show_speed, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
     }
     emulation.join();
+    // The emulation thread printed its report without touching the GPU's state (#315): what is queued is drawn here, then the GPU part of the report.
+    while (ps2::render_pending(true, {}, show_speed, 8.0) != ps2::Rendered::idle) {}
+    ps2::exit_report();
     SDL_Quit();
     std::fflush(nullptr);
     std::_Exit(result);

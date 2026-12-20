@@ -155,5 +155,7 @@ struct RenderProfile {
 RenderProfile render_profile();
 std::uint64_t primitives_drawn();
 void stats();
+// The part of stats() that records GPU work (the waits report commits what is recorded): when the render thread is running, stats() leaves it to be called on that thread once the emulation has ended (#315).
+void exit_report();
 
 }

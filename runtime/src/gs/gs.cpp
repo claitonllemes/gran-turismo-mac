@@ -754,10 +754,16 @@ void dump_region(const char *spec) {
     std::fclose(f);
 }
 
+bool g_exit_report_due = false;
+
 void stats() {
     if (const char *spec = std::getenv("PS2_DUMP_VRAM")) dump_region(spec);
     hwmetal::stats();
-    if (hwdraw::g_on) hwdraw::waits_report();
+    if (hwdraw::g_on) {
+        // The report commits command buffers: with the render thread running it is that thread's to do (#315), after the emulation thread is done.
+        if (queue::active()) g_exit_report_due = true;
+        else hwdraw::waits_report();
+    }
     const movie::Stats m = movie::stats();
     if (m.copies)
         std::fprintf(stderr,
@@ -774,6 +780,12 @@ void stats() {
 }
 
 namespace ps2::gs {
+
+void exit_report() {
+    if (!g_exit_report_due) return;
+    g_exit_report_due = false;
+    hwdraw::waits_report();
+}
 
 namespace {
 
