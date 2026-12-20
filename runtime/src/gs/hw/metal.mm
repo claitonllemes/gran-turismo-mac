@@ -254,6 +254,13 @@ struct Fx {
 
 static float3 lerp_exact(float3 a, float3 b, float t) { return fma(b - a, float3(t), a); }
 
+// The bloom's stage of the window pass (#332), a function of its own so that a stage after it (a tone curve) is written beside it, not inside it: the glow
+// (made by the `bloom_*_fs` passes) added to the colour in linear light, the square of the colour as those passes used. `strength` is 0 to 1.
+static float3 bloom_stage(float3 c, texture2d<float> glow, float2 uv, float strength) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return sqrt(c * c + (kBloomGain * strength) * glow.sample(s, uv).rgb);
+}
+
 static uint pcg(uint v) {
     const uint s = v * 747796405u + 2891336453u;
     const uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
@@ -274,10 +281,7 @@ fragment float4 fit_fx_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]
         const float3 w = room * (-0.2 * k.sharpen);
         c = (c + w * (up + down + left + right)) / (1.0 + 4.0 * w);
     }
-    if (k.bloom > 0.0) {
-        // The glow (#332), added in linear light (the square of the colour, as the passes that made it) before the grade, so a LUT shapes it too.
-        c = sqrt(c * c + (kBloomGain * k.bloom) * bloom.sample(s, in.uv).rgb);
-    }
+    if (k.bloom > 0.0) c = bloom_stage(c, bloom, in.uv, k.bloom);
     if (k.has_lut != 0) {
         const float3 p = clamp((c - k.domain_min.rgb) * k.domain_scale.rgb, 0.0, k.last);
         const float3 base = min(floor(p), k.last - 1.0), f = p - base;
