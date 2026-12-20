@@ -114,6 +114,8 @@ void clut_from_state() {
     for (std::uint32_t i = 0; i < 512; ++i) D.clut[i] = {-1, g_state.clut[i], false, false}, D.clut_values[i] = g_state.clut[i];
     D.clut_srcs.clear();
     D.clut_compact = true;
+    std::fill(std::begin(D.clut_stamp), std::end(D.clut_stamp), 0ull);
+    ++D.clut_gen;
 }
 
 // The CLUT entries an indexed texture reads for the shader: their values, or their GS addresses in one source (a snapshot is made first when they come from several, or some are
@@ -207,7 +209,30 @@ Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut) {
     return P;
 }
 
-void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
+// What a CLUT load reads, as one number (#327): the load's key and the newest write serial of its pages. Equal tokens mean the same palette from pages nothing wrote in between,
+// so GS memory gives the same entries. 0 when a target owns one of the pages (its newest bytes are on the GPU, and the entries may point there) or in a checked run.
+std::uint64_t clut_token(const Draws::ClutPlan &P) {
+    Draws &D = *g;
+    if (checked_run()) return 0;
+    std::uint64_t newest = 0;
+    bool owned = false;
+    P.pages.each([&](std::uint32_t p) {
+        newest = std::max(newest, D.serial[p]);
+        owned = owned || D.owner[p];
+    });
+    return owned ? 0 : mix(mix(P.key, newest), D.clut_gen) | 1ull;
+}
+
+// The same for GS memory's bytes alone, whoever owns the pages (the CPU copy of the CLUT reads memory, #327): a page's bytes change when a write bumps its serial or a write-back
+// stamps `written_back`.
+std::uint64_t clut_mem_token(const Draws::ClutPlan &P) {
+    Draws &D = *g;
+    std::uint64_t newest = 0;
+    P.pages.each([&](std::uint32_t p) { newest = std::max({newest, D.serial[p], D.written_back[p]}); });
+    return mix(mix(P.key, newest), D.clut_gen) | 1ull;
+}
+
+void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t token) {
     Draws &D = *g;
     Totals &T = D.totals;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, cformat = cpsm == 0 ? PSMCT32 : cpsm;
@@ -215,6 +240,19 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     Draws::ClutPlan &P = clut_plan(tex0, texclut);
     const std::uint32_t n = P.n;
     ++T.x_cluts;
+    // The slots of a load are whole groups of 16 (CSA * 16, 16 or 256 of them), and the last load that wrote each group says what it holds: the same load of pages that were not
+    // written since left it as it is.
+    if (token == kNoClutToken) token = clut_token(P);
+    const std::uint32_t g0 = P.slot[0] >> 4, ng = n >> 4;
+    if (token) {
+        bool same = true;
+        for (std::uint32_t k = 0; k < ng; ++k) same = same && D.clut_stamp[(g0 + k) & 31u] == token;
+        if (same) {
+            ++T.x_clut_skips;
+            return;
+        }
+    }
+    for (std::uint32_t k = 0; k < ng; ++k) D.clut_stamp[(g0 + k) & 31u] = token;
     // The entries this load replaces are dead from here: nothing copies them out when their pages are drawn over.
     // Compacted only when that changes something: an entry that pointed at a source died, or something left the sources uncompacted (#100: two compactions per load, ~1600
     // loads per race frame).

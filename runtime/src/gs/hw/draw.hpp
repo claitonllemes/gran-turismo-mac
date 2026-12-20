@@ -147,8 +147,9 @@ void download_resolve_begin();
 void download_resolve_end();
 // The synchronous readbacks so far (downloads and state saves), for the speed line.
 std::uint64_t readbacks();
-// A CLUT load (CLD) that gs.cpp decided to do (#82): entries from pages a target owns are read there by the shader, the others are GS memory's values.
-void clut_load(std::uint64_t tex0, std::uint64_t texclut);
+// A CLUT load (CLD) that gs.cpp decided to do (#82): entries from pages a target owns are read there by the shader, the others are GS memory's values. Returns a token that is
+// the same for the same palette read from pages nothing wrote since (#327), 0 when that cannot be said: gs.cpp leaves its own copy of the CLUT as it is for a token it has seen.
+std::uint64_t clut_load(std::uint64_t tex0, std::uint64_t texclut);
 // A seeded random walk over the GS state space (no capture): each primitive is drawn and checked as in a replay.
 int selftest(unsigned count, std::uint32_t seed, const Options &o);
 // The report; the exit code is 0 when every draw is within the tolerance or has a listed cause.

@@ -980,11 +980,14 @@ void transfer(const State &s, std::uint64_t dir) {
     }
 }
 
-void clut_load(std::uint64_t tex0, std::uint64_t texclut) {
-    if (!g) return;
+std::uint64_t clut_load(std::uint64_t tex0, std::uint64_t texclut) {
+    if (!g) return 0;
     uploads_now();
-    if (tone_take(nullptr, nullptr, 0, tex0, texclut)) return;
-    ++g->epoch, clut_load_impl(tex0, texclut);
+    const Draws::ClutPlan &P = clut_plan(tex0, texclut);
+    const std::uint64_t mem = clut_mem_token(P);
+    if (tone_take(nullptr, nullptr, 0, tex0, texclut)) return mem;
+    ++g->epoch, clut_load_impl(tex0, texclut, clut_token(P));
+    return mem;
 }
 
 void memory_loaded() {
@@ -1214,9 +1217,9 @@ int finish() {
         named(T.x_conv_kinds, true);
         std::fprintf(
             stderr,
-            "[hw] CLUTs (#82): %llu loads, %llu with entries in a target (read there by the shader); %llu snapshots (entries copied out before their target was drawn over, or gathered "
+            "[hw] CLUTs (#82): %llu loads (%llu left as they were, #327), %llu with entries in a target (read there by the shader); %llu snapshots (entries copied out before their target was drawn over, or gathered "
             "from several places); %llu draws with GS memory's indices and a palette from a target; %llu value entries read by checked draws DIFFER from the CPU renderer's CLUT\n",
-            u(T.x_cluts), u(T.x_clut_from), u(T.x_snaps), u(T.x_indexed), u(T.x_clut_bad));
+            u(T.x_cluts), u(T.x_clut_skips), u(T.x_clut_from), u(T.x_snaps), u(T.x_indexed), u(T.x_clut_bad));
         if (g->options.scale_x == 1.0 && g->options.scale_y == 1.0)
             std::fprintf(
                 stderr,

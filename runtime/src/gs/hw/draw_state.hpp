@@ -491,8 +491,8 @@ struct Totals {
     // target was about to be drawn over while its entries were live, and pages reseeded from GS memory in checked runs (each draw's input as the CPU renderer had it).
     std::uint64_t x_direct = 0, x_view = 0, x_view2 = 0, x_copy = 0, x_copy_px = 0, x_indexed = 0, x_left_mip = 0, x_left_many = 0, x_left_cover = 0, x_cover_back = 0,
                   x_uv_box = 0, x_uv_merged = 0, x_self = 0;
-    std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0, x_clut_from = 0,
-                  x_snaps = 0, x_seeded = 0, x_clut_seeded = 0, x_conv_held = 0, x_conv_dropped = 0, x_conv_partial = 0;
+    std::uint64_t x_z24_pages = 0, x_z24_tex = 0, x_z24_clut = 0, x_conv_pages = 0, x_conv_same = 0, x_conv_passes = 0, x_loop_px = 0, x_clut_bad = 0, x_cluts = 0,
+                  x_clut_skips = 0, x_clut_from = 0, x_snaps = 0, x_seeded = 0, x_clut_seeded = 0, x_conv_held = 0, x_conv_dropped = 0, x_conv_partial = 0;
     // How textures read from targets and page conversions were done, by a packed key (formats, depth flags, layout; see plan_texture, convert_pages), named at the report:
     // formatting a string per draw was 3% of the drawing thread (#100).
     std::unordered_map<std::uint32_t, std::uint64_t> x_kinds, x_conv_kinds;
@@ -565,6 +565,7 @@ struct Draws {
     // The page table (#80): the target that holds each page's newest contents (null: GS memory), the serial of each page's last write, the clock those serials come from.
     Target *owner[kPages] = {};
     std::uint64_t serial[kPages] = {};
+    std::uint64_t written_back[kPages] = {};  // the last write-back that put a target's pixels into the page's bytes in GS memory (serial does not move for it, #327)
     std::uint64_t clock = 0;
     // Pages a target owns whose GS memory copy is current too: written back at 1x for a download or a state save (#84, #88). The owner keeps them (its texture holds them at
     // the scale); the next write anywhere takes them out of this set.
@@ -653,6 +654,10 @@ struct Draws {
         PageSet pages;
     };
     std::array<ClutPlan, 64> clut_plans;
+    // Which load the CLUT's 32 groups of 16 slots hold (#327): the token of the last load that wrote the group (0: unknown, or entries a target owns). A load whose token is in all of
+    // its groups changes nothing. `clut_gen` goes into the token and moves when the entries are written some other way (clut_from_state).
+    std::uint64_t clut_stamp[32] = {};
+    std::uint64_t clut_gen = 0;
     id<MTLRenderPipelineState> snap_pso = nil;
     id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
     id<MTLRenderPipelineState> load_pso_z = nil, conv_pso_z = nil;  // the depth kind inside a draw pass (a colour attachment with no write)
@@ -1118,7 +1123,10 @@ void compact_clut();
 void clut_from_state();
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt);
 Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut);
-void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut);
+constexpr std::uint64_t kNoClutToken = ~0ull;
+std::uint64_t clut_token(const Draws::ClutPlan &P);
+std::uint64_t clut_mem_token(const Draws::ClutPlan &P);
+void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t token = kNoClutToken);
 
 // Defined in draw_texdump.mm.
 TexDump *texdump();
