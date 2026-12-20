@@ -503,9 +503,12 @@ struct Backend {
     id<MTLTexture> blank = nil;
 
     std::mutex mutex;
-    std::atomic<double> gpu_ms{0.0};
+    std::atomic<double> gpu_ms{0.0};  // the presentation command buffers only, for the run's summary line
     std::atomic<std::uint64_t> frames{0};
-    double gpu_ms_total = 0.0;
+    // busy_ms(): the union of every command buffer's GPU interval, in seconds. Completion handlers arrive about in GPU order, so a span is counted from the
+    // end of the latest one seen; one that finishes out of order is undercounted by its overlap, never counted twice.
+    std::mutex busy_mutex;
+    double busy_end = 0.0, busy_total = 0.0;
 };
 
 Backend *g = nullptr;
@@ -947,6 +950,7 @@ void finish(id<MTLCommandBuffer> cb) {
     Backend *b = g;
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
         if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] command buffer: %s\n", done.error.localizedDescription.UTF8String);
+        gpu_span(done);
         const double ms = (done.GPUEndTime - done.GPUStartTime) * 1000.0;
         if (ms > 0) {
             double old = b->gpu_ms.load();
@@ -1316,6 +1320,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] window pass: %s\n", done.error.localizedDescription.UTF8String);
+            gpu_span(done);
             dispatch_semaphore_signal(b->disp_inflight);
         }];
         [drawable addPresentedHandler:^(id<MTLDrawable> d) { record_presented(b, d.presentedTime); }];
@@ -1544,9 +1549,17 @@ ReadoutStats readout_stats() { return g ? g->readouts : ReadoutStats{}; }
 
 double busy_ms() {
     if (!g) return 0.0;
-    const double ms = g->gpu_ms.exchange(0.0);
-    g->gpu_ms_total += ms;
-    return ms;
+    std::lock_guard<std::mutex> lock(g->busy_mutex);
+    return g->busy_total * 1000.0;
+}
+
+void gpu_span(id<MTLCommandBuffer> cb) {
+    Backend *b = g;
+    if (!b) return;
+    const double start = cb.GPUStartTime, end = cb.GPUEndTime;
+    if (!(end > start)) return;
+    std::lock_guard<std::mutex> lock(b->busy_mutex);
+    if (end > b->busy_end) b->busy_total += end - std::max(start, b->busy_end), b->busy_end = end;
 }
 
 void stats() {
@@ -1554,7 +1567,7 @@ void stats() {
     if (std::getenv("PS2_HW_PREBUILD_WAIT")) hwdraw::wait_prebuild();  // prep's warm-up (#62): every recorded pipeline in the archive before it is written
     hwdraw::pipeline_report();
     hwdraw::save_archive();  // a game run's end: the specialised pipelines compiled while playing, and the keys they were for
-    const double total = g->gpu_ms_total + g->gpu_ms.load();
+    const double total = g->gpu_ms.load();
     const std::uint64_t frames = g->frames.load();
     if (frames) std::fprintf(stderr, "[hw] %llu command buffers, %.3f ms GPU each\n", static_cast<unsigned long long>(frames), total / static_cast<double>(frames));
     const PresentPacing p = present_pacing();

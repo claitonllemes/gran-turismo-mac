@@ -95,6 +95,7 @@ void submit(bool wait_done) {
         Draws *d = &D;
         const std::uint64_t uno = D.frame_no;
         [ucb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+            hwmetal::gpu_span(b);
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             if (b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
             if (b.status == MTLCommandBufferStatusError) {
@@ -114,6 +115,7 @@ void submit(bool wait_done) {
     id<MTLCounterSampleBuffer> sbuf = nil;
     if (D.et.on) encs = std::move(D.et.encs[D.slot]), D.et.encs[D.slot].clear(), sbuf = D.et.buf[D.slot];
     [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        hwmetal::gpu_span(b);
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
@@ -377,6 +379,7 @@ void wait(id<MTLCommandBuffer> cb) {
         std::fprintf(stderr, "[hw] command buffer: %s\n", cb.error.localizedDescription.UTF8String);
         g->failed = true;
     }
+    hwmetal::gpu_span(cb);
     const double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
     if (ms > 0) g->totals.gpu_ms += ms;
 }

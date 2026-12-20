@@ -848,6 +848,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             record(cb);
             [cb commit];
             [cb waitUntilCompleted];
+            hwmetal::gpu_span(cb);
             ++T.b_own_queue;
             T.b_own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wm).count();
             if (cb.status == MTLCommandBufferStatusError) {

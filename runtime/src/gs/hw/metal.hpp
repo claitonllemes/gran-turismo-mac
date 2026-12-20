@@ -92,7 +92,8 @@ struct DisplayClock {
 DisplayClock display_clock();
 bool wait_display_tick(std::uint64_t after, int timeout_ms);
 
-// GPU time of the committed command buffers, milliseconds since the last call (the speed line).
+// GPU busy time of every command buffer (draws, uploads, write-backs, the window pass), milliseconds since the start: the union of their
+// GPUStartTime..GPUEndTime, so overlapping command buffers count once. The speed line takes the difference between two reads.
 double busy_ms();
 void stats();
 
@@ -101,6 +102,8 @@ void stats();
 id<MTLDevice> device();
 id<MTLCommandQueue> queue();
 id<MTLBuffer> vertex_ring_buffer();
+// A completed command buffer's GPU time into busy_ms(); called from its completion handler or after waitUntilCompleted.
+void gpu_span(id<MTLCommandBuffer> cb);
 #endif
 
 }
