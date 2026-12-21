@@ -449,6 +449,9 @@ impl Backend {
         for (name, value) in settings.effects() {
             command.args([format!("--{name}"), value.to_string()]);
         }
+        if settings.hdr {
+            command.arg("--hdr");
+        }
         self.claim(Busy::Playing)?;
         log::info!("opening the game: {command:?}");
         match command.spawn() {

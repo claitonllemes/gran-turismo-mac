@@ -446,24 +446,48 @@ fn effects(
             ),
             effect_menu(p, "crt-menu", "CRT", settings.crt, |s, v| s.crt = v, cx),
         ),
+        // Last, as in the game: the HDR lift follows the other effects in the window pass (#330).
+        toggle(
+            p,
+            "hdr",
+            "HDR",
+            t(
+                "Realces acima do branco do papel em telas com HDR.",
+                "Highlights above paper white on displays with HDR.",
+            ),
+            t(
+                "Faróis, sol e reflexos passam do branco do papel, até a margem que a tela \
+                 oferece no momento. Em tela sem margem de HDR, não faz nada.",
+                "Headlights, sun and reflections go past paper white, up to the headroom the \
+                 display offers at the moment. On a display without HDR headroom it does nothing.",
+            ),
+            settings.hdr,
+            true,
+            |s, on| s.hdr = on,
+            cx,
+        ),
     ];
-    let on = settings.effects();
+    let mut on: Vec<String> = settings
+        .effects()
+        .iter()
+        .map(|&(name, value)| {
+            let label = match name {
+                "sharpen" => t("Nitidez", "Sharpen"),
+                "bloom" => t("Brilho", "Bloom"),
+                "vignette" => t("Vinheta", "Vignette"),
+                "grain" => t("Granulação", "Grain"),
+                _ => "CRT",
+            };
+            format!("{label} {value}%")
+        })
+        .collect();
+    if settings.hdr {
+        on.push("HDR".into());
+    }
     let summary = if on.is_empty() {
         t("Desligados", "Off").to_string()
     } else {
-        on.iter()
-            .map(|&(name, value)| {
-                let label = match name {
-                    "sharpen" => t("Nitidez", "Sharpen"),
-                    "bloom" => t("Brilho", "Bloom"),
-                    "vignette" => t("Vinheta", "Vignette"),
-                    "grain" => t("Granulação", "Grain"),
-                    _ => "CRT",
-                };
-                format!("{label} {value}%")
-            })
-            .collect::<Vec<_>>()
-            .join(" · ")
+        on.join(" · ")
     };
     fold(
         p,

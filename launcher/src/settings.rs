@@ -137,6 +137,9 @@ pub struct Settings {
     pub grain: u32,
     pub crt: u32,
     pub bloom: u32,
+    /// HDR window output (#330, `gt4-run --hdr`): highlights above paper white on a display with EDR headroom.
+    /// Off by default; on a display without headroom the game does nothing with it.
+    pub hdr: bool,
     pub controls: Controls,
     /// Which controller Controls shows.
     pub controller: Pad,
@@ -179,6 +182,7 @@ impl Default for Settings {
             grain: 0,
             crt: 0,
             bloom: 0,
+            hdr: false,
             controls: Controls::default(),
             controller: Pad::default(),
             sidebar_collapsed: false,
@@ -534,6 +538,9 @@ impl Settings {
         for (name, value) in self.effects() {
             parts.push(format!("{name} {value}%"));
         }
+        if self.hdr {
+            parts.push("HDR".into());
+        }
         parts.push(
             if self.fullscreen {
                 "fullscreen"
@@ -710,6 +717,17 @@ mod tests {
         let saved: Settings =
             serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
         assert_eq!(saved.effects(), settings.effects());
+    }
+
+    #[test]
+    fn hdr_defaults_off_and_survives_a_save() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.hdr && !settings.describe().contains("HDR"));
+        let settings: Settings = serde_json::from_str(r#"{"hdr": true}"#).unwrap();
+        assert!(settings.describe().contains("HDR"));
+        let saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(saved.hdr);
     }
 
     #[test]
