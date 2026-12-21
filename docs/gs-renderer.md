@@ -284,10 +284,12 @@ Measuring traps:
 
 ### Frame recording and batching (#86, #91, #99, #103, #124, #237)
 
-- A frame's work goes into command buffers committed at vblank, by `wait()` (which commits first so queue order
-  holds) or early once 40 draw calls are recorded (`early_calls`, `PS2_HW_EARLY`), at the next break of the open pass
-  (`early_due`, #298: never in the middle of the scene pass); never waited for, at most 3 in flight
-  (`Draws::inflight`). CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
+- A frame's work goes into command buffers committed at vblank or by `wait()` (which commits first so queue order
+  holds); never waited for, at most 3 in flight (`Draws::inflight`). Early commits (`PS2_HW_EARLY=N`: after N draw
+  calls, at the next break of the open pass, `early_due`, #298) are off since #350: spreading the frame's GPU work over
+  the frame period let macOS settle the clock at the lowest step with the GPU 99-100 % active, leaving no slack for a
+  car entry; one commit per frame settles 40-50 % higher with 16-20 % idle and the render thread no slower. The knob
+  stays for headless runs, where emulation and encode share one thread and `PS2_HW_EARLY=40` is ~2.5 ms a frame faster. CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
   (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
 - Consecutive draws into the same colour and depth attachments share a render pass; page loads and conversions into
   the draw's own target join it (`Draws::hint_depth`, `load_pso_d` / `conv_pso_d`).
@@ -406,7 +408,9 @@ Measuring traps:
 ### Tried and not kept
 
 - More early commits or command buffers in flight (#107): no GPU gain. Commits only at pass breaks (#109) was judged
-  by GPU busy and dropped; re-measured on fragment spans it is kept (#298).
+  by GPU busy and dropped; re-measured on fragment spans it is kept (#298). Early commits as a whole were then turned
+  off (#350): with the GS frames on a queue of their own (#345) they no longer help the render thread, and they let
+  the GPU clock settle with no slack. A higher threshold (160) settled as low as 40 in a race.
 - Merging host uploads into the owner of a partly written page (#114): correct, but cost more than it saved; code
   removed in #234.
 - Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.

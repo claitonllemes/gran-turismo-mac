@@ -794,7 +794,11 @@ struct Draws {
     // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
     // Headless GPU busy falls as commits get more frequent, but through the GPU's clock, not less work (#237, Tokyo R246 at 2.5x with pairs in groups: 40 / 24 / 16 give
     // 8.7 / 7.6 / 6.5 ms busy in 34 / 54 / 74 command buffers, and the colour-only scene passes, the same work in all three, 2.66 / 2.20 / 1.75 ms of fragment time). Kept 40.
-    std::uint64_t since_commit = 0, early_calls = 40;
+    // (#350) Off by default since the GS frames have a queue of their own (#345): spread over the frame period, the work let macOS settle the GPU clock at the lowest step
+    // with the GPU 99-100 % active (car-1 windowed: 2.5x ~425 MHz, 3.25x ~435, 5x 680-780), so a car entry had no slack. One commit per frame settles 40-50 % higher with
+    // 16-20 % idle (610 / 590 / 910 MHz); the render thread is no slower (car-1 2.5x / 3.25x ~5.9 ms, 5x 4.9 against 5.9-11.9; Tokyo 2.5x 7.25 against 7.55). Headless
+    // runs, where emulation and encode share one thread, are slower without them (~8.5 -> ~11 ms a frame at 3.25x): PS2_HW_EARLY=40 brings them back there.
+    std::uint64_t since_commit = 0, early_calls = 0;
     bool early_due = false;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
     // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
