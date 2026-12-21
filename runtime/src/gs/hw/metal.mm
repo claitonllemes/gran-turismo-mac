@@ -24,6 +24,8 @@
 #include <cstring>
 #include <condition_variable>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace ps2::gs::hwmetal {
 void display_tick(CAMetalDisplayLinkUpdate *update);
@@ -472,7 +474,7 @@ struct Backend {
 
     // MetalFX, rebuilt when a size changes.
     id<MTLFXSpatialScaler> scaler = nil;
-    id<MTLTexture> fx_in = nil;  // the output is per slot (`Slot::fx_out`)
+    id<MTLTexture> fx_in = nil;  // a woven field's picture, MetalFX's input then (#349; else it reads the read-out); the output is per slot (`Slot::fx_out`)
     std::uint32_t fx_in_w = 0, fx_in_h = 0, fx_out_w = 0, fx_out_h = 0;
     bool fx_refused = false;
 
@@ -671,11 +673,13 @@ void draw_picture(id<MTLCommandBuffer> cb, id<MTLRenderPipelineState> pso, id<MT
     [enc endEncoding];
 }
 
-// The bloom's passes (#332) on `src`, into `b` (made or remade when the size changes): threshold and take down by area to 1/4, two dual-filter
-// downsamples to 1/8 and 1/16, then up again, mixing each level with the one below. Five passes of at most a quarter of the picture's pixels
-// (0.17-0.20 ms at 1080p with the window pass, measured in #332), once per game frame and only while the bloom is on.
-void bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, BloomTex &b) {
-    const std::uint32_t w1 = std::max(1u, static_cast<std::uint32_t>((src.width + 3) / 4)), h1 = std::max(1u, static_cast<std::uint32_t>((src.height + 3) / 4));
+// The bloom's passes (#332) on `src`, into `b` (made or remade when the size changes): threshold and take down by area to 1/4 of a picture of
+// `for_w` x `for_h` (`src`'s own size when 0; MetalFX's output size when `src` is its input, #349), two dual-filter downsamples to 1/8 and 1/16,
+// then up again, mixing each level with the one below. Five passes of at most a quarter of the picture's pixels (0.17-0.20 ms at 1080p with the
+// window pass, measured in #332), once per game frame and only while the bloom is on.
+void bloom_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, BloomTex &b, std::uint32_t for_w = 0, std::uint32_t for_h = 0) {
+    if (!for_w || !for_h) for_w = static_cast<std::uint32_t>(src.width), for_h = static_cast<std::uint32_t>(src.height);
+    const std::uint32_t w1 = std::max(1u, (for_w + 3) / 4), h1 = std::max(1u, (for_h + 3) / 4);
     const std::uint32_t w2 = std::max(1u, (w1 + 1) / 2), h2 = std::max(1u, (h1 + 1) / 2), w3 = std::max(1u, (w2 + 1) / 2), h3 = std::max(1u, (h2 + 1) / 2);
     const std::uint32_t ws[5] = {w1, w2, w3, w2, w1}, hs[5] = {h1, h2, h3, h2, h1};
     for (int i = 0; i < 5; ++i)
@@ -982,7 +986,6 @@ bool prepare_fx(std::uint32_t in_w, std::uint32_t in_h, std::uint32_t out_w, std
         // Sizes that fail once fail every frame: stop asking until the window changes.
         return false;
     }
-    g->fx_in = texture(MTLPixelFormatRGBA8Unorm, in_w, in_h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | scaler.colorTextureUsage, MTLStorageModePrivate);
     g->scaler = scaler;
     g->fx_in_w = in_w;
     g->fx_in_h = in_h;
@@ -1154,6 +1157,86 @@ std::size_t gs_memory_bytes() { return kGsMemoryBytes; }
 std::uint8_t *vertex_ring() { return g ? static_cast<std::uint8_t *>(g->vertex_ring.contents) : nullptr; }
 std::size_t vertex_ring_bytes() { return kVertexRingBytes; }
 
+// PS2_WIN_BENCH=n (#349): at the n-th present, each window-side stage timed alone on this frame's picture at the window's sizes, 200 times
+// back to back in command buffers of ten (the GPU saturated, its clock up), as `window_pass` times the window pass; ms per run on stderr. Stage
+// costs from windowed runs are not comparable between runs (the clock moves, and the game's, the frame's and the window's command buffers
+// overlap on the GPU). The game stalls for the bench's second. PS2_WIN_BENCH_DUMP=<file> also writes the window pass of that frame as the tick
+// draws it (raw BGRA at the window area's size, no overlay, grain seed 7): the frame gate never sees the window side, so two builds' dumps are
+// compared with `cmp` (sync pipelines; the same present of the same state is the same picture).
+void win_bench(Slot &slot, id<MTLTexture> picture, id<MTLTexture> presented, std::uint32_t vw, std::uint32_t vh, std::uint32_t lines, bool fx) {
+    const auto time = [](const char *what, void (^encode)(id<MTLCommandBuffer>)) {
+        constexpr int kGroup = 10, kGroups = 20;
+        id<MTLCommandBuffer> warm = [g->queue commandBuffer];
+        encode(warm);
+        [warm commit];
+        [warm waitUntilCompleted];
+        id<MTLCommandBuffer> first = nil, last = nil;
+        for (int i = 0; i < kGroups; ++i) {
+            id<MTLCommandBuffer> cb = [g->queue commandBuffer];
+            for (int j = 0; j < kGroup; ++j) encode(cb);
+            [cb commit];
+            if (!first) first = cb;
+            last = cb;
+        }
+        [last waitUntilCompleted];
+        std::fprintf(stderr, "[hw] PS2_WIN_BENCH %-44s %.3f ms\n", what, (last.GPUEndTime - first.GPUStartTime) * 1000.0 / (kGroup * kGroups));
+    };
+    const std::uint32_t W = static_cast<std::uint32_t>(picture.width), H = static_cast<std::uint32_t>(picture.height);
+    std::fprintf(stderr, "[hw] PS2_WIN_BENCH picture %ux%u, window area %ux%u, MetalFX %s\n", W, H, vw, vh, fx ? "on" : "off");
+    const MTLViewport full{0, 0, double(W), double(H), 0, 1}, view{0, 0, double(vw), double(vh), 0, 1};
+    static const std::uint32_t zero = 0, no_overlay[2] = {0, 0};
+    const std::uint32_t *osize = no_overlay;
+    id<MTLTexture> copy = texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, MTLStorageModePrivate);
+    id<MTLTexture> to = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget, MTLStorageModePrivate);
+    time("weave (a copy without the previous field)",
+         ^(id<MTLCommandBuffer> cb) { draw_picture(cb, g->scene_rgba, picture, nil, copy, MTLLoadActionDontCare, full, &zero, sizeof zero, @"Bench weave"); });
+    if (const char *path = std::getenv("PS2_WIN_BENCH_DUMP")) {
+        // The window pass as this frame's tick draws it (MetalFX's output and the glow `present` made), with the grain's seed 7, as raw BGRA.
+        id<MTLTexture> out = texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget, MTLStorageModeShared);
+        id<MTLCommandBuffer> cb = [g->queue commandBuffer];
+        id<MTLTexture> bloom = grade.bloom.load() > 0.0f ? slot.bloom.out() : nil;
+        fit_pass(cb, presented, nil, osize, out, view, @"Bench dump", true, lines, 7, bloom);
+        [cb commit];
+        [cb waitUntilCompleted];
+        std::vector<std::uint8_t> px(static_cast<std::size_t>(vw) * vh * 4);
+        [out getBytes:px.data() bytesPerRow:vw * 4 fromRegion:MTLRegionMake2D(0, 0, vw, vh) mipmapLevel:0];
+        if (FILE *fp = std::fopen(path, "wb")) std::fwrite(px.data(), 1, px.size(), fp), std::fclose(fp);
+    }
+    id<MTLTexture> shown = picture;
+    if (fx && g->scaler && slot.fx_out) {
+        time("MetalFX", ^(id<MTLCommandBuffer> cb) {
+            g->scaler.colorTexture = picture;
+            g->scaler.outputTexture = slot.fx_out;
+            g->scaler.inputContentWidth = W;
+            g->scaler.inputContentHeight = H;
+            [g->scaler encodeToCommandBuffer:cb];
+        });
+        shown = slot.fx_out;
+    }
+    static BloomTex glow, glow_output;  // the bench runs once
+    if (shown != picture) {
+        time("bloom from MetalFX's input (as made)", ^(id<MTLCommandBuffer> cb) { bloom_encode(cb, picture, glow, vw, vh); });
+        time("bloom from MetalFX's output (before #349)", ^(id<MTLCommandBuffer> cb) { bloom_encode(cb, shown, glow_output); });
+    } else {
+        time("bloom", ^(id<MTLCommandBuffer> cb) { bloom_encode(cb, shown, glow); });
+    }
+    const auto fit = [&](const char *what) { time(what, ^(id<MTLCommandBuffer> cb) { fit_pass(cb, shown, nil, osize, to, view, @"Bench fit", true, lines, 7, glow.out()); }); };
+    fit("window pass, effects as set");
+    std::atomic<float> *knobs[] = {&grade.sharpen, &grade.bloom, &grade.amount, &grade.grain, &grade.crt, &grade.vignette, &grade.saturation, &grade.contrast};
+    const char *names[] = {"window pass without sharpen", "window pass without bloom",    "window pass without the LUT",    "window pass without grain",
+                           "window pass without CRT",     "window pass without vignette", "window pass without saturation", "window pass without contrast"};
+    const float off[] = {0, 0, 0, 0, 0, 0, 1, 1};
+    float was[8];
+    for (int i = 0; i < 8; ++i) was[i] = knobs[i]->load();
+    for (int i = 0; i < 8; ++i) {
+        if (was[i] == off[i]) continue;
+        knobs[i]->store(off[i]);
+        fit(names[i]);
+        knobs[i]->store(was[i]);
+    }
+    time("window pass, plain (no effects)", ^(id<MTLCommandBuffer> cb) { fit_pass(cb, shown, nil, osize, to, view, @"Bench fit", false, lines, 7, nil); });
+}
+
 bool present(const DisplaySource &src, float aspect, bool metalfx) {
     if (!has_surface() || !src.width || !src.height) return false;
     // A window nobody sees (no display ticks) costs nothing: no read-out, no wait for the GPU (#61).
@@ -1193,16 +1276,26 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
         const bool blend = !shown && src.halved && !hwdraw::field_rows() && g->previous_halved && g->previous && g->previous.width == W && g->previous.height == H && !weave_off;
         const std::uint32_t blend_arg = blend ? 1u : 0u;
         const MTLViewport full{0, 0, double(W), double(H), 0, 1};
+        id<MTLTexture> fx_src = nil;  // MetalFX's input, when it scaled the picture
         if (!shown) {
             shown = picture;
             // MetalFX only upscales: a picture at the internal scale that already fills the window (or more) goes to the linear fit (#61's rule).
             if (metalfx && vw >= W && vh >= H && (vw > W || vh > H) && prepare_fx(W, H, vw, vh)) {
-                // The woven picture at the internal size, scaled by MetalFX, all on this command buffer.
-                draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+                // The picture at the internal size, scaled by MetalFX, all on this command buffer. MetalFX reads the read-out itself (#349): a weave
+                // without the other field was a copy of it (the read-out's alpha is already 1). Only a field woven with the previous one goes
+                // through `fx_in`, made the first time one is.
+                fx_src = picture;
+                if (blend || (picture.usage & g->scaler.colorTextureUsage) != g->scaler.colorTextureUsage) {
+                    if (!g->fx_in)
+                        g->fx_in =
+                            texture(MTLPixelFormatRGBA8Unorm, W, H, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.colorTextureUsage, MTLStorageModePrivate);
+                    draw_picture(cb, g->scene_rgba, picture, blend ? g->previous : nil, g->fx_in, MTLLoadActionDontCare, full, &blend_arg, sizeof blend_arg, @"Weave");
+                    fx_src = g->fx_in;
+                }
                 if (!slot.fx_out || slot.fx_out.width != vw || slot.fx_out.height != vh)
                     slot.fx_out =
                         texture(MTLPixelFormatBGRA8Unorm, vw, vh, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g->scaler.outputTextureUsage, MTLStorageModePrivate);
-                g->scaler.colorTexture = g->fx_in;
+                g->scaler.colorTexture = fx_src;
                 g->scaler.outputTexture = slot.fx_out;
                 g->scaler.inputContentWidth = W;
                 g->scaler.inputContentHeight = H;
@@ -1229,14 +1322,23 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
             g->previous = picture;
             g->previous_halved = src.halved;
         }
-        // The glow of what the window will show (#332), only while the bloom is on: the picture alone when it is off.
+        // The glow of what the window will show (#332), only while the bloom is on: the picture alone when it is off. With MetalFX it is made from
+        // MetalFX's input at the size of its output (#349): the same glow levels (a quarter of the window's area, then 1/8 and 1/16) from 2-5x fewer
+        // texels, and the glow does not wait for MetalFX.
         id<MTLTexture> glow = nil;
         if (shown && grade.bloom.load(std::memory_order_relaxed) > 0.0f) {
-            bloom_encode(cb, shown, slot.bloom);
+            if (fx_src) bloom_encode(cb, fx_src, slot.bloom, vw, vh);
+            else bloom_encode(cb, shown, slot.bloom);
             glow = slot.bloom.out();
         }
         finish(cb);
         [cb commit];
+        static const long bench_at = std::getenv("PS2_WIN_BENCH") ? std::atol(std::getenv("PS2_WIN_BENCH")) : -1;
+        static long presents = 0;
+        if (presents++ == bench_at && picture) {
+            [cb waitUntilCompleted];
+            win_bench(slot, picture, shown, vw, vh, src.height, shown == slot.fx_out);
+        }
         // Published after the commit: the display link's pass, committed later, runs after this frame on the queue. A picture no tick took yet is dropped.
         std::lock_guard<std::mutex> mail(g->mail_mutex);
         if (g->mail_full) g->dropped.fetch_add(1);

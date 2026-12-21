@@ -133,7 +133,12 @@ Measuring traps:
   is removed (DVFS): not for sub-ms claims (#128, #129, #237).
 - Timing runs never use `--frames-dir` (it turns off the threads). Game runs do not print upload or draw-call totals:
   record a capture (`PS2_GS_RECORD=from,path,60`) and replay it with `--hw-game` (#229).
-- Window-pass cost: `lut-check --time N`; GPUStart/End per queued command buffer counts waits (#252).
+- Window-pass cost: `lut-check --time N`; GPUStart/End per queued command buffer counts waits (#252). In a game run,
+  `PS2_WIN_BENCH=<present>` times each window-side stage alone on that frame's picture at the window's sizes (weave,
+  MetalFX, bloom, the window pass with each effect off in turn), back to back with the clock up (#349): stage spans from
+  windowed runs move with the clock and overlap the game's command buffers. `PS2_WIN_BENCH_DUMP=<file>` writes that
+  frame's window pass as raw BGRA; the frame gate never sees the window side, so builds are compared with `cmp` of these
+  dumps (sync pipelines, same state and present).
 - "1x at scale" metric: aligned sxs blocks uniform plus horizontal run lengths on dumped PPMs, with a small C++ tool
   (no numpy/PIL in the scratchpad; `sips` converts PPM to PNG) (#152).
 - Flare table: `PS2_TRACE_DOWNLOADS=bytes`, parse every 64x8 psm 0 download; "light texels" are defined in #156.
@@ -364,10 +369,12 @@ Measuring traps:
   buffer a recent vblank displayed (`hwdraw::vblank`, from the capture in gs-replay) keep 8 bits per channel; GS
   memory's layout does not change.
 
-### Presentation (#61, #87, #112, #115, #154, #246, #252, #253)
+### Presentation (#61, #87, #112, #115, #154, #246, #252, #253, #349)
 
 - The window and dumps show the PCRTC read-out of the targets (`present`, `hwdraw::page_target`), weave (field mode),
-  MetalFX and the fit with the menu overlay on one command buffer, then publish the picture (`Backend::mail`).
+  MetalFX and the fit with the menu overlay on one command buffer, then publish the picture (`Backend::mail`). MetalFX
+  reads the read-out itself; only a field woven with the previous one goes through `fx_in` (#349: the weave without a
+  field to blend was a full copy).
 - A `CAMetalDisplayLink` thread draws the newest picture at each tick and never waits (skips are counted). No ticks for
   250 ms means the window is hidden and `present` returns at once. One picture waits (`Backend::mail`); a newer one
   replaces it and counts as dropped.
@@ -381,7 +388,9 @@ Measuring traps:
   contrast (#333: S-curve on luma, `a = (c - 1) * 1.4`, colour scaled by f(l)/l and held under 1, 0 and 1 fixed; 0.065 ms of GPU at 1080p with or without it), sharpen, vignette, grain, CRT. They run after read-out, so dumps, gs-replay and the frame gate never see them. With
   nothing set the pass is plain `fit_fs`.
 - Bloom (#332, `--bloom`, off by default): `present` makes the glow once per game frame, only while it is on, from the
-  picture the window will show (after #329's downscale): `bloom_pre_fs` (threshold 0.82 in linear light with a soft knee,
+  picture the window will show (after #329's downscale), or with MetalFX from MetalFX's input at the size of its output
+  (#349: same glow levels, 0.45 -> 0.16 ms at 2.5x and 3.25x on a 3024x1701 area; 3.4 % of pixels differ, by 1-2, max 14,
+  in the glow round white text, accepted by the user): `bloom_pre_fs` (threshold 0.82 in linear light with a soft knee,
   taken down by area to 1/4), two 13-tap dual-filter downsamples (1/8, 1/16), two tent-filter mixes back up, into
   RGBA16Float targets in the slot (`Slot::bloom`), published with the picture (`Shown::bloom`). `fit_fx_fs` adds it in
   linear light after sharpen and before the LUT. +0.17-0.20 ms GPU at 1080p, all five passes and the window pass. The
