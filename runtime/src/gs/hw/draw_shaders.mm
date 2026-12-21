@@ -971,6 +971,13 @@ inline uint load_at(LoadOut in, constant Load &l, device const uint *buf) {
 }
 fragment float4 fs_load_color(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return unpack_unorm4x8_to_float(load_at(in, l, buf)); }
 fragment uint4 fs_load_uint(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]]) { return uint4(load_at(in, l, buf), 0u, 0u, 1u); }
+// (#346) Pages a host upload wrote in part, loaded back into the colour target that owned them while GS memory still owes them its pixels (Draws::Owed): the bits set in `keep`
+// stay as the target has them, the others are GS memory's. RGBA8Unorm read as float and packed again is the same byte.
+fragment float4 fs_load_keep(LoadOut in [[stage_in]], constant Load &l [[buffer(0)]], device const uint *buf [[buffer(1)]], device const uint *keep [[buffer(2)]],
+                             float4 old [[color(0)]]) {
+    const uint k = load_at(in, l, keep);
+    return unpack_unorm4x8_to_float((load_at(in, l, buf) & ~k) | (pack_float_to_unorm4x8(old) & k));
+}
 // The colour-tile loop's atlas (#90, #302): every slot starts as the scratch target's first 64 x 32 GS pixels are. A triangle over the atlas; each pixel reads the scratch pixel
 // at its position within its slot (`slot`: a slot's size in pixels). RGBA8Unorm read as float and written back is the same byte (the blit it replaces copied the bytes).
 fragment float4 fs_atlas_fill(LoadOut in [[stage_in]], texture2d<float> src [[texture(0)]], constant uint2 &slot [[buffer(0)]]) { return src.read(uint2(in.position.xy) % slot); }

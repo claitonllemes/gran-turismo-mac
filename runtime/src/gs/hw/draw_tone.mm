@@ -93,6 +93,7 @@ bool tone_pal_check(std::uint64_t tex0, std::uint64_t texclut) {
     if (cpsm != 0 && cpsm != PSMCT32) return false;
     const Draws::ClutPlan &P = clut_plan(tex0, texclut);
     if (P.n != 256) return false;
+    settle_owed_entries(P.a, P.n, 4);  // (#346)
     const std::uint8_t *mem = memory();
     bool seen[256] = {};
     for (std::uint32_t i = 0; i < 256; ++i) {
@@ -133,6 +134,7 @@ bool tone_prove() {
     bool loaded = false, strips = false;
     std::unordered_map<std::uint32_t, int> written;  // scene pixels the strips wrote (x | y << 16)
     int bx0 = 1 << 20, by0 = 1 << 20, bx1 = -1, by1 = -1;
+    if (D.owed_all.any()) settle_owed(PageSet(D.owed_all));  // (#346) the proof reads texels anywhere in GS memory
     const std::uint8_t *mem = memory();
     bool first = true;
     for (const Tone::Item &it : K.items) {

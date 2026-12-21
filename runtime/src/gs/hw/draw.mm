@@ -192,6 +192,21 @@ bool start(const Options &o) {
                 }
             }
             {
+                // (#346) Owed pages loaded back into their owner, alone and in a draw pass with a depth attachment. Without them a host upload over part of an owned page
+                // writes it back first, as before.
+                MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+                pd.vertexFunction = vs;
+                pd.fragmentFunction = [d->lib newFunctionWithName:@"fs_load_keep"];
+                pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                pd.label = @"fs_load_keep";
+                d->load_keep_pso = pd.fragmentFunction ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                pd.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                d->load_keep_pso_d = d->load_keep_pso ? [d->device newRenderPipelineStateWithDescriptor:pd error:&error] : nil;
+                if (!d->load_keep_pso || !d->load_keep_pso_d)
+                    std::fprintf(stderr, "[hw] owed page load pipeline: %s (uploads over owned pages are written back first)\n",
+                                 error ? error.localizedDescription.UTF8String : "no function");
+            }
+            {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
                 pd.vertexFunction = vs;
                 pd.fragmentFunction = [d->lib newFunctionWithName:names[2]];
@@ -872,6 +887,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     settle("vblank");
     g->atlas.tid = 0, g->atlas.target = nullptr, g->atlas.slot_valid = false;  // the targets may be dropped below: the next frame's loop starts over
     submit(false);
+    settle_owed_done();  // (#346) debts whose copy is done (none waited for)
     if (g_trace_waits) g_wait_per_frame.push_back({g_wait_frame_ms, g_wait_frame_n}), g_wait_frame_ms = 0, g_wait_frame_n = 0;
     g->cur.no = g->frame_no++;
     if ((g->frame_no & 255u) == 0) {
@@ -915,6 +931,11 @@ bool page_target(std::uint32_t page, PageTarget &out) {
     tone_end();
     ++g->epoch;
     settle("present");
+    if (g->owed_all.test(page)) {
+        PageSet one;
+        one.set(page);
+        settle_owed(one);  // (#346) the read-out reads it from GS memory
+    }
     const Target *t = g->owner[page % kPages];
     if (!t || t->depth || !t->tex) return false;
     out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1, t->bottom};
@@ -944,6 +965,7 @@ void transfer(const State &s, std::uint64_t dir) {
     if (dir == 1 || dir == 2) {
         // Reads of pages a target owns: a real run needs them from the GPU (local copies #83, downloads #84).
         const PageSet src = hwpages::transfer_pages(spsm, sbp, sbw, ssax, ssay, rrw, rrh);
+        settle_owed(src);  // (#346) read from GS memory by the CPU
         bool from = false;
         src.each([&](std::uint32_t p) { from = from || D.owner[p]; });
         if (dir == 1) ++T.t_downloads, T.t_downloads_from += from;
@@ -970,6 +992,11 @@ void transfer(const State &s, std::uint64_t dir) {
             if (dsax + rrw <= dbw * 64u && X1 > X0 && Y1 > Y0) partial = dst.without(hwpages::pages_of(dpsm, dbp, dbw, X0, Y0, X1 - 1, Y1 - 1));
             // (#314) A host upload in the owner's layout is the owner's to take on the GPU: no write-back, no wait.
             if (dir == 0) kept = upload_to_owners(partial, dbp, dbw, dpsm, dsax, dsay, rrw, rrh), partial.remove(kept);
+            // (#346) Pages GS memory already owes bits to take this transfer's bits (nothing to write back: no target owns them), and a host upload over part of a CT32 / CT24
+            // owner's pages puts their write-back off instead of waiting for it.
+            owed_write(dst, dbp, dbw, dpsm, dsax, dsay, rrw, rrh);
+            partial.remove(D.owed_all);
+            if (dir == 0) partial.remove(owe_pages(partial, dbp, dbw, dpsm, dsax, dsay, rrw, rrh));
             D.why_read = "transfer destination";
             static const bool dbg = std::getenv("PS2_HW_STALE") != nullptr;
             if (dbg) {
@@ -987,7 +1014,7 @@ void transfer(const State &s, std::uint64_t dir) {
             }
             write_back(partial, Back::Read);
         }
-        const bool over = memory_write(dst.without(kept)) != 0;
+        const bool over = memory_write(dst.without(kept), D.options.cpu_off) != 0;
         if (dir == 0) ++T.t_uploads, T.t_upload_pages += dst.count(), T.t_uploads_over += over;
         else T.t_copy_pages += dst.count(), T.t_copies_over += over;
     }
@@ -1009,6 +1036,7 @@ void memory_loaded() {
     ++g->epoch;
     Draws &D = *g;
     settle("memory");
+    owed_forget();
     D.atlas.tid = 0, D.atlas.target = nullptr, D.atlas.slot_valid = false;
     D.dl_src = PageSet{}, D.dl_pieces.clear();
     D.ups.clear(), D.up_rects.clear(), D.up_blocks.clear();  // the uploads' pixels are gone with the memory they were in
@@ -1305,6 +1333,11 @@ int finish() {
                 stderr,
                 "[hw] host uploads over part of an owned page taken by the owner on the GPU (#314): %llu (%llu pages, %llu rectangles), %llu before all their pixels came\n",
                 u(T.t_up_gpu), u(T.t_up_gpu_pages), u(T.t_up_gpu_rects), u(T.t_up_early));
+        if (T.b_owed)
+            std::fprintf(stderr,
+                         "[hw] host uploads over part of an owned page copied on the GPU instead of written back (#346): %llu (%llu pages); %llu pages loaded back keeping the "
+                         "owner's pixels, %llu taken by a draw, %llu debts settled into GS memory\n",
+                         u(T.b_owed), u(T.b_owed_pages), u(T.b_owed_kept), u(T.b_owed_dropped), u(T.b_owed_settled));
         std::fprintf(
             stderr,
             "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",

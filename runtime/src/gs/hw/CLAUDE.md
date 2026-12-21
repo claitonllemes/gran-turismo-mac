@@ -27,6 +27,7 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
 - Nothing per primitive may allocate or touch kilobytes (~17-20k primitives per race frame): hazards go straight into
   `def_w` / `def_r` / `def_cw` with `rect_hits` / `rect_mark`, never a `BlockSet` per draw; counters use integer keys.
 - The CPU rasteriser is out of game runs: CPU work that reads GS memory writes back what it needs first (`Back::Read`).
+  A new reader of GS memory also settles the debts on what it reads (`settle_owed*`, #346).
 - A texture is made once per key and never written again; texture keys use page versions, never a per-draw hash.
 - A state save writes every page back first, so a state is 1x GS memory and loads at any scale and renderer.
 - Overlapping two-variant (AFAIL) primitives stay pass then fail per primitive; only primitives sharing no sample pair.

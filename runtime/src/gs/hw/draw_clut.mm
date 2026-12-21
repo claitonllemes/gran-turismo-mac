@@ -323,6 +323,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         }
         for (auto &[o, pages] : by) seed(*o, pages, true);
     }
+    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u);  // (#346) entries read from GS memory
     z24_to_memory(P.pages);
     bool from = false;
     // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.

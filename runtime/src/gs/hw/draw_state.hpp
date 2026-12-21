@@ -486,6 +486,8 @@ struct Totals {
     std::uint64_t b_drained = 0, b_own_queue = 0, b_waited_writer = 0, b_writer_ns = 0, b_own_ns = 0, b_copies = 0, b_copy_bytes = 0, b_from_copy = 0, b_copy_waited = 0,
                   b_dl_deferred = 0,
                   b_dl_waited = 0;  // write-backs that waited for all recorded work, that read on their own queue, and of those that waited for the writer (#105)
+    // (#346) Host uploads over part of an owned page whose write-back was put off (pages), owner reloads that kept its pixels, debts settled by a read, ended by a draw.
+    std::uint64_t b_owed = 0, b_owed_pages = 0, b_owed_kept = 0, b_owed_settled = 0, b_owed_dropped = 0;
     std::uint64_t b_px = 0, b_exact = 0, b_near = 0, b_far = 0, b_z_px = 0, b_z_exact = 0, b_z_near = 0, b_z_far = 0;
     int b_worst = 0;
     // --hw-check-targets: GS memory compared page by page with a shadow copy at every event (draw, transfer, vblank). Pages the reference changed, the ones no event marked
@@ -677,6 +679,7 @@ struct Draws {
     std::uint64_t clut_gen = 0;
     id<MTLRenderPipelineState> snap_pso = nil;
     id<MTLRenderPipelineState> load_pso_d = nil, conv_pso_d = nil;  // the colour kinds inside a draw pass that has a depth attachment (#86)
+    id<MTLRenderPipelineState> load_keep_pso = nil, load_keep_pso_d = nil;  // (#346) fs_load_keep, without and with a depth attachment
     id<MTLRenderPipelineState> load_pso_z = nil, conv_pso_z = nil;  // the depth kind inside a draw pass (a colour attachment with no write)
     id<MTLTexture> hint_depth = nil, hint_color = nil;  // the depth attachment of the draw being prepared, so that its page loads join its pass
     id<MTLRenderPipelineState> conv_pso[3] = {nil, nil, nil};  // converting pages from another target (#81), by attachment like load_pso
@@ -820,6 +823,31 @@ struct Draws {
     id<MTLBuffer> dl_buf = nil;
     std::uint64_t dl_seq = 0;
     std::vector<std::uint8_t> dl_save;  // GS memory's pages while the copy stands in for them
+    // (#346) A host upload that writes part of a page a CT32 / CT24 colour target owns does not wait for the target's pixels to come back first (GT4's prize-car screens upload
+    // their 640x446 PSMT4 background over the CT32 scene at 0x1A40 every frame, five pages in part: the wait for the frame before made the frame period CPU + GPU, and with the
+    // GPU idle a fifth of each frame macOS kept its clock low, 40-54 fps at each car entry). The pages are copied from the target on the GPU in order with the frame (`buf`) and
+    // GS memory owes them the bits no upload wrote since (`cover`: per word of each page, the bits uploads wrote). The owner reloading such a page keeps its own pixels for
+    // the owed bits (fs_load_keep), a draw into the page ends the debt, and any other read of the page from GS memory settles it first: a wait for the copy, then its bits.
+    struct Owed {
+        bool live = false;
+        std::uint32_t tid = 0, bp = 0, bw = 0, psm = 0, tw = 0, th = 0;  // the owner when the upload came, and its texture's size
+        id<MTLTexture> tex = nil;
+        double sx = 1.0, sy = 1.0;
+        PageSet pages;
+        std::uint64_t seq = 0;  // the frame command buffer that holds the copy
+        id<MTLBuffer> buf = nil;
+        struct Piece {
+            std::uint32_t x0, y0, x1, y1, X0, Y0, W, H, page;  // GS pixels of the owner (inclusive), their rectangle in its texture, the page
+            std::size_t at;  // in `buf`
+        };
+        std::vector<Piece> pieces;
+        std::vector<std::uint32_t> cover;  // 2048 words per page, at slot[page] * 2048
+        std::int16_t slot[kPages];  // -1: not owed here
+        Owed() { std::fill(std::begin(slot), std::end(slot), std::int16_t{-1}); }
+    };
+    static constexpr int kOwedMax = 4;
+    Owed owed[kOwedMax];
+    PageSet owed_all;  // the pages of the live debts
     // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored; kept only with PS2_HW_ETIME=1 (#283)
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> traffic;
     std::uint64_t brk[6] =
@@ -1121,12 +1149,12 @@ void stale_rect(const Target &t, const DrawnRect &box);
 // The pages of `pages` that hold a stale block (a tall view newer than GS memory) among those the w x h pixels of a texture read at (psm, lvtbp[n], lvtbw[n]), halved for each
 // of its levels 0..mxl.
 PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
-std::uint64_t memory_write(const PageSet &pages);
+std::uint64_t memory_write(const PageSet &pages, bool owed_done = false);
 bool keeps_no_high_byte(const Target *t);
 void check_stale(const PageSet &pages, const char *what, const Target *self = nullptr);
 void z24_to_memory(const PageSet &pages, bool all = false);
 void load_pages(Target &t, const PageSet &all, bool count = true);
-void load_rects(Target &t, const PixRect *rects, std::size_t n, id<MTLTexture> with_depth, id<MTLTexture> with_color);
+void load_rects(Target &t, const PixRect *rects, std::size_t n, id<MTLTexture> with_depth, id<MTLTexture> with_color, bool keep = false);
 PageSet upload_to_owners(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw,
                          std::uint32_t rrh);
 void apply_uploads(bool early);
@@ -1134,6 +1162,17 @@ void ensure(Target &t, const PageSet &touched);
 std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size);
 std::uint32_t memory_value(const Target &t, std::uint32_t texel);
 std::uint32_t write_back(const PageSet &want, Back why);
+// (#346) Draws::Owed: put off the write-back of `partial` for a host upload (the pages taken, all of one owner), add a GS memory write's bits to the debts it lands on, settle
+// the debts on `pages` (a read of them from GS memory follows), settle those whose copy is done (no wait), end the debts on pages a target draws, and forget them all (memory
+// replaced).
+PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
+void owed_write(const PageSet &dst, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
+void settle_owed(const PageSet &pages);
+void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes);
+void settle_owed_rect(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1);
+void settle_owed_done();
+void owed_drawn(const PageSet &pages);
+void owed_forget();
 void drop_targets();
 std::uint32_t src_kind(const Target &t);
 SrcUniforms src_of(const Target &t);

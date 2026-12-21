@@ -173,7 +173,8 @@ std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t 
     if (newest != s.seen) {
         s.seen = newest;
         s.drawn = false;
-        s.pages.each([&](std::uint32_t p) { s.drawn = s.drawn || D.owner[p]; });
+        // (#346) A page GS memory owes bits to is versioned by its serial too: its hash would not be its content's (settling it bumps the serial).
+        s.pages.each([&](std::uint32_t p) { s.drawn = s.drawn || D.owner[p] || D.owed_all.test(p); });
         if (s.drawn) {
             s.version = mix(0x5E41A1ull, newest);
             ++D.totals.v_serials;
@@ -604,6 +605,20 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     }
     // GS memory has every page the texture reads: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
     const auto from_memory = [&] {
+        // (#346) Decoded from GS memory: the bits it owes there that the draw's UVs reach come first (GT4's prize-car background, uploaded over part of the scene's pages, is
+        // a 1024 x 512 texture whose rows below the upload no draw reads). A mipmapped texture, or UVs over the whole extent, settle every debt on its pages.
+        if (D.owed_all.intersects(tp)) {
+            long xs[2][2], ys[2][2];
+            int nx = 0, ny = 0;
+            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) settle_owed(tp);
+            else {
+                pl.by_uv = true;  // the next primitives' UVs are checked too: no run
+                for (int i = 0; i < nx; ++i)
+                    for (int j = 0; j < ny; ++j)
+                        settle_owed_rect(c.tpsm, c.tbp, c.tbw, static_cast<std::uint32_t>(xs[i][0]), static_cast<std::uint32_t>(ys[j][0]), static_cast<std::uint32_t>(xs[i][1]),
+                                         static_cast<std::uint32_t>(ys[j][1]));
+            }
+        }
         if (idx && tall_clut_wanted(color)) clut_from_tall_views();
         pl.clut_drawn = idx && plan_clut(c, pl, color, zt);
         pl.tsrc = pl.clut_drawn ? 1u : 0u;

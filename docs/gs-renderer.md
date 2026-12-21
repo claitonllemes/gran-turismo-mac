@@ -164,7 +164,7 @@ Measuring traps:
 - Cold archive: when `hwdraw::pipelines_cached()` is false, `run_window` starts the renderer (minutes of ubershader
   compile) on its own thread before emulation and shows a wait card through the overlay; closing early loses it.
 
-### GS memory model: targets and pages (#80, #84, #88, #97, #101, #105, #113, #256, #314)
+### GS memory model: targets and pages (#80, #84, #88, #97, #101, #105, #113, #256, #314, #346)
 
 - GS memory is 512 pages of 8 KiB (`pages.hpp`). Each target has the pages it covers and holds (`valid`); each page
   has an owner (the target a GPU draw last wrote it in, or GS memory) and a write serial. A GPU draw takes its pages
@@ -189,9 +189,21 @@ Measuring traps:
   reaches GS memory (`hwdraw::upload_done`, or the next entry point) those rectangles are loaded into the target
   (`load_rects`, in the open pass when it is on the target). Unlike #114's merge, nothing is partial, so readers
   need no special case. Other formats (T8/T4 over a CT32 target, CT32 over a Z target) and targets over 64 pages
-  still write back and wait: GT4's full-width buffers' old memory receives textures, and kept, those textures were
+  are not taken (over a CT32 / CT24 colour target the write-back is put off instead, #346, below): GT4's full-width buffers' old memory receives textures, and kept, those textures were
   read through the target and the race's draws left their runs; its 640x2048 view at 0x3E80 cost +0.8 ms of GPU per
   frame at 3.25x (a pass over its 2080x6656 texture per upload) to save 0.3 ms of waits.
+- Write-backs put off for host uploads (#346, `Draws::Owed`, `owe_pages`): an upload over part of the pages one CT32
+  or CT24 colour target owns (not tall) copies them from the target into a buffer on the GPU (a blit in the open
+  frame command buffer) instead of writing them back with a wait, and GS memory owes the bits the upload did not
+  write (`cover`, one mask per 32-bit word). Later transfers add their bits (`owed_write`). The owner loads such a
+  page back keeping its own pixels where bits are owed (`fs_load_keep`, framebuffer fetch); a draw on the page ends
+  the debt (`owed_drawn`); every other reader settles it first (`settle_owed`: wait for the copy, merge it into GS
+  memory): write-backs, transfer sources, the read-out, other targets' loads, CLUT entries only where an entry's
+  bits are owed (`settle_owed_entries`), textures only where the draw's UVs reach owed bits (`settle_owed_rect`,
+  no run). Vblank settles debts whose copy is done, a state load forgets them; up to 4 at once, then it writes back.
+  Owed pages are versioned by serial, not by a content hash. GT4's prize-car screens upload a 640x446 PSMT4
+  background over the CT32 scene at 0x1A40 every frame: its five partial pages were a wait per frame (60/s), which
+  turned the frame into CPU + GPU and kept the GPU clock low on entry (40-54 fps); now no wait (frames identical).
 - Tall views (#318; `Target::tall`, taller than GS memory: GT4's three 640x2048 views, whose first 64x32 is the
   colour-tile loop's palette scratch, and where the host uploads its textures and palettes) do take uploads, with a
   pass over the rectangles' area only. What reads such a view goes through GS memory, never the view's texture (read
