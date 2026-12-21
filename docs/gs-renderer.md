@@ -112,6 +112,13 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 
 Lessons from the epic #63 follow-ups (#119-#256). Headless runs, states and menu paths: `docs/testing.md`.
 
+- Slow seconds with the GPU not saturated: look for a CPU wait per frame before any GPU or clock theory. In the speed
+  line the slow seconds are the ones whose `readback/s` is close to the fps (#339: 30 fps at `readback 30/s`; #346: `rb
+  40-60/s` in exactly the seconds under 57 fps, 0 in every fast one). Compare the slow and the fast seconds of one log
+  column by column first, then find why the readback happens (`PS2_HW_STALE=1` headless from a state). The fix was to
+  remove the wait (#351), not to shorten it (#345 queue split) or to make the GPU faster (#347-#350 cut 3.3 ms of GS
+  work and left the dips). "The settled GPU clock leaves no slack" was never tested without the wait; the user said
+  from the start it was not the GPU. When the user doubts a hypothesis, test the opposite first.
 - Slow scene or 1x patches at scale: compare `PS2_HW_STALE=1` across captures first. Draws left to the CPU path cause
   both fps drops and 1x blocks (#256 License FAIL, #121 Tsukuba false page owner, #119 car select).
 - "Pages from another target" passes may be ZTST ALWAYS + ZMSK no-op Z draws (#119).
@@ -421,8 +428,9 @@ Measuring traps:
 
 - More early commits or command buffers in flight (#107): no GPU gain. Commits only at pass breaks (#109) was judged
   by GPU busy and dropped; re-measured on fragment spans it is kept (#298). Early commits as a whole were then turned
-  off (#350): with the GS frames on a queue of their own (#345) they no longer help the render thread, and they let
-  the GPU clock settle with no slack. A higher threshold (160) settled as low as 40 in a race.
+  off (#350): with the GS frames on a queue of their own (#345) they no longer help the render thread, and they were
+  thought to let the GPU clock settle with no slack (never tested: the dips came from a per-frame write-back, #351;
+  whether the switch is still worth its slower headless runs is open). A higher threshold (160) settled as low as 40 in a race.
 - Merging host uploads into the owner of a partly written page (#114): correct, but cost more than it saved; code
   removed in #234.
 - Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.
