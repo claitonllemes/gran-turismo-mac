@@ -128,9 +128,9 @@ void batch_why(const Draws::Batch &B, id<MTLTexture> color, std::int32_t ox, std
                id<MTLTexture> tex, id<MTLRenderPipelineState> pso, id<MTLDepthStencilState> ds, std::uint32_t per, double mgx, double mgy, std::uint32_t sx, std::uint32_t sy,
                std::uint32_t sw, std::uint32_t sh, const TexPlan &plan, const DrawUniforms &va, bool pair, id<MTLRenderPipelineState> pso2, id<MTLDepthStencilState> ds2,
                const DrawUniforms &v2) {
-    static const char *const kDraw[37] = {"sx",   "sy",   "tw",   "th",    "ofx",   "ofy",  "zmul", "fogcol", "aref", "fix",     "fbmsk",  "scanmsk", "zmax",
-                                          "texw", "texh", "minu", "maxu",  "minv",  "maxv", "mx",   "my",     "prim", "fpsm",    "atst",   "abcd",    "tfx",
-                                          "wms",  "wmt",  "ztst", "flags", "blend", "mip",  "mipk", "sox",    "soy",  "dimx_lo", "dimx_hi"};
+    static const char *const kDraw[39] = {"sx",   "sy",   "tw",   "th",    "ofx",   "ofy",  "zmul", "fogcol", "aref", "fix",     "fbmsk",   "scanmsk", "zmax",
+                                          "texw", "texh", "minu", "maxu",  "minv",  "maxv", "mx",   "my",     "prim", "fpsm",    "atst",    "abcd",    "tfx",
+                                          "wms",  "wmt",  "ztst", "flags", "blend", "mip",  "mipk", "sox",    "soy",  "dimx_lo", "dimx_hi", "cdx",     "cdy"};
     static const char *const kView[13] = {"tbp", "tbw", "tpsm", "cpsm", "csa", "ta0", "ta1", "aem", "tsrc", "clut_addr", "dx", "dy", "?"};
     std::vector<std::string> d;
     if (B.color != color || B.ox != ox || B.oy != oy || B.vw != vw || B.vh != vh) d.push_back("colour target");
@@ -620,6 +620,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                        kept(drawn.y0 + dv, drawn.y1 + dv, c.wmt, c.th, c.minv, c.maxv);
             }
         }
+        if (!copy && (D.accum.cdx || D.accum.cdy)) ++D.accum.uncopied;  // (#347) an averaging read that is not a copy is drawn unmoved
 
         // `how`: which pipelines draw the primitive. Auto is the configured mode: the specialised pipeline when it is ready, else the ubershader (async); the specialised one built on
         // this thread (sync); the ubershader only (uber).
@@ -678,6 +679,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u) |
                           (snap0 ? kFlagSnap0 : 0u) | (copy ? kFlagCopy : 0u);
                 v.blend = k.bop | (k.bsf << 2) | (k.bdf << 4);
+                v.cdx = copy ? D.accum.cdx : 0, v.cdy = copy ? D.accum.cdy : 0;
                 // Joins the pending batch when everything the draw call binds is the same; else the batch is recorded and this primitive starts the next (#91).
                 Draws::Batch &B = D.batch;
                 id<MTLDepthStencilState> ds = depth ? depth_state(depth_compare(c.ztst), var.zwrite) : nil;

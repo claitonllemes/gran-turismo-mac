@@ -559,22 +559,39 @@ void et_report() {
         for (const auto &t : s.top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
         std::fprintf(stderr, "\n");
     }
-    // The three slowest in full: every encoder with its start, vertex span, fragment span and the idle time before it, all in ms from the frame's first sample.
-    for (std::size_t i = 0; i < slow.size() && i < 3; ++i) {
-        const auto it = D.et.frames.find(slow[i].no);
-        if (it == D.et.frames.end()) continue;
+    // Every encoder of a frame with its start, vertex span, fragment span and the idle time before it, all in ms from the frame's first sample.
+    const auto full = [&](std::uint64_t no) {
+        const auto it = D.et.frames.find(no);
+        if (it == D.et.frames.end()) return;
         std::vector<const Draws::ETime::Rec *> recs;
         std::uint64_t first = ~0ull;
         for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
         std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[0] < b->t[0]; });
-        std::fprintf(stderr, "[hw]   frame %llu in full: start, vertex ms, fragment start, fragment ms, end, idle before (all ms from the first sample)\n",
-                     static_cast<unsigned long long>(slow[i].no));
+        std::uint64_t draws = 0;
+        for (const Draws::FrameRec &f : D.frame_recs)
+            if (f.no == no) draws = f.draws;
+        std::fprintf(stderr, "[hw]   frame %llu in full (%llu draws): start, vertex ms, fragment start, fragment ms, end, idle before (all ms from the first sample)\n",
+                     static_cast<unsigned long long>(no), static_cast<unsigned long long>(draws));
         std::uint64_t end = first;
         for (const Draws::ETime::Rec *r : recs) {
             const auto ms = [&](std::uint64_t a, std::uint64_t b) { return b > a ? static_cast<double>(b - a) * ms_per_tick : 0.0; };
             std::fprintf(stderr, "[hw]     %7.2f  v %6.2f  f@%7.2f %6.2f  end %7.2f  idle %6.2f  %s\n", ms(first, r->t[0]), ms(r->t[0], r->t[1]), ms(first, r->t[2]),
                          ms(r->t[2], r->t[3]), ms(first, r->t[3]), ms(end, r->t[0]), r->key.c_str());
             end = std::max(end, r->t[3]);
+        }
+    };
+    for (std::size_t i = 0; i < slow.size() && i < 3; ++i) full(slow[i].no);
+    // (#347) PS2_HW_ETIME_FULL=a-b,c: these frames in full as well, to set a screen's entry frames next to a steady one.
+    if (const char *e = std::getenv("PS2_HW_ETIME_FULL")) {
+        for (const char *p = e; *p;) {
+            char *q = nullptr;
+            const std::uint64_t a = std::strtoull(p, &q, 10);
+            std::uint64_t b = a;
+            if (q == p) break;
+            if (*q == '-') p = q + 1, b = std::strtoull(p, &q, 10);
+            for (std::uint64_t no = a; no <= b && no < a + 64; ++no) full(no);
+            p = *q == ',' ? q + 1 : q;
+            if (q == p && *p) break;
         }
     }
 }
@@ -650,6 +667,12 @@ void waits_report() {
         std::sort(ms.begin(), ms.end());
         if (!ms.empty()) std::fprintf(stderr, "[waits]   wait ms per frame: p50 %.2f p90 %.2f max %.2f\n", ms[ms.size() / 2], ms[ms.size() * 9 / 10], ms.back());
     }
+    if (g->accum.on)
+        std::fprintf(
+            stderr,
+            "[hw] jittered supersampling (#347): %llu renders not drawn (%llu primitives), %llu averaging reads moved (%llu primitives not a copy, drawn unmoved), %llu skipped renders lost\n",
+            static_cast<unsigned long long>(g->accum.renders), static_cast<unsigned long long>(g->accum.skipped), static_cast<unsigned long long>(g->accum.reads),
+            static_cast<unsigned long long>(g->accum.uncopied), static_cast<unsigned long long>(g->accum.lost));
     // PS2_HW_ETIME=1 in a game run (#108): the per-encoder table of the frames drawn, as gs-replay prints it (`gs-replay --hw-game` matches the game's GPU time since #117).
     if (g->et.on) {
         settle("exit");

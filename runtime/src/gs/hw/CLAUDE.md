@@ -12,8 +12,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
   `draw_atlas.mm` atlas schedule; `draw_textures.mm` texture planning; `draw_clut.mm` CLUTs; `draw_texdump.mm`
   texture dump; `draw_targets.mm` target table, page loads, conversions, write-backs; `draw_frame.mm` command
   buffers, encoders, `stage_alloc`, reports; `draw_pipelines.mm` pipelines and archive; `draw_tone.mm` colour-tile
-  loop; `draw_shaders.mm` MSL; `metal.mm` presents; `replace.mm` replacements; `proto*.mm` the `gs-replay --metal`
-  prototype (#56), shared state in `proto_state.hpp`.
+  loop; `draw_accum.mm` GT4's jittered supersampling drawn once; `draw_shaders.mm` MSL; `metal.mm` presents;
+  `replace.mm` replacements; `proto*.mm` the `gs-replay --metal` prototype (#56), shared state in `proto_state.hpp`.
 
 ## Invariants
 
@@ -31,6 +31,8 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
 - A state save writes every page back first, so a state is 1x GS memory and loads at any scale and renderer.
 - Overlapping two-variant (AFAIL) primitives stay pass then fail per primitive; only primitives sharing no sample pair.
 - GT4-specific shortcuts (colour-tile loop, Z-less ZBUF decode) must prove themselves against raster.cpp's rules.
+  One that departs from the GS picture by the user's choice (jittered supersampling drawn once, #347) stays out of
+  checked runs and 1x, and keeps a switch to draw the GS's way.
 - Window pass effects run after read-out: dumps, gs-replay and the frame gate never see them.
 
 ## Before optimising

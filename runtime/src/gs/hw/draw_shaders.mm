@@ -65,6 +65,7 @@ struct Draw {
     int mipk;     // TEX1.K, signed, in sixteenths
     uint sox, soy;   // where the draw's target starts in the texture it renders into (a slot of the scratch atlas, #90; 0 otherwise): the fragment position minus this is the target pixel
     uint dimx_lo, dimx_hi;   // DIMX when DTHE is set on a CT16 frame, else 0 (#130): rows 0-1 and 2-3, a signed 3-bit value per pixel of the 4 x 4 matrix
+    int cdx, cdy;            // a 1:1 copy (kFlagCopy) reads the source this many target pixels away (#347: GT4's jittered renders read from one), else 0
 };
 
 constant uint kFlagIip = 1u << 0, kFlagFge = 1u << 1, kFlagAbe = 1u << 2, kFlagPabe = 1u << 3, kFlagColclamp = 1u << 4, kFlagAte = 1u << 5, kFlagFailDraw = 1u << 6,
@@ -477,7 +478,7 @@ inline int4 direct_sample(float u, float v, constant Draw &d, St s, thread const
 // buffer pass at 2.5x).
 inline int4 copy_texel(float2 pos, constant Draw &d, thread const Mem &m) {
     constant Src &c = m.w->src[0];
-    const int2 q = int2(pos) - int2(int(d.sox), int(d.soy)) - int2(c.ox, c.oy);
+    const int2 q = int2(pos) - int2(int(d.sox), int(d.soy)) - int2(c.ox, c.oy) + int2(d.cdx, d.cdy);
     return int4(rgba_bytes(texel_of(m, src_texel(m, 0u, uint2(clamp(q, int2(0), int2(int(c.w) - 1, int(c.h) - 1)))))));
 }
 

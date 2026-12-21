@@ -24,7 +24,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   snapshots, `plan_clut`. `draw_texdump.mm`: the texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
   `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
-  loop pass. `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
+  loop pass. `draw_accum.mm`: GT4's jittered supersampling drawn once (#347). `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
   `gs-replay --metal` prototype (#56) and colour LUT loop check: `proto_record.mm` records on the GS thread,
   `proto_shader.mm`, `proto_pipelines.mm`, `proto_schedule.mm`, `proto_encode.mm` draw the recorded frames, `proto.mm`
   times and checks them; what they share is in `proto_state.hpp` (#293).
@@ -83,7 +83,9 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   reproducible (ubershader and specialised pipeline differ by a few bits); dumps for `cmp` and the frame gate use
   `sync`. `compare` draws everything twice (~20 min for six captures).
 - Game-run diagnostics: `PS2_HW_ETIME=1` per-encoder GPU table and attachment traffic per pass key at exit (#94,
-  #108, #283; the "charged" column includes waiting, read fragment spans for cost), and the fill table by frame
+  #108, #283; the "charged" column includes waiting, read fragment spans for cost; `PS2_HW_ETIME_FULL=a-b,c` prints
+  those frames' encoders in full besides the three slowest, #347: fragment spans overlap and follow the GPU clock,
+  so compare the union of the encoders' spans per frame across runs at the same clock), and the fill table by frame
   buffer with its framebuffer-fetch draws by first reason (#300). Draw-pass rows name their GS buffer and the loads,
   conversions or tone strips that joined the pass; "shared" splits overlapping spans among the encoders running, so it
   adds up (the sum of fragment spans counts overlap twice: a small pass waiting beside a scene pass gets a long span) (#301); `PS2_HW_WAITS=1` drawing-thread
@@ -315,6 +317,24 @@ Measuring traps:
   a render pass only if that pipeline fails to build), and conversions outside it share one pass (`tail_conv_add`).
 - A draw with ZTE, ZTST ALWAYS and ZMSK decodes as one without Z (`decode`, #119): GT4 points ZBUF at the frame that
   way and each such draw used to pull the frame's pages into the Z target.
+
+### GT4's jittered supersampling (#347)
+
+- On the prize-car (and showroom) screens GT4 renders its 3D scene into 118 several times a frame, XYOFFSET moved by
+  up to 7/16 of a pixel each time, and averages the renders into 0D2 with rows of in-place sprites blending
+  (Cs - Cd) * FIX + Cd, FIX 0x80 / k for render k (a group of 2, then one of 4). A render is a backdrop copy, a Z clear
+  and the scene. At the scale this was most of those screens' GS work: car-1 entry 8.5 ms of GS running time per frame
+  at 3.25x against 5.7 on the steady screen, the excess all in the scene passes (the entry draws a 3D set behind the car).
+- Above 2x in game runs (`Draws::Accum`, `accum_take`, raw registers only, no decode per primitive) render 1 of a group
+  is drawn and renders 2..N are not; the row that averages render k is a 1:1 copy (`kFlagCopy`) that reads render 1
+  `DrawUniforms::cdx, cdy` target pixels away: the XYOFFSET difference rounded to whole target pixels. A render
+  k + 1 is recognised by its first draw into the scene buffer being one of render 1's draws before its first triangle
+  (TEX0, primitive type, FRAME mask, TEST); anything else ends the group and draws as the GS does.
+- Departs from the GS picture, so checked runs and 1x never take it: the backdrop is averaged over the moved reads too
+  (under half a GS pixel of blur), the jitter is kept to a target pixel, and detail finer than a target pixel is
+  sampled once. Car-1 at 3.25x against every render drawn: mean difference 0.7 per channel, 0.65 % of pixels over 8
+  (rendering only render 1 with no moved reads: 1.2 %, visibly harder edges). `PS2_HW_ALL_RENDERS=1` draws every
+  render, kept to compare with the game's own picture. Numbers: #347.
 
 ### Shading at the internal scale (#60, #71, #96, #126, #130, #131, #145, #156, #161)
 

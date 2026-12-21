@@ -28,6 +28,9 @@ bool start(const Options &o) {
         std::memset(d->batch.clut, 0, sizeof d->batch.clut);  // left uninitialised by Batch (only a range of it is written per batch): what the GPU gets stays deterministic
         d->options = o;
         d->base_y = o.scale_y;
+        // (#347) GT4's jittered supersampling drawn once and read at the jitter offsets, above 2x in game runs (not with PS2_HW_CPU's reference rasteriser).
+        // PS2_HW_ALL_RENDERS=1 draws every render as the GS does, to compare against the game's own picture.
+        d->accum.on = !o.check && o.cpu_off && o.scale_x >= 2.0 && o.scale_y >= 2.0 && !std::getenv("PS2_HW_ALL_RENDERS");
         d->device = hwmetal::device();
         // (#339) The frame command buffers get a queue of their own. On the window passes' queue a frame buffer's completion reached the CPU ~13 ms after the GPU ended it
         // while the GPU was nearly idle (one write-back per frame waits for it: 30 fps), though a buffer on the write-back queue below completes in 0.25 ms. PS2_HW_SHARED_QUEUE=1
@@ -339,6 +342,7 @@ bool before(const State &st, const Vertex *v, int count) {
     checkpoint();
     if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
     g->drew = false;
+    if (accum_take(st) == Accum::Take::Skip) return true;
     if (tone_take(&st, v, count, 0, 0)) return true;
     if (draw_fast(v, count)) return true;
     const bool taken = draw_metal(decode(st), st.clut, v, count);

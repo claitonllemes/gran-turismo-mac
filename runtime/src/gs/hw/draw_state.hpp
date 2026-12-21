@@ -61,8 +61,9 @@ struct DrawUniforms {
     std::int32_t mipk;
     std::uint32_t sox, soy;
     std::uint32_t dimx_lo, dimx_hi;
+    std::int32_t cdx, cdy;  // a 1:1 copy (kFlagCopy) reads the source this many target pixels away (#347), else 0
 };
-static_assert(sizeof(DrawUniforms) == 148);
+static_assert(sizeof(DrawUniforms) == 156);
 
 // The MSL's Src and View (#81, #82): where a draw's texels and CLUT come from.
 struct SrcUniforms {
@@ -936,6 +937,24 @@ struct Draws {
         std::uint64_t runs = 0, done = 0, passes = 0, rejects = 0, breaks = 0, replayed = 0, lost = 0, events = 0;
         std::map<std::string, std::uint64_t> why;  // proofs that failed, by reason
     } tone;
+    // GT4's jittered supersampling above 2x (#347, draw_accum.mm): render 1 of a group is drawn, renders 2..N are not and their averaging sprites read render 1 moved.
+    struct Accum {
+        enum class Take { Draw, Skip };
+        enum class Phase { Idle, Await, Skip } phase = Phase::Idle;
+        bool on = false;
+        std::uint32_t t = ~0u, f = ~0u;  // the scene's buffer and the averaged one (FBP, pages) of the last group
+        std::uint32_t first_t = ~0u;  // the buffer whose draws since the last averaging of it (or since vblank) are a render's
+        std::uint64_t frame = ~0ull;  // the frame the tracking was last reset in
+        std::uint64_t pre[4] = {}, sig[4] = {};  // keys of the draws before the first triangle: of the render being drawn, of the group's render 1
+        int npre = 0, nsig = 0, k = 0;
+        bool have_k = false;  // a triangle into first_t since the last averaging sprite (its XYOFFSET is ok_x, ok_y)
+        int ok_x = 0, ok_y = 0, o1_x = 0, o1_y = 0;
+        bool step = false;  // the last draw was an averaging sprite: the next ones of its row (same source, buffer and FIX) are the same step
+        std::uint32_t step_src = 0, step_f = 0, step_fix = 0;
+        int step_dx = 0, step_dy = 0;  // the step's move, sixteenths of a GS pixel
+        int cdx = 0, cdy = 0;  // the primitive being drawn: an averaging sprite's read, in target pixels (DrawUniforms::cdx, cdy when it is a copy)
+        std::uint64_t renders = 0, reads = 0, skipped = 0, lost = 0, uncopied = 0;
+    } accum;
     std::vector<std::function<void()>> deferred;  // work that records GPU work, in stream order
     BlockSet def_w, def_r, def_cw;  // what the deferred work writes and reads (blocks); def_cw: pages converted into def_cw_tex
     id<MTLTexture> def_cw_tex = nil;
@@ -1171,6 +1190,10 @@ id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit
 Draws::Seen &note_key(const PipeKey &k);
 id<MTLRenderPipelineState> specialised(Draws::Seen &s, bool block);
 void prebuild();
+
+// Defined in draw_accum.mm. Skip: a primitive of a render the group does not draw. An averaging sprite's read is left in Accum::cdx, cdy.
+Draws::Accum::Take accum_take(const State &st);
+using Accum = Draws::Accum;
 
 // Defined in draw_tone.mm.
 void tone_end(bool drop = false);
