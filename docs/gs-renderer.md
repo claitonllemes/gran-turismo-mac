@@ -410,6 +410,10 @@ Measuring traps:
   write): exact, and depth-attachment breaks drop from 5.5-7.6 to 1.0-1.2 per frame, but scene-pass fragment time is
   unchanged at 2.5x and 0.02-0.10 ms lower at 5x, GPU busy unchanged. Most colour-only scene passes start after another
   colour target, not after a Z draw; opening those with the last depth too saved no passes.
+- Cutting pass breaks on the prize-car screen (#348): after #347 it has 12.2 draw passes per frame, a chain of
+  full-screen copies where each pass reads the one before. Only the 2 depth-attachment breaks (backdrop copy into 118,
+  then its Z clear) could go. A run that split every pass after its first batch (+92 breaks per frame) priced a break
+  at ~11 us at 3.25x and ~6 us at 5x, so those 2 would save under 0.02 ms: not cut.
 - The sample grid snap through `interpolate_at_offset` (from the pixel's upper-left corner, full precision) instead of
   quad derivatives (#299): no fragment-time gain at 2.5x, and 1 ulp off the derivative form, so not bit-exact.
 - Anti-aliasing (#239, #238): FXAA (~0.3 ms, small gain, softens detail) and 3.25x supersampled to 1080p were recorded
