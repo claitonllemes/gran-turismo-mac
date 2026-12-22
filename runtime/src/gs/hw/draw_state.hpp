@@ -651,6 +651,7 @@ struct Draws {
         id<MTLTexture> tex = nil;
         std::uint32_t bp = 0, bw = 0, kind = 0;
         std::int32_t ox = 0, oy = 0;  // as Src::ox / oy: negative for a slot of the scratch atlas (the source's pixel (0, 0) is at (-ox, -oy) in the texture)
+        bool tall = false;  // (#356) the texture of a tall view (Target::tall): see clut_from_tall_views
     };
     struct ClutEntry {
         int src = -1;  // -1: v is the value

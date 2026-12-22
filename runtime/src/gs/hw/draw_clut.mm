@@ -118,43 +118,42 @@ void clut_from_state() {
     ++D.clut_gen;
 }
 
-// (#318) CLUT entries that are pointers into a target taller than GS memory (GT4's 640 x 2048 views, which keep host uploads) become the values GS memory has: a page holding an
-// entry's block that the view has newer than GS memory is written back first (`synced` after). A draw reading such a palette then decodes the texture with it, as when no target
-// owns the palette's pages; through the pointers the same texture came out a few levels off. Returns whether any entry changed.
+// (#318) The CLUT entries the draw reads that are pointers into a target taller than GS memory (GT4's 640 x 2048 views, which keep host uploads) become the values GS memory has: a
+// page holding such an entry's block that the view has newer than GS memory is written back first (`synced` after). A draw reading such a palette then decodes the texture with it, as
+// when no target owns the palette's pages; through the pointers the same texture came out a few levels off. Returns whether any entry changed.
+// (#356) Entries the draw does not read never ask for a write-back, which waits for the GPU: they become values too where GS memory has them already, else they stay pointers until a
+// draw reads them, a load replaces them, or before_write copies them out. A pointer whose page is no longer the view's stays one: GS memory may have changed since the load, the view's
+// texture has not (before_write).
 bool clut_from_tall_views(const Cfg &c) {
     Draws &D = *g;
-    std::vector<std::uint8_t> tall(D.clut_srcs.size(), 0);
-    each_target([&](Target &t) {
-        if (!t.tall) return;
-        for (std::size_t s = 0; s < D.clut_srcs.size(); ++s)
-            if (t.tex == D.clut_srcs[s].tex) tall[s] = 1;
-    });
+    if (std::none_of(D.clut_srcs.begin(), D.clut_srcs.end(), [](const Draws::ClutSrc &s) { return s.tall; })) return false;
+    const auto in_view = [&](const Draws::ClutEntry &e) {
+        if (e.src < 0) return false;
+        const Draws::ClutSrc &s = D.clut_srcs[static_cast<std::size_t>(e.src)];
+        const Target *o = s.tall ? D.owner[(e.v >> 13) % kPages] : nullptr;
+        return o && o->tex == s.tex;
+    };
+    const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
+    const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, hi = lo + (eight ? 255u : 15u);
     // Only the entries' own blocks matter: a page is written back when one of them is newer in the view than in GS memory.
     PageSet held;
     bool any = false;
-    for (const Draws::ClutEntry &e : D.clut)
-        if (e.src >= 0 && tall[static_cast<std::size_t>(e.src)]) {
-            any = true;
-            if (D.stale.test(e.v >> 8)) held.set((e.v >> 13) % kPages);
-        }
+    std::uint32_t first = 0, last = 0, n = 0;
+    for (std::uint32_t i = lo; i <= hi; ++i) {
+        const Draws::ClutEntry &e = D.clut[i];
+        if (!in_view(e)) continue;
+        any = true;
+        if (!D.stale.test(e.v >> 8)) continue;
+        held.set((e.v >> 13) % kPages);
+        if (!n++) first = i;
+        last = i;
+    }
     if (!any) return false;
-    if (held.any()) {
+    if (n) {
         static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
-        if (log) {
-            // Which entries ask for the write-back, against the ones the draw reads (#355).
-            const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
-            const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, hi = lo + (eight ? 255u : 15u);
-            std::uint32_t first = 0, last = 0, n = 0, read = 0;
-            for (std::uint32_t i = 0; i < 512; ++i) {
-                const Draws::ClutEntry &e = D.clut[i];
-                if (e.src < 0 || !tall[static_cast<std::size_t>(e.src)] || !D.stale.test(e.v >> 8)) continue;
-                if (!n++) first = i;
-                last = i;
-                read += i >= lo && i <= hi;
-            }
-            std::fprintf(stderr, "[hw] palette in a tall view, frame %llu draw %llu: psm %02X csa %u reads entries %u-%u; %u stale entries, first %u last %u, %u of them read\n",
-                         static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws), c.tpsm, c.csa, lo, hi, n, first, last, read);
-        }
+        if (log)
+            std::fprintf(stderr, "[hw] palette in a tall view, frame %llu draw %llu: psm %02X csa %u reads entries %u-%u; %u of them stale, first %u last %u\n",
+                         static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws), c.tpsm, c.csa, lo, hi, n, first, last);
         g->why_read = "palette in a tall view";
         write_back(held, Back::Read);
         g->why_read = "";
@@ -162,7 +161,7 @@ bool clut_from_tall_views(const Cfg &c) {
     const std::uint8_t *mem = memory();
     for (std::uint32_t i = 0; i < 512; ++i) {
         Draws::ClutEntry &e = D.clut[i];
-        if (e.src < 0 || !tall[static_cast<std::size_t>(e.src)]) continue;
+        if (!in_view(e) || ((i < lo || i > hi) && D.stale.test(e.v >> 8))) continue;
         std::uint32_t v;
         if (e.half) {
             std::uint16_t h;
@@ -408,7 +407,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         } else {
             ++o->clut_reads;
             at = find_src(o->tex, 0, 0);
-            if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({o->tex, o->bp, o->bw, kind});
+            if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({o->tex, o->bp, o->bw, kind, 0, 0, o->tall});
         }
         c = {at, a, half, rgb};
     }

@@ -97,7 +97,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `PS2_HW_BATCHES=1` why batches break (#237);
   `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256),
   settles of the pages #346 owes (pages, owner, who asked, ms waited), and for a palette in a tall view the entries
-  the draw reads against the stale ones that ask for the write-back (#355);
+  the draw reads and which of them are stale and ask for the write-back (#355, #356);
   `PS2_HW_COMPARE=<frame>` (+ `PS2_HW_CPU=1`, 1x, `PS2_HW_COMPARE_LOG=1`) owned pages against CPU memory;
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
   `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
@@ -222,14 +222,16 @@ Measuring traps:
   colour-tile loop's palette scratch, and where the host uploads its textures and palettes) do take uploads, with a
   pass over the rectangles' area only. What reads such a view goes through GS memory, never the view's texture (read
   through it, a texture came out a few levels off): a texture is decoded from GS memory, a CLUT entry that points
-  into the view becomes the value GS memory has (`clut_from_tall_views`). `Draws::stale` is the block set (256-byte
-  blocks) where a view is newer than GS memory: a draw marks its rectangle, an upload the view took (loaded whole
-  blocks) and a write-back clear it, a page that came from another target is stale whole. A reader writes a page back
-  only when a block it reads is stale (`stale_pages_of`: texture and mip blocks; a palette's entries), so one wait
-  per frame on the Times Square straight (the palette scratch's page, read by textures at 0x300D and 0x3047, which
-  the host uploaded there) became none. Pages are written back whole. The loop's atlas draws and every draw without
-  a rectangle mark whole pages. Needs `load_rects` and `record_conv` to drop a depth attachment smaller than the
-  target: its pass area is cut to it (a 640x448 scene depth buffer lost the rectangles below y 448, #318).
+  into the view becomes the value GS memory has (`clut_from_tall_views`), but only an entry the draw reads asks for a
+  write-back: a stale one it does not read stays a pointer (#356; those cost Tokyo a wait per frame for 3 s).
+  `Draws::stale` is the block set (256-byte blocks) where a view is newer than GS memory: a draw marks its rectangle,
+  an upload the view took (loaded whole blocks) and a write-back clear it, a page that came from another target is
+  stale whole. A reader writes a page back only when a block it reads is stale (`stale_pages_of`: texture and mip
+  blocks; a palette's entries), so one wait per frame on the Times Square straight (the palette scratch's page, read
+  by textures at 0x300D and 0x3047, which the host uploaded there) became none. Pages are written back whole. The
+  loop's atlas draws and every draw without a rectangle mark whole pages. Needs `load_rects` and `record_conv` to drop
+  a depth attachment smaller than the target: its pass area is cut to it (a 640x448 scene depth buffer lost the
+  rectangles below y 448, #318).
 - A transfer's pages are counted to the block (#314, `transfer_pages` uses `pages_exact`): with a base inside a
   page, `pages_of`'s next page was written back for nothing.
 - Z24 targets are Depth32Float and do not keep the byte above 24 bits, which GT4 reads back. Z24-owned pages count as
