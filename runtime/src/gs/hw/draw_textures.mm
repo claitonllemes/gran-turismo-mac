@@ -606,12 +606,14 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
     // GS memory has every page the texture reads: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
     const auto from_memory = [&] {
         // (#346) Decoded from GS memory: the bits it owes there that the draw's UVs reach come first (GT4's prize-car background, uploaded over part of the scene's pages, is
-        // a 1024 x 512 texture whose rows below the upload no draw reads). A mipmapped texture, or UVs over the whole extent, settle every debt on its pages.
+        // a 1024 x 512 texture whose rows below the upload no draw reads). A mipmapped texture, or UVs over the whole extent, read every texel of each level: the debts are
+        // settled by those (#358: a race's 128 x 32 PSMT4 texture, uploaded whole, shares its page with bits still owed that it does not read).
         if (D.owed_all.intersects(tp)) {
             long xs[2][2], ys[2][2];
             int nx = 0, ny = 0;
-            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) settle_owed(tp, "texture decode");
-            else {
+            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) {
+                for (std::uint32_t n = 0; n <= c.mxl; ++n) settle_owed_rect(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
+            } else {
                 pl.by_uv = true;  // the next primitives' UVs are checked too: no run
                 for (int i = 0; i < nx; ++i)
                     for (int j = 0; j < ny; ++j)

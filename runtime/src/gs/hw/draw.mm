@@ -997,7 +997,8 @@ void transfer(const State &s, std::uint64_t dir) {
             // owner's pages puts their write-back off instead of waiting for it.
             owed_write(dst, dbp, dbw, dpsm, dsax, dsay, rrw, rrh);
             partial.remove(D.owed_all);
-            if (dir == 0) partial.remove(owe_pages(partial, dbp, dbw, dpsm, dsax, dsay, rrw, rrh));
+            if (dir == 0)  // one debt per owner (#358)
+                for (PageSet got; (got = owe_pages(partial, dbp, dbw, dpsm, dsax, dsay, rrw, rrh)).any();) partial.remove(got);
             D.why_read = "transfer destination";
             static const bool dbg = std::getenv("PS2_HW_STALE") != nullptr;
             if (dbg) {
@@ -1144,13 +1145,11 @@ void download_resolve_begin() {
     for (std::size_t i = 0; i < D.dl_pieces.size(); ++i) std::memcpy(D.dl_save.data() + i * 8192, mem + static_cast<std::size_t>(D.dl_pieces[i].page) * 8192, 8192);
     const std::uint8_t *base = static_cast<const std::uint8_t *>(D.dl_buf.contents);
     const double sx = D.options.scale_x, sy = D.options.scale_y;
-    Target as;  // memory_value reads the format only
     for (const Draws::DlPiece &c : D.dl_pieces) {
-        as.depth = c.depth, as.psm = c.psm;
         const std::uint32_t *px = reinterpret_cast<const std::uint32_t *>(base + c.at);
         for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
             const std::uint32_t *row = px + static_cast<std::size_t>(back_at(y, sy, c.th) - c.Y0) * c.W;
-            for (std::uint32_t x = c.x0; x <= c.x1; ++x) write_pixel(c.ct24 ? PSMCT32 : c.psm, c.bp, c.bw, x, y, memory_value(as, row[back_at(x, sx, c.tw) - c.X0]));
+            for (std::uint32_t x = c.x0; x <= c.x1; ++x) write_pixel(c.ct24 ? PSMCT32 : c.psm, c.bp, c.bw, x, y, memory_value(c.depth, c.psm, row[back_at(x, sx, c.tw) - c.X0]));
         }
     }
 }

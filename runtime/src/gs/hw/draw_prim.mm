@@ -90,6 +90,22 @@ static Rect sprite_cells(const Cfg &c, const Vertex *v, const Rect &r) {
                 std::min(ceil16(std::max(y0, y1)) - 1, r.y1)};
 }
 
+// (#358) A sprite about to write every bit of whole pages, whatever they hold (GT4 clears its 64 x 64 light targets that way each frame, after textures took their pages): the
+// bits GS memory owes there are never read, so those debts end before the pages are loaded, with no wait. Z24 leaves the byte above its 24 bits to GS memory, which a debt of
+// another format still owes (owed_overwritten).
+static void overwrites_owed(const Cfg &c, const Rect &cells) {
+    if (c.prim != 6 || c.tme || c.abe || c.date || (c.ate && c.atst != 1) || c.scanmsk >= 2 || (c.zte && c.ztst != 1) || !c.fbw || cells.empty()) return;
+    const auto whole = [&](std::uint32_t psm, std::uint32_t bp) {
+        std::uint32_t pw, ph;
+        page_dims(psm, pw, ph);
+        const std::uint32_t X0 = (static_cast<std::uint32_t>(cells.x0) + pw - 1) / pw * pw, Y0 = (static_cast<std::uint32_t>(cells.y0) + ph - 1) / ph * ph,
+                            X1 = std::min(static_cast<std::uint32_t>(cells.x1) + 1, c.fbw * 64u) / pw * pw, Y1 = (static_cast<std::uint32_t>(cells.y1) + 1) / ph * ph;
+        return X1 > X0 && Y1 > Y0 ? hwpages::pages_of(psm, bp, c.fbw, X0, Y0, X1 - 1, Y1 - 1) : PageSet{};
+    };
+    if (!c.fbmsk && (c.fpsm == PSMCT32 || c.fpsm == PSMCT16)) owed_overwritten(whole(c.fpsm, c.fbp), false);
+    if (c.zte && !c.zmsk && c.zpsm == PSMZ24) owed_overwritten(whole(c.zpsm, c.zbp), true);
+}
+
 // The pages a draw left to the CPU renderer can write (its frame and, with a Z write, its Z buffer over the rectangle): GS memory's again (#80).
 void cpu_draw(const State &st, const Vertex *v, int count) {
     const Cfg c = decode(st);
@@ -272,6 +288,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             return hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1),
                                      static_cast<std::uint32_t>(r_margin.y1));
         };
+        if (D.owed_all.any() && !rt.strip && !rt.atlas) overwrites_owed(c, c.prim == 6 ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1});
         ensure(color, tight ? pages_m(c.fpsm, c.fbp) : color_pages);
         D.defer_ctx = false;
         if (rt.init) atlas_init(color);

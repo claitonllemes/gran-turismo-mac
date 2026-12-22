@@ -338,7 +338,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         }
         for (auto &[o, pages] : by) seed(*o, pages, true);
     }
-    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u, "palette load");  // (#346) entries read from GS memory
+    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u, "palette load", true);  // (#346) entries read from GS memory
     z24_to_memory(P.pages);
     bool from = false;
     // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.
@@ -378,6 +378,15 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         }
         T.x_z24_clut += z24;
         o = page_o && !z24 ? page_o : nullptr;
+        if (const Draws::Owed *k = !page_o && D.owed_all.test(p) ? owed_entry(a, half ? 2u : 4u) : nullptr) {
+            // (#358) GS memory owes it: a pointer into the texture that has it, as for a page the target still owns (before_write copies it out before a draw writes there).
+            // GT4's races load a few 16-entry palettes at a time as 256 entries, and the rest of the load, which no draw reads, runs into owed bits.
+            from = true;
+            int at = find_src(k->tex, 0, 0);
+            if (at < 0) at = static_cast<int>(D.clut_srcs.size()), D.clut_srcs.push_back({k->tex, k->bp, k->bw, k->kind, 0, 0});
+            c = {at, a, half, rgb};
+            continue;
+        }
         if (!o) {
             // The value GS memory has, as read_pixel reads it at this address (16 bits for CT16 / CT16S, 24 for CT24, else 32).
             std::uint32_t v;

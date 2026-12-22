@@ -834,8 +834,8 @@ struct Draws {
     // GS memory owes them the bits no upload wrote since (`cover`: per word of each page, the bits uploads wrote). The owner reloading such a page keeps its own pixels for
     // the owed bits (fs_load_keep), a draw into the page ends the debt, and any other read of the page from GS memory settles it first: a wait for the copy, then its bits.
     struct Owed {
-        bool live = false;
-        std::uint32_t tid = 0, bp = 0, bw = 0, psm = 0, tw = 0, th = 0;  // the owner when the upload came, and its texture's size
+        bool live = false, depth = false;  // depth: the owner is a depth target
+        std::uint32_t tid = 0, bp = 0, bw = 0, psm = 0, kind = 0, tw = 0, th = 0;  // the owner when the upload came (kind: src_kind), and its texture's size
         id<MTLTexture> tex = nil;
         double sx = 1.0, sy = 1.0;
         PageSet pages;
@@ -850,7 +850,7 @@ struct Draws {
         std::int16_t slot[kPages];  // -1: not owed here
         Owed() { std::fill(std::begin(slot), std::end(slot), std::int16_t{-1}); }
     };
-    static constexpr int kOwedMax = 4;
+    static constexpr int kOwedMax = 8;
     Owed owed[kOwedMax];
     PageSet owed_all;  // the pages of the live debts
     // (#92) pass label, size and attachment kind -> passes, bytes loaded + stored; kept only with PS2_HW_ETIME=1 (#283)
@@ -1169,7 +1169,7 @@ PageSet upload_to_owners(const PageSet &partial, std::uint32_t dbp, std::uint32_
 void apply_uploads(bool early);
 void ensure(Target &t, const PageSet &touched);
 std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size);
-std::uint32_t memory_value(const Target &t, std::uint32_t texel);
+std::uint32_t memory_value(bool depth, std::uint32_t psm, std::uint32_t texel);
 std::uint32_t write_back(const PageSet &want, Back why);
 // (#346) Draws::Owed: put off the write-back of `partial` for a host upload (the pages taken, all of one owner), add a GS memory write's bits to the debts it lands on, settle
 // the debts on `pages` (a read of them from GS memory follows), settle those whose copy is done (no wait), end the debts on pages a target draws, and forget them all (memory
@@ -1177,10 +1177,12 @@ std::uint32_t write_back(const PageSet &want, Back why);
 PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
 void owed_write(const PageSet &dst, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
 void settle_owed(const PageSet &pages, const char *who);
-void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who);
+const Draws::Owed *owed_entry(std::uint32_t a, std::uint32_t bytes);
+void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who, bool pointers = false);
 void settle_owed_rect(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1);
 void settle_owed_done();
 void owed_drawn(const PageSet &pages);
+void owed_overwritten(const PageSet &pages, bool z24);
 void owed_forget();
 void drop_targets();
 std::uint32_t src_kind(const Target &t);

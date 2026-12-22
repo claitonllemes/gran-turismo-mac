@@ -349,6 +349,9 @@ bool cover_bits(Draws::Owed &o, std::uint32_t dbp, std::uint32_t dbw, std::uint3
     return true;
 }
 
+// The owners whose write-back can be put off: CT32 and CT24 colour targets, and (#358) CT16 and Z24 ones, whose pages GT4's races reuse for textures and palettes.
+bool owable(const Target &t) { return t.depth ? t.psm == PSMZ24 : t.psm == PSMCT32 || t.psm == PSMCT24 || t.psm == PSMCT16; }
+
 void owed_union() {
     Draws &D = *g;
     D.owed_all = PageSet{};
@@ -393,10 +396,13 @@ bool settle_one(Draws::Owed &o, const char *who, bool no_wait = false) {
         o.pages.each([&](std::uint32_t p) {
             if (list.size() < 90) list += " " + std::to_string(p);
         });
-        std::fprintf(stderr, "[hw] settle for a CPU read, frame %llu draw %llu: %u pages%s (%s), owed by a colour target bp %X bw %u psm %02X, waited %.2f ms\n",
-                     static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(T.draws), o.pages.count(), list.c_str(), who, o.bp, o.bw, o.psm, ms);
+        std::fprintf(stderr, "[hw] settle for a CPU read, frame %llu draw %llu: %u pages%s (%s), owed by a %s target bp %X bw %u psm %02X, waited %.2f ms\n",
+                     static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(T.draws), o.pages.count(), list.c_str(), who, o.depth ? "depth" : "colour", o.bp,
+                     o.bw, o.psm, ms);
     }
     const std::uint8_t *base = static_cast<const std::uint8_t *>(o.buf.contents);
+    // Written as write_back writes them: a CT32 or CT24 owner's texel is GS memory's whole word; a Z24 one's leaves the byte above its 24 bits, which GS memory has.
+    const std::uint32_t psm = o.psm == PSMCT24 ? PSMCT32 : o.psm, bits = psm == PSMCT32 ? ~0u : psm == PSMCT16 ? 0xFFFFu : 0xFFFFFFu;
     for (const Draws::Owed::Piece &c : o.pieces) {
         const int s = o.slot[c.page];
         if (s < 0) continue;  // ended by a draw since
@@ -405,11 +411,11 @@ bool settle_one(Draws::Owed &o, const char *who, bool no_wait = false) {
         for (std::uint32_t y = c.y0; y <= c.y1; ++y) {
             const std::uint32_t *row = src + static_cast<std::size_t>(back_at(y, o.sy, o.th) - c.Y0) * c.W;
             for (std::uint32_t x = c.x0; x <= c.x1; ++x) {
-                const std::uint32_t m = cv[(pixel_address(o.psm, o.bp, o.bw, x, y) >> 2) & 2047u];
+                // The uploads' bits of this pixel, shifted down to its own (a CT16 pixel is half a word).
+                const std::uint32_t a = pixel_address(o.psm, o.bp, o.bw, x, y), m = cv[(a >> 2) & 2047u] >> ((a & 3u) * 8u) | ~bits;
                 if (m == ~0u) continue;
-                // A CT32 or CT24 owner's texel is GS memory's whole word (memory_value), written as write_back writes it.
-                const std::uint32_t mem = read_pixel(PSMCT32, o.bp, o.bw, x, y), texel = row[back_at(x, o.sx, o.tw) - c.X0];
-                write_pixel(PSMCT32, o.bp, o.bw, x, y, (mem & m) | (texel & ~m));
+                const std::uint32_t mem = read_pixel(psm, o.bp, o.bw, x, y), val = memory_value(o.depth, o.psm, row[back_at(x, o.sx, o.tw) - c.X0]);
+                write_pixel(psm, o.bp, o.bw, x, y, (mem & m) | (val & ~m));
             }
         }
     }
@@ -421,7 +427,7 @@ bool settle_one(Draws::Owed &o, const char *who, bool no_wait = false) {
 
 }  // namespace
 
-// At TRXDIR of a host upload, before its pixels reach GS memory: the pages of `partial` (written in part) that one CT32 or CT24 colour target owns, newer than GS memory, are
+// At TRXDIR of a host upload, before its pixels reach GS memory: the pages of `partial` (written in part) that one target owns (owable), newer than GS memory, are
 // copied from it on the GPU instead of written back with a wait. Returns the pages taken; the caller writes the rest back and gives them all to GS memory (memory_write).
 PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh) {
     Draws &D = *g;
@@ -431,7 +437,7 @@ PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, 
     PageSet mine;
     partial.each([&](std::uint32_t p) {
         Target *o = D.owner[p];
-        if (!o || D.synced.test(p) || o->depth || o->tall || !o->tex || (o->psm != PSMCT32 && o->psm != PSMCT24)) return;
+        if (!o || D.synced.test(p) || o->tall || !o->tex || !owable(*o)) return;
         if (!t) t = o;
         if (o == t) mine.set(p);
     });
@@ -470,7 +476,7 @@ PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, 
               destinationBytesPerRow:c.W * 4
             destinationBytesPerImage:static_cast<NSUInteger>(c.W) * c.H * 4];
     o->live = true;
-    o->tid = t->id, o->tex = t->tex, o->bp = t->bp, o->bw = t->bw, o->psm = t->psm, o->tw = tw, o->th = th, o->sx = sx, o->sy = sy;
+    o->tid = t->id, o->depth = t->depth, o->tex = t->tex, o->bp = t->bp, o->bw = t->bw, o->psm = t->psm, o->kind = src_kind(*t), o->tw = tw, o->th = th, o->sx = sx, o->sy = sy;
     o->seq = D.cb_seq;
     o->pages = got;
     std::int16_t k = 0;
@@ -498,19 +504,27 @@ void settle_owed(const PageSet &pages, const char *who) {
         if (o.live && o.pages.intersects(pages)) settle_one(o, who);
 }
 
+// The debt that owes every bit of the CLUT entry at byte address `a`, when its owner's texture can be read for them (not a Z24 one, which has no byte above its 24 bits).
+const Draws::Owed *owed_entry(std::uint32_t a, std::uint32_t bytes) {
+    const std::uint32_t p = (a >> 13) % kPages, m = (bytes == 4 ? ~0u : 0xFFFFu) << ((a & 3u) * 8u);
+    for (const Draws::Owed &o : g->owed)
+        if (o.live && o.slot[p] >= 0) return !o.depth && !(o.cover[static_cast<std::size_t>(o.slot[p]) * 2048u + ((a >> 2) & 2047u)] & m) ? &o : nullptr;
+    return nullptr;
+}
+
 // Before CLUT entries (`bytes` each, at the byte addresses `a`) are read from GS memory: a debt is settled only when an entry on a page no target holds is not all bits a
-// transfer wrote since (GT4 uploads the background's palette into the pages its upload owes).
-void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who) {
+// transfer wrote since (GT4 uploads the background's palette into the pages its upload owes). `pointers`: nor for an entry the caller can point into the owner's texture.
+void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who, bool pointers) {
     Draws &D = *g;
     if (!D.owed_all.any()) return;
-    const std::uint32_t want = bytes == 4 ? ~0u : 0xFFFFu;
+    const std::uint32_t want = bytes == 4 ? ~0u : bytes == 2 ? 0xFFFFu : 0xFFu;
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::uint32_t p = (a[i] >> 13) % kPages;
         if (!D.owed_all.test(p) || D.owner[p]) continue;
         for (Draws::Owed &o : D.owed) {
             if (!o.live || o.slot[p] < 0) continue;
             const std::uint32_t m = want << ((a[i] & 3u) * 8u);
-            if ((o.cover[static_cast<std::size_t>(o.slot[p]) * 2048u + ((a[i] >> 2) & 2047u)] & m) != m) settle_one(o, who);
+            if ((o.cover[static_cast<std::size_t>(o.slot[p]) * 2048u + ((a[i] >> 2) & 2047u)] & m) != m && !(pointers && owed_entry(a[i], bytes))) settle_one(o, who);
             break;
         }
     }
@@ -560,11 +574,11 @@ void settle_owed_done() {
         if (o.live) settle_one(o, "vblank", true);
 }
 
-// A draw wrote `pages`: what it drew is the newest there, and its target holds the rest of each page (it loaded them first, keeping the owner's pixels where they were owed).
-void owed_drawn(const PageSet &pages) {
+// The debts on `pages` end without their bits; with `z24`, only those of a Z24 owner.
+static void drop_owed(const PageSet &pages, bool z24) {
     Draws &D = *g;
     for (Draws::Owed &o : D.owed) {
-        if (!o.live || !o.pages.intersects(pages)) continue;
+        if (!o.live || !o.pages.intersects(pages) || (z24 && !o.depth)) continue;
         const PageSet x = o.pages & pages;
         x.each([&](std::uint32_t p) { o.slot[p] = -1; });
         o.pages.remove(x);
@@ -572,6 +586,15 @@ void owed_drawn(const PageSet &pages) {
         if (!o.pages.any()) release(o);
     }
     owed_union();
+}
+
+// A draw wrote `pages`: what it drew is the newest there, and its target holds the rest of each page (it loaded them first, keeping the owner's pixels where they were owed).
+void owed_drawn(const PageSet &pages) { drop_owed(pages, false); }
+
+// A draw about to be recorded writes every pixel of `pages` in its target, so their owed bits are not needed (#358). `z24`: it writes 24 bits of each word, and GS memory keeps
+// the byte above them; only a Z24 owner's debt leaves that byte current there, any other is settled by the load that follows.
+void owed_overwritten(const PageSet &pages, bool z24) {
+    if (g->owed_all.intersects(pages)) drop_owed(pages, z24);
 }
 
 // Memory replaced (a state load): the debts are void.
@@ -596,12 +619,13 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     });
     if (other.any()) convert_pages(t, other);
     if (!want.any()) return;
-    // (#346) Pages GS memory owes bits to: the target that owned them (the same texture) loads them keeping its own pixels for those bits; any other needs them settled.
+    // (#346) Pages GS memory owes bits to: the target that owned them (the same texture) loads them keeping its own pixels for those bits; any other needs them settled, and
+    // so does a CT16 or Z24 owner (#358): a depth attachment has no framebuffer fetch, and the bits of a CT16 pixel are not those of its RGBA8 texel.
     PageSet keep;
     if (D.owed_all.intersects(want))
         for (Draws::Owed &o : D.owed) {
             if (!o.live || !o.pages.intersects(want)) continue;
-            if (!t.depth && o.tid == t.id && o.tex == t.tex) keep |= want & o.pages;
+            if (!t.depth && t.psm != PSMCT16 && o.tid == t.id && o.tex == t.tex) keep |= want & o.pages;
             else settle_one(o, "load into another target");
         }
     {
@@ -1012,18 +1036,18 @@ std::uint32_t back_at(std::uint32_t x, double s, std::uint32_t size) { return st
 // The value GS memory holds for a target texel, as write_pixel takes it: the inverse of target_rgba (CT24 is the whole word: the target keeps GS memory's byte above the pixel
 // as its alpha, #81, and write_back writes it with PSMCT32; CT16 packs the 5-bit values) and of load_pages's Z (Depth32Float is Z / z_div, rounded down the way after()
 // compares it; Z32 is the integer itself).
-std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
-    if (!t.depth) {
-        switch (t.psm) {
+std::uint32_t memory_value(bool depth, std::uint32_t psm, std::uint32_t texel) {
+    if (!depth) {
+        switch (psm) {
         case PSMCT16:
         case PSMCT16S: return ((texel >> 3) & 0x1Fu) | (((texel >> 11) & 0x1Fu) << 5) | (((texel >> 19) & 0x1Fu) << 10) | ((texel & 0x80000000u) ? 0x8000u : 0u);
         default: return texel;
         }
     }
-    if (t.psm == PSMZ32) return texel;
+    if (psm == PSMZ32) return texel;
     float f;
     std::memcpy(&f, &texel, 4);
-    return std::min<std::uint32_t>(z_max(t.psm), static_cast<std::uint32_t>(std::max(0.0, std::floor(static_cast<double>(f) * z_div(t.psm) + 0.001))));
+    return std::min<std::uint32_t>(z_max(psm), static_cast<std::uint32_t>(std::max(0.0, std::floor(static_cast<double>(f) * z_div(psm) + 0.001))));
 }
 
 // Writes the pages of `want` that a target owns, and that GS memory does not have yet, back into GS memory at 1x. One blit per page from the target's texture at the scale into a
@@ -1186,7 +1210,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             for (std::uint32_t x = c.x0; x <= c.x1; ++x) {
                 const std::uint32_t texel = row[back_at(x, sx, tw) - c.X0];
                 if (why != Back::Compare) {
-                    write_pixel(!t.depth && t.psm == PSMCT24 ? PSMCT32 : t.psm, t.bp, t.bw, x, y, memory_value(t, texel));
+                    write_pixel(!t.depth && t.psm == PSMCT24 ? PSMCT32 : t.psm, t.bp, t.bw, x, y, memory_value(t.depth, t.psm, texel));
                     continue;
                 }
                 // Against the CPU renderer's GS memory, with after()'s tolerances: 2 per channel (8 for CT16's 5-bit channels, alpha not for CT24), Z within 1 (512 for Z32).
@@ -1200,7 +1224,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
                     T.b_worst = std::max(T.b_worst, d);
                     page_diff += d != 0, page_far += d > (ct16 ? 8 : 2), page_worst = std::max(page_worst, d);
                 } else {
-                    const std::uint32_t ref = read_pixel(t.psm, t.bp, t.bw, x, y) & z_max(t.psm), v = memory_value(t, texel);
+                    const std::uint32_t ref = read_pixel(t.psm, t.bp, t.bw, x, y) & z_max(t.psm), v = memory_value(t.depth, t.psm, texel);
                     const std::uint32_t dz = v > ref ? v - ref : ref - v;
                     ++T.b_z_px;
                     T.b_z_exact += dz == 0, T.b_z_near += dz && dz <= (z32 ? 512u : 1u), T.b_z_far += dz > (z32 ? 512u : 1u);

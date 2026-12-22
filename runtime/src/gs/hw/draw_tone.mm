@@ -134,7 +134,6 @@ bool tone_prove() {
     bool loaded = false, strips = false;
     std::unordered_map<std::uint32_t, int> written;  // scene pixels the strips wrote (x | y << 16)
     int bx0 = 1 << 20, by0 = 1 << 20, bx1 = -1, by1 = -1;
-    if (D.owed_all.any()) settle_owed(PageSet(D.owed_all), "colour-tile proof");  // (#346) the proof reads texels anywhere in GS memory
     const std::uint8_t *mem = memory();
     bool first = true;
     for (const Tone::Item &it : K.items) {
@@ -193,6 +192,8 @@ bool tone_prove() {
                 bad = true, why = "an index texture a target owns";
                 return;
             }
+            // (#346, #358) The strips' indices are all the proof reads from GS memory: only a debt on one of them is settled.
+            if (D.owed_all.test((a >> 13) % kPages)) settle_owed_entries(&a, 1, 1, "colour-tile proof");
             const std::uint32_t raw = mem[a & (kMemorySize - 1)];
             if (entry[raw] < 0) {
                 bad = true, why = "a strip index with no CLUT entry from the scratch";
