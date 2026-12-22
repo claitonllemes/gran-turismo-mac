@@ -344,6 +344,10 @@ Measuring traps:
   between (`Draws::epoch`) redoes only what its vertices change. Not started by checked draws, region copies, tile-loop
   strips, the async ubershader, targets holding CLUT entries, textures over pages the run writes, or a texture plan
   decided by UVs (`TexPlan::by_uv`).
+  Over cells of 64x32 pixels the run has drawn (`Run::cells`, #359; ~95 % of its primitives in a race) the page checks
+  and marks are skipped too: a page's serial, owner and `synced` bit are written once per run. That holds only while
+  nothing reads them between two primitives of a run, so **a new reader of `Draws::serial`, `owner` or `synced` bumps
+  `epoch` or flushes the batch**. Tall views, and colour and Z over the same pages, keep no cells (`run_cover`).
 - Two-variant draws (AFAIL FB_ONLY / ZB_ONLY / RGB_ONLY) are one batch entry with the fail variant in `pso2` /
   `dstate2` / `v2`. Consecutive primitives that share no sample (`pair_groups`) draw pass variants in one call, then
   fail variants; overlapping ones stay pass then fail per primitive, or the order of writes changes.

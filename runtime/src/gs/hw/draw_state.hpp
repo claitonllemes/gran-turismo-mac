@@ -908,6 +908,11 @@ struct Draws {
         std::uint32_t tex_alpha = 0;
         int fetch_why = -1;  // the run's first reason for the framebuffer fetch (kFetchWhy), -1 without it; PS2_HW_ETIME only
         bool overwrites = false;  // what its draws write does not depend on what they draw over (draw_metal's overwrites_setup, #303)
+        // The cells of its rectangles so far (#359), 64 x 32 GS pixels each, a bit per column and a word per row: their pages passed draw_fast's checks and were marked drawn in
+        // this run, and nothing reads that bookkeeping before the run ends. No page is smaller, so the cells hold for every format. Left empty where a page's state can change
+        // within the run (run_cover). zseen: every Z page it tested or wrote.
+        std::uint32_t cells[64] = {};
+        PageSet zseen;
     } run;
     std::uint64_t epoch = 0;  // bumped by every hwdraw event other than a primitive the Metal path drew
     // The palette scratch atlas and the deferred strips (#90, step 3). The colour-tile loop draws, per tile, a 64x32 palette scratch (48 sprites reading the scene tile through a

@@ -80,6 +80,31 @@ Rect draw_rect(const Cfg &c, const Vertex *v, int nverts) {
     return r;
 }
 
+// The columns of a rectangle's cells (Run::cells). Scissors end at 2047, so there are 32 columns and 64 rows.
+static std::uint32_t cell_columns(const Rect &r) {
+    const std::uint32_t x0 = static_cast<std::uint32_t>(r.x0) >> 6, x1 = static_cast<std::uint32_t>(r.x1) >> 6;
+    return (~0u >> (31 - (x1 - x0))) << x0;
+}
+
+static bool run_covers(const Draws::Run &R, const Rect &r) {
+    const std::uint32_t m = cell_columns(r);
+    for (int y = r.y0 >> 5; y <= r.y1 >> 5; ++y)
+        if ((R.cells[y] & m) != m) return false;
+    return true;
+}
+
+// A primitive of the run was drawn over `r`, its pages in the run's sets already. No cells where one primitive can undo what an earlier one marked: a tall view (its page's newest
+// copy and stale blocks follow every draw, #318, #357), and colour and Z over the same pages (each draw takes them from the other target).
+static void run_cover(Draws::Run &R, const Rect &r, const PageSet &z_pages) {
+    if (R.zt) R.zseen |= z_pages;
+    if (R.color->tall || (R.zt && (R.zt->tall || R.cpages.intersects(R.zseen)))) {
+        std::memset(R.cells, 0, sizeof R.cells);
+        return;
+    }
+    const std::uint32_t m = cell_columns(r);
+    for (int y = r.y0 >> 5; y <= r.y1 >> 5; ++y) R.cells[y] |= m;
+}
+
 // The GS pixels a sprite draws, within r (#303): those whose centres lie in [min, max) on each axis. At any scale it draws their blocks of target pixels and no more (MSL
 // `vs`: at 1x its edges are the vertices, above 1x the edges of those GS pixels), the blocks a page conversion's scissor is made of.
 static Rect sprite_cells(const Cfg &c, const Vertex *v, const Rect &r) {
@@ -828,7 +853,8 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         }
         const bool more = R.live && R.setup == g_setup_generation && R.epoch == D.epoch && R.color == &color && R.zt == zt && R.atlas == rt.atlas;
         if (!more) {
-            R.cpages = PageSet{}, R.zpages = PageSet{}, R.tex = PageSet{};
+            R.cpages = PageSet{}, R.zpages = PageSet{}, R.tex = PageSet{}, R.zseen = PageSet{};
+            std::memset(R.cells, 0, sizeof R.cells);
             if (c.tme) {
                 const std::uint32_t tw = texture_extent(c.tw, c.wms, c.minu, c.maxu), th = texture_extent(c.th, c.wmt, c.minv, c.maxv);
                 for (std::uint32_t n = 0; n <= c.mxl; ++n) R.tex |= hwpages::pages_of(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
@@ -848,6 +874,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
         R.fetch_why = fetch_why;
         R.overwrites = overwrites_setup;
+        run_cover(R, r, z_pages);
     }
     return true;
 }
@@ -877,47 +904,51 @@ bool draw_fast(const Vertex *v, int count) {
     Target *zt = R.zt;
     const Rect cells = D.held_tex && R.overwrites ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1};
     if (D.held_tex && (cells.empty() || color.tex != D.held_tex)) return false;  // the full path records the held conversion first (#303)
-    // target_for would grow a target the rectangle reaches past.
-    const auto fits = [&](const Target &t) {
-        std::uint32_t pw, ph;
-        hwpages::page_dims(t.psm, pw, ph);
-        const std::uint32_t rows = static_cast<std::uint32_t>(std::max(c.scay1 + 1, r.y1 + 1));
-        return std::min<std::uint32_t>((rows + ph - 1) / ph * ph, 4096) <= t.h1;
-    };
-    if (!fits(color) || (zt && !fits(*zt))) return false;
+    // Over cells the run has drawn, none of the page checks below can fail and no mark says anything new (#359). Work waiting is checked by block, a tight sprite loads a margin.
+    const bool covered = !tight && !D.held_tex && D.deferred.empty() && run_covers(R, r);
     const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1),
                         ry1 = static_cast<std::uint32_t>(r.y1);
-    const PageSet color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
-    // Pages the run has not drawn yet are drawn the full way below (owner, the other targets' copies), unless the run's texture reads them (planned differently then).
-    const PageSet new_color = color_pages.without(R.cpages);
-    if (new_color.intersects(R.tex)) return false;
-    // schedule_pre's part that depends on the rectangle (the rest is the setup's: the texture and CLUT reads, which nothing in a run changes): writes over waiting work, pages
-    // whose newest contents are in the atlas, and for a draw into the atlas slot the slot's bounds.
-    if (R.atlas && !(tight && r.x0 >= 0 && r.y0 >= 0 && r.x1 <= 63 && r.y1 <= 31)) return false;
-    if (!D.deferred.empty()) {
-        const auto writes = [&](const BlockSet &s) {
-            return rect_hits(s, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1) || (R.zwrite && rect_hits(s, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1));
+    PageSet color_pages, new_color, z_pages;
+    if (!covered) {
+        // target_for would grow a target the rectangle reaches past.
+        const auto fits = [&](const Target &t) {
+            std::uint32_t pw, ph;
+            hwpages::page_dims(t.psm, pw, ph);
+            const std::uint32_t rows = static_cast<std::uint32_t>(std::max(c.scay1 + 1, r.y1 + 1));
+            return std::min<std::uint32_t>((rows + ph - 1) / ph * ph, 4096) <= t.h1;
         };
-        if (writes(D.def_w) || writes(D.def_r) || (color.tex == D.def_cw_tex && writes(D.def_cw))) return false;
-        if (zt && !R.zwrite && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1)) return false;
+        if (!fits(color) || (zt && !fits(*zt))) return false;
+        color_pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1);
+        // Pages the run has not drawn yet are drawn the full way below (owner, the other targets' copies), unless the run's texture reads them (planned differently then).
+        new_color = color_pages.without(R.cpages);
+        if (new_color.intersects(R.tex)) return false;
+        // schedule_pre's part that depends on the rectangle (the rest is the setup's: the texture and CLUT reads, which nothing in a run changes): writes over waiting work, pages
+        // whose newest contents are in the atlas, and for a draw into the atlas slot the slot's bounds.
+        if (R.atlas && !(tight && r.x0 >= 0 && r.y0 >= 0 && r.x1 <= 63 && r.y1 <= 31)) return false;
+        if (!D.deferred.empty()) {
+            const auto writes = [&](const BlockSet &s) {
+                return rect_hits(s, c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1) || (R.zwrite && rect_hits(s, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1));
+            };
+            if (writes(D.def_w) || writes(D.def_r) || (color.tex == D.def_cw_tex && writes(D.def_cw))) return false;
+            if (zt && !R.zwrite && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1)) return false;
+        }
+        const auto held = [&](const Target &t, std::uint32_t psm, std::uint32_t bp, const PageSet &pages) {  // ensure() would load nothing
+            const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0),
+                                                              static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1))
+                                          : pages;
+            return !(touched & t.pages).without(t.valid).any();
+        };
+        if (!held(color, c.fpsm, c.fbp, color_pages)) return false;
+        if (zt) {
+            z_pages = hwpages::pages_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
+            if ((R.zwrite && z_pages.without(R.zpages).intersects(R.tex)) || !held(*zt, c.zpsm, c.zbp, z_pages)) return false;
+        }
+        if (!R.atlas && D.atlas.dirty.any() && (color_pages.intersects(D.atlas.dirty) || (R.zwrite && z_pages.intersects(D.atlas.dirty)))) return false;
     }
-    const auto held = [&](const Target &t, std::uint32_t psm, std::uint32_t bp, const PageSet &pages) {  // ensure() would load nothing
-        const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0),
-                                                          static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1))
-                                      : pages;
-        return !(touched & t.pages).without(t.valid).any();
-    };
-    if (!held(color, c.fpsm, c.fbp, color_pages)) return false;
-    PageSet z_pages;
-    if (zt) {
-        z_pages = hwpages::pages_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-        if ((R.zwrite && z_pages.without(R.zpages).intersects(R.tex)) || !held(*zt, c.zpsm, c.zbp, z_pages)) return false;
-    }
-    if (!R.atlas && D.atlas.dirty.any() && (color_pages.intersects(D.atlas.dirty) || (R.zwrite && z_pages.intersects(D.atlas.dirty)))) return false;
     std::uint32_t vertex_alpha_max = 0;
     for (int i = 0; i < nverts; ++i) vertex_alpha_max = std::max<std::uint32_t>(vertex_alpha_max, v[i].a);
     if (R.alpha_key && (alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80) != R.fixed) return false;
-    // What the full path records for it: its vertices in the batch, its pages drawn (already the run's: only their serials move).
+    // What the full path records for it: its vertices in the batch, its pages drawn.
     Draws::Batch &B = D.batch;
     for (int i = 0; i < nverts; ++i) {
         const Vertex &s = v[i];
@@ -935,22 +966,25 @@ bool draw_fast(const Vertex *v, int count) {
     ++T.draws, ++T.drawn, ++T.fast;
     D.pending.active = false;
     if (R.atlas) atlas_cover(c, r);
-    // drawn(), cheaper on the run's pages: they are this target's already and no other target holds them.
-    const auto mark = [&](Target &t, const PageSet &pages, const PageSet &fresh, PageSet &run_pages, const DrawnRect *box) {
-        if (fresh.any()) {
-            drawn(t, pages, box);
-            run_pages |= fresh;
-            return;
-        }
-        bump(pages);
-        D.synced.remove(pages);
-        if (t.tall) tall_drawn(pages, box);
-        T.t_draw_pages += pages.count();
-    };
-    const DrawnRect cbox{c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1}, zbox{c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1};
-    mark(color, color_pages, new_color, R.cpages, R.atlas ? nullptr : &cbox);
-    if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages, &zbox);
-    if (R.atlas) D.atlas.dirty |= color_pages;
+    if (!covered) {
+        // drawn(), cheaper on the run's pages: they are this target's already and no other target holds them.
+        const auto mark = [&](Target &t, const PageSet &pages, const PageSet &fresh, PageSet &run_pages, const DrawnRect *box) {
+            if (fresh.any()) {
+                drawn(t, pages, box);
+                run_pages |= fresh;
+                return;
+            }
+            bump(pages);
+            D.synced.remove(pages);
+            if (t.tall) tall_drawn(pages, box);
+            T.t_draw_pages += pages.count();
+        };
+        const DrawnRect cbox{c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1}, zbox{c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1};
+        mark(color, color_pages, new_color, R.cpages, R.atlas ? nullptr : &cbox);
+        if (R.zwrite) mark(*zt, z_pages, z_pages.without(R.zpages), R.zpages, &zbox);
+        if (R.atlas) D.atlas.dirty |= color_pages;
+        run_cover(R, r, z_pages);
+    }
     D.drew = true;
     if (B.verts.size() >= 65536) flush_batch("full");
     return true;

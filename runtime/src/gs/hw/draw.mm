@@ -1320,7 +1320,7 @@ int finish() {
         const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         std::fprintf(
             stderr,
-            "[hw] target table (#80): %llu targets made, %llu grown, %llu dropped, at most %llu at once; GPU draws wrote %llu pages and took %llu valid pages from other targets\n",
+            "[hw] target table (#80): %llu targets made, %llu grown, %llu dropped, at most %llu at once; GPU draws marked %llu pages (not again within a run, #359) and took %llu valid pages from other targets\n",
             u(T.t_made), u(T.t_grown), u(T.t_dropped), u(T.t_max), u(T.t_draw_pages), u(T.t_taken));
         std::fprintf(
             stderr,
@@ -1357,7 +1357,7 @@ int finish() {
         for (const auto &f : T.table_frames) {
             std::fprintf(
                 stderr,
-                "[hw]   frame %llu: %llu targets, %llu pages drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",
+                "[hw]   frame %llu: %llu targets, %llu pages marked drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",
                 u(f.frame), u(f.targets), u(f.draw_pages - prev.draw_pages), u(f.uploads - prev.uploads), u(f.uploads_over - prev.uploads_over),
                 u(f.invalidated - prev.invalidated), u(f.loaded - prev.loaded), u(f.cpu_pages - prev.cpu_pages), u(f.hashes - prev.hashes), u(f.serials - prev.serials),
                 u(f.tex_from - prev.tex_from));
