@@ -146,18 +146,25 @@ struct DisplayClock {
 DisplayClock display_clock();
 bool wait_display_tick(std::uint64_t after, int timeout_ms);
 // PS2_HW_WAITS=1 only (all zero otherwise): running totals, in ms, of where the render thread's time goes, for the speed line. `gif` is the whole of the GS
-// packets (before, after, transfer and clut are inside it), `gpu_wait` every wait on a command buffer or the in-flight semaphore (`sema_wait` of it), measured
-// on the thread that waits (they are inside the others too).
+// packets (before, after, transfer and clut are inside it; so are the waits on the GPU).
 struct RenderProfile {
     bool on = false;
-    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0, gpu_wait = 0, sema_wait = 0;
+    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0;
     // Always on, hardware renderer only (#339): the frame command buffers' time split into the wait to start (queue), driver to GPU start (sched), GPU run and the late
     // completion handler (callback), running totals in ms over cb_n buffers; the two maxima are those since the last call; the state that could pile up.
     std::uint64_t cb_n = 0;
     double cb_queue = 0, cb_sched = 0, cb_run = 0, cb_callback = 0, cb_queue_max = 0, cb_callback_max = 0, alloc_mb = 0;
     std::uint32_t targets = 0;
+    // Always on (#355), running totals: the GPU's own time in the GS work and in the window side (ms), and the render thread's waits on the GPU that blocked, by class
+    // (write-back, settle, download, semaphore: meters::Wait). Then the render thread's longest message since the last call, and its type.
+    double gpu_gs = 0, gpu_window = 0, wait_ms[4] = {};
+    std::uint64_t wait_n[4] = {};
+    double long_msg_ms = 0;
+    const char *long_msg = "";
 };
 RenderProfile render_profile();
+// The render thread's longest message since the last call, in ms (a run of up to 8 GIF packets counts as one), and its type.
+const char *longest_message(double &ms);
 std::uint64_t primitives_drawn();
 void stats();
 // The part of stats() that records GPU work (the waits report commits what is recorded): when the render thread is running, stats() leaves it to be called on that thread once the emulation has ended (#315).

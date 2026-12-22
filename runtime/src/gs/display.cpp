@@ -5,6 +5,7 @@
 #include "gs_state.hpp"
 
 #include "hw/draw.hpp"
+#include "hw/meters.hpp"
 #include "hw/metal.hpp"
 #include "queue.hpp"
 #include "../hw.hpp"
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <mutex>
 #include <vector>
 
@@ -33,17 +35,24 @@ RenderProfile render_profile() {
         const hwdraw::CbTotals c = hwdraw::cb_totals();
         p.cb_n = c.n, p.cb_queue = c.queue_ms, p.cb_sched = c.sched_ms, p.cb_run = c.run_ms, p.cb_callback = c.callback_ms;
         p.cb_queue_max = c.queue_max_ms, p.cb_callback_max = c.callback_max_ms, p.targets = c.targets, p.alloc_mb = c.alloc_mb;
+        const hwmetal::GpuTotals t = hwmetal::gpu_totals();
+        p.gpu_gs = t.gs, p.gpu_window = t.window;
+        static_assert(std::size(p.wait_ms) == meters::kWaits);
+        for (int i = 0; i < meters::kWaits; ++i) {
+            p.wait_n[i] = meters::g_wait_n[i].load(std::memory_order_relaxed);
+            p.wait_ms[i] = static_cast<double>(meters::g_wait_ns[i].load(std::memory_order_relaxed)) / 1e6;
+        }
+        p.long_msg = longest_message(p.long_msg_ms);
     }
     if (!g_trace_msgs) return p;
     const auto ms = [](int slot) { return static_cast<double>(g_msg_time[slot].ns.load(std::memory_order_relaxed)) / 1e6; };
     p.on = true;
     p.gif = ms(1), p.vblank = ms(5), p.present = ms(6), p.download = ms(7) + ms(13);
     p.before = ms(16), p.after = ms(18), p.transfer = ms(19), p.clut = ms(20);
-    if (hwdraw::g_on) hwdraw::wait_totals(p.gpu_wait, p.sema_wait);
     return p;
 }
 
-double gpu_busy_ms() { return hwmetal::active() ? hwmetal::busy_ms() : 0.0; }
+double gpu_busy_ms() { return hwmetal::active() ? hwmetal::gpu_totals().busy : 0.0; }
 
 PresentPacing present_pacing() { return hwmetal::active() ? hwmetal::present_pacing() : PresentPacing{}; }
 

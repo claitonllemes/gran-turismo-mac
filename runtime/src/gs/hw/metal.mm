@@ -5,6 +5,7 @@
 #include "metal.hpp"
 
 #include "draw.hpp"
+#include "meters.hpp"
 #include "pages.hpp"
 #include "../movie.hpp"
 
@@ -507,10 +508,10 @@ struct Backend {
     std::mutex mutex;
     std::atomic<double> gpu_ms{0.0};  // the presentation command buffers only, for the run's summary line
     std::atomic<std::uint64_t> frames{0};
-    // busy_ms(): the union of every command buffer's GPU interval, in seconds. Completion handlers arrive about in GPU order, so a span is counted from the
-    // end of the latest one seen; one that finishes out of order is undercounted by its overlap, never counted twice.
+    // gpu_totals(), in seconds; the completion handlers of two queues add to them.
     std::mutex busy_mutex;
-    double busy_end = 0.0, busy_total = 0.0;
+    meters::BusyIntervals busy;
+    double busy_total = 0.0, gs_total = 0.0, window_total = 0.0;
 };
 
 Backend *g = nullptr;
@@ -954,7 +955,7 @@ void finish(id<MTLCommandBuffer> cb) {
     Backend *b = g;
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
         if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] command buffer: %s\n", done.error.localizedDescription.UTF8String);
-        gpu_span(done);
+        gpu_span(done, GpuWork::Window);
         const double ms = (done.GPUEndTime - done.GPUStartTime) * 1000.0;
         if (ms > 0) {
             double old = b->gpu_ms.load();
@@ -1245,7 +1246,12 @@ bool present(const DisplaySource &src, float aspect, bool metalfx) {
     @autoreleasepool {
         std::lock_guard<std::mutex> lock(g->mutex);
         // Waits for a frame of ours to finish on the GPU, never for the display.
-        if (dispatch_semaphore_wait(g->in_flight, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0) return false;
+        if (dispatch_semaphore_wait(g->in_flight, DISPATCH_TIME_NOW) != 0) {
+            const std::uint64_t t0 = meters::now_ns();
+            const bool late = dispatch_semaphore_wait(g->in_flight, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0;
+            meters::note_wait(meters::Wait::Semaphore, t0, "presents in flight");
+            if (late) return false;
+        }
         if (!pipelines_ready(false)) {
             // Still compiling: the display link shows black.
             dispatch_semaphore_signal(g->in_flight);
@@ -1422,7 +1428,7 @@ void display_tick(CAMetalDisplayLinkUpdate *update) {
         }
         [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
             if (done.status == MTLCommandBufferStatusError) std::fprintf(stderr, "[hw] window pass: %s\n", done.error.localizedDescription.UTF8String);
-            gpu_span(done);
+            gpu_span(done, GpuWork::Window);
             dispatch_semaphore_signal(b->disp_inflight);
         }];
         [drawable addPresentedHandler:^(id<MTLDrawable> d) { record_presented(b, d.presentedTime); }];
@@ -1649,19 +1655,20 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 
 ReadoutStats readout_stats() { return g ? g->readouts : ReadoutStats{}; }
 
-double busy_ms() {
-    if (!g) return 0.0;
+GpuTotals gpu_totals() {
+    if (!g) return {};
     std::lock_guard<std::mutex> lock(g->busy_mutex);
-    return g->busy_total * 1000.0;
+    return {g->busy_total * 1000.0, g->gs_total * 1000.0, g->window_total * 1000.0};
 }
 
-void gpu_span(id<MTLCommandBuffer> cb) {
+void gpu_span(id<MTLCommandBuffer> cb, GpuWork work) {
     Backend *b = g;
     if (!b) return;
     const double start = cb.GPUStartTime, end = cb.GPUEndTime;
     if (!(end > start)) return;
     std::lock_guard<std::mutex> lock(b->busy_mutex);
-    if (end > b->busy_end) b->busy_total += end - std::max(start, b->busy_end), b->busy_end = end;
+    b->busy_total += b->busy.add(start, end);
+    (work == GpuWork::Window ? b->window_total : b->gs_total) += end - start;
 }
 
 void stats() {

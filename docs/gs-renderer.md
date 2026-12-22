@@ -23,6 +23,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `draw_fast`. `draw_atlas.mm`: the colour-tile loop's atlas schedule. `draw_textures.mm`: texture decode and keys, `plan_texture`. `draw_clut.mm`: CLUT loads,
   snapshots, `plan_clut`. `draw_texdump.mm`: the texture dump. `draw_targets.mm`: the target table, `load_pages`, `convert_pages`, `write_back`, eager copies.
   `draw_frame.mm`: command buffers, encoders, `stage_alloc`, waits, the `PS2_HW_ETIME` and `PS2_HW_WAITS` reports.
+  `meters.hpp`: the speed line's GPU union and wait totals (#355); every wait on the GPU goes through `block_on` or
+  `meters::note_wait`, which read no clock when there is nothing to wait for.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
   loop pass. `draw_accum.mm`: GT4's jittered supersampling drawn once (#347). `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
   `gs-replay --metal` prototype (#56) and colour LUT loop check: `proto_record.mm` records on the GS thread,
@@ -88,10 +90,14 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   so compare the union of the encoders' spans per frame across runs at the same clock), and the fill table by frame
   buffer with its framebuffer-fetch draws by first reason (#300). Draw-pass rows name their GS buffer and the loads,
   conversions or tone strips that joined the pass; "shared" splits overlapping spans among the encoders running, so it
-  adds up (the sum of fragment spans counts overlap twice: a small pass waiting beside a scene pass gets a long span) (#301); `PS2_HW_WAITS=1` drawing-thread
+  adds up (the sum of fragment spans counts overlap twice: a small pass waiting beside a scene pass gets a long span)
+  (#301). The slowest frames list idle GPU time under the CPU wait behind it (`idle after write-back (<reason>)`, or
+  `idle, no CPU wait`), not under the encoder that follows it (#355); `PS2_HW_WAITS=1` drawing-thread
   time (`hw before/after/clut/transfer`) and waits (#106; the clocks cost windowed fps, compare runs only);
   `PS2_HW_BATCHES=1` why batches break (#237);
-  `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256);
+  `PS2_HW_STALE=1` stale GS memory reads, CPU write-backs and draws left to the CPU, which should be 0 (#97, #256),
+  settles of the pages #346 owes (pages, owner, who asked, ms waited), and for a palette in a tall view the entries
+  the draw reads against the stale ones that ask for the write-back (#355);
   `PS2_HW_COMPARE=<frame>` (+ `PS2_HW_CPU=1`, 1x, `PS2_HW_COMPARE_LOG=1`) owned pages against CPU memory;
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
   `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
@@ -113,7 +119,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
 Lessons from the epic #63 follow-ups (#119-#256). Headless runs, states and menu paths: `docs/testing.md`.
 
 - Slow seconds with the GPU not saturated: look for a CPU wait per frame before any GPU or clock theory. In the speed
-  line the slow seconds are the ones whose `readback/s` is close to the fps (#339: 30 fps at `readback 30/s`; #346: `rb
+  line `wait N ms/f` gives the cost and the class (#355; fields in `docs/testing.md`, "The speed line"); in older logs
+  the slow seconds are the ones whose `readback/s` is close to the fps (#339: 30 fps at `readback 30/s`; #346: `rb
   40-60/s` in exactly the seconds under 57 fps, 0 in every fast one). Compare the slow and the fast seconds of one log
   column by column first, then find why the readback happens (`PS2_HW_STALE=1` headless from a state). The fix was to
   remove the wait (#351), not to shorten it (#345 queue split) or to make the GPU faster (#347-#350 cut 3.3 ms of GS

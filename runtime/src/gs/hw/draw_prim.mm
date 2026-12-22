@@ -372,7 +372,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                     destinationBytesPerImage:npx * 4];
             [blit endEncoding];
             g_wait_reason = "checked draw (targets)";
-            wait(rb);
+            wait(rb, meters::Wait::WriteBack, "checked draw");
             const auto page_at = [](const Target &t, int x, int y) {
                 std::uint32_t pw, ph;
                 page_dims(t.psm, pw, ph);
@@ -761,7 +761,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                           destinationBytesPerRow:r.w() * 4
                         destinationBytesPerImage:npx * 4];
                 [blit endEncoding];
-                wait(rb);
+                wait(rb, meters::Wait::WriteBack, "checked draw");
                 col.assign(static_cast<const std::uint32_t *>(D.back.contents), static_cast<const std::uint32_t *>(D.back.contents) + npx);
                 if (zt) zv.assign(static_cast<const std::uint32_t *>(D.back_z.contents), static_cast<const std::uint32_t *>(D.back_z.contents) + npx);
             };

@@ -74,17 +74,21 @@ void raise(std::uint32_t bit) {
 MsgTime g_msg_time[32];
 const bool g_trace_msgs = std::getenv("PS2_HW_WAITS") != nullptr;
 
+constexpr const char *kMsgNames[32] = {
+    "wrap",      "gif", "gifReset",  "reset",  "softReset", "vblank",      "present", "download",  "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync",
+    "path3Idle", "",    "hw before", "raster", "hw after",  "hw transfer", "hw clut", "hw vblank", "",     "",          "",        "",      "",        "",
+    "",          "",    "",          ""};
+
+// The longest message since the speed line last asked (#355): ns << 8 | type, so the larger value is the longer one.
+std::atomic<std::uint64_t> g_longest_msg{0};
+
 void print_msg_times() {
     if (!g_trace_msgs) return;
-    static const char *names[32] = {
-        "wrap",      "gif", "gifReset",  "reset",  "softReset", "vblank",      "present", "download",  "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync",
-        "path3Idle", "",    "hw before", "raster", "hw after",  "hw transfer", "hw clut", "hw vblank", "",     "",          "",        "",      "",        "",
-        "",          "",    "",          ""};
     std::fprintf(stderr, "[waits] time in the draw path and message handlers (nested calls counted in both), over the frames since the start:");
     const double frames = std::max<double>(1.0, static_cast<double>(g_msg_time[21].n.load()));
     for (int i = 0; i < 32; ++i)
         if (g_msg_time[i].n)
-            std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", names[i], static_cast<unsigned long long>(g_msg_time[i].n.load()),
+            std::fprintf(stderr, "\n[waits]   %-14s %10llu calls  %8.0f ms  = %6.2f ms/frame (incl. waits)", kMsgNames[i], static_cast<unsigned long long>(g_msg_time[i].n.load()),
                          g_msg_time[i].ns.load() / 1e6, g_msg_time[i].ns.load() / 1e6 / frames);
     std::fprintf(stderr, "\n[waits] render thread idle %.0f ms\n", queue::waited_ms(queue::Role::Render));
 }
@@ -695,9 +699,20 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     queue::role() = queue::Role::Render;
     queue::Header h;
     const std::uint8_t *payload = nullptr;
+    // The clock is read per 8 GIF packets (hundreds a frame) and around each message of another type (a few a frame): the time since the last read is one type's, and the longest
+    // is kept for the speed line (#355). A run of packets counts as one message.
     const auto start = std::chrono::steady_clock::now();
-    for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
-        if (!(n & 7u) && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > budget_ms) return Rendered::busy;
+    auto mark = start;
+    std::uint32_t packets = 0;  // since `mark`
+    const auto lap = [&](std::uint32_t type) {
+        const auto now = std::chrono::steady_clock::now();
+        const std::uint64_t v = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - mark).count()) << 8 | type;
+        mark = now, packets = 0;
+        if (v > g_longest_msg.load(std::memory_order_relaxed)) g_longest_msg.store(v, std::memory_order_relaxed);
+    };
+    while (queue::render().peek(h, payload)) {
+        if (packets == 8 || (packets && h.type != queue::kGif)) lap(queue::kGif);
+        if (std::chrono::duration<double, std::milli>(mark - start).count() > budget_ms) return Rendered::busy;
         bool presented = false;
         const auto msg_t0 = g_trace_msgs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const std::uint32_t msg_type = h.type;
@@ -761,13 +776,22 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             ++m.n;
             m.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - msg_t0).count();
         }
+        if (msg_type == queue::kGif) ++packets;
+        else lap(msg_type);
         if (presented) {
             g_presented.fetch_add(1);
             queue::notify(g_presented);
             return Rendered::presented;
         }
     }
+    if (packets) lap(queue::kGif);
     return Rendered::idle;
+}
+
+const char *longest_message(double &ms) {
+    const std::uint64_t v = g_longest_msg.exchange(0, std::memory_order_relaxed);
+    ms = static_cast<double>(v >> 8) / 1e6;
+    return kMsgNames[v & 31u];
 }
 
 std::uint64_t primitives_drawn() { return g_primitives; }

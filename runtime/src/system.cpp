@@ -812,8 +812,12 @@ double gpu_busy_ms() { return gs::gpu_busy_ms(); }
 
 RenderProfile render_profile() {
     const gs::RenderProfile p = gs::render_profile();
-    return {p.on,        p.gif,  p.vblank,   p.present,  p.download, p.before,      p.after,        p.transfer,        p.clut,     p.gpu_wait,
-            p.sema_wait, p.cb_n, p.cb_queue, p.cb_sched, p.cb_run,   p.cb_callback, p.cb_queue_max, p.cb_callback_max, p.alloc_mb, p.targets};
+    RenderProfile r{p.on,       p.gif,      p.vblank, p.present,     p.download,     p.before,          p.after,    p.transfer, p.clut,   p.cb_n,
+                    p.cb_queue, p.cb_sched, p.cb_run, p.cb_callback, p.cb_queue_max, p.cb_callback_max, p.alloc_mb, p.targets,  p.gpu_gs, p.gpu_window};
+    std::copy(std::begin(p.wait_ms), std::end(p.wait_ms), r.wait_ms);
+    std::copy(std::begin(p.wait_n), std::end(p.wait_n), r.wait_n);
+    r.long_msg_ms = p.long_msg_ms, r.long_msg = p.long_msg;
+    return r;
 }
 
 DisplayClock display_clock() {

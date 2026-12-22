@@ -6,6 +6,7 @@
 
 #include "draw.hpp"
 #include "metal.hpp"
+#include "meters.hpp"
 #include "pages.hpp"
 #include "replace.hpp"
 
@@ -1121,6 +1122,8 @@ struct TexDump {
 // Defined in draw_frame.mm.
 id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes);
 void add_wait(double ms);
+// Blocks until `cb` is done, charged to `what` in the speed line (`why` names it in PS2_HW_ETIME's report); no clock is read when it already is. Returns the ms blocked.
+double block_on(id<MTLCommandBuffer> cb, meters::Wait what, const char *why);
 void submit(bool wait_done);
 void wrote(id<MTLTexture> tex);
 Staged stage_alloc(std::size_t bytes, bool flush = true);
@@ -1130,7 +1133,7 @@ id<MTLComputeCommandEncoder> comp_enc();
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label);
 id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth);
 id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why);
-void wait(id<MTLCommandBuffer> cb);
+void wait(id<MTLCommandBuffer> cb, meters::Wait what, const char *why);
 
 // Defined in draw_targets.mm.
 std::uint32_t scaled(std::uint32_t n, double s);
@@ -1167,8 +1170,8 @@ std::uint32_t write_back(const PageSet &want, Back why);
 // replaced).
 PageSet owe_pages(const PageSet &partial, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
 void owed_write(const PageSet &dst, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm, std::uint32_t dsax, std::uint32_t dsay, std::uint32_t rrw, std::uint32_t rrh);
-void settle_owed(const PageSet &pages);
-void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes);
+void settle_owed(const PageSet &pages, const char *who);
+void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who);
 void settle_owed_rect(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1);
 void settle_owed_done();
 void owed_drawn(const PageSet &pages);
@@ -1206,7 +1209,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
 
 // Defined in draw_clut.mm.
 void snapshot_clut(int which, bool all);
-bool clut_from_tall_views();
+bool clut_from_tall_views(const Cfg &c);
 void before_write(Target &t, const PageSet &pages);
 void compact_clut();
 void clut_from_state();

@@ -65,6 +65,7 @@ bool start(const Options &o) {
                 MTLTimestamp cpu = 0, gpu = 0;
                 [d->device sampleTimestamps:&cpu gpuTimestamp:&gpu];
                 d->et.cpu0 = cpu, d->et.gpu0 = gpu, d->et.on = true;
+                meters::g_log_waits = true;
             } else {
                 std::fprintf(stderr, "[hw] PS2_HW_ETIME: stage-boundary timestamp sampling is not available on this device\n");
             }
@@ -628,7 +629,7 @@ void after() {
                   destinationBytesPerRow:r.w() * 4
                 destinationBytesPerImage:npx * 4];
         [blit endEncoding];
-        wait(cb);
+        wait(cb, meters::Wait::WriteBack, "checked draw");
 
         const std::uint32_t *hw = static_cast<const std::uint32_t *>(D.back.contents);
         const bool alpha_matters = c.fpsm != PSMCT24;
@@ -934,7 +935,7 @@ bool page_target(std::uint32_t page, PageTarget &out) {
     if (g->owed_all.test(page)) {
         PageSet one;
         one.set(page);
-        settle_owed(one);  // (#346) the read-out reads it from GS memory
+        settle_owed(one, "read-out");  // (#346) the read-out reads it from GS memory
     }
     const Target *t = g->owner[page % kPages];
     if (!t || t->depth || !t->tex) return false;
@@ -965,7 +966,7 @@ void transfer(const State &s, std::uint64_t dir) {
     if (dir == 1 || dir == 2) {
         // Reads of pages a target owns: a real run needs them from the GPU (local copies #83, downloads #84).
         const PageSet src = hwpages::transfer_pages(spsm, sbp, sbw, ssax, ssay, rrw, rrh);
-        settle_owed(src);  // (#346) read from GS memory by the CPU
+        settle_owed(src, dir == 1 ? "download" : "local copy source");  // (#346) read from GS memory by the CPU
         bool from = false;
         src.each([&](std::uint32_t p) { from = from || D.owner[p]; });
         if (dir == 1) ++T.t_downloads, T.t_downloads_from += from;
@@ -1126,7 +1127,7 @@ void download_resolve_begin() {
     const auto w0 = std::chrono::steady_clock::now();
     for (const auto &r : D.recent)
         if (r.first >= D.dl_seq) {
-            if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++D.totals.b_dl_waited;
+            if (block_on(r.second, meters::Wait::Download, "copy made at the download") > 0) ++D.totals.b_dl_waited;
             break;
         }
     if (g_trace_waits) {

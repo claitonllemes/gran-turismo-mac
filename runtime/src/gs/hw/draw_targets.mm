@@ -227,7 +227,7 @@ void drawn(Target &t, const PageSet &pages, const DrawnRect *box, bool no_stale)
 std::uint64_t memory_write(const PageSet &pages, bool owed_done) {
     Draws &D = *g;
     // (#346) A write whose bits are not known settles the debts on its pages first; a transfer adds its bits to them (owed_write) and passes `owed_done`.
-    if (!owed_done && D.owed_all.intersects(pages)) settle_owed(pages);
+    if (!owed_done && D.owed_all.intersects(pages)) settle_owed(pages, "write of unknown bits");
     std::uint64_t lost = 0;
     each_target([&](Target &u) {
         for (std::uint32_t i = 0; i < kPages / 64; ++i) {
@@ -359,8 +359,8 @@ void release(Draws::Owed &o) {
 }
 
 // GS memory takes the owed bits of every page of the debt from the copy, after waiting for the command buffer that holds it (when it is the open one, what is recorded is
-// committed first). Without a wait (`no_wait`) a copy not yet done leaves the debt as it is. Returns whether it was settled.
-bool settle_one(Draws::Owed &o, bool no_wait = false) {
+// committed first). Without a wait (`no_wait`) a copy not yet done leaves the debt as it is. Returns whether it was settled. `who` asked for it: PS2_HW_STALE's log.
+bool settle_one(Draws::Owed &o, const char *who, bool no_wait = false) {
     Draws &D = *g;
     Totals &T = D.totals;
     id<MTLCommandBuffer> cb = nil;
@@ -373,12 +373,21 @@ bool settle_one(Draws::Owed &o, bool no_wait = false) {
             cb = r.second;
             break;
         }
+    double ms = 0.0;
     if (cb && cb.status < MTLCommandBufferStatusCompleted) {
         if (no_wait) return false;
-        const auto t0 = std::chrono::steady_clock::now();
-        [cb waitUntilCompleted];
-        T.b_ns += static_cast<std::uint64_t>(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count());
+        ms = block_on(cb, meters::Wait::Settle, who);
+        T.b_ns += static_cast<std::uint64_t>(ms * 1e6);
         g_readbacks.fetch_add(1, std::memory_order_relaxed);
+    }
+    static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
+    if (log && !no_wait) {
+        std::string list;
+        o.pages.each([&](std::uint32_t p) {
+            if (list.size() < 90) list += " " + std::to_string(p);
+        });
+        std::fprintf(stderr, "[hw] settle for a CPU read, frame %llu draw %llu: %u pages%s (%s), owed by a colour target bp %X bw %u psm %02X, waited %.2f ms\n",
+                     static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(T.draws), o.pages.count(), list.c_str(), who, o.bp, o.bw, o.psm, ms);
     }
     const std::uint8_t *base = static_cast<const std::uint8_t *>(o.buf.contents);
     for (const Draws::Owed::Piece &c : o.pieces) {
@@ -471,20 +480,20 @@ void owed_write(const PageSet &dst, std::uint32_t dbp, std::uint32_t dbw, std::u
     Draws &D = *g;
     if (!D.owed_all.intersects(dst)) return;
     for (Draws::Owed &o : D.owed)
-        if (o.live && o.pages.intersects(dst) && !cover_bits(o, dbp, dbw, dpsm, dsax, dsay, rrw, rrh)) settle_one(o);
+        if (o.live && o.pages.intersects(dst) && !cover_bits(o, dbp, dbw, dpsm, dsax, dsay, rrw, rrh)) settle_one(o, "transfer over it, not mapped");
 }
 
 // Before GS memory's `pages` are read: the debts on them are settled.
-void settle_owed(const PageSet &pages) {
+void settle_owed(const PageSet &pages, const char *who) {
     Draws &D = *g;
     if (!D.owed_all.intersects(pages)) return;
     for (Draws::Owed &o : D.owed)
-        if (o.live && o.pages.intersects(pages)) settle_one(o);
+        if (o.live && o.pages.intersects(pages)) settle_one(o, who);
 }
 
 // Before CLUT entries (`bytes` each, at the byte addresses `a`) are read from GS memory: a debt is settled only when an entry on a page no target holds is not all bits a
 // transfer wrote since (GT4 uploads the background's palette into the pages its upload owes).
-void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes) {
+void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t bytes, const char *who) {
     Draws &D = *g;
     if (!D.owed_all.any()) return;
     const std::uint32_t want = bytes == 4 ? ~0u : 0xFFFFu;
@@ -494,7 +503,7 @@ void settle_owed_entries(const std::uint32_t *a, std::uint32_t n, std::uint32_t 
         for (Draws::Owed &o : D.owed) {
             if (!o.live || o.slot[p] < 0) continue;
             const std::uint32_t m = want << ((a[i] & 3u) * 8u);
-            if ((o.cover[static_cast<std::size_t>(o.slot[p]) * 2048u + ((a[i] >> 2) & 2047u)] & m) != m) settle_one(o);
+            if ((o.cover[static_cast<std::size_t>(o.slot[p]) * 2048u + ((a[i] >> 2) & 2047u)] & m) != m) settle_one(o, who);
             break;
         }
     }
@@ -532,7 +541,7 @@ void settle_owed_rect(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std
                         const std::uint32_t m = bits << ((a & 3u) * 8u);
                         owed = (cv[(a >> 2) & 2047u] & m) != m;
                     }
-            if (owed) settle_one(*o);
+            if (owed) settle_one(*o, "texture decode");
         }
 }
 
@@ -541,7 +550,7 @@ void settle_owed_done() {
     Draws &D = *g;
     if (!D.owed_all.any()) return;
     for (Draws::Owed &o : D.owed)
-        if (o.live) settle_one(o, true);
+        if (o.live) settle_one(o, "vblank", true);
 }
 
 // A draw wrote `pages`: what it drew is the newest there, and its target holds the rest of each page (it loaded them first, keeping the owner's pixels where they were owed).
@@ -586,7 +595,7 @@ void load_pages(Target &t, const PageSet &all, bool count) {
         for (Draws::Owed &o : D.owed) {
             if (!o.live || !o.pages.intersects(want)) continue;
             if (!t.depth && o.tid == t.id && o.tex == t.tex) keep |= want & o.pages;
-            else settle_one(o);
+            else settle_one(o, "load into another target");
         }
     {
         // The destination is named only for PS2_HW_STALE's log (the waits report cuts the reason at " into "): no string is formatted per load otherwise (#100).
@@ -1017,7 +1026,7 @@ std::uint32_t memory_value(const Target &t, std::uint32_t texel) {
 std::uint32_t write_back(const PageSet &want, Back why) {
     Draws &D = *g;
     Totals &T = D.totals;
-    settle_owed(want);  // (#346) GS memory's pages of `want` whole first: the CPU work after this reads them too
+    settle_owed(want, why == Back::Read ? D.why_read : "write-back");  // (#346) GS memory's pages of `want` whole first: the CPU work after this reads them too
     settle("write back");
     std::vector<Target *> owners;
     want.each([&](std::uint32_t p) {
@@ -1055,6 +1064,8 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         });
     }
     if (pieces.empty()) return 0;
+    const meters::Wait wait_class = why == Back::Download ? meters::Wait::Download : meters::Wait::WriteBack;
+    const char *wait_why = why == Back::Read ? D.why_read : why == Back::Download ? "pages of a target" : why == Back::State ? "state" : "compare";
     @autoreleasepool {
         id<MTLBuffer> buf = scratch(D.back_pages, bytes);
         if (g_trace_waits) {
@@ -1104,7 +1115,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             const auto w0 = std::chrono::steady_clock::now();
             for (const auto &r : D.recent)
                 if (r.first >= copied) {
-                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_copy_waited;
+                    if (block_on(r.second, wait_class, wait_why) > 0) ++T.b_copy_waited;
                     break;
                 }
             ++T.b_from_copy;
@@ -1120,13 +1131,13 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         } else if (open) {
             id<MTLCommandBuffer> cb = [D.queue commandBuffer];
             record(cb);
-            wait(cb);
+            wait(cb, wait_class, wait_why);
             ++T.b_drained;
         } else {
             const auto w0 = std::chrono::steady_clock::now();
             for (const auto &r : D.recent)
                 if (r.first >= need) {
-                    if (r.second.status < MTLCommandBufferStatusCompleted) [r.second waitUntilCompleted], ++T.b_waited_writer;
+                    if (block_on(r.second, wait_class, wait_why) > 0) ++T.b_waited_writer;
                     break;
                 }
             const auto wm = std::chrono::steady_clock::now();
@@ -1134,8 +1145,8 @@ std::uint32_t write_back(const PageSet &want, Back why) {
             id<MTLCommandBuffer> cb = [D.back_queue commandBuffer];
             record(cb);
             [cb commit];
-            [cb waitUntilCompleted];
-            hwmetal::gpu_span(cb);
+            block_on(cb, wait_class, wait_why);
+            hwmetal::gpu_span(cb, hwmetal::GpuWork::Gs);
             ++T.b_own_queue;
             T.b_own_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wm).count();
             if (cb.status == MTLCommandBufferStatusError) {

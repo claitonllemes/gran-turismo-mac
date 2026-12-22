@@ -24,11 +24,13 @@ void end_encoders() {
     D.bound.clear();
 }
 
-// Running totals in microseconds for the speed line (`wait_totals`), read from another thread.
-std::atomic<std::uint64_t> g_wait_total_us{0}, g_sema_total_us{0};
-void add_wait(double ms) {
-    g_wait_frame_ms += ms;
-    g_wait_total_us.fetch_add(static_cast<std::uint64_t>(ms * 1000.0), std::memory_order_relaxed);
+void add_wait(double ms) { g_wait_frame_ms += ms; }
+
+double block_on(id<MTLCommandBuffer> cb, meters::Wait what, const char *why) {
+    if (cb.status >= MTLCommandBufferStatusCompleted) return 0.0;
+    const std::uint64_t t0 = meters::now_ns();
+    [cb waitUntilCompleted];
+    return meters::note_wait(what, t0, why);
 }
 
 // Where a frame command buffer's time goes (#339), running totals in microseconds read by the speed line from another thread: `queue` is the commit until the driver starts
@@ -57,21 +59,20 @@ void note_cb(double committed, id<MTLCommandBuffer> b) {
     bump_max(g_cb_callback_max_us, callback);
 }
 
-// The frame's command buffer; starting one waits for the one that used the same arena slot three buffers ago.
+// The frame's command buffer; starting one waits for the one that used the same arena slot kSlots buffers ago.
 id<MTLCommandBuffer> cmd() {
     Draws &D = *g;
     if (!D.rec_cb) {
-        if (g_trace_waits) {
-            const auto t0 = std::chrono::steady_clock::now();
+        if (dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_NOW) != 0) {
+            const std::uint64_t t0 = meters::now_ns();
             dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
-            WaitStat &w = g_wait_stats["semaphore: 3 command buffers in flight"];
-            ++w.n;
-            w.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-            const double waited_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-            add_wait(waited_ms);
-            g_sema_total_us.fetch_add(static_cast<std::uint64_t>(waited_ms * 1000.0), std::memory_order_relaxed);
-        } else {
-            dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_FOREVER);
+            const double ms = meters::note_wait(meters::Wait::Semaphore, t0, "frame command buffers in flight");
+            if (g_trace_waits) {
+                WaitStat &w = g_wait_stats["semaphore: every command buffer slot in flight"];
+                ++w.n;
+                w.ns += static_cast<std::uint64_t>(ms * 1e6);
+                add_wait(ms);
+            }
         }
         D.slot = (D.slot + 1) % Draws::kSlots;
         D.arena_off = 0;
@@ -123,7 +124,7 @@ void submit(bool wait_done) {
         Draws *d = &D;
         const std::uint64_t uno = D.frame_no;
         [ucb addCompletedHandler:^(id<MTLCommandBuffer> b) {
-            hwmetal::gpu_span(b);
+            hwmetal::gpu_span(b, hwmetal::GpuWork::Gs);
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             if (b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
             if (b.status == MTLCommandBufferStatusError) {
@@ -146,7 +147,7 @@ void submit(bool wait_done) {
     const double committed = CACurrentMediaTime();
     [cb addCompletedHandler:^(id<MTLCommandBuffer> b) {
         note_cb(committed, b);
-        hwmetal::gpu_span(b);
+        hwmetal::gpu_span(b, hwmetal::GpuWork::Gs);
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
@@ -390,12 +391,12 @@ id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth,
     return enc;
 }
 
-void wait(id<MTLCommandBuffer> cb) {
+void wait(id<MTLCommandBuffer> cb, meters::Wait what, const char *why) {
     const auto t0 = std::chrono::steady_clock::now();
     submit(false);  // what is recorded goes first
     const auto t1 = std::chrono::steady_clock::now();
     [cb commit];
-    [cb waitUntilCompleted];
+    block_on(cb, what, why);
     if (g_trace_waits) {
         const auto t2 = std::chrono::steady_clock::now();
         WaitStat &w = g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason];
@@ -410,7 +411,7 @@ void wait(id<MTLCommandBuffer> cb) {
         std::fprintf(stderr, "[hw] command buffer: %s\n", cb.error.localizedDescription.UTF8String);
         g->failed = true;
     }
-    hwmetal::gpu_span(cb);
+    hwmetal::gpu_span(cb, hwmetal::GpuWork::Gs);
     const double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
     if (ms > 0) g->totals.gpu_ms += ms;
 }
@@ -428,6 +429,7 @@ void et_report() {
     if (!D.et.on) return;
     MTLTimestamp cpu1 = 0, gpu1 = 0;
     [D.device sampleTimestamps:&cpu1 gpuTimestamp:&gpu1];
+    const double up1 = static_cast<double>(meters::now_ns());
     // The CPU timestamp of sampleTimestamps is already in nanoseconds on this GPU (not mach ticks): checked against GPUEndTime - GPUStartTime below.
     const double ns_per_tick = gpu1 > D.et.gpu0 ? static_cast<double>(cpu1 - D.et.cpu0) / static_cast<double>(gpu1 - D.et.gpu0) : 0.0;
     if (ns_per_tick <= 0) {
@@ -435,6 +437,20 @@ void et_report() {
         return;
     }
     const double ms_per_tick = ns_per_tick * 1e-6;
+    // (#355) The render thread's wait behind a stretch [a, b] (GPU ticks) with no encoder running: the wait ends when the GPU is done, and the GPU then idles until the CPU has
+    // recorded and committed more. The one with the longest part between just before the stretch and its end; null when the thread waited for nothing there.
+    const auto wait_behind = [&](std::uint64_t a, std::uint64_t b) -> const meters::WaitRec * {
+        const auto up = [&](std::uint64_t tick) { return up1 - (static_cast<double>(gpu1) - static_cast<double>(tick)) * ns_per_tick; };
+        constexpr double kBefore = 0.3e6;  // ns
+        const double lo = up(a) - kBefore, hi = up(b);
+        const auto &log = meters::g_wait_log;  // in time order, one after the other
+        const meters::WaitRec *best = nullptr;
+        double most = 0;
+        for (auto it = std::lower_bound(log.begin(), log.end(), lo, [](const meters::WaitRec &w, double t) { return static_cast<double>(w.t1) < t; });
+             it != log.end() && static_cast<double>(it->t0) < hi; ++it)
+            if (const double part = std::min(hi, static_cast<double>(it->t1)) - std::max(lo, static_cast<double>(it->t0)); part > most) most = part, best = &*it;
+        return best;
+    };
     struct Agg {
         Draws::ETime::Kind kind = Draws::ETime::Draw;
         double n = 0, charge = 0, frag = 0, vert = 0, shared = 0;
@@ -448,6 +464,7 @@ void et_report() {
         double window, gpu_ms;
         std::uint64_t draws;
         double busy = 0, max_gap = 0, frag = 0;  // ms: some encoder running (union), longest stretch with none, sum of fragment spans
+        std::string gap_why;  // the wait behind that stretch
         double alloc_mb = 0, alloc_delta = 0;  // GPU memory at the frame's end and its change since the frame recorded before
         std::uint32_t targets = 0;
         std::vector<std::pair<std::string, double>> top;  // key, charged ms
@@ -464,9 +481,19 @@ void et_report() {
         std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[3] < b->t[3]; });
         std::uint64_t prev = first;
         std::map<std::string, double> frame_charge;
-        for (const Draws::ETime::Rec *r : recs) {
+        // (#355) In the frame's own list, the idle time before an encoder goes to the wait behind it, not to the encoder (the texture upload that follows a write-back).
+        std::vector<std::uint64_t> starts(recs.size());  // the earliest start from this encoder on
+        for (std::size_t i = recs.size(); i-- > 0;) starts[i] = std::min(recs[i]->t[0], i + 1 < recs.size() ? starts[i + 1] : ~0ull);
+        for (std::size_t i = 0; i < recs.size(); ++i) {
+            const Draws::ETime::Rec *r = recs[i];
             const double charge = r->t[3] > prev ? static_cast<double>(r->t[3] - prev) * ms_per_tick : 0.0;
-            frame_charge[r->key] += charge;
+            double idle = 0;
+            if (starts[i] > prev) {
+                idle = static_cast<double>(starts[i] - prev) * ms_per_tick;
+                const meters::WaitRec *w = wait_behind(prev, starts[i]);
+                frame_charge[w ? "idle after " + w->why : "idle, no CPU wait"] += idle;
+            }
+            frame_charge[r->key] += charge - idle;
             const double frag = static_cast<double>(r->t[3] - r->t[2]) * ms_per_tick, vert = static_cast<double>(r->t[1] - r->t[0]) * ms_per_tick;
             for (Agg *a : {&by_key[r->key], &by_kind[r->kind]}) a->n += 1, a->charge += charge, a->frag += frag, a->vert += vert;
             by_key[r->key].kind = r->kind;
@@ -493,7 +520,7 @@ void et_report() {
         }
         window += static_cast<double>(prev - first) * ms_per_tick;
         frames += 1;
-        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, 0.0, 0.0, 0.0, f.alloc_mb, 0.0, f.targets, {}};
+        Slow s{f.no, static_cast<double>(prev - first) * ms_per_tick, f.gpu_ms, f.draws, 0.0, 0.0, 0.0, {}, f.alloc_mb, 0.0, f.targets, {}};
         {
             const std::size_t at = static_cast<std::size_t>(&f - D.frame_recs.data());
             s.alloc_delta = at ? f.alloc_mb - D.frame_recs[at - 1].alloc_mb : 0.0;
@@ -508,11 +535,16 @@ void et_report() {
                 s.frag += static_cast<double>(r->t[3] - (scene ? r->t[2] : r->t[0])) * ms_per_tick;
             }
             std::sort(iv.begin(), iv.end());
-            std::uint64_t end = first;
+            std::uint64_t end = first, gap_a = 0, gap_b = 0;
             for (const auto &p : iv) {
-                if (p.first > end) s.max_gap = std::max(s.max_gap, static_cast<double>(p.first - end) * ms_per_tick), end = p.first;
+                if (p.first > end) {
+                    if (p.first - end > gap_b - gap_a) gap_a = end, gap_b = p.first;
+                    end = p.first;
+                }
                 if (p.second > end) s.busy += static_cast<double>(p.second - end) * ms_per_tick, end = p.second;
             }
+            s.max_gap = static_cast<double>(gap_b - gap_a) * ms_per_tick;
+            if (const meters::WaitRec *w = gap_b ? wait_behind(gap_a, gap_b) : nullptr) s.gap_why = ", after " + w->why;
         }
         s.top.assign(frame_charge.begin(), frame_charge.end());
         std::sort(s.top.begin(), s.top.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
@@ -549,13 +581,13 @@ void et_report() {
     std::fprintf(
         stderr,
         "[hw] slowest sampled frames (#346): %zu of %zu with first start to last end over 8 ms; per frame: window, GPU running (an encoder active), idle (none), longest idle "
-        "gap, fragment work, draws, GPU memory and its change since the frame before, targets alive, charged ms by encoder:\n",
+        "gap and the CPU wait behind it, fragment work, draws, GPU memory and its change since the frame before, targets alive, charged ms by encoder:\n",
         over8, slow.size());
     for (std::size_t i = 0; i < slow.size() && i < 24; ++i) {
         const Slow &s = slow[i];
-        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms: running %6.2f, idle %6.2f (longest gap %6.2f), fragment %6.2f, %llu draws, GPU memory %.0f MB (%+.1f), %u targets ",
-                     static_cast<unsigned long long>(s.no), s.window, s.busy, s.window - s.busy, s.max_gap, s.frag, static_cast<unsigned long long>(s.draws), s.alloc_mb,
-                     s.alloc_delta, s.targets);
+        std::fprintf(stderr, "[hw]   frame %llu  %6.2f ms: running %6.2f, idle %6.2f (longest gap %6.2f%s), fragment %6.2f, %llu draws, GPU memory %.0f MB (%+.1f), %u targets ",
+                     static_cast<unsigned long long>(s.no), s.window, s.busy, s.window - s.busy, s.max_gap, s.gap_why.c_str(), s.frag, static_cast<unsigned long long>(s.draws),
+                     s.alloc_mb, s.alloc_delta, s.targets);
         for (const auto &t : s.top) std::fprintf(stderr, " | %s %.2f", t.first.c_str(), t.second);
         std::fprintf(stderr, "\n");
     }
@@ -575,8 +607,9 @@ void et_report() {
         std::uint64_t end = first;
         for (const Draws::ETime::Rec *r : recs) {
             const auto ms = [&](std::uint64_t a, std::uint64_t b) { return b > a ? static_cast<double>(b - a) * ms_per_tick : 0.0; };
-            std::fprintf(stderr, "[hw]     %7.2f  v %6.2f  f@%7.2f %6.2f  end %7.2f  idle %6.2f  %s\n", ms(first, r->t[0]), ms(r->t[0], r->t[1]), ms(first, r->t[2]),
-                         ms(r->t[2], r->t[3]), ms(first, r->t[3]), ms(end, r->t[0]), r->key.c_str());
+            const meters::WaitRec *w = r->t[0] > end ? wait_behind(end, r->t[0]) : nullptr;
+            std::fprintf(stderr, "[hw]     %7.2f  v %6.2f  f@%7.2f %6.2f  end %7.2f  idle %6.2f  %s%s%s\n", ms(first, r->t[0]), ms(r->t[0], r->t[1]), ms(first, r->t[2]),
+                         ms(r->t[2], r->t[3]), ms(first, r->t[3]), ms(end, r->t[0]), r->key.c_str(), w ? "  <- after " : "", w ? w->why.c_str() : "");
             end = std::max(end, r->t[3]);
         }
     };
@@ -594,11 +627,6 @@ void et_report() {
             if (q == p && *p) break;
         }
     }
-}
-
-void wait_totals(double &all_ms, double &semaphore_ms) {
-    all_ms = static_cast<double>(g_wait_total_us.load(std::memory_order_relaxed)) / 1000.0;
-    semaphore_ms = static_cast<double>(g_sema_total_us.load(std::memory_order_relaxed)) / 1000.0;
 }
 
 CbTotals cb_totals() {

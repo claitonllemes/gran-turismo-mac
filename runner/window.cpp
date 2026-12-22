@@ -356,9 +356,41 @@ void poll_port(int port) {
     ps2::set_pad_axis(3, ly, port);
 }
 
+// The longest step of poll() since the last speed line (#355): the event it handled, "events" for the system's queue itself (SDL_PollEvent runs the window's own
+// callbacks), "pads" for the menu and the controllers. The thread that runs poll() and show_speed() only.
+struct LongestPoll {
+    std::uint64_t ticks = 0;
+    const char *what = "";
+    Uint32 event = 0;
+} g_longest_poll;
+
+struct PollClock {
+    std::uint64_t mark = SDL_GetPerformanceCounter();
+    void lap(const char *what, Uint32 event = 0) {
+        const std::uint64_t now = SDL_GetPerformanceCounter();
+        if (now - mark > g_longest_poll.ticks) g_longest_poll = {now - mark, what, event};
+        mark = now;
+    }
+};
+
+const char *event_name(Uint32 type) {
+    switch (type) {
+    case SDL_WINDOWEVENT: return "window event";
+    case SDL_KEYDOWN:
+    case SDL_KEYUP: return "key";
+    case SDL_CONTROLLERBUTTONDOWN:
+    case SDL_CONTROLLERBUTTONUP: return "button";
+    case SDL_CONTROLLERDEVICEADDED: return "controller added";
+    case SDL_CONTROLLERDEVICEREMOVED: return "controller removed";
+    default: return "event";
+    }
+}
+
 void poll() {
     SDL_Event e;
+    PollClock clock;
     while (SDL_PollEvent(&e)) {
+        clock.lap("events");
         if (e.type == SDL_QUIT) {
             // Cmd+Q, the window's close button or macOS asking the app to quit: SDL does not say which.
             std::fprintf(stderr, "[window] quit requested by the system, frontmost app %s\n", runner::frontmost_app().c_str());
@@ -395,7 +427,9 @@ void poll() {
                     SDL_GameControllerClose(pad);
                     pad = nullptr;
                 }
+        clock.lap(event_name(e.type), e.type);
     }
+    clock.lap("events");
     menu::tick();
     poll_port(0);
     poll_port(1);
@@ -405,6 +439,7 @@ void poll() {
         g_player_options.fov_steps = fov;
         keep_options();
     }
+    clock.lap("pads");
 }
 
 constexpr Uint32 kAudioBytesPerMs = 48 * 4;
@@ -549,7 +584,7 @@ void show_speed() {
     const double queued_min = std::min(g_audio_min_bytes.exchange(UINT32_MAX, std::memory_order_relaxed), queued_bytes) / static_cast<double>(kAudioBytesPerMs);
     static std::uint64_t empty_before = 0;
     const std::uint64_t empty_now = g_audio_empty.load(std::memory_order_relaxed);
-    char title[1024];
+    char title[1536];
     int used = std::snprintf(title, sizeof title, "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
                              static_cast<double>(frames) / seconds, (after.cpu - before.cpu) / seconds * 100.0, pct(before.gpu, after.gpu),
                              pct(before.emu + before.paced, after.emu + after.paced), pct(w0.present_ms, w1.present_ms), pct(before.paced, after.paced),
@@ -569,11 +604,33 @@ void show_speed() {
     if (after.render.on && frames) {
         const ps2::RenderProfile &r0 = before.render, &r1 = after.render;
         const double per = 1.0 / static_cast<double>(frames);
-        append("  render ms/frame: gifpkts %.1f (before %.1f after %.1f transfer %.1f clut %.1f) vblank %.1f present %.1f download %.1f | gpu waits %.1f (semaphore %.1f)",
-               (r1.gif - r0.gif) * per, (r1.before - r0.before) * per, (r1.after - r0.after) * per, (r1.transfer - r0.transfer) * per, (r1.clut - r0.clut) * per,
-               (r1.vblank - r0.vblank) * per, (r1.present - r0.present) * per, (r1.download - r0.download) * per, (r1.gpu_wait - r0.gpu_wait) * per,
-               (r1.sema_wait - r0.sema_wait) * per);
+        append("  render ms/frame: gifpkts %.1f (before %.1f after %.1f transfer %.1f clut %.1f) vblank %.1f present %.1f download %.1f", (r1.gif - r0.gif) * per,
+               (r1.before - r0.before) * per, (r1.after - r0.after) * per, (r1.transfer - r0.transfer) * per, (r1.clut - r0.clut) * per, (r1.vblank - r0.vblank) * per,
+               (r1.present - r0.present) * per, (r1.download - r0.download) * per);
     }
+    // Always on with the hardware renderer (#355). The GPU's own time per emulated frame: `gs` the frames' command buffers, uploads and write-backs, `window` the read-out,
+    // MetalFX, bloom and window passes, `busy` the two with their overlap counted once (what GPU % is made of). Then the render thread's waits on the GPU that blocked, by
+    // class; and what held that thread longest in one piece, when over 20 ms: a late frame that is neither the GPU's nor a wait's.
+    if (after.render.gpu_gs > before.render.gpu_gs && frames) {
+        const ps2::RenderProfile &r0 = before.render, &r1 = after.render;
+        const double per = 1.0 / static_cast<double>(frames);
+        append("  gpu ms/f: gs %.1f window %.1f busy %.1f", (r1.gpu_gs - r0.gpu_gs) * per, (r1.gpu_window - r0.gpu_window) * per, (after.gpu - before.gpu) * per);
+        double ms = 0;
+        for (int i = 0; i < 4; ++i) ms += r1.wait_ms[i] - r0.wait_ms[i];
+        append("  wait %.1f ms/f", ms * per);
+        static constexpr const char *kNames[4] = {"write-back", "settle", "download", "semaphore"};
+        bool any = false;
+        for (int i = 0; i < 4; ++i)
+            if (r1.wait_n[i] > r0.wait_n[i]) {
+                append("%s%s %.1f %.0f/s", any ? " " : " (", kNames[i], (r1.wait_ms[i] - r0.wait_ms[i]) * per, rate(r0.wait_n[i], r1.wait_n[i]));
+                any = true;
+            }
+        append("%s", any ? ")" : "");
+        if (r1.long_msg_ms > 20.0) append("  longest message %.0f ms (%s)", r1.long_msg_ms, r1.long_msg);
+    }
+    if (const double ms = static_cast<double>(g_longest_poll.ticks) * 1000.0 / static_cast<double>(SDL_GetPerformanceFrequency()); ms > 20.0)
+        append("  longest poll %.0f ms (%s 0x%x)", ms, g_longest_poll.what, static_cast<unsigned>(g_longest_poll.event));
+    g_longest_poll = {};
     // Always on with the hardware renderer (#339): per frame command buffer, the ms from its commit to the driver starting it (queue, and the longest), the driver's start to
     // the GPU's (sched), the GPU's run, and the GPU's end to the completion handler (callback, and the longest; the in-flight semaphore is signalled there), then the state
     // that could pile up over a session. A second below 60 fps whose waits are on a buffer that completes late says here which part is long.

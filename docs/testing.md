@@ -29,6 +29,30 @@ and about 40 s per 9000 frames at `PS2_SCALE=1` on the Arcade path.
 - In GT4's menus Triangle opens "Exit Options?" (then Cross), Circle does not go back, and plain 6-frame presses are
   missed on the save dialogs: hold them (`cross:10`).
 
+## The speed line
+
+`PS2_SPEED_LOG=1` prints it once a second in a windowed run. The hardware renderer's fields (#339, #355):
+
+- `GPU N%` and `gpu ms/f: gs A window B busy C`: GPU time per emulated frame. `busy` is the union of every command
+  buffer's interval, and `GPU %` is the same number over the second: judge the GPU budget by it. `gs` (frames, uploads,
+  write-backs) and `window` (read-out, MetalFX, bloom, window pass) are sums of each buffer's start to end, so they
+  include time spent sharing the GPU or waiting beside another buffer: `gs` + `window` is above `busy`, and `gs` alone can
+  be when two frames overlap or a write-back splits one. Logs from before #355 read `GPU %` too low (Tokyo at 5x 36-41 %
+  instead of 76-82 %).
+- `wait N ms/f (write-back .. settle .. download .. semaphore ..)`: the render thread's time blocked on the GPU per
+  frame, always printed; the classes that blocked follow with ms per frame and waits per second. `write-back`: a target's
+  pages for a CPU read of GS memory; `settle`: the pages a put-off write-back owes (#346); `download`: pages the EE reads;
+  `semaphore`: all command buffers in flight, so the GPU is behind. This time is not in `gs N%` idle: the thread counts as
+  busy while it waits. `readback/s` counts write-backs, also those that found the GPU done.
+- `longest message N ms (type)` and `longest poll N ms (step)`: only over 20 ms. The first is the longest message of the
+  render thread (up to 8 GIF packets count as one), the second the longest step of the window's event loop (`events`:
+  the system's own queue; else the event handled).
+- `cb ms: queue sched run callback`: averages per frame command buffer, not per frame. A write-back makes two buffers of
+  a frame, so `run` drops in a slow second.
+- `gs` and `busy` can step without a change in the scene: at 2.5x Tokyo and New York both went from ~5.5 to ~8.8 ms per
+  frame about 20 s into a run, with no waits and the render thread's time unchanged. That points to the GPU clock (not
+  proven). Compare the same seconds of two runs.
+
 ## Test states
 
 States live in `~/Library/Application Support/GT4/states/`. As of 2026-12-04 there are `newyork-12700.state` and

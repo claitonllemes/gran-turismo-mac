@@ -610,7 +610,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         if (D.owed_all.intersects(tp)) {
             long xs[2][2], ys[2][2];
             int nx = 0, ny = 0;
-            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) settle_owed(tp);
+            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) settle_owed(tp, "texture decode");
             else {
                 pl.by_uv = true;  // the next primitives' UVs are checked too: no run
                 for (int i = 0; i < nx; ++i)
@@ -619,7 +619,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
                                          static_cast<std::uint32_t>(ys[j][1]));
             }
         }
-        if (idx && tall_clut_wanted(color)) clut_from_tall_views();
+        if (idx && tall_clut_wanted(color)) clut_from_tall_views(c);
         pl.clut_drawn = idx && plan_clut(c, pl, color, zt);
         pl.tsrc = pl.clut_drawn ? 1u : 0u;
         pl.tex = texture_for(c, checked, D.clut_values, pl.clut_drawn);
@@ -763,7 +763,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             seed(*o, own, false);
         }
     }
-    if (idx && tall_clut_wanted(color)) clut_from_tall_views();
+    if (idx && tall_clut_wanted(color)) clut_from_tall_views(c);
     if (idx) pl.clut_drawn = plan_clut(c, pl, color, zt);
     // Read in place when the texture has the target's layout: the same format class and page width, a whole number of pages in, inside the target. A texture whose
     // 2^TW x 2^TH extent is larger than the target but whose UVs reach only texels inside it (one range per axis, no wrap) is read in place too (#125): the car select

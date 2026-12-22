@@ -169,8 +169,6 @@ void wait_prebuild();
 void pipeline_report();
 // PS2_HW_WAITS=1: the drawing thread's waits on the GPU by reason (#99), printed at exit by a game run.
 void waits_report();
-// Running totals of the drawing thread's GPU waits in ms (all of them, and the in-flight semaphore alone); zero without PS2_HW_WAITS.
-void wait_totals(double &all_ms, double &semaphore_ms);
 
 // Where the frame command buffers' time goes (#339), always on: running totals over every completed buffer in ms (`n` buffers), the maxima since the last call, and the
 // state that could pile up over a session: targets alive and the device's allocated memory.

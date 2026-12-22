@@ -121,7 +121,7 @@ void clut_from_state() {
 // (#318) CLUT entries that are pointers into a target taller than GS memory (GT4's 640 x 2048 views, which keep host uploads) become the values GS memory has: a page holding an
 // entry's block that the view has newer than GS memory is written back first (`synced` after). A draw reading such a palette then decodes the texture with it, as when no target
 // owns the palette's pages; through the pointers the same texture came out a few levels off. Returns whether any entry changed.
-bool clut_from_tall_views() {
+bool clut_from_tall_views(const Cfg &c) {
     Draws &D = *g;
     std::vector<std::uint8_t> tall(D.clut_srcs.size(), 0);
     each_target([&](Target &t) {
@@ -139,6 +139,22 @@ bool clut_from_tall_views() {
         }
     if (!any) return false;
     if (held.any()) {
+        static const bool log = std::getenv("PS2_HW_STALE") != nullptr;
+        if (log) {
+            // Which entries ask for the write-back, against the ones the draw reads (#355).
+            const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
+            const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, hi = lo + (eight ? 255u : 15u);
+            std::uint32_t first = 0, last = 0, n = 0, read = 0;
+            for (std::uint32_t i = 0; i < 512; ++i) {
+                const Draws::ClutEntry &e = D.clut[i];
+                if (e.src < 0 || !tall[static_cast<std::size_t>(e.src)] || !D.stale.test(e.v >> 8)) continue;
+                if (!n++) first = i;
+                last = i;
+                read += i >= lo && i <= hi;
+            }
+            std::fprintf(stderr, "[hw] palette in a tall view, frame %llu draw %llu: psm %02X csa %u reads entries %u-%u; %u stale entries, first %u last %u, %u of them read\n",
+                         static_cast<unsigned long long>(D.frame), static_cast<unsigned long long>(D.totals.draws), c.tpsm, c.csa, lo, hi, n, first, last, read);
+        }
         g->why_read = "palette in a tall view";
         write_back(held, Back::Read);
         g->why_read = "";
@@ -323,7 +339,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         }
         for (auto &[o, pages] : by) seed(*o, pages, true);
     }
-    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u);  // (#346) entries read from GS memory
+    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u, "palette load");  // (#346) entries read from GS memory
     z24_to_memory(P.pages);
     bool from = false;
     // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.

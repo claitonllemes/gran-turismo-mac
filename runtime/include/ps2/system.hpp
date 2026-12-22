@@ -196,11 +196,16 @@ bool wait_display_tick(std::uint64_t after, int timeout_ms);
 // PS2_HW_WAITS=1 only (`on` is false otherwise): running totals in ms of where the render thread's time goes (gs.hpp `RenderProfile`).
 struct RenderProfile {
     bool on = false;
-    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0, gpu_wait = 0, sema_wait = 0;
+    double gif = 0, vblank = 0, present = 0, download = 0, before = 0, after = 0, transfer = 0, clut = 0;
     // Always on, hardware renderer only (#339): see gs::RenderProfile.
     std::uint64_t cb_n = 0;
     double cb_queue = 0, cb_sched = 0, cb_run = 0, cb_callback = 0, cb_queue_max = 0, cb_callback_max = 0, alloc_mb = 0;
     std::uint32_t targets = 0;
+    // Always on (#355): see gs::RenderProfile.
+    double gpu_gs = 0, gpu_window = 0, wait_ms[4] = {};
+    std::uint64_t wait_n[4] = {};
+    double long_msg_ms = 0;
+    const char *long_msg = "";
 };
 RenderProfile render_profile();
 std::uint64_t frames_run();
