@@ -672,6 +672,7 @@ struct Draws {
     // over a few dozen keys. Direct-mapped, the full key compared.
     struct ClutPlan {
         std::uint64_t key = ~0ull;
+        std::uint64_t seed = 0;  // the key spread over 64 bits, what the tokens mix the serial into: `mix` of two small numbers collides (#359)
         std::uint32_t n = 0;
         std::uint16_t slot[256];
         std::uint32_t a[256];

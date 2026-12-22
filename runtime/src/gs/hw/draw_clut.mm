@@ -249,7 +249,7 @@ Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut) {
     Draws::ClutPlan &P = D.clut_plans[(key ^ (key >> 17) ^ (key >> 31)) % D.clut_plans.size()];
     if (P.key != key) {
         const std::uint32_t entries = eight ? 256u : 16u;
-        P.key = key, P.n = entries, P.pages = PageSet{};
+        P.key = key, P.seed = mix(0, key), P.n = entries, P.pages = PageSet{};
         for (std::uint32_t i = 0; i < entries; ++i) {
             std::uint32_t x, y, bw, slot;
             if (csm) {
@@ -282,7 +282,7 @@ std::uint64_t clut_token(const Draws::ClutPlan &P) {
         newest = std::max(newest, D.serial[p]);
         owned = owned || D.owner[p];
     });
-    return owned ? 0 : mix(mix(P.key, newest), D.clut_gen) | 1ull;
+    return owned ? 0 : mix(mix(P.seed, newest), D.clut_gen) | 1ull;
 }
 
 // The same for GS memory's bytes alone, whoever owns the pages (the CPU copy of the CLUT reads memory, #327): a page's bytes change when a write bumps its serial or a write-back
@@ -291,7 +291,7 @@ std::uint64_t clut_mem_token(const Draws::ClutPlan &P) {
     Draws &D = *g;
     std::uint64_t newest = 0;
     P.pages.each([&](std::uint32_t p) { newest = std::max({newest, D.serial[p], D.written_back[p]}); });
-    return mix(mix(P.key, newest), D.clut_gen) | 1ull;
+    return mix(mix(P.seed, newest), D.clut_gen) | 1ull;
 }
 
 void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t token) {
