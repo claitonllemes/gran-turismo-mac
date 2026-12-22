@@ -228,7 +228,11 @@ Measuring traps:
   an upload the view took (loaded whole blocks) and a write-back clear it, a page that came from another target is
   stale whole. A reader writes a page back only when a block it reads is stale (`stale_pages_of`: texture and mip
   blocks; a palette's entries), so one wait per frame on the Times Square straight (the palette scratch's page, read
-  by textures at 0x300D and 0x3047, which the host uploaded there) became none. Pages are written back whole. The
+  by textures at 0x300D and 0x3047, which the host uploaded there) became none. Pages are written back whole, from the
+  copy drawn last (`Draws::copy`, `newest_copy`, #357): logical pages L and L + 512 are one page of GS memory, a draw
+  touches only one of them, and before that the old copy at row 1632 overwrote the palette scratch just drawn at row 0
+  in every such write-back. The choice is per page: blocks drawn in both copies between two write-backs are not merged
+  (not seen; GT4 draws only the view's first page). The
   loop's atlas draws and every draw without a rectangle mark whole pages. Needs `load_rects` and `record_conv` to drop
   a depth attachment smaller than the target: its pass area is cut to it (a 640x448 scene depth buffer lost the
   rectangles below y 448, #318).

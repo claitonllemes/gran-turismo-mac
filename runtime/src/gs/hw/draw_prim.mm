@@ -927,10 +927,7 @@ bool draw_fast(const Vertex *v, int count) {
         }
         bump(pages);
         D.synced.remove(pages);
-        if (t.tall) {
-            if (box) stale_rect(t, *box);
-            else pages.each([&](std::uint32_t p) { D.stale.set_run(p * 32u, 32); });
-        }
+        if (t.tall) tall_drawn(pages, box);
         T.t_draw_pages += pages.count();
     };
     const DrawnRect cbox{c.fpsm, c.fbp, c.fbw, rx0, ry0, rx1, ry1}, zbox{c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1};

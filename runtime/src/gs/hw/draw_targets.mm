@@ -160,10 +160,17 @@ void checkpoint() {
     D.marked_gpu = PageSet{};
 }
 
-// A tall view's `box` of its buffer was written: the blocks it touches (to the logical page) are newer than GS memory.
-void stale_rect(const Target &t, const DrawnRect &box) {
-    (void)t;
-    rect_mark(g->stale, box.psm, box.bp, box.bw, box.x0, box.y0, box.x1, box.y1);
+// A tall view's `box` of its buffer was written: the blocks it touches (to the logical page) are newer than GS memory, and the copy of each page it landed on is the newest (#357).
+// Without a box, the whole of `pages`, in the view's first 512 pages: the colour-tile loop's scratch (its atlas slot is the view's first page).
+void tall_drawn(const PageSet &pages, const DrawnRect *box) {
+    Draws &D = *g;
+    if (!box) {
+        pages.each([&](std::uint32_t p) { D.stale.set_run(p * 32u, 32), D.copy[p] = 0; });
+        return;
+    }
+    rect_mark(D.stale, box->psm, box->bp, box->bw, box->x0, box->y0, box->x1, box->y1);
+    hwpages::each_logical(box->psm, box->bw, box->bp, box->x0, box->y0, box->x1, box->y1,
+                          [&](std::uint32_t logical, std::uint32_t p) { D.copy[p] = static_cast<std::uint8_t>(logical / kPages); });
 }
 
 PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw) {
@@ -207,13 +214,13 @@ void drawn(Target &t, const PageSet &pages, const DrawnRect *box, bool no_stale)
     });
     D.totals.t_taken += taken;
     t.valid |= pages;
-    pages.each([&](std::uint32_t p) { D.owner[p] = &t; });
+    pages.each([&](std::uint32_t p) {
+        if (D.owner[p] != &t) D.copy[p] = 0;
+        D.owner[p] = &t;
+    });
     D.synced.remove(pages);
     bump(pages);
-    if (t.tall && !no_stale) {
-        if (box) stale_rect(t, *box);
-        else pages.each([&](std::uint32_t p) { D.stale.set_run(p * 32u, 32); });
-    }
+    if (t.tall && !no_stale) tall_drawn(pages, box);
     D.totals.t_draw_pages += pages.count();
     if (D.options.check_targets) {
         D.marked |= pages;
@@ -1053,7 +1060,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         page_dims(t->psm, pw, ph);
         const std::uint32_t pr = hwpages::per_row(t->bw, pw), tw = static_cast<std::uint32_t>(t->tex.width), th = static_cast<std::uint32_t>(t->tex.height);
         hwpages::each_logical(t->psm, t->bw, t->bp, 0, 0, t->w1 - 1, t->h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
-            if (!want.test(p) || D.owner[p] != t || D.synced.test(p)) return;
+            if (!want.test(p) || D.owner[p] != t || D.synced.test(p) || !newest_copy(*t, logical, p)) return;
             Piece c{t, (logical % pr) * pw, (logical / pr) * ph, 0, 0, 0, 0, 0, 0, bytes, p};
             c.x1 = std::min(c.x0 + pw, t->w1) - 1, c.y1 = std::min(c.y0 + ph, t->h1) - 1;
             c.X0 = back_at(c.x0, sx, tw), c.Y0 = back_at(c.y0, sy, th);

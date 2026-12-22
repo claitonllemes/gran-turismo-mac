@@ -1088,7 +1088,7 @@ bool download_defer() {
         page_dims(t->psm, pw, ph);
         const std::uint32_t pr = hwpages::per_row(t->bw, pw), tw = static_cast<std::uint32_t>(t->tex.width), th = static_cast<std::uint32_t>(t->tex.height);
         hwpages::each_logical(t->psm, t->bw, t->bp, 0, 0, t->w1 - 1, t->h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
-            if (!want.test(p) || D.owner[p] != t || D.synced.test(p)) return;
+            if (!want.test(p) || D.owner[p] != t || D.synced.test(p) || !newest_copy(*t, logical, p)) return;
             Draws::DlPiece c{};
             c.psm = t->psm, c.bp = t->bp, c.bw = t->bw, c.depth = t->depth, c.ct24 = !t->depth && t->psm == PSMCT24, c.tw = tw, c.th = th, c.page = p, c.at = bytes;
             c.x0 = (logical % pr) * pw, c.y0 = (logical / pr) * ph;

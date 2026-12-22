@@ -588,6 +588,9 @@ struct Draws {
     // are GS memory's own (the host uploads its textures into them, the colour-tile loop draws over a few): a CPU read of GS memory writes the page back only where it touches one of
     // these. Set where the view draws, cleared where an upload the view took lands, a write-back or a write of GS memory. Meaningful only for pages a tall view owns.
     BlockSet stale;
+    // (#357) Which copy of a page a tall view drew last, as its logical page / 512: logical pages L and L + 512 of a view are one page of GS memory and a draw writes only the one
+    // it lands on, so a write-back takes that one (newest_copy). Meaningful only for pages a tall view owns; 0 where the copies are equal (loaded, or an upload the view took).
+    std::uint8_t copy[kPages] = {};
     const char *why_read = "";  // what the write-back for a CPU read is for (PS2_HW_STALE's log)
     id<MTLBuffer> back_pages = nil;  // the write-back's staging buffer
     // (#314) Host uploads over part of a page a target owns that the target takes on the GPU: noted at TRXDIR (the target's GS pixel rectangles the upload lands on, flat in
@@ -1149,7 +1152,9 @@ struct DrawnRect {
     std::uint32_t psm, bp, bw, x0, y0, x1, y1;
 };
 void drawn(Target &t, const PageSet &pages, const DrawnRect *box = nullptr, bool no_stale = false);
-void stale_rect(const Target &t, const DrawnRect &box);
+void tall_drawn(const PageSet &pages, const DrawnRect *box);
+// (#357) Whether GS memory's page `p` is written from logical page `logical` of its owner `t`: always, except the copies of a tall view it did not draw last.
+inline bool newest_copy(const Target &t, std::uint32_t logical, std::uint32_t p) { return !t.tall || logical / kPages == g->copy[p]; }
 // The pages of `pages` that hold a stale block (a tall view newer than GS memory) among those the w x h pixels of a texture read at (psm, lvtbp[n], lvtbw[n]), halved for each
 // of its levels 0..mxl.
 PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
