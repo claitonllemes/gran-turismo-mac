@@ -33,8 +33,15 @@ std::uint64_t g_commands[2][128];
 std::uint8_t g_dry_run[16384];
 
 bool on_vu_thread() { return gs::queue::role() == gs::queue::Role::Vu; }
-bool shadow(int unit) { return unit == 1 && gs::queue::vu_active() && !on_vu_thread(); }
 Unit &state(int unit) { return unit == 1 && on_vu_thread() ? g_vu_side : g_units[unit]; }
+
+// A unit as the calling thread sees it. The role is a thread_local (a call on macOS), so it is looked up once per transfer, not per command.
+struct Side {
+    int unit;
+    bool vu_thread, shadow;
+    Unit &u;
+    explicit Side(int n) : unit(n), vu_thread(on_vu_thread()), shadow(n == 1 && !vu_thread && gs::queue::vu_active()), u(n == 1 && vu_thread ? g_vu_side : g_units[n]) {}
+};
 
 std::uint8_t *vu_data(int unit) { return unit ? g_vu1_mem : g_vu0_mem; }
 std::uint32_t vu_qwords(int unit) { return unit ? 1024u : 256u; }
@@ -57,14 +64,15 @@ std::uint32_t unpack_words(std::uint32_t cmd, const Unit &u, std::uint32_t num) 
     return (data * bits + 31) / 32;
 }
 
-void run_vu(int unit, std::uint32_t address) {
-    Unit &u = state(unit);
+void run_vu(const Side &side, std::uint32_t address) {
+    Unit &u = side.u;
+    const int unit = side.unit;
     if (unit == 1) {
         u.top = u.tops;
         u.itop = u.itops;
         u.dbf = !u.dbf;
         u.tops = u.base + (u.dbf ? u.ofst : 0);
-        if (shadow(unit)) return;
+        if (side.shadow) return;
         vu::set_tops(1, u.top, u.itop);
     } else {
         u.itop = u.itops;
@@ -138,9 +146,10 @@ constexpr FastUnpack kFastUnpack[4][4][2] = {
      {fast_pair<16>(4, false), fast_pair<16>(4, true)}},
 };
 
-void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data) {
-    Unit &u = state(unit);
-    const bool dry = shadow(unit);
+void unpack(const Side &side, std::uint32_t cmd, const std::uint32_t *data) {
+    Unit &u = side.u;
+    const int unit = side.unit;
+    const bool dry = side.shadow;
     if (dry && u.mode != 2) {
         u.num = 0;
         return;
@@ -222,8 +231,7 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data) {
     u.num = 0;
 }
 
-std::uint32_t data_words(int unit, std::uint32_t cmd) {
-    const Unit &u = state(unit);
+std::uint32_t data_words(const Unit &u, std::uint32_t cmd) {
     const std::uint32_t op = (cmd >> 24) & 0x7Fu;
     const std::uint32_t num = (cmd >> 16) & 0xFFu;
     switch (op) {
@@ -239,11 +247,12 @@ std::uint32_t data_words(int unit, std::uint32_t cmd) {
     }
 }
 
-void execute(int unit, std::uint32_t cmd, const std::uint32_t *data) {
-    Unit &u = state(unit);
+void execute(const Side &side, std::uint32_t cmd, const std::uint32_t *data) {
+    Unit &u = side.u;
+    const int unit = side.unit;
     const std::uint32_t op = (cmd >> 24) & 0x7Fu, imm = cmd & 0xFFFFu, num = (cmd >> 16) & 0xFFu;
     u.code = cmd;
-    if (!on_vu_thread()) ++g_commands[unit][op];
+    if (!side.vu_thread) ++g_commands[unit][op];
     switch (op) {
     case 0x00: break;
     case 0x01: u.cycle = imm; break;
@@ -261,13 +270,13 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data) {
     case 0x11:
     case 0x13: break;
     case 0x14:
-    case 0x15: run_vu(unit, imm * 8u); break;
-    case 0x17: run_vu(unit, shadow(unit) ? 0u : vu::tpc(unit)); break;
+    case 0x15: run_vu(side, imm * 8u); break;
+    case 0x17: run_vu(side, side.shadow ? 0u : vu::tpc(unit)); break;
     case 0x20: u.mask = data[0]; break;
     case 0x30: std::memcpy(u.row, data, 16); break;
     case 0x31: std::memcpy(u.col, data, 16); break;
     case 0x4A: {
-        if (shadow(unit)) break;
+        if (side.shadow) break;
         std::uint8_t *code = unit ? g_vu1_code : g_vu0_code;
         const std::uint32_t size = unit ? 16384u : 4096u;
         const std::uint32_t count = num ? num : 256u;
@@ -283,38 +292,38 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data) {
     }
     case 0x50:
     case 0x51:
-        if (shadow(unit)) gif::scan_signals(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
+        if (side.shadow) gif::scan_signals(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
         else gif::transfer(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
         break;
     default:
-        if ((op & 0x60u) == 0x60u) unpack(unit, cmd, data);
+        if ((op & 0x60u) == 0x60u) unpack(side, cmd, data);
         else std::fprintf(stderr, "[vif%d] unknown command 0x%08X\n", unit, cmd);
         break;
     }
     if ((cmd & 0x80000000u) && !(u.err & 1u)) {
         u.stat |= 0xC00u;
         u.stalled = true;
-        if (!on_vu_thread()) hw::intc_raise(4u + static_cast<unsigned>(unit));
+        if (!side.vu_thread) hw::intc_raise(4u + static_cast<unsigned>(unit));
     }
 }
 
-std::size_t run(int unit, const std::uint32_t *words, std::size_t count) {
-    Unit &u = state(unit);
+std::size_t run(const Side &side, const std::uint32_t *words, std::size_t count) {
+    const Unit &u = side.u;
     std::size_t pos = 0;
     while (pos < count && !u.stalled) {
         const std::uint32_t cmd = words[pos];
         const std::size_t start = pos + 1;
-        const std::uint32_t need = data_words(unit, cmd);
+        const std::uint32_t need = data_words(u, cmd);
         if (start + need > count) break;
-        execute(unit, cmd, words + start);
+        execute(side, cmd, words + start);
         pos = start + need;
     }
     return pos;
 }
 
-void process(int unit) {
-    Unit &u = state(unit);
-    const std::size_t pos = run(unit, u.pending.data(), u.pending.size());
+void process(const Side &side) {
+    Unit &u = side.u;
+    const std::size_t pos = run(side, u.pending.data(), u.pending.size());
     u.pending.erase(u.pending.begin(), u.pending.begin() + static_cast<std::ptrdiff_t>(pos));
 }
 
@@ -336,19 +345,20 @@ void stats() {
 }
 
 void transfer(int unit, const std::uint8_t *data, std::uint32_t qwc) {
-    if (shadow(unit)) gs::queue::vu().post(gs::queue::kVif1, qwc, 0, data, qwc * 16);
-    Unit &u = state(unit);
+    const Side side(unit);
+    if (side.shadow) gs::queue::vu().post(gs::queue::kVif1, qwc, 0, data, qwc * 16);
+    Unit &u = side.u;
     if (u.pending.empty() && !u.stalled) {
         const auto *words = reinterpret_cast<const std::uint32_t *>(data);
         const std::size_t count = static_cast<std::size_t>(qwc) * 4;
-        const std::size_t pos = run(unit, words, count);
+        const std::size_t pos = run(side, words, count);
         if (pos < count) u.pending.assign(words + pos, words + count);
         return;
     }
     const std::size_t old = u.pending.size();
     u.pending.resize(old + static_cast<std::size_t>(qwc) * 4);
     std::memcpy(u.pending.data() + old, data, static_cast<std::size_t>(qwc) * 16);
-    process(unit);
+    process(side);
 }
 
 bool stalled(int unit) { return state(unit).stalled; }
@@ -384,8 +394,9 @@ std::uint32_t read(int unit, std::uint32_t reg) {
 }
 
 void write(int unit, std::uint32_t reg, std::uint32_t value) {
-    if (shadow(unit)) gs::queue::vu().post(gs::queue::kVif1Write, reg, value, nullptr, 0);
-    Unit &u = state(unit);
+    const Side side(unit);
+    if (side.shadow) gs::queue::vu().post(gs::queue::kVif1Write, reg, value, nullptr, 0);
+    Unit &u = side.u;
     switch (reg) {
     case 0x00:
         if (unit == 1) u.stat = (u.stat & ~0x800000u) | (value & 0x800000u);
@@ -403,8 +414,8 @@ void write(int unit, std::uint32_t reg, std::uint32_t value) {
             u.stat &= ~0x3F00u;
             if (u.stalled) {
                 u.stalled = false;
-                process(unit);
-                if (!u.stalled && !on_vu_thread()) dmac::resume(unit);
+                process(side);
+                if (!u.stalled && !side.vu_thread) dmac::resume(unit);
             }
         }
         break;

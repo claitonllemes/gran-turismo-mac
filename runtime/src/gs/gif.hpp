@@ -16,6 +16,8 @@ void state(ps2::state::Stream &s);
 void reset();
 void stats();
 void transfer(int path, const std::uint8_t *data, std::uint32_t qwc);
+// An XGKICK's packet on PATH1, read straight from VU memory: `rest` is the part that wrapped to its start (rest_qwc 0 when none did). It stays one message to the render thread.
+void kick(const std::uint8_t *data, std::uint32_t qwc, const std::uint8_t *rest, std::uint32_t rest_qwc);
 void render(int path, const std::uint8_t *data, std::uint32_t qwc);
 void render_reset();
 // The packet state of the paths on the thread that draws, for GS captures (#66).

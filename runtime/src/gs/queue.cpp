@@ -56,15 +56,17 @@ Ring &outbox() {
 bool active() { return g_render.active(); }
 bool vu_active() { return g_vu.active(); }
 
-void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) { outbox().post(type, arg0, arg1, data, bytes); }
+void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes, const void *rest, std::uint32_t rest_bytes) {
+    outbox().post(type, arg0, arg1, data, bytes, rest, rest_bytes);
+}
 
 void Ring::start(std::size_t capacity) {
     buffer_ = std::make_unique<std::uint8_t[]>(capacity);
     capacity_ = capacity;
 }
 
-void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) {
-    const std::uint64_t need = sizeof(Header) + align16(bytes);
+void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes, const void *rest, std::uint32_t rest_bytes) {
+    const std::uint64_t need = sizeof(Header) + align16(bytes + rest_bytes);
     std::uint64_t head = head_.load(std::memory_order_relaxed);
     for (;;) {
         const std::uint64_t pos = head % capacity_;
@@ -82,9 +84,10 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
         if (head + pad + need - tail_.load() > capacity_) wait(freed_, seen, Why::Ring);
     }
     std::uint8_t *at = buffer_.get() + head % capacity_;
-    const Header h{type, bytes, arg0, arg1};
+    const Header h{type, bytes + rest_bytes, arg0, arg1};
     std::memcpy(at, &h, sizeof h);
     if (bytes) std::memcpy(at + sizeof h, data, bytes);
+    if (rest_bytes) std::memcpy(at + sizeof h + bytes, rest, rest_bytes);
     head_.store(head + need, std::memory_order_release);
     wake();
 }

@@ -291,6 +291,32 @@ void transfer(int path, const std::uint8_t *data, std::uint32_t qwc) {
     h.data.insert(h.data.end(), data, data + static_cast<std::size_t>(qwc) * 16);
 }
 
+void kick(const std::uint8_t *data, std::uint32_t qwc, const std::uint8_t *rest, std::uint32_t rest_qwc) {
+    Held &h = g_held;
+    // As in transfer(): PATH3 data held until the mask dropped goes first.
+    if (h.flowing && !h.masked && hold_here()) {
+        h.flowing = false;
+        release(false);
+    }
+    if (!gs::queue::active()) {
+        if (!rest_qwc) {
+            render(1, data, qwc);
+            return;
+        }
+        // render() records a packet as one message, so the pieces are joined.
+        static std::vector<std::uint8_t> joined;
+        joined.assign(data, data + static_cast<std::size_t>(qwc) * 16);
+        joined.insert(joined.end(), rest, rest + static_cast<std::size_t>(rest_qwc) * 16);
+        render(1, joined.data(), qwc + rest_qwc);
+        return;
+    }
+    if (gs::queue::role() != gs::queue::Role::Vu) {
+        scan(g_scan[1], data, qwc);
+        scan(g_scan[1], rest, rest_qwc);
+    }
+    gs::queue::post(gs::queue::kGif, 1, qwc + rest_qwc, data, qwc * 16, rest, rest_qwc * 16);
+}
+
 void scan_signals(int path, const std::uint8_t *data, std::uint32_t qwc) { scan(g_scan[path], data, qwc); }
 
 bool busy(int path) { return g_paths[path].active; }

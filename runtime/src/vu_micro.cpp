@@ -588,25 +588,23 @@ float u2f(std::uint32_t v) {
 
 void xgkick(Unit &u, std::uint32_t address) {
     if (g_reference_dry) return;
-    std::uint8_t buffer[16 * 1024 + 16];
-    std::uint32_t q = address & (u.data_qwords - 1), count = 0;
+    // Only the tags are read here; the packet goes from VU memory to the queue in one copy, in two pieces when it wraps.
+    const std::uint32_t start = address & (u.data_qwords - 1);
+    std::uint32_t count = 0;
     bool done = false;
     while (!done && count < u.data_qwords) {
-        Reg128 tag;
-        std::memcpy(&tag, qword(u, q), 16);
-        std::memcpy(buffer + count * 16, &tag, 16);
-        ++q;
-        ++count;
-        const std::uint32_t nloop = static_cast<std::uint32_t>(tag.d[0]) & 0x7FFFu;
-        const bool eop = (tag.d[0] >> 15) & 1u;
-        const std::uint32_t flg = static_cast<std::uint32_t>(tag.d[0] >> 58) & 3u;
-        std::uint32_t nreg = static_cast<std::uint32_t>(tag.d[0] >> 60) & 0xFu;
+        std::uint64_t tag;
+        std::memcpy(&tag, qword(u, start + count), 8);
+        const std::uint32_t nloop = static_cast<std::uint32_t>(tag) & 0x7FFFu;
+        const std::uint32_t flg = static_cast<std::uint32_t>(tag >> 58) & 3u;
+        std::uint32_t nreg = static_cast<std::uint32_t>(tag >> 60) & 0xFu;
         if (!nreg) nreg = 16;
-        std::uint32_t body = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
-        for (std::uint32_t i = 0; i < body && count < u.data_qwords; ++i, ++q, ++count) std::memcpy(buffer + count * 16, qword(u, q), 16);
-        done = eop;
+        const std::uint32_t body = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
+        count = std::min(count + 1 + body, u.data_qwords);
+        done = (tag >> 15) & 1u;
     }
-    gif::transfer(1, buffer, count);
+    const std::uint32_t first = std::min(count, u.data_qwords - start);
+    gif::kick(qword(u, start), first, u.data, count - first);
 }
 
 // A VU branch that reads an integer register the instruction right before it

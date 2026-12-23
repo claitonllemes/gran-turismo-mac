@@ -26,7 +26,8 @@ class Ring {
 public:
     void start(std::size_t capacity);
     bool active() const { return capacity_ != 0; }
-    void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes);
+    // One message; its payload may come in two pieces (`rest` follows `data`), so that a packet that wraps VU memory is copied once.
+    void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes, const void *rest = nullptr, std::uint32_t rest_bytes = 0);
     bool peek(Header &header, const std::uint8_t *&payload);
     void pop(const Header &header);
     void wait_for_work(int timeout_ms);
@@ -51,7 +52,7 @@ Ring &outbox();
 
 bool active();
 bool vu_active();
-void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes);
+void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes, const void *rest = nullptr, std::uint32_t rest_bytes = 0);
 
 void wait(std::atomic<std::uint32_t> &value, std::uint32_t seen, Why why);
 double waited_ms(Role role);

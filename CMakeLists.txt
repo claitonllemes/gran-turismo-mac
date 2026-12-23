@@ -147,6 +147,11 @@ add_executable(vertex-check runtime/tools/vertex_check.cpp)
 target_link_libraries(vertex-check PRIVATE ps2runtime)
 target_include_directories(vertex-check PRIVATE runtime/src)
 
+# kick-check: an XGKICK posts its packet as one message, also when it wraps VU memory (#368)
+add_executable(kick-check runtime/tools/kick_check.cpp)
+target_link_libraries(kick-check PRIVATE ps2runtime)
+target_include_directories(kick-check PRIVATE runtime/src)
+
 # lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)
