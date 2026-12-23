@@ -1,6 +1,6 @@
 #pragma once
 
-// A run of whole ST / RGBAQ / XYZF2 loops of a PACKED tag drawing a triangle strip, decoded without the register writes (#360): 77-81 % of a race's vertices, 29-34 loops a tag.
+// A run of whole ST / RGBAQ / XYZF2 loops of a PACKED tag drawing a triangle strip, decoded without the register writes (#360): 76-78 % of a race's vertices, 29-34 loops a tag.
 // Each loop makes its vertex from its own 48 bytes (RGBAQ takes the Q its ST latched), so a loop whose no-kick bit is set is decoded only when a later triangle or the end of the
 // run needs it. The state is what write_packed leaves, at every drawing kick and at the end; vertex-check compares the two.
 
