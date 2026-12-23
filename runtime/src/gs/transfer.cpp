@@ -8,6 +8,7 @@
 #include "queue.hpp"
 #include "record.hpp"
 
+#include <arm_neon.h>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -291,10 +292,89 @@ struct RowFormat<PSMT8> {
     static const std::uint32_t *row(std::uint32_t y) { return g_off8[y]; }
 };
 
+// The formats written a whole block (256 bytes) at a time where the data and the rectangle allow it (#364): the block's size in pixels, its byte offset inside the page from the
+// pixel at its corner, and the write of one block from rows of pixels `stride` bytes apart. GT4's uploads arrive whole and start on a block: 99.9 % of the CT32 bytes and
+// 77 % of the 4-bit ones of a race are whole blocks. The other formats are too few bytes per frame to pay for a shuffle of their own.
+template <std::uint32_t Psm>
+struct BlockFormat {
+    static constexpr bool kBlocks = false;
+};
+template <>
+struct BlockFormat<PSMCT32> {
+    static constexpr bool kBlocks = true;
+    static constexpr std::uint32_t kPw = 64, kPh = 32, kBw = 8, kBh = 8;
+    static std::uint32_t offset(std::uint32_t x, std::uint32_t y) { return g_off32[y][x]; }
+    // A column is two rows of eight pixels, their pairs taken in turn: a0 a1 b0 b1, a2 a3 b2 b3, ...
+    static void write(std::uint8_t *out, const std::uint8_t *in, std::size_t stride) {
+        for (int column = 0; column < 4; ++column, in += stride * 2, out += 64) {
+            const uint64x2x2_t a = vld1q_u64_x2(reinterpret_cast<const std::uint64_t *>(in)), b = vld1q_u64_x2(reinterpret_cast<const std::uint64_t *>(in + stride));
+            const uint64x2x4_t o = {{vzip1q_u64(a.val[0], b.val[0]), vzip2q_u64(a.val[0], b.val[0]), vzip1q_u64(a.val[1], b.val[1]), vzip2q_u64(a.val[1], b.val[1])}};
+            vst1q_u64_x4(reinterpret_cast<std::uint64_t *>(out), o);
+        }
+    }
+};
+template <>
+struct BlockFormat<PSMT4> {
+    static constexpr bool kBlocks = true;
+    static constexpr std::uint32_t kPw = 128, kPh = 128, kBw = 32, kBh = 16;
+    static std::uint32_t offset(std::uint32_t x, std::uint32_t y) { return g_off4[y][x] / 2; }
+    // A column is four rows of 32 pixels. Word k of a row pair holds pixel k of each group of eight, one group per byte; rows 0 and 1 are the low nibbles and rows 2 and 3 the
+    // high ones, and one of the two (rows 2 and 3 in an even column, 0 and 1 in an odd one) has its words 0-3 and 4-7 swapped. Words then pair up as in CT32.
+    static void write(std::uint8_t *out, const std::uint8_t *in, std::size_t stride) {
+        static constexpr std::uint8_t kGroups[16] = {0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15};
+        const uint8x16_t straight = vld1q_u8(kGroups), swapped = vextq_u8(straight, straight, 8);
+        for (int column = 0; column < 4; ++column, in += stride * 4, out += 64) {
+            const uint8x16_t low = (column & 1) ? swapped : straight, high = (column & 1) ? straight : swapped;
+            uint64x2_t words[2][2];
+            for (int r = 0; r < 2; ++r) {
+                const uint8x16_t l = vqtbl1q_u8(vld1q_u8(in + stride * r), low), h = vqtbl1q_u8(vld1q_u8(in + stride * (r + 2)), high);
+                const uint32x4_t even = vreinterpretq_u32_u8(vsliq_n_u8(l, h, 4)), odd = vreinterpretq_u32_u8(vsriq_n_u8(h, l, 4));
+                words[r][0] = vreinterpretq_u64_u32(vzip1q_u32(even, odd)), words[r][1] = vreinterpretq_u64_u32(vzip2q_u32(even, odd));
+            }
+            const uint64x2x4_t o = {
+                {vzip1q_u64(words[0][0], words[1][0]), vzip2q_u64(words[0][0], words[1][0]), vzip1q_u64(words[0][1], words[1][1]), vzip2q_u64(words[0][1], words[1][1])}};
+            vst1q_u64_x4(reinterpret_cast<std::uint64_t *>(out), o);
+        }
+    }
+};
+
+// The rows [y, y + kBh) of a transfer, all of them in `data` and `y` on a block's first row: whole blocks where the rectangle covers them, single pixels at its left and right
+// edges. Left to right, so a rectangle wider than the 2048 pixels it wraps at leaves the same pixels as one written row by row. False, and nothing written, where it does not
+// cover a whole block, or where a row or a block starts inside a byte.
+template <std::uint32_t Psm, std::uint32_t Bits>
+bool feed_block_row(const std::uint8_t *data, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dsax, std::uint32_t ypos, std::uint32_t rrw) {
+    using F = BlockFormat<Psm>;
+    const std::uint32_t left = (0u - dsax) & (F::kBw - 1);
+    if (rrw < left + F::kBw || ((rrw | left) * Bits & 7u)) return false;
+    const std::uint32_t right = left + (rrw - left) / F::kBw * F::kBw;
+    const std::size_t stride = static_cast<std::size_t>(rrw) * Bits / 8;
+    auto edge = [&](std::uint32_t from, std::uint32_t to) {
+        for (std::uint32_t r = 0; r < F::kBh; ++r)
+            for (std::uint32_t x = from; x < to; ++x) {
+                std::uint32_t v;
+                if constexpr (Bits == 32) std::memcpy(&v, data + stride * r + x * 4, 4);
+                else v = (data[stride * r + x / 2] >> ((x & 1u) * 4)) & 15u;
+                write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, ypos + r, v);
+            }
+    };
+    edge(0, left);
+    for (std::uint32_t x = left; x < right;) {
+        const std::uint32_t xpos = (dsax + x) & 0x7FFu, in_page = xpos & (F::kPw - 1);
+        const std::uint32_t base = page_address(dbp, dbw, xpos, ypos, F::kPw, F::kPh);
+        const std::uint32_t run = std::min(right - x, F::kPw - in_page);
+        for (std::uint32_t k = 0; k < run; k += F::kBw)
+            F::write(g_memory + wrap(base + F::offset(in_page + k, ypos & (F::kPh - 1))), data + static_cast<std::size_t>(x + k) * Bits / 8, stride);
+        x += run;
+    }
+    edge(right, rrw);
+    return true;
+}
+
 // Host-to-local pixels of 4, 8, 16 or 32 bits (#104): the same writes in the same order as transfer_pixel makes one by one, with the transfer registers decoded once per
 // call, each value read at its fixed width (a memcpy of a variable size was a call to memmove per pixel) and the write inlined for the format. The formats of RowFormat
 // work a row at a time (#325): the offset table's row is picked once per row and the page address once per page crossed, so the pixels of a run cost one table read and one
 // store each. A transfer wraps at 2048 pixels, which is a multiple of every page width, so a run never has to straddle the wrap.
+// Where a row starts on a block's first row and the data holds the block's other rows too, CT32 and 4-bit write whole blocks (#364, feed_block_row).
 template <std::uint32_t Psm, std::uint32_t Bits>
 void feed_run(const std::uint8_t *data, std::size_t bytes) {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
@@ -318,34 +398,36 @@ void feed_run(const std::uint8_t *data, std::size_t bytes) {
         else return (data[i / 2] >> ((i & 1u) * 4)) & 15u;
     };
     std::size_t i = 0;
-    if constexpr (RowFormat<Psm>::kRows) {
-        using F = RowFormat<Psm>;
-        while (i < count && active) {
-            const std::uint32_t ypos = (dsay + y) & 0x7FFu;
+    while (i < count && active) {
+        const std::uint32_t ypos = (dsay + y) & 0x7FFu;
+        if constexpr (BlockFormat<Psm>::kBlocks) {
+            constexpr std::uint32_t kBh = BlockFormat<Psm>::kBh;
+            const std::size_t pixels = static_cast<std::size_t>(rrw) * kBh;
+            if (!x && !(ypos & (kBh - 1)) && y + kBh <= rrh && count - i >= pixels && feed_block_row<Psm, Bits>(data + i * Bits / 8, dbp, dbw, dsax, ypos, rrw)) {
+                i += pixels, y += kBh, active = y < rrh;
+                continue;
+            }
+        }
+        const std::uint32_t row_n = static_cast<std::uint32_t>(std::min<std::size_t>(rrw - x, count - i));  // the pixels of this row
+        const bool row_ends = row_n == rrw - x;
+        if constexpr (RowFormat<Psm>::kRows) {
+            using F = RowFormat<Psm>;
             const std::uint32_t *row = F::row(ypos & (F::kPh - 1));
-            std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(rrw - x, count - i));  // the pixels of this row
-            const bool row_ends = n == rrw - x;
-            const std::uint32_t row_n = n;
-            while (n) {
+            for (std::uint32_t n = row_n; n;) {
                 const std::uint32_t xpos = (dsax + x + (row_n - n)) & 0x7FFu;
                 const std::uint32_t base = page_address(dbp, dbw, xpos, ypos, F::kPw, F::kPh);
                 const std::uint32_t run = std::min(n, F::kPw - (xpos & (F::kPw - 1)));
                 for (std::uint32_t k = 0; k < run; ++k) put<typename F::Elem>(base + row[(xpos + k) & (F::kPw - 1)], static_cast<typename F::Elem>(value_at(i + k)));
                 i += run, n -= run;
             }
-            if (row_ends) {
-                x = 0;
-                if (++y >= rrh) active = false;
-            } else x += row_n;
+        } else {
+            for (std::uint32_t k = 0; k < row_n; ++k) write_px(Psm, dbp, dbw, (dsax + x + k) & 0x7FFu, ypos, value_at(i + k));
+            i += row_n;
         }
-    } else {
-        for (; i < count && active; ++i) {
-            write_px(Psm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, value_at(i));
-            if (++x >= rrw) {
-                x = 0;
-                if (++y >= rrh) active = false;
-            }
-        }
+        if (row_ends) {
+            x = 0;
+            if (++y >= rrh) active = false;
+        } else x += row_n;
     }
     g_transfer.x = x, g_transfer.y = y, g_transfer.active = active;
 }
