@@ -54,9 +54,10 @@ and about 40 s per 9000 frames at `PS2_SCALE=1` on the Arcade path.
   "Textures and CLUTs", has the eviction rule.
 - `cb ms: queue sched run callback`: averages per frame command buffer, not per frame. A write-back makes two buffers of
   a frame, so `run` drops in a slow second.
-- `gs` and `busy` can step without a change in the scene: at 2.5x Tokyo and New York both went from ~5.5 to ~8.8 ms per
-  frame about 20 s into a run, with no waits and the render thread's time unchanged. That points to the GPU clock (not
-  proven). Compare the same seconds of two runs.
+- `gs` and `busy` follow the GPU clock, which macOS sets by itself: at 2.5x the same scene reads ~5.2 ms at ~1360 MHz and
+  11-14 ms at 450-650 MHz, both at 60 fps, and `busy` x clock stays about the same from second to second (#369). So a GPU
+  time is only a number with the clock beside it (`GT4-dev/issue346/gpuclk.c`), and render-thread ms with the cycles.
+  Compare the same seconds of two runs.
 
 ## Test states
 
