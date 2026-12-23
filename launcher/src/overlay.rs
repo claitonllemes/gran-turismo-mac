@@ -3,7 +3,10 @@
 //! element, but a window whose background is [`WindowBackgroundAppearance::Blurred`] gets an
 //! `NSVisualEffectView` that blurs whatever is behind the window: here, the launcher itself.
 //!
-//! The blur is pure: no dim, tint or saturation over it ([`soften_blur`]).
+//! The blur is pure: no dim, tint or saturation over it ([`soften_blur`]). macOS makes it strong
+//! and it can only be softened once it exists, so the overlay opens invisible, and shows once
+//! that is done ([`fade_in`], #393): the screen goes gradually from sharp to blurred, never
+//! through more blur.
 //!
 //! The overlay is borderless, as large as the launcher and its child window, so it stays over
 //! it and moves with it. Its root is the same [`Launcher`] entity, so the state is one: the
@@ -35,6 +38,15 @@ use std::time::Duration;
 /// setting for it: [`soften_blur`] sets the radius on the `gaussianBlur` filter of its backdrop
 /// layer, the same layer whose saturation filter GPUI already strips.
 const BLUR_RADIUS: f64 = 4.;
+
+/// How long the dialog takes to fade in, in seconds, and the blur to grow from none to
+/// [`BLUR_RADIUS`]: longer, so the blur is seen coming in behind the dialog.
+const FADE_IN: f64 = 0.15;
+const BLUR_IN: f64 = 0.4;
+/// How often the overlay looks for its blur while still invisible (it took 6 to 12 ms to exist),
+/// and how many times before it shows with the blur as macOS draws it.
+const BLUR_POLL: Duration = Duration::from_millis(4);
+const BLUR_POLLS: usize = 75;
 
 /// Core Graphics' colour, only as the type of `-[CALayer setBackgroundColor:]`'s argument, so
 /// objc2's check of the message's types passes (a nil object fails it and aborts).
@@ -128,6 +140,9 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                     ..Default::default()
                 },
                 |window, cx| {
+                    if let Some(child) = ns_window(window) {
+                        set_alpha(child, 0.);
+                    }
                     // Root paints nothing of its own here: the blur shows through.
                     cx.new(|cx| Root::new(launcher, window, cx).bg(gpui::transparent_black()))
                 },
@@ -149,7 +164,6 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
         let _ = handle.update(cx, |_, window, cx| {
             if let Some(child) = ns_window(window) {
                 attach(main_ns, child);
-                soften_blur(child);
             }
             if let Some(focus) = &focus {
                 window.focus(focus, cx);
@@ -167,20 +181,32 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
             }
             cx.notify();
         });
-        // The backdrop layer may only exist once the window has drawn: soften it again then.
-        cx.background_executor()
-            .timer(Duration::from_millis(150))
-            .await;
-        let _ = handle.update(cx, |_, window, _| {
+        // The blur's layer only exists once the window has drawn.
+        let mut softened = None;
+        for _ in 0..BLUR_POLLS {
+            cx.background_executor().timer(BLUR_POLL).await;
+            let Ok(child) = handle.update(cx, |_, window, _| ns_window(window)) else {
+                // Closed meanwhile.
+                return;
+            };
+            softened = child.and_then(soften_blur);
+            if softened.is_some() {
+                break;
+            }
+        }
+        log::info!(
+            "dialog overlay blur: {}",
+            softened
+                .as_deref()
+                .unwrap_or("no gaussianBlur filter found, left as macOS draws it")
+        );
+        let _ = handle.update(cx, |_, window, cx| {
             if let Some(child) = ns_window(window) {
-                let softened = soften_blur(child);
-                log::info!(
-                    "installation overlay blur: {}",
-                    match softened {
-                        Some(changed) => changed,
-                        None => "no gaussianBlur filter found, left as macOS draws it".into(),
-                    }
-                );
+                if cx.reduce_motion() {
+                    set_alpha(child, 1.);
+                } else {
+                    fade_in(child);
+                }
             }
         });
     })
@@ -320,6 +346,56 @@ fn attach(main: usize, child: usize) {
     }
 }
 
+/// How visible a window is, from 0 to 1, with all it holds: here the dialog and the blur.
+fn set_alpha(window: usize, alpha: f64) {
+    // SAFETY: a live NSWindow of this app, on the main thread.
+    unsafe {
+        let _: () = msg_send![window as *mut AnyObject, setAlphaValue: alpha];
+    }
+}
+
+/// Brings the invisible overlay in: the window over [`FADE_IN`], and its softened blur growing
+/// from none over [`BLUR_IN`]. AppKit and Core Animation run both; nothing is redrawn.
+fn fade_in(window: usize) {
+    // SAFETY: a live NSWindow of this app, on the main thread; the blur's layer is checked, and
+    // an animation of a filter it does not have does nothing.
+    unsafe {
+        let content: *mut AnyObject = msg_send![window as *mut AnyObject, contentView];
+        let root: *mut AnyObject = msg_send![content, layer];
+        if let Some(backdrop) = find_layer(root, "CABackdropLayer", 0) {
+            let number = |value: f64| -> *mut AnyObject {
+                msg_send![objc2::class!(NSNumber), numberWithDouble: value]
+            };
+            let path = NSString::from_str("filters.gaussianBlur.inputRadius");
+            let grow: *mut AnyObject =
+                msg_send![objc2::class!(CABasicAnimation), animationWithKeyPath: &*path];
+            let ease: *mut AnyObject = msg_send![
+                objc2::class!(CAMediaTimingFunction),
+                functionWithName: &*NSString::from_str("easeOut")
+            ];
+            let _: () = msg_send![grow, setFromValue: number(0.)];
+            let _: () = msg_send![grow, setToValue: number(BLUR_RADIUS)];
+            let _: () = msg_send![grow, setDuration: BLUR_IN];
+            let _: () = msg_send![grow, setTimingFunction: ease];
+            let _: () = msg_send![
+                backdrop,
+                addAnimation: grow,
+                forKey: &*NSString::from_str("blur-in")
+            ];
+        }
+    }
+    let context = objc2::class!(NSAnimationContext);
+    // SAFETY: as in `set_alpha`; the grouping opened here is closed here.
+    unsafe {
+        let _: () = msg_send![context, beginGrouping];
+        let current: *mut AnyObject = msg_send![context, currentContext];
+        let _: () = msg_send![current, setDuration: FADE_IN];
+        let animator: *mut AnyObject = msg_send![window as *mut AnyObject, animator];
+        let _: () = msg_send![animator, setAlphaValue: 1f64];
+        let _: () = msg_send![context, endGrouping];
+    }
+}
+
 /// Sets the overlay's frame to the launcher's, when they differ.
 fn match_frame(main: usize, child: usize) {
     let (main, child) = (main as *mut AnyObject, child as *mut AnyObject);
@@ -408,6 +484,15 @@ fn soften_blur(child: usize) -> Option<String> {
         // A layer copies its filters: set them again, the blur alone, so the change takes.
         let only: *mut AnyObject = msg_send![objc2::class!(NSArray), arrayWithObject: filter];
         let _: () = msg_send![backdrop, setFilters: only];
+        // macOS reads what is behind at a fraction of its size, which its strong blur hides and a
+        // light one shows as blocks and a dark rim: read it whole.
+        let scale_sel = Sel::register(c"setScale:");
+        let answers: Bool = msg_send![backdrop, respondsToSelector: scale_sel];
+        let mut scale_before = 1.;
+        if answers.as_bool() {
+            scale_before = msg_send![backdrop, scale];
+            let _: () = msg_send![backdrop, setScale: 1f64];
+        }
         let _: () = msg_send![backdrop, setBackgroundColor: std::ptr::null::<CGColor>()];
 
         // The material's tint and fill sit beside the backdrop.
@@ -432,7 +517,7 @@ fn soften_blur(child: usize) -> Option<String> {
             let _: () = msg_send![parent, setBackgroundColor: std::ptr::null::<CGColor>()];
         }
         Some(format!(
-            "radius {before} -> {BLUR_RADIUS}; filters dropped: [{}]; layers hidden: [{}]",
+            "radius {before} -> {BLUR_RADIUS}; scale {scale_before} -> 1; filters dropped: [{}]; layers hidden: [{}]",
             dropped.join(", "),
             hidden.join(", ")
         ))
