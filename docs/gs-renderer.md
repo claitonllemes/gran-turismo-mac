@@ -381,6 +381,10 @@ Measuring traps:
   found #125's seams). The first tile is drawn and proven byte by byte with raster.cpp's sprite rules, later tiles
   compared event by event; any other hwdraw event ends a run (`tone_end`). Any per-byte weight matrix constant over the
   first tile is taken (`Tone::mix`, #247). This is a GT4-specific shortcut under epic #63's rule.
+- The last 4 proofs that held are kept (`Tone::proofs`, `tone_known`, #362) and reused when the first tile's events are
+  equal, register by register, and the 2048 index bytes in GS memory are too (the bytes themselves, no version or hash;
+  owners and debts checked as in a proof). It matches 93-96 % of a race's frames; the rest are DIMX changes and
+  the game moving its scratch page. A field the proof comes to depend on must be in `Item` and in `tone_same_item`.
 - When the tone pass declines or is off: the atlas schedule (`Draws::Atlas`, `Draws::deferred`, `settle`; checked runs,
   `--hw-check-targets` and `compare` pipelines draw tile by tile without it) gives the palette scratch one atlas slot per tile and records the deferred strips in one pass. Hazards on 256-byte
   blocks (`def_w`, `def_r`, `def_cw`) make `settle()` run before anything that could touch deferred work. Z32 page

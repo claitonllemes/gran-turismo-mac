@@ -108,7 +108,41 @@ bool tone_pal_check(std::uint64_t tex0, std::uint64_t texclut) {
     return true;
 }
 
-// The proof over the first tile's recorded events (see Draws::Tone). Sets the scene, its tile and the scratch; false (with the reason counted) when the tile is not the loop.
+// Whether two vertices are the same to the loop's draws, `a` moved by (dx, dy) from `b`: STQ is left out, the loop's sprites take UV.
+bool tone_same_vertex(const Vertex &a, const Vertex &b, std::uint32_t dx, std::uint32_t dy) {
+    return a.x == b.x + dx && a.y == b.y + dy && a.z == b.z && a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a && a.u == b.u && a.v == b.v && a.f == b.f;
+}
+
+// Whether two recorded events are the same draw or CLUT load. Regs is 64-bit registers only (no padding), all that decode() reads; a load's key is all its plan comes from.
+bool tone_same_item(const Tone::Item &a, const Tone::Item &b) {
+    if (a.kind != b.kind) return false;
+    if (a.kind == Tone::Kind::Load) return a.key == b.key;
+    return std::memcmp(&a.regs, &b.regs, sizeof a.regs) == 0 && tone_same_vertex(a.v[0], b.v[0], 0, 0) && tone_same_vertex(a.v[1], b.v[1], 0, 0);
+}
+
+// A stored proof made from the recorded events and from the index bytes GS memory holds now (#362): its result is taken. No target may own an index's page, and a debt on an
+// index is settled first, as in tone_prove().
+bool tone_known() {
+    Draws &D = *g;
+    Tone &K = D.tone;
+    const std::uint8_t *mem = memory();
+    for (const Tone::Proof &P : K.proofs) {
+        if (P.items.empty() || !std::equal(P.items.begin(), P.items.end(), K.items.begin(), K.items.end(), tone_same_item)) continue;
+        bool owned = false;
+        P.index_pages.each([&](std::uint32_t p) { owned = owned || D.owner[p]; });
+        if (owned) return false;
+        if (D.owed_all.intersects(P.index_pages)) settle_owed_entries(P.at, 2048, 1, "colour-tile proof");
+        std::uint32_t differ = 0;
+        for (std::uint32_t i = 0; i < 2048; ++i) differ |= static_cast<std::uint32_t>(mem[P.at[i]] ^ P.index[i]);
+        if (differ) continue;  // the same draws with another index texture
+        static_cast<Draws::ToneFound &>(K) = P.found;
+        return true;
+    }
+    return false;
+}
+
+// The proof over the first tile's recorded events (see Draws::Tone), stored when it holds. Sets the scene, its tile and the scratch; false (with the reason counted) when the
+// tile is not the loop.
 bool tone_prove() {
     Draws &D = *g;
     Tone &K = D.tone;
@@ -118,22 +152,28 @@ bool tone_prove() {
         if (log) std::fprintf(stderr, "[hw] colour-tile loop not taken, frame %llu: %s (%zu events)\n", static_cast<unsigned long long>(D.frame), why, K.items.size());
         return false;
     };
-    // Per scratch pixel (by its GS address): the texels summed into it, each a GS byte address with the vertex colour that modulated it (r | g << 8 | b << 16). `n` < 0: unknown
-    // (summed onto a pixel no sprite of the tile wrote, or more than three terms).
-    struct Sum {
-        int n = -1;
-        std::int64_t a[3] = {};
-        std::uint32_t w[3] = {};
+    // A scratch pixel's sum, by its GS address (null outside the pages the recorded sprites write).
+    std::int16_t slot[kPages];
+    std::fill(std::begin(slot), std::end(slot), static_cast<std::int16_t>(-1));
+    std::int16_t slots = 0;
+    K.scratch_pages.each([&](std::uint32_t p) { slot[p] = slots++; });
+    K.sums.assign(static_cast<std::size_t>(slots) * 2048, Tone::Sum{});
+    const auto sum_at = [&](std::uint32_t a) -> Tone::Sum * {
+        const std::int16_t s = slot[(a >> 13) % kPages];
+        return s < 0 ? nullptr : &K.sums[static_cast<std::size_t>(s) * 2048 + ((a >> 2) & 2047u)];
     };
-    std::unordered_map<std::uint32_t, Sum> scratch;
     int wrap = -1;                 // the scratch sprites' COLCLAMP, inverted (-1: no blended sprite yet)
     std::uint32_t mix[3] = {};     // W[j] by scene byte j, from the first strip pixel
     bool mixed = false;
     std::int64_t entry[256];
     std::fill(std::begin(entry), std::end(entry), -1);
     bool loaded = false, strips = false;
-    std::unordered_map<std::uint32_t, int> written;  // scene pixels the strips wrote (x | y << 16)
-    int bx0 = 1 << 20, by0 = 1 << 20, bx1 = -1, by1 = -1;
+    // The one 64 x 32 tile the strips write, from the first pixel, and its pixels written so far (a row per word, bit x).
+    int bx0 = 0, by0 = 0;
+    std::uint64_t written[32] = {};
+    std::uint32_t pixels = 0;
+    Tone::Proof &P = K.proofs[K.next_proof];
+    P.items.clear(), P.index_pages = PageSet{};
     const std::uint8_t *mem = memory();
     bool first = true;
     for (const Tone::Item &it : K.items) {
@@ -141,11 +181,11 @@ bool tone_prove() {
         if (it.kind == Tone::Kind::Load) {
             const std::uint32_t cpsm = static_cast<std::uint32_t>(it.tex0 >> 51) & 0xFu;
             if (cpsm != 0 && cpsm != PSMCT32) return fail("a CLUT load from the scratch that is not CT32");
-            const Draws::ClutPlan &P = clut_plan(it.tex0, it.texclut);
-            if (P.n != 256) return fail("a CLUT load from the scratch that is not 256 entries");
+            const Draws::ClutPlan &L = clut_plan(it.tex0, it.texclut);
+            if (L.n != 256) return fail("a CLUT load from the scratch that is not 256 entries");
             for (std::uint32_t i = 0; i < 256; ++i) {
-                if (P.slot[i] >= 256) return fail("a CLUT load from the scratch past entry 255");
-                entry[P.slot[i]] = P.a[i];
+                if (L.slot[i] >= 256) return fail("a CLUT load from the scratch past entry 255");
+                entry[L.slot[i]] = L.a[i];
             }
             loaded = true;
             continue;
@@ -166,11 +206,11 @@ bool tone_prove() {
             tone_sprite(c, it.v, [&](int x, int y, std::uint32_t u, std::uint32_t w) {
                 std::uint32_t a, bytes, bits;
                 gs::pixel_bits(PSMT8, c.tbp, c.tbw, u, w, a, bytes, bits);
-                auto ins = scratch.try_emplace(pixel_address(PSMCT32, K.s_fbp, K.s_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)));
-                Sum &e = ins.first->second;
-                if (!c.abe) e.n = 1, e.a[0] = a, e.w[0] = col;
-                else if (ins.second || e.n < 0 || e.n == 3) e.n = -1;
-                else e.a[e.n] = a, e.w[e.n] = col, ++e.n;
+                Tone::Sum *e = sum_at(pixel_address(PSMCT32, K.s_fbp, K.s_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y)));
+                if (!e) return;  // not reached: scratch_pages has every pixel of the sprites (the strips would find no sum there)
+                if (!c.abe) e->n = 1, e->a[0] = a, e->w[0] = col;
+                else if (e->n <= 0 || e->n == 3) e->n = -1;
+                else e->a[e->n] = a, e->w[e->n] = col, ++e->n;
             });
             continue;
         }
@@ -199,16 +239,16 @@ bool tone_prove() {
                 bad = true, why = "a strip index with no CLUT entry from the scratch";
                 return;
             }
-            const auto e = scratch.find(static_cast<std::uint32_t>(entry[raw]));
+            const Tone::Sum *e = sum_at(static_cast<std::uint32_t>(entry[raw]));
             const std::uint32_t at = pixel_address(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
             // The entry must sum the pixel's own three colour bytes, each once, with the weights every other pixel of the tile has.
             std::uint32_t wt[3] = {};
             bool seen[3] = {};
-            if (e == scratch.end() || e->second.n != 3) bad = true;
+            if (!e || e->n != 3) bad = true;
             for (int i = 0; i < 3 && !bad; ++i) {
-                const std::int64_t j = e->second.a[i] - static_cast<std::int64_t>(at);
+                const std::int64_t j = static_cast<std::int64_t>(e->a[i]) - static_cast<std::int64_t>(at);
                 if (j < 0 || j > 2 || seen[j]) bad = true;
-                else seen[j] = true, wt[j] = e->second.w[i];
+                else seen[j] = true, wt[j] = e->w[i];
             }
             if (bad) {
                 why = "a scene pixel that is not a sum of its own three colour bytes";
@@ -216,20 +256,27 @@ bool tone_prove() {
             }
             if (!mixed) std::copy(wt, wt + 3, mix), mixed = true;
             else if (!std::equal(wt, wt + 3, mix)) bad = true, why = "scene pixels mixed with different weights";
-            if (++written[static_cast<std::uint32_t>(x) | (static_cast<std::uint32_t>(y) << 16)] > 1) bad = true, why = "a scene pixel written twice";
-            bx0 = std::min(bx0, x), by0 = std::min(by0, y), bx1 = std::max(bx1, x), by1 = std::max(by1, y);
+            if (bad) return;
+            if (!pixels) bx0 = x & ~63, by0 = y & ~31;
+            const std::uint64_t bit = 1ull << (x & 63);
+            if ((x & ~63) != bx0 || (y & ~31) != by0) bad = true, why = "the strips do not cover one 64 x 32 tile";
+            else if (written[y & 31] & bit) bad = true, why = "a scene pixel written twice";
+            if (bad) return;
+            written[y & 31] |= bit;
+            P.at[pixels] = a & (kMemorySize - 1), P.index[pixels] = static_cast<std::uint8_t>(raw), P.index_pages.set(a >> 13), ++pixels;
         });
         if (bad) return fail(why);
     }
     if (!strips) return fail("no strip");
-    if (written.size() != 2048 || bx1 - bx0 != 63 || by1 - by0 != 31 || bx0 % 64 || by0 % 32) return fail("the strips do not cover one 64 x 32 tile");
+    if (pixels != 2048) return fail("the strips do not cover one 64 x 32 tile");
     if (K.t_fbw == 0) return fail("a scene of width 0");
-    const PageSet tile = hwpages::pages_of(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(bx0), static_cast<std::uint32_t>(by0), static_cast<std::uint32_t>(bx1),
-                                           static_cast<std::uint32_t>(by1));
+    const PageSet tile = hwpages::pages_of(PSMCT32, K.t_fbp, K.t_fbw, static_cast<std::uint32_t>(bx0), static_cast<std::uint32_t>(by0), static_cast<std::uint32_t>(bx0 + 63),
+                                           static_cast<std::uint32_t>(by0 + 31));
     if (tile.intersects(K.scratch_pages)) return fail("the scratch in the scene's pages");
     if (wrap < 0) return fail("no blended scratch sprite");
     K.tx0 = bx0, K.ty0 = by0;
     std::copy(mix, mix + 3, K.mix), K.mix[3] = static_cast<std::uint32_t>(wrap);
+    P.items = K.items, P.found = K, K.next_proof = (K.next_proof + 1) % K.proofs.size();
     return true;
 }
 
@@ -277,11 +324,7 @@ bool tone_match(const Tone::Item &it, const State &st, const Vertex *v, int coun
     const bool scratch = it.kind == Tone::Kind::Scratch;
     if (scratch ? ((r.c[0] ^ it.regs.c[0]) & ~0x3FFFull) != 0 || (r.c[0] & 0x3FFFu) != t.tbp : r.c[0] != it.regs.c[0]) return false;
     const std::uint32_t dx = scratch ? 0u : static_cast<std::uint32_t>(t.tx - K.tx0) * 16u, dy = scratch ? 0u : static_cast<std::uint32_t>(t.ty - K.ty0) * 16u;
-    for (int i = 0; i < 2; ++i) {
-        const Vertex &a = v[i], &b = it.v[i];
-        if (a.x != b.x + dx || a.y != b.y + dy || a.z != b.z || a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a || a.u != b.u || a.v != b.v || a.f != b.f) return false;
-    }
-    return true;
+    return tone_same_vertex(v[0], it.v[0], dx, dy) && tone_same_vertex(v[1], it.v[1], dx, dy);
 }
 
 // Draws the pattern's events of tile `t` again on the usual path: the first `n`, strips only with `strips`, after the palette load with `palette`.
@@ -421,7 +464,7 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
             scratch_load = P.pages.any() && !P.pages.without(K.scratch_pages).any();
         }
         if (K.strip_seen && (scratch || (!st && !scratch_load))) {
-            if (!tone_prove()) {
+            if (!tone_known() && !tone_prove()) {
                 K.phase = Tone::Phase::Idle, K.reject_frame = D.frame, ++K.rejects;
                 return false;
             }

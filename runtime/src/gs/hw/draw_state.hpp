@@ -947,7 +947,14 @@ struct Draws {
     // has the luma weights 0x26, 0x4B, 0x0E in every channel). The tiles after it are only compared with it, event by event (the texture base one page on, the strips moved
     // by that page), and are not drawn: when the run ends, fs_tone does the mix on every target pixel of their pages, and the last tile's palette scratch and CLUT loads are
     // drawn again so that the scratch and the CLUT are left as the loop leaves them. PS2_HW_NO_TONE=1 draws the loop tile by tile.
-    struct Tone {
+    // What tone_prove() finds: the scratch, the scene, the first tile's texture base and origin in the scene (GS pixels), and fs_tone's weights: W[j] (r | g << 8 | b << 16) of
+    // the scratch sprites that read scene byte j; mix[3] = 1: the sums wrap (COLCLAMP 0).
+    struct ToneFound {
+        std::uint32_t s_fbp = 0, s_fbw = 0, t_fbp = 0, t_fbw = 0, tbp0 = 0;
+        int tx0 = 0, ty0 = 0;
+        std::uint32_t mix[4] = {};
+    };
+    struct Tone : ToneFound {
         bool on = false;
         enum class Phase { Idle, Record, Run } phase = Phase::Idle;
         enum class Kind : std::uint8_t { Scratch, Load, Strip };
@@ -969,11 +976,26 @@ struct Draws {
         bool strip_seen = false;
         PageSet scratch_pages;  // what the scratch sprites of the first tile write
         std::uint32_t pal[256] = {};  // the palette the scratch sprites read (CT32 values)
-        std::uint32_t mix[4] = {};  // fs_tone's weights: W[j] (r | g << 8 | b << 16) of the scratch sprites that read scene byte j; mix[3] = 1: the sums wrap (COLCLAMP 0)
         bool pal_known = false;  // a palette load was seen and checked: later ones with its key load the same values
         std::uint64_t pal_key = 0, pal_tex0 = 0, pal_texclut = 0;
-        std::uint32_t s_fbp = 0, s_fbw = 0, t_fbp = 0, t_fbw = 0, tbp0 = 0;  // scratch, scene, the first tile's texture base
-        int tx0 = 0, ty0 = 0;  // the first tile's origin in the scene, GS pixels
+        // (#362) The last proofs that held, with all they were made from: the first tile's events and the strips' indices, the only bytes a proof reads from GS memory (their
+        // addresses follow from the events). GT4 sends the same loop every frame, so tone_known() compares instead of following every pixel again.
+        struct Proof {
+            std::vector<Item> items;  // empty: none stored
+            std::uint32_t at[2048];
+            std::uint8_t index[2048];
+            PageSet index_pages;
+            ToneFound found;
+        };
+        std::array<Proof, 4> proofs;
+        std::size_t next_proof = 0;  // the one the next new proof replaces
+        // tone_prove()'s work, kept for its storage. Per scratch pixel: the texels summed into it, each a GS byte address with the vertex colour that modulated it. n = 0: no
+        // sprite wrote it; n < 0: unknown (summed onto a pixel no sprite of the tile wrote, or more than three terms).
+        struct Sum {
+            int n = 0;
+            std::uint32_t a[3] = {}, w[3] = {};
+        };
+        std::vector<Sum> sums;  // 2048 per page of scratch_pages
         struct Tile {
             std::uint32_t tbp = 0;
             int tx = 0, ty = 0;
