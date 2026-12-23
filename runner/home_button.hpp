@@ -28,4 +28,8 @@ bool open_home_button_settings();
 // The application macOS has in front, for the focus log: bundle identifier (or name) and pid.
 std::string frontmost_app();
 
+// Sends one arrow and one letter through the app's key handling, so that what AppKit loads for the first key press is loaded here (#352): it looks every function key up in
+// the menus and fills the Window menu for that, 46-75 ms on the thread that draws the game. The caller drops the SDL key events it makes.
+void warm_key_events();
+
 } // namespace runner

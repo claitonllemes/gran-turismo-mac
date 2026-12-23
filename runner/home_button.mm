@@ -84,4 +84,16 @@ std::string frontmost_app() {
     return std::string(name.UTF8String) + " (pid " + std::to_string(app.processIdentifier) + ")";
 }
 
+void warm_key_events() {
+    @autoreleasepool {
+        for (const CGKeyCode code : {CGKeyCode{125}, CGKeyCode{11}})  // the down arrow (a function key: it goes through the menus) and B
+            for (const bool down : {true, false}) {
+                CGEventRef key = CGEventCreateKeyboardEvent(nullptr, code, down);
+                if (!key) return;
+                if (NSEvent *event = [NSEvent eventWithCGEvent:key]) [NSApp sendEvent:event];
+                CFRelease(key);
+            }
+    }
+}
+
 } // namespace runner

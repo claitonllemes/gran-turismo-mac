@@ -47,6 +47,9 @@ and about 40 s per 9000 frames at `PS2_SCALE=1` on the Arcade path.
 - `longest message N ms (type)` and `longest poll N ms (step)`: only over 20 ms. The first is the longest message of the
   render thread (up to 8 GIF packets count as one), the second the longest step of the window's event loop (`events`:
   the system's own queue; else the event handled).
+  A step of 46-75 ms at the first arrow key was AppKit filling the Window menu to look the key up (#352); the runner now
+  does it before the game starts (`warm_key_events`). `--press` never reaches AppKit, so runs with simulated presses
+  cannot show a cost of this kind.
 - `RAM N MB footprint N MB`: the resident size, and `phys_footprint` (what Activity Monitor shows: it counts compressed
   pages and most of the GPU's memory). `textures N M MB gpu mem K MB` (#366): the texture cache's entries and what Metal
   allocated for them, and the device's whole allocation (targets, buffers and the window's textures too). Over a long

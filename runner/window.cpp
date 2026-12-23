@@ -780,6 +780,9 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     runner::claim_home_button();
+    SDL_StopTextInput();  // SDL starts with it on, and each key then goes through macOS's text input too; nothing here reads text (#352)
+    runner::warm_key_events();
+    SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP);
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
     menu::Config config;
     config.states_dir = states_dir;
