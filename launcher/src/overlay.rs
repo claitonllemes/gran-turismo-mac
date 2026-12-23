@@ -1,36 +1,44 @@
-//! A dialog (the installation's, or What's new) in a window of its own over the launcher, so macOS blurs the real
-//! screen behind it. GPUI draws a window into one Metal layer and cannot blur what is under an
-//! element, but a window whose background is [`WindowBackgroundAppearance::Blurred`] gets an
+//! The dialogs (the installation's, and What's new) in a window of their own over the launcher, so
+//! macOS blurs the real screen behind them. GPUI draws a window into one Metal layer and cannot
+//! blur what is under an element (nor can gpui-component, whose sheet and dialog only dim),
+//! but a window whose background is [`WindowBackgroundAppearance::Blurred`] gets an
 //! `NSVisualEffectView` that blurs whatever is behind the window: here, the launcher itself.
 //!
-//! The blur is pure: no dim, tint or saturation over it ([`soften_blur`]). macOS makes it strong
-//! and it can only be softened once it exists, so the overlay opens invisible, and shows once
-//! that is done ([`fade_in`], #393): the screen goes gradually from sharp to blurred, never
-//! through more blur.
+//! The overlay is one window, made once, hidden, a moment after the launcher opens
+//! ([`prepare`]) and kept: making a window stops the launcher for about 30 ms, and its blur
+//! exists only some milliseconds later, both too slow for a click (#398). Showing it is putting
+//! it in place, over the launcher and as large; hiding it is taking it off the screen again.
 //!
-//! The overlay is borderless, as large as the launcher and its child window, so it stays over
-//! it and moves with it. Its root is the same [`Launcher`] entity, so the state is one: the
-//! launcher's render draws only the dialog when it renders for the overlay. The overlay covers
-//! the launcher's edges and title bar, but its top strip still moves the launcher, and macOS
-//! resizes a window dragged to or from a tiled place, so the overlay follows the launcher's size
-//! ([`follow`]).
+//! Its root is a view of its own ([`Content`]), which draws the launcher's open dialog. So an
+//! animation in the dialog redraws the overlay alone, and one in the launcher does not start
+//! over in the overlay (#392). The blur is pure, with no dim, tint or saturation over it
+//! ([`soften_blur`]), and light; Core Animation grows it from none and takes it back to none
+//! ([`blur_to`]), so the screen goes gradually from sharp to blurred, never through more blur
+//! (#393). The dialog comes in and leaves with [`motion`], from wherever it is.
 //!
-//! What it costs: one more window while the dialog is open; the blur is the compositor's, with
-//! nothing drawn per frame for it. If the overlay cannot open, the dialog falls back to being
-//! drawn inside the launcher's window, over a plain dim.
+//! The overlay is borderless and, while shown, the launcher's child window, so it stays over it
+//! and moves with it. It covers the launcher's edges and title bar, but its top strip still moves
+//! the launcher, and macOS resizes a window dragged to or from a tiled place, so the overlay
+//! follows the launcher's size ([`follow`], #391).
+//!
+//! If the overlay cannot be made, the dialogs are drawn inside the launcher's window, over a
+//! plain dim.
 
 use gpui::{
-    AnyWindowHandle, AppContext, Context, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, div, px,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, AppContext, AsyncApp, Context, Entity,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled, Subscription,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
+    ease_out_quint, px,
 };
 use gpui_component::Root;
 use objc2::msg_send;
 use objc2::runtime::{AnyObject, Bool, Sel};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
 use crate::app::{DRAG_H, Launcher};
 use objc2_foundation::{NSRect, NSString};
-use std::time::Duration;
 
 /// How much the overlay blurs the launcher behind it, in points, with no colour added: a
 /// discreet blur that keeps the screen readable behind the dialog. The window-background
@@ -38,13 +46,22 @@ use std::time::Duration;
 /// setting for it: [`soften_blur`] sets the radius on the `gaussianBlur` filter of its backdrop
 /// layer, the same layer whose saturation filter GPUI already strips.
 const BLUR_RADIUS: f64 = 4.;
+/// Where Core Animation finds that radius in the backdrop layer.
+const BLUR_PATH: &str = "filters.gaussianBlur.inputRadius";
 
-/// How long the dialog takes to fade in, in seconds, and the blur to grow from none to
-/// [`BLUR_RADIUS`]: longer, so the blur is seen coming in behind the dialog.
-const FADE_IN: f64 = 0.15;
-const BLUR_IN: f64 = 0.4;
-/// How often the overlay looks for its blur while still invisible (it took 6 to 12 ms to exist),
-/// and how many times before it shows with the blur as macOS draws it.
+/// How long the blur takes to grow from none to [`BLUR_RADIUS`]: longer than the dialog takes to
+/// come in, so it is seen coming in behind it.
+const BLUR_IN: Duration = Duration::from_millis(400);
+/// How long a closed dialog and its blur take to leave.
+const LEAVE: Duration = Duration::from_millis(220);
+/// From the dialog having left to the overlay leaving the screen: time for a last, empty frame,
+/// so the next dialog does not open over a picture of this one.
+const LAST_FRAME: Duration = Duration::from_millis(50);
+
+/// How long after the launcher the overlay is made.
+const PREPARE: Duration = Duration::from_secs(1);
+/// How often the new overlay, still invisible, looks for its blur (it took 6 to 12 ms to exist),
+/// and how many times before the blur is left as macOS draws it.
 const BLUR_POLL: Duration = Duration::from_millis(4);
 const BLUR_POLLS: usize = 75;
 
@@ -61,169 +78,309 @@ unsafe impl objc2::encode::RefEncode for CGColor {
         objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
 }
 
-/// The open overlay.
-pub struct Overlay {
-    handle: AnyWindowHandle,
-    /// The launcher's `NSWindow`, kept as an address: AppKit keeps it alive with the window.
-    main_ns: usize,
+/// What the overlay is doing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Hidden,
+    Shown,
+    /// The dialog was closed and is on its way out: only its picture is still there.
+    Leaving,
 }
 
 /// The overlay's own state in [`Launcher`].
 pub struct State {
     /// The launcher's own window.
     main: AnyWindowHandle,
-    pub open: Option<Overlay>,
-    /// Opening, between the request and the window being there.
-    pending: bool,
-    /// The overlay failed to open once: the dialog stays in the launcher's window from then on.
+    /// The overlay's window, once made.
+    window: Option<AnyWindowHandle>,
+    making: bool,
+    /// The overlay could not be made: the dialogs stay in the launcher's window.
     failed: bool,
+    phase: Phase,
+    /// The overlay has drawn on the screen since it was last hidden. Until then the dialog waits:
+    /// it took some 40 ms, which its way in would spend unseen.
+    seen: bool,
+    /// Counts the openings and closings: what was started for an earlier one gives up.
+    turn: usize,
+    /// How far in the dialog is, from 0 to 1, as last drawn, and as it was when `turn` began.
+    at: Rc<Cell<f32>>,
+    from: f32,
 }
 
 impl State {
     pub fn new(main: AnyWindowHandle) -> State {
         State {
             main,
-            open: None,
-            pending: false,
+            window: None,
+            making: false,
             failed: false,
+            phase: Phase::Hidden,
+            seen: false,
+            turn: 0,
+            at: Rc::default(),
+            from: 0.,
         }
     }
 
-    /// Whether `window` is the overlay: any window but the launcher's own. Not asked of `open`,
-    /// which is set after the overlay's first frame and cleared before its last: in those it
-    /// would draw the whole launcher over the launcher, with Home's photo starting its fade
-    /// again from the other one (#392).
-    pub fn is(&self, window: &Window) -> bool {
-        window.window_handle() != self.main
+    /// Whether the dialogs are drawn in the overlay, and so not in the launcher's window.
+    pub fn draws_dialogs(&self) -> bool {
+        !self.failed
     }
 
-    /// Whether the dialog is drawn in the overlay, and so not in the launcher's window.
-    pub fn shows_dialog(&self) -> bool {
-        self.open.is_some() || (self.pending && !self.failed)
+    /// Whether a dialog is over the launcher, or still leaving.
+    pub fn is_up(&self) -> bool {
+        self.phase != Phase::Hidden
+    }
+
+    /// Whether the dialog was closed and is only leaving: it takes no more input.
+    pub fn leaving(&self) -> bool {
+        self.phase == Phase::Leaving
+    }
+
+    /// Starts the next opening or closing, from where the dialog is.
+    fn turn(&mut self, phase: Phase) -> usize {
+        self.phase = phase;
+        self.from = self.at.get();
+        self.turn += 1;
+        self.turn
     }
 }
 
-/// Opens the overlay over `window`, the launcher's, unless it is open or opening.
-pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
-    let state = &mut this.overlay;
-    if state.open.is_some() || state.pending || state.failed {
-        return;
+/// The overlay's root: the launcher's open dialog, straight over the blur, and the strip along
+/// the top that moves the launcher (and the overlay with it).
+struct Content {
+    launcher: Entity<Launcher>,
+    _launcher_changes: Subscription,
+}
+
+impl Render for Content {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = div().relative().size_full();
+        let (dialog, main) = self.launcher.update(cx, |launcher, cx| {
+            let main = launcher.overlay.main;
+            if launcher.overlay.phase == Phase::Shown && !launcher.overlay.seen {
+                launcher.overlay.seen = on_screen(window);
+                if !launcher.overlay.seen {
+                    window.request_animation_frame();
+                }
+            }
+            let up = launcher.overlay.is_up();
+            (up.then(|| launcher.overlay_dialog(window, cx)), main)
+        });
+        let Some(dialog) = dialog else {
+            return root;
+        };
+        root.child(dialog).child(
+            div()
+                .id("overlay-drag")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(DRAG_H))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    if let Ok(Some(main)) = main.update(cx, |_, window, _| ns_window(window)) {
+                        drag(main);
+                    }
+                }),
+        )
     }
-    let Some(main_ns) = ns_window(window) else {
-        state.failed = true;
+}
+
+/// Makes the overlay a moment after the launcher opens, so the first dialog finds it there.
+pub fn prepare(cx: &mut Context<Launcher>) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(PREPARE).await;
+        make(&this, cx).await;
+    })
+    .detach();
+}
+
+/// Makes the overlay's window, unless it is there or being made, and shows it if a dialog was
+/// opened meanwhile.
+async fn make(this: &WeakEntity<Launcher>, cx: &mut AsyncApp) {
+    let Some(launcher) = this.upgrade() else {
         return;
     };
-    state.pending = true;
-    let bounds = window.bounds();
+    let main = this.update(cx, |this, _| {
+        let state = &mut this.overlay;
+        if state.window.is_some() || state.making || state.failed {
+            return None;
+        }
+        state.making = true;
+        Some(state.main)
+    });
+    let Ok(Some(main)) = main else {
+        return;
+    };
+    let window = open_window(launcher, main, cx).await;
+    let _ = this.update(cx, |this, cx| {
+        let state = &mut this.overlay;
+        state.making = false;
+        state.failed = window.is_none();
+        // Then a dialog opened meanwhile is drawn in the launcher's window, and waits for nothing.
+        state.seen |= state.failed;
+        state.window = window;
+        if state.phase == Phase::Shown {
+            reveal(this, cx);
+        }
+        cx.notify();
+    });
+}
+
+/// The overlay's window, invisible until its blur is there and softened, then off the screen.
+async fn open_window(
+    launcher: Entity<Launcher>,
+    main: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Option<AnyWindowHandle> {
+    let (main_ns, bounds) = main
+        .update(cx, |_, window, _| {
+            Some((ns_window(window)?, window.bounds()))
+        })
+        .ok()??;
+    let opened = cx.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: None,
+                focus: false,
+                show: false,
+                kind: WindowKind::Normal,
+                is_movable: false,
+                is_resizable: false,
+                is_minimizable: false,
+                window_background: WindowBackgroundAppearance::Blurred,
+                app_id: Some("com.github.claitonllemes.gt4".into()),
+                // GPUI draws a window without the keyboard at 30 fps, and a closed dialog leaves
+                // without it.
+                inactive_frame_interval: None,
+                ..Default::default()
+            },
+            |window, cx| {
+                let content = cx.new(|cx| Content {
+                    _launcher_changes: cx.observe(&launcher, |_, launcher, cx| {
+                        if launcher.read(cx).overlay.is_up() {
+                            cx.notify();
+                        }
+                    }),
+                    launcher,
+                });
+                // Root paints nothing of its own here: the blur shows through.
+                cx.new(|cx| Root::new(content, window, cx).bg(gpui::transparent_black()))
+            },
+        )
+    });
+    let handle: AnyWindowHandle = match opened {
+        Ok(handle) => handle.into(),
+        Err(error) => {
+            log::warn!("the dialogs' overlay did not open: {error:#}");
+            return None;
+        }
+    };
+    let child = handle
+        .update(cx, |_, window, _| ns_window(window))
+        .ok()
+        .flatten()?;
+    // The blur's layer only exists once the window is on the screen and has drawn.
+    set_alpha(child, 0.);
+    set_ignores_mouse(child, true);
+    shape(main_ns, child);
+    attach(main_ns, child);
+    let mut softened = None;
+    for _ in 0..BLUR_POLLS {
+        cx.background_executor().timer(BLUR_POLL).await;
+        softened = soften_blur(child);
+        if softened.is_some() {
+            break;
+        }
+    }
+    log::info!(
+        "dialog overlay blur: {}",
+        softened
+            .as_deref()
+            .unwrap_or("no gaussianBlur filter found, left as macOS draws it")
+    );
+    detach(main_ns, child);
+    set_alpha(child, 1.);
+    Some(handle)
+}
+
+/// Shows the overlay with the dialog that is now open, over the launcher.
+pub fn show(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    if this.overlay.phase == Phase::Shown {
+        return;
+    }
+    // Drawn in the launcher's window, a dialog has nothing to wait for.
+    this.overlay.seen = this.overlay.leaving() || this.overlay.failed;
+    this.overlay.turn(Phase::Shown);
+    if this.overlay.window.is_some() {
+        reveal(this, cx);
+    } else if !this.overlay.failed {
+        // Opened before the overlay was there: it shows once made.
+        cx.spawn(async move |this, cx| make(&this, cx).await)
+            .detach();
+    }
+    cx.notify();
+}
+
+/// Puts the overlay's window over the launcher, with the keyboard, and grows its blur.
+fn reveal(this: &Launcher, cx: &mut Context<Launcher>) {
+    let state = &this.overlay;
+    let (main, turn) = (state.main, state.turn);
+    let Some(overlay) = state.window else {
+        return;
+    };
     let focus = if this.updates.is_open() {
         this.updates.focus()
     } else {
         this.prepare_screen.focus()
     };
     cx.spawn(async move |this, cx| {
-        let Some(launcher) = this.upgrade() else {
-            return;
-        };
-        let opened = cx.update(|cx| {
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: None,
-                    focus: true,
-                    show: true,
-                    kind: WindowKind::Normal,
-                    is_movable: false,
-                    is_resizable: false,
-                    is_minimizable: false,
-                    window_background: WindowBackgroundAppearance::Blurred,
-                    app_id: Some("com.github.claitonllemes.gt4".into()),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    if let Some(child) = ns_window(window) {
-                        set_alpha(child, 0.);
-                    }
-                    // Root paints nothing of its own here: the blur shows through.
-                    cx.new(|cx| Root::new(launcher, window, cx).bg(gpui::transparent_black()))
-                },
-            )
-        });
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::warn!("the installation overlay did not open: {error:#}");
-                let _ = this.update(cx, |this, cx| {
-                    this.overlay.pending = false;
-                    this.overlay.failed = true;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        let handle: AnyWindowHandle = handle.into();
-        let _ = handle.update(cx, |_, window, cx| {
-            if let Some(child) = ns_window(window) {
-                attach(main_ns, child);
-            }
+        let main = main.update(cx, |_, window, _| ns_window(window));
+        let child = overlay.update(cx, |_, window, cx| {
             if let Some(focus) = &focus {
                 window.focus(focus, cx);
             }
+            ns_window(window)
         });
-        let _ = this.update(cx, |this, cx| {
-            this.overlay.pending = false;
-            this.overlay.open = Some(Overlay { handle, main_ns });
-            if this.prepare_screen.open || this.updates.is_open() {
-                // Resized while it was opening.
-                follow(this, cx);
-            } else {
-                // Closed while it was opening.
-                hide(this, cx);
-            }
-            cx.notify();
+        let (Ok(Some(main)), Ok(Some(child))) = (main, child) else {
+            return;
+        };
+        let current = this.update(cx, |this, cx| {
+            (this.overlay.turn == turn).then(|| cx.reduce_motion())
         });
-        // The blur's layer only exists once the window has drawn.
-        let mut softened = None;
-        for _ in 0..BLUR_POLLS {
-            cx.background_executor().timer(BLUR_POLL).await;
-            let Ok(child) = handle.update(cx, |_, window, _| ns_window(window)) else {
-                // Closed meanwhile.
-                return;
-            };
-            softened = child.and_then(soften_blur);
-            if softened.is_some() {
-                break;
-            }
-        }
-        log::info!(
-            "dialog overlay blur: {}",
-            softened
-                .as_deref()
-                .unwrap_or("no gaussianBlur filter found, left as macOS draws it")
+        let Ok(Some(still)) = current else {
+            return;
+        };
+        // Outside of any update: AppKit tells GPUI about the new size, and that the window is
+        // the active one, before it returns.
+        match_frame(main, child);
+        set_ignores_mouse(child, false);
+        attach(main, child);
+        make_key(child);
+        // macOS may have made the blur's filters again, at its own radius.
+        soften_blur(child);
+        blur_to(
+            child,
+            BLUR_RADIUS,
+            if still { Duration::ZERO } else { BLUR_IN },
         );
-        let _ = handle.update(cx, |_, window, cx| {
-            if let Some(child) = ns_window(window) {
-                if cx.reduce_motion() {
-                    set_alpha(child, 1.);
-                } else {
-                    fade_in(child);
-                }
-            }
-        });
     })
     .detach();
 }
 
-/// Gives the overlay, if open, the launcher's place and size: a child window moves with its
+/// Gives the overlay, while shown, the launcher's place and size: a child window moves with its
 /// parent but keeps its own size (#391). Called each time the launcher's window changes.
 pub fn follow(this: &Launcher, cx: &mut Context<Launcher>) {
-    let Some(overlay) = &this.overlay.open else {
+    let (Some(overlay), true) = (this.overlay.window, this.overlay.is_up()) else {
         return;
     };
-    let (main, child) = (this.overlay.main, overlay.handle);
+    let main = this.overlay.main;
     cx.spawn(async move |_, cx| {
         let main = main.update(cx, |_, window, _| ns_window(window));
-        let child = child.update(cx, |_, window, _| ns_window(window));
-        // Outside of any update: AppKit tells GPUI about the new size before it returns.
+        let child = overlay.update(cx, |_, window, _| ns_window(window));
+        // Outside of any update, as in `reveal`.
         if let (Ok(Some(main)), Ok(Some(child))) = (main, child) {
             match_frame(main, child);
         }
@@ -231,43 +388,112 @@ pub fn follow(this: &Launcher, cx: &mut Context<Launcher>) {
     .detach();
 }
 
-/// Closes the overlay, if open, and gives the keyboard back to the launcher's window.
+/// Closes the open dialog: it leaves with the blur, and the launcher has the mouse and the
+/// keyboard back at once.
 pub fn hide(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    let Some(overlay) = this.overlay.open.take() else {
+    if this.overlay.phase != Phase::Shown {
+        return;
+    }
+    let turn = this.overlay.turn(Phase::Leaving);
+    let Some(overlay) = this.overlay.window else {
+        // Drawn in the launcher's window, or closed before the overlay was there.
+        finish(this);
+        cx.notify();
         return;
     };
     let main = this.overlay.main;
-    cx.spawn(async move |_, cx| {
-        let _ = overlay.handle.update(cx, |_, window, _| {
-            if let Some(child) = ns_window(window) {
-                detach(overlay.main_ns, child);
+    let leave = if cx.reduce_motion() {
+        Duration::ZERO
+    } else {
+        LEAVE
+    };
+    cx.spawn(async move |this, cx| {
+        let main = main.update(cx, |_, window, _| ns_window(window));
+        let child = overlay.update(cx, |_, window, _| ns_window(window));
+        let (Ok(Some(main)), Ok(Some(child))) = (main, child) else {
+            return;
+        };
+        set_ignores_mouse(child, true);
+        make_key(main);
+        blur_to(child, 0., leave);
+        cx.background_executor().timer(leave).await;
+        let left = this.update(cx, |this, cx| {
+            let left = this.overlay.turn == turn;
+            if left {
+                // Still up, so the overlay draws itself empty.
+                clear(this);
+                cx.notify();
             }
-            window.remove_window();
+            left
         });
-        let _ = main.update(cx, |_, window, _| window.activate_window());
+        if !matches!(left, Ok(true)) {
+            return;
+        }
+        cx.background_executor().timer(LAST_FRAME).await;
+        let left = this.update(cx, |this, _| {
+            let left = this.overlay.turn == turn;
+            if left {
+                finish(this);
+            }
+            left
+        });
+        if matches!(left, Ok(true)) {
+            detach(main, child);
+        }
     })
     .detach();
     cx.notify();
 }
 
-/// The overlay's content: the dialog straight over the blur, and the strip along the top that moves
-/// the launcher (and the overlay with it).
-pub fn render(this: &Launcher, dialog: Option<gpui::AnyElement>) -> gpui::Div {
-    let main_ns = this.overlay.open.as_ref().map(|overlay| overlay.main_ns);
-    div().relative().size_full().children(dialog).child(
-        div()
-            .id("overlay-drag")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(DRAG_H))
-            .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                if let Some(main) = main_ns {
-                    drag(main);
-                }
-            }),
-    )
+/// Ends a dialog that is still leaving, before another opens in its place.
+pub fn settle(this: &mut Launcher) {
+    if this.overlay.leaving() {
+        clear(this);
+        this.overlay.at.set(0.);
+    }
+}
+
+/// Forgets the dialog that was open.
+fn clear(this: &mut Launcher) {
+    this.prepare_screen.open = false;
+    this.updates.forget();
+}
+
+fn finish(this: &mut Launcher) {
+    clear(this);
+    this.overlay.phase = Phase::Hidden;
+    this.overlay.at.set(0.);
+}
+
+/// Moves a dialog in, over `enter`, and out again once it is closed: `place` puts it where it is
+/// when it is that far in, from 0 (gone) to 1 (there).
+pub fn motion<E: IntoElement + 'static>(
+    this: &Launcher,
+    dialog: E,
+    enter: Duration,
+    place: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    let state = &this.overlay;
+    let (from, at) = (state.from, state.at.clone());
+    if !state.seen {
+        return place(dialog, from).into_any_element();
+    }
+    let (to, time) = if state.leaving() {
+        (0., LEAVE)
+    } else {
+        (1., enter)
+    };
+    dialog
+        .with_animation(
+            ("dialog-motion", state.turn),
+            Animation::new(time).with_easing(ease_out_quint()),
+            move |dialog, delta| {
+                let now = from + (to - from) * delta;
+                at.set(now);
+                place(dialog, now)
+            },
+        )
+        .into_any_element()
 }
 
 /// What a dialog sits on, over the whole window: a click on it closes the dialog. Over the
@@ -275,11 +501,11 @@ pub fn render(this: &Launcher, dialog: Option<gpui::AnyElement>) -> gpui::Div {
 /// nothing blurs, a dim sets the dialog apart.
 pub fn backdrop(
     this: &Launcher,
-    dialog: gpui::AnyElement,
+    dialog: AnyElement,
     close: fn(&mut Launcher, &mut Context<Launcher>),
     cx: &mut Context<Launcher>,
-) -> gpui::AnyElement {
-    let dim = if this.overlay.shows_dialog() {
+) -> AnyElement {
+    let dim = if this.overlay.draws_dialogs() {
         0.
     } else {
         0.28
@@ -316,15 +542,15 @@ fn ns_window(window: &Window) -> Option<usize> {
     (!ns_window.is_null()).then_some(ns_window as usize)
 }
 
-/// Makes the overlay the launcher's child, above it, with the launcher's corners and no shadow
-/// of its own.
-fn attach(main: usize, child: usize) {
+/// Gives the overlay the launcher's corners and no shadow of its own, and lets it over a launcher
+/// in full screen.
+fn shape(main: usize, child: usize) {
     let (main, child) = (main as *mut AnyObject, child as *mut AnyObject);
     // SAFETY: both are live NSWindows of this app, on the main thread. `_cornerRadius` is
     // AppKit's own, asked only when the window answers it.
     unsafe {
-        // NSWindowAbove.
-        let _: () = msg_send![main, addChildWindow: child, ordered: 1isize];
+        // NSWindowCollectionBehaviorFullScreenAuxiliary.
+        let _: () = msg_send![child, setCollectionBehavior: 1usize << 8];
         let _: () = msg_send![child, setHasShadow: Bool::NO];
         let radius_sel = Sel::register(c"_cornerRadius");
         let answers: Bool = msg_send![main, respondsToSelector: radius_sel];
@@ -346,7 +572,57 @@ fn attach(main: usize, child: usize) {
     }
 }
 
-/// How visible a window is, from 0 to 1, with all it holds: here the dialog and the blur.
+/// Puts the overlay on the screen as the launcher's child, above it.
+fn attach(main: usize, child: usize) {
+    // SAFETY: both are live NSWindows of this app, on the main thread.
+    unsafe {
+        // NSWindowAbove.
+        let _: () = msg_send![
+            main as *mut AnyObject,
+            addChildWindow: child as *mut AnyObject,
+            ordered: 1isize
+        ];
+    }
+}
+
+/// Takes the overlay off the screen.
+fn detach(main: usize, child: usize) {
+    let (main, child) = (main as *mut AnyObject, child as *mut AnyObject);
+    // SAFETY: as in `attach`.
+    unsafe {
+        let _: () = msg_send![main, removeChildWindow: child];
+        let _: () = msg_send![child, orderOut: std::ptr::null::<AnyObject>()];
+    }
+}
+
+/// Gives a window the keyboard.
+fn make_key(window: usize) {
+    // SAFETY: a live NSWindow of this app, on the main thread.
+    unsafe {
+        let _: () = msg_send![window as *mut AnyObject, makeKeyWindow];
+    }
+}
+
+/// Whether AppKit has any of a window on the screen.
+fn on_screen(window: &Window) -> bool {
+    let Some(window) = ns_window(window) else {
+        return false;
+    };
+    // SAFETY: a live NSWindow of this app, on the main thread.
+    let state: usize = unsafe { msg_send![window as *mut AnyObject, occlusionState] };
+    // NSWindowOcclusionStateVisible.
+    state & 2 != 0
+}
+
+/// Lets the mouse through the overlay, to the launcher.
+fn set_ignores_mouse(window: usize, ignores: bool) {
+    // SAFETY: a live NSWindow of this app, on the main thread.
+    unsafe {
+        let _: () = msg_send![window as *mut AnyObject, setIgnoresMouseEvents: Bool::new(ignores)];
+    }
+}
+
+/// How visible a window is, from 0 to 1.
 fn set_alpha(window: usize, alpha: f64) {
     // SAFETY: a live NSWindow of this app, on the main thread.
     unsafe {
@@ -354,45 +630,46 @@ fn set_alpha(window: usize, alpha: f64) {
     }
 }
 
-/// Brings the invisible overlay in: the window over [`FADE_IN`], and its softened blur growing
-/// from none over [`BLUR_IN`]. AppKit and Core Animation run both; nothing is redrawn.
-fn fade_in(window: usize) {
+/// Takes the overlay's softened blur from what it is now to `radius`. Core Animation runs it;
+/// nothing is redrawn for it.
+fn blur_to(window: usize, radius: f64, time: Duration) {
     // SAFETY: a live NSWindow of this app, on the main thread; the blur's layer is checked, and
-    // an animation of a filter it does not have does nothing.
+    // the radius of a filter it does not have is not set.
     unsafe {
         let content: *mut AnyObject = msg_send![window as *mut AnyObject, contentView];
-        let root: *mut AnyObject = msg_send![content, layer];
-        if let Some(backdrop) = find_layer(root, "CABackdropLayer", 0) {
-            let number = |value: f64| -> *mut AnyObject {
-                msg_send![objc2::class!(NSNumber), numberWithDouble: value]
-            };
-            let path = NSString::from_str("filters.gaussianBlur.inputRadius");
-            let grow: *mut AnyObject =
-                msg_send![objc2::class!(CABasicAnimation), animationWithKeyPath: &*path];
-            let ease: *mut AnyObject = msg_send![
-                objc2::class!(CAMediaTimingFunction),
-                functionWithName: &*NSString::from_str("easeOut")
-            ];
-            let _: () = msg_send![grow, setFromValue: number(0.)];
-            let _: () = msg_send![grow, setToValue: number(BLUR_RADIUS)];
-            let _: () = msg_send![grow, setDuration: BLUR_IN];
-            let _: () = msg_send![grow, setTimingFunction: ease];
-            let _: () = msg_send![
-                backdrop,
-                addAnimation: grow,
-                forKey: &*NSString::from_str("blur-in")
-            ];
+        if content.is_null() {
+            return;
         }
-    }
-    let context = objc2::class!(NSAnimationContext);
-    // SAFETY: as in `set_alpha`; the grouping opened here is closed here.
-    unsafe {
-        let _: () = msg_send![context, beginGrouping];
-        let current: *mut AnyObject = msg_send![context, currentContext];
-        let _: () = msg_send![current, setDuration: FADE_IN];
-        let animator: *mut AnyObject = msg_send![window as *mut AnyObject, animator];
-        let _: () = msg_send![animator, setAlphaValue: 1f64];
-        let _: () = msg_send![context, endGrouping];
+        let root: *mut AnyObject = msg_send![content, layer];
+        let Some(backdrop) = find_layer(root, "CABackdropLayer", 0) else {
+            return;
+        };
+        let path = NSString::from_str(BLUR_PATH);
+        // As it is on the screen now, halfway through a change too.
+        let shown: *mut AnyObject = msg_send![backdrop, presentationLayer];
+        let layer = if shown.is_null() { backdrop } else { shown };
+        let from: *mut AnyObject = msg_send![layer, valueForKeyPath: &*path];
+        if from.is_null() {
+            return;
+        }
+        let to: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithDouble: radius];
+        let _: () = msg_send![backdrop, setValue: to, forKeyPath: &*path];
+        let key = NSString::from_str("blur");
+        if time.is_zero() {
+            let _: () = msg_send![backdrop, removeAnimationForKey: &*key];
+            return;
+        }
+        let change: *mut AnyObject =
+            msg_send![objc2::class!(CABasicAnimation), animationWithKeyPath: &*path];
+        let ease: *mut AnyObject = msg_send![
+            objc2::class!(CAMediaTimingFunction),
+            functionWithName: &*NSString::from_str("easeOut")
+        ];
+        let _: () = msg_send![change, setFromValue: from];
+        let _: () = msg_send![change, setToValue: to];
+        let _: () = msg_send![change, setDuration: time.as_secs_f64()];
+        let _: () = msg_send![change, setTimingFunction: ease];
+        let _: () = msg_send![backdrop, addAnimation: change, forKey: &*key];
     }
 }
 
@@ -409,13 +686,6 @@ fn match_frame(main: usize, child: usize) {
     }
 }
 
-fn detach(main: usize, child: usize) {
-    // SAFETY: as in `attach`.
-    unsafe {
-        let _: () = msg_send![main as *mut AnyObject, removeChildWindow: child as *mut AnyObject];
-    }
-}
-
 /// Moves the launcher with the mouse, from a mouse-down on the overlay's top strip.
 fn drag(main: usize) {
     // SAFETY: on the main thread, inside the mouse-down that AppKit is dispatching.
@@ -428,10 +698,10 @@ fn drag(main: usize) {
     }
 }
 
-/// Makes the overlay's backdrop a pure blur at [`BLUR_RADIUS`]: the `gaussianBlur` filter of
-/// the backdrop layer under its `NSVisualEffectView` gets the radius and stays its only filter
-/// (the material's colour filters go), and the layers beside the backdrop, the material's tint
-/// and fill, are hidden. Returns what it changed, for the log, or `None` when there is no such
+/// Makes the overlay's backdrop a pure blur, still of none ([`blur_to`] grows it): the
+/// `gaussianBlur` filter of the backdrop layer under its `NSVisualEffectView` gets no radius and
+/// stays its only filter (the material's colour filters go), and the layers beside the backdrop,
+/// the material's tint and fill, are hidden. Returns what it changed, for the log, or `None` when there is no such
 /// filter (yet, or in another macOS), which leaves the blur as macOS draws it.
 fn soften_blur(child: usize) -> Option<String> {
     // SAFETY: a live NSWindow of this app, on the main thread; every object is checked for nil,
@@ -478,8 +748,7 @@ fn soften_blur(child: usize) -> Option<String> {
         } else {
             msg_send![old, doubleValue]
         };
-        let radius: *mut AnyObject =
-            msg_send![objc2::class!(NSNumber), numberWithDouble: BLUR_RADIUS];
+        let radius: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithDouble: 0f64];
         let _: () = msg_send![filter, setValue: radius, forKey: &*radius_key];
         // A layer copies its filters: set them again, the blur alone, so the change takes.
         let only: *mut AnyObject = msg_send![objc2::class!(NSArray), arrayWithObject: filter];
@@ -517,7 +786,7 @@ fn soften_blur(child: usize) -> Option<String> {
             let _: () = msg_send![parent, setBackgroundColor: std::ptr::null::<CGColor>()];
         }
         Some(format!(
-            "radius {before} -> {BLUR_RADIUS}; scale {scale_before} -> 1; filters dropped: [{}]; layers hidden: [{}]",
+            "radius {before} -> 0; scale {scale_before} -> 1; filters dropped: [{}]; layers hidden: [{}]",
             dropped.join(", "),
             hidden.join(", ")
         ))

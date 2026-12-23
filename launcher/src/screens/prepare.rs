@@ -39,6 +39,8 @@ const LOG_STEP: u32 = 0xffffff;
 const LOG_MUTED: u32 = 0x8e8e93;
 const LOG_WARN: u32 = 0xffb547;
 const LOG_ERROR: u32 = 0xff7a7a;
+/// How long the modal takes to fade in.
+const FADE_IN: Duration = Duration::from_millis(150);
 
 /// The modal's own state.
 #[derive(Default)]
@@ -64,19 +66,18 @@ impl State {
 /// Opens the details over the current screen, with the log at its end, in the overlay window
 /// that blurs the screen behind it ([`crate::overlay`]).
 pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+    crate::overlay::settle(this);
     let state = &mut this.prepare_screen;
     state.open = true;
     state.log.scroll_to_bottom();
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&focus, cx);
-    crate::overlay::show(this, window, cx);
+    crate::overlay::show(this, cx);
     cx.notify();
 }
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    this.prepare_screen.open = false;
     crate::overlay::hide(this, cx);
-    cx.notify();
 }
 
 /// Called when the installation starts: redraws every second so the elapsed time advances,
@@ -515,7 +516,8 @@ pub fn render(
         modal = modal.track_focus(focus);
     }
 
-    Some(crate::overlay::backdrop(this, any(modal), close, cx))
+    let modal = crate::overlay::motion(this, modal, FADE_IN, |modal, at| modal.opacity(at));
+    Some(crate::overlay::backdrop(this, modal, close, cx))
 }
 
 /// Each step's mark: an empty ring to come; while it runs, the ring fills clockwise in ink with

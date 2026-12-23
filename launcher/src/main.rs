@@ -65,41 +65,42 @@ fn main() {
             ],
             disabled: false,
         }]);
-        // Closing the window quits the launcher.
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+        let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
+        let main = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(760.), px(520.))),
+                    // The photos run up to the top edge: the title bar is transparent, with the
+                    // traffic lights over the studio backdrop. `app::DRAG_H` is where the window
+                    // drags from.
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Gran Turismo 4".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(
+                            px(screens::settings::LIGHTS.0),
+                            px(screens::settings::LIGHTS.1),
+                        )),
+                    }),
+                    app_id: Some("com.github.claitonllemes.gt4".into()),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    theme::sync(window, cx);
+                    let view = cx.new(|cx| app::Launcher::new(window, cx));
+                    cx.set_global(app::Handle(view.downgrade()));
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            )
+            .expect("could not open the launcher window");
+        // Closing the launcher's window quits it: the dialogs' overlay is still there, hidden.
+        let main = main.window_id();
+        cx.on_window_closed(move |cx, closed| {
+            if closed == main {
                 cx.quit();
             }
         })
         .detach();
-
-        let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(760.), px(520.))),
-                // The photos run up to the top edge: the title bar is transparent, with the
-                // traffic lights over the studio backdrop. `app::DRAG_H` is where the window
-                // drags from.
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Gran Turismo 4".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(
-                        px(screens::settings::LIGHTS.0),
-                        px(screens::settings::LIGHTS.1),
-                    )),
-                }),
-                app_id: Some("com.github.claitonllemes.gt4".into()),
-                ..Default::default()
-            },
-            |window, cx| {
-                theme::sync(window, cx);
-                let view = cx.new(|cx| app::Launcher::new(window, cx));
-                cx.set_global(app::Handle(view.downgrade()));
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        )
-        .expect("could not open the launcher window");
         cx.activate(true);
     });
 }

@@ -154,6 +154,7 @@ impl Launcher {
         })
         .detach();
         screens::home::start_slideshow(cx);
+        crate::overlay::prepare(cx);
         // The controller, for the whole window (#273).
         let navigation = pad::navigation();
         cx.spawn_in(window, async move |this, cx| {
@@ -254,15 +255,17 @@ impl Launcher {
             theme::show_focus(true, cx);
         }
         cx.notify();
-        // The installation's details sit in the overlay window: B closes them.
-        if self.prepare_screen.open {
+        // The installation's details sit in the overlay window: B closes them. One that is
+        // leaving no longer takes anything.
+        let leaving = self.overlay.leaving();
+        if self.prepare_screen.open && !leaving {
             if nav == Nav::Back {
                 screens::prepare::close(self, cx);
             }
             return None;
         }
         // What's new sits there too: A is its main button (Update or Close), B goes back.
-        if self.updates.is_open() {
+        if self.updates.is_open() && !leaving {
             match nav {
                 Nav::Back => screens::updates::back(self, cx),
                 Nav::Accept(true) => screens::updates::accept(self, cx),
@@ -831,6 +834,17 @@ impl Launcher {
         cx.notify();
     }
 
+    /// The open dialog, as the overlay's window draws it ([`crate::overlay`]).
+    pub fn overlay_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let p = Palette::current(cx);
+        let dialog = self.dialog(&p, window, cx);
+        div()
+            .size_full()
+            .text_color(p.text)
+            .text_size(px(14.))
+            .children(dialog)
+    }
+
     /// The open dialog: the installation's details or What's new.
     fn dialog(
         &mut self,
@@ -928,13 +942,6 @@ impl Render for Launcher {
             )
         });
         let banners: Vec<gpui::Stateful<gpui::Div>> = error.into_iter().chain(notice).collect();
-        // The overlay's window draws only the installation's modal, over the blur.
-        if self.overlay.is(window) {
-            let dialog = self.dialog(&p, window, cx);
-            return crate::overlay::render(self, dialog)
-                .text_color(p.text)
-                .text_size(px(14.));
-        }
         let root = div()
             .size_full()
             .bg(p.bg)
@@ -963,8 +970,8 @@ impl Render for Launcher {
             });
         // The installation's details sit over the screen, under the drag strip so the window
         // still moves.
-        // In the launcher's own window only while the overlay cannot show it.
-        let details = if self.overlay.shows_dialog() {
+        // In the launcher's own window only when there is no overlay to show it.
+        let details = if self.overlay.draws_dialogs() {
             None
         } else {
             self.dialog(&p, window, cx)

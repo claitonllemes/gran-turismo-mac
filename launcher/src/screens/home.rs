@@ -45,6 +45,10 @@ pub fn start_slideshow(cx: &mut Context<Launcher>) {
         loop {
             cx.background_executor().timer(HOLD + FADE).await;
             let alive = this.update(cx, |this, cx| {
+                // Under a dialog's blur the photo stays: each frame of a fade would be blurred.
+                if this.overlay.is_up() {
+                    return;
+                }
                 this.slideshow.turn += 1;
                 if this.screen == Screen::Home {
                     cx.notify();

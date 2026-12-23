@@ -41,6 +41,8 @@ use crate::updates::{self, File, News, Progress, Update, Version};
 const PANEL_W: f32 = 480.;
 const PANEL_LEAVES: f32 = 80.;
 const PANEL_PAD: f32 = 28.;
+/// How far its shadow reaches beyond it: with the panel out of the launcher, so is the shadow.
+const PANEL_SHADOW: f32 = 60.;
 /// The panel coming in from the edge, and the picture growing to fill the launcher.
 const SLIDE: Duration = Duration::from_millis(320);
 const GROW: Duration = Duration::from_millis(320);
@@ -127,6 +129,12 @@ impl State {
         self.shown.is_some()
     }
 
+    /// What's new has left the screen.
+    pub fn forget(&mut self) {
+        self.shown = None;
+        self.enlarged = false;
+    }
+
     /// The release What's new is open for, once it is known.
     fn news(&self) -> Option<&News> {
         match self.shown? {
@@ -183,6 +191,7 @@ pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Con
     if shown == Shown::Current && this.updates.current.is_none() {
         check(this, false, cx);
     }
+    crate::overlay::settle(this);
     let state = &mut this.updates;
     state.shown = Some(shown);
     state.error = None;
@@ -190,7 +199,7 @@ pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Con
     state.scroll = ScrollHandle::new();
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&focus, cx);
-    crate::overlay::show(this, window, cx);
+    crate::overlay::show(this, cx);
     fetch_picture(this, cx);
     cx.notify();
 }
@@ -279,10 +288,7 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
 }
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    this.updates.shown = None;
-    this.updates.enlarged = false;
     crate::overlay::hide(this, cx);
-    cx.notify();
 }
 
 /// Escape and the controller's B: from the large picture to the notes, and from them out.
@@ -717,12 +723,10 @@ pub fn render(
                 .py(px(20.))
                 .children(error)
                 .child(footer),
-        )
-        .with_animation(
-            "updates-slide",
-            Animation::new(SLIDE).with_easing(ease_out_quint()),
-            move |panel, delta| panel.right(-width * (1. - delta)),
         );
+    let panel = crate::overlay::motion(this, panel, SLIDE, move |panel, at| {
+        panel.right(-(width + px(PANEL_SHADOW)) * (1. - at))
+    });
     let whole = div()
         .relative()
         .size_full()
