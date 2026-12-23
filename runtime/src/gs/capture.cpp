@@ -30,6 +30,8 @@ Batch g_batch;
 std::uint64_t g_target = ~0ull;
 int g_target_rows = 0;
 
+const bool g_on = std::getenv("PS2_CAPTURE") != nullptr;
+
 bool active() {
     static bool parsed = false;
     if (!parsed) {

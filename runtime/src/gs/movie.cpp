@@ -62,12 +62,6 @@ std::array<Hist, 4> g_hist;  // ring, g_hist_n valid, newest at g_hist_at
 int g_hist_n = 0, g_hist_at = 0;
 std::uint64_t g_period = 0, g_serial = 0, g_use = 0;
 Stats g_stats;
-// What draw() decides for a primitive that cannot be a movie copy depends only on the setup registers (g_setup_generation) and on which buffers and
-// uploads are live; written() then has nothing left to cancel. After such a primitive, the next one under the same setup and the same live set does
-// the same (nothing), so it returns at once. g_epoch counts the events that make a buffer or an upload live (the only ones written() reacts to).
-std::uint64_t g_epoch = 1;
-std::uint32_t g_idle_generation = 0;
-std::uint64_t g_idle_epoch = 0;
 
 std::uint32_t pages_for(std::uint32_t psm, std::uint32_t bw, std::uint32_t rows) {
     const std::uint32_t ph = (psm == PSMCT16 || psm == PSMCT16S || psm == PSMZ16 || psm == PSMZ16S) ? 64u : 32u;
@@ -145,8 +139,10 @@ bool snapshot(Buffer &b, const Context &c, bool blend) {
 
 }  // namespace
 
-void draw(const State &s, int needed) {
-    if (g_setup_generation == g_idle_generation && g_epoch == g_idle_epoch) return;
+std::uint64_t g_epoch = 1, g_idle_epoch = 0;
+std::uint32_t g_idle_generation = 0;
+
+void draw_setup(const State &s, int needed) {
     const std::uint32_t type = static_cast<std::uint32_t>(s.prim) & 7u;
     const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : s.prmode;
     const Context &c = s.ctx[(attr >> 9) & 1u];

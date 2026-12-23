@@ -74,6 +74,8 @@ void raise(std::uint32_t bit) {
 // PS2_HW_WAITS=1: where the render thread's time goes by message type (#99).
 MsgTime g_msg_time[32];
 const bool g_trace_msgs = std::getenv("PS2_HW_WAITS") != nullptr;
+// PS2_TRACE_GSSEQ=<n>: 100000 register writes from the n-th on. Read at start: write() and write_packed() test it for every register (#361).
+const char *const g_trace_seq = std::getenv("PS2_TRACE_GSSEQ");
 
 constexpr const char *kMsgNames[32] = {
     "wrap",      "gif", "gifReset",  "reset",  "softReset", "vblank",      "present", "download",  "vif1", "vif1Write", "vuReset", "state", "vuFence", "downloadAsync",
@@ -286,8 +288,13 @@ void start_hw_draws() {
     if (!hwdraw::start(o)) std::fprintf(stderr, "[gs] the Metal draw path did not start: the window shows GS memory\n");
 }
 
-// Draws the primitive whose vertices are the first `needed` of the queue.
-void draw_queue(State &s, int needed) {
+// False once a primitive found nothing but the Metal draw path to serve (#361): no trace, capture, census, prototype, snapshot count or checked run, so draw_queue tests this
+// alone. Every option behind it is read at start; what turns one on later (hwproto::start, a replay's snapshot) sets it back to true.
+bool g_draw_hooks = true;
+
+namespace {
+
+[[gnu::noinline]] void draw_queue_hooked(State &s, int needed) {
     if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
     if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
     // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
@@ -306,10 +313,24 @@ void draw_queue(State &s, int needed) {
     }
     // A movie uploaded one field per vsync is shown deinterlaced by the presenter (#154).
     if (hwdraw::g_on) movie::draw(s, needed);
-    capture::prim(s, needed);
+    if (capture::g_on) capture::prim(s, needed);
     if (census::g_on) census::draw(s, s.queue, needed);
     ++g_primitives;
     record::step(record::Step::primitive);
+    g_draw_hooks = !hwdraw::unchecked_game() || hwproto::g_on || g_trace_msgs || capture::g_on || census::g_on || record::g_counting;
+}
+
+}  // namespace
+
+// Draws the primitive whose vertices are the first `needed` of the queue.
+void draw_queue(State &s, int needed) {
+    if (g_draw_hooks) [[unlikely]] {
+        draw_queue_hooked(s, needed);
+        return;
+    }
+    if (!hwdraw::before(s, s.queue, needed)) raster::draw(s, s.queue, needed);
+    movie::draw(s, needed);
+    ++g_primitives;
 }
 
 void kick(bool draw) {
@@ -419,9 +440,8 @@ void write(std::uint32_t reg, std::uint64_t value) {
         const std::uint64_t now = reg == 0x16 || reg == 0x17 ? (*at & ~mask) | (value & mask) : value;
         if (!at || *at != now) ++g_setup_generation;
     }
-    static const char *seq = std::getenv("PS2_TRACE_GSSEQ");
-    if (seq) {
-        static std::uint64_t n = 0, start = std::strtoull(seq, nullptr, 10);
+    if (g_trace_seq) [[unlikely]] {
+        static std::uint64_t n = 0, start = std::strtoull(g_trace_seq, nullptr, 10);
         if (++n >= start && n < start + 100000) std::fprintf(stderr, "[gs] w %02X %016llX\n", reg, static_cast<unsigned long long>(value));
     }
     switch (reg) {
@@ -503,7 +523,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
             std::fprintf(stderr, "[gs] trx dir %llu buf 0x%016llX pos 0x%016llX reg 0x%016llX\n", static_cast<unsigned long long>(value & 3u),
                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
         }
-        capture::transfer(s, value);
+        if (capture::g_on) capture::transfer(s, value);
         if (census::g_on) census::transfer(s, value);
         if (hwproto::g_on) hwproto::transfer(s, value);
         if (hwdraw::g_on) {
@@ -556,9 +576,8 @@ void signal(std::uint32_t reg, std::uint64_t value) {
 
 void write_packed(std::uint32_t reg, const Reg128 &q) {
     State &s = g_state;
-    static const char *const seq = std::getenv("PS2_TRACE_GSSEQ");
-    if (seq) [[unlikely]] {
-        static std::uint64_t n = 0, start = std::strtoull(seq, nullptr, 10);
+    if (g_trace_seq) [[unlikely]] {
+        static std::uint64_t n = 0, start = std::strtoull(g_trace_seq, nullptr, 10);
         if (++n >= start && n < start + 100000) std::fprintf(stderr, "[gs] w %02X %016llX\n", reg, static_cast<unsigned long long>(q.d[0]));
     }
     switch (reg) {
@@ -599,8 +618,7 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
 
 bool write_strip(const std::uint8_t *data, std::uint32_t loops) {
     State &s = g_state;
-    static const bool traced = std::getenv("PS2_TRACE_GSSEQ") != nullptr;
-    if ((s.prim & 7u) != 4 || s.count > 2 || traced || census::g_on || hwproto::g_on) return false;
+    if ((s.prim & 7u) != 4 || s.count > 2 || g_trace_seq || census::g_on || hwproto::g_on) return false;
     const std::uint32_t kicks = strip_loop(s, data, loops, [] { draw_queue(g_state, 3); });
     g_writes[0x04] += kicks;
     g_writes[0x0C] += loops - kicks;

@@ -390,9 +390,13 @@ void tone_end(bool drop) {
 bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, std::uint64_t texclut) {
     Draws &D = *g;
     Tone &K = D.tone;
+    if (st && (!K.on || (K.phase == Tone::Phase::Idle && !tone_scratch_like(*st)))) {
+        K.quiet = true, K.quiet_setup = g_setup_generation;
+        return false;
+    }
     if (!K.on) return false;
     if (K.phase == Tone::Phase::Idle) {
-        if (!st || K.reject_frame == D.frame || !tone_scratch_like(*st) || count != 2) return false;
+        if (!st || K.reject_frame == D.frame || count != 2) return false;
         if (checked_run() || D.options.check_targets || D.options.pipelines == Options::Pipelines::Compare) return false;
         // The palette the scratch sprites read: 256 CT32 values in the CLUT.
         for (std::uint32_t i = 0; i < 256; ++i) {

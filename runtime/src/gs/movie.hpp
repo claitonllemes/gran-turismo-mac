@@ -30,7 +30,15 @@ struct Field {
 };
 
 // After a primitive was drawn (kick), with the state it was drawn with. Only while the hardware renderer presents.
-void draw(const State &s, int needed);
+void draw_setup(const State &s, int needed);
+// What draw() decides for a primitive that cannot be a movie copy depends only on the setup registers (g_setup_generation) and on which buffers and
+// uploads are live; written() then has nothing left to cancel. After such a primitive, the next one under the same setup and the same live set does
+// the same (nothing), so it returns at once. g_epoch counts the events that make a buffer or an upload live (the only ones written() reacts to).
+extern std::uint64_t g_epoch, g_idle_epoch;
+extern std::uint32_t g_idle_generation;
+inline void draw(const State &s, int needed) {
+    if (g_setup_generation != g_idle_generation || g_epoch != g_idle_epoch) draw_setup(s, needed);
+}
 // A transfer starts (TRXDIR): an upload or a local copy into a movie field's buffer cancels it.
 void transfer(const State &s, std::uint64_t dir);
 // At every vblank: a copy into the same buffer after it is another field.

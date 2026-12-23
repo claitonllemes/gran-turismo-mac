@@ -93,6 +93,8 @@ struct Options {
 
 // True when the CPU rasteriser does not draw the primitives the Metal path drew (Options::cpu_off).
 bool cpu_left_out();
+// cpu_left_out() without the per-draw check: after() has nothing to do.
+bool unchecked_game();
 
 // The scale of the targets (1 before start()).
 void scale(double &x, double &y);

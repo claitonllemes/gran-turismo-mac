@@ -609,6 +609,7 @@ struct Draws {
     BlockSet up_have;
     std::uint64_t up_serial[kPages] = {};
     std::uint32_t next_target = 1;
+    bool prim_hooks = false;  // a texture dump or the target check wants every primitive (#361)
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
     // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
     struct Source {
@@ -948,6 +949,9 @@ struct Draws {
         bool on = false;
         enum class Phase { Idle, Record, Run } phase = Phase::Idle;
         enum class Kind : std::uint8_t { Scratch, Load, Strip };
+        // (#361) No run was open and this setup's primitives cannot open one (tone_scratch_like, registers only): before() leaves tone_take out until the setup is another.
+        bool quiet = false;
+        std::uint32_t quiet_setup = 0;
         struct Regs {
             std::uint64_t g[10];  // the registers decode() reads outside the drawing context
             std::uint64_t c[12];  // the drawing context's (TEX2 left out: it is part of TEX0)
@@ -1000,6 +1004,11 @@ struct Draws {
         std::uint32_t step_src = 0, step_f = 0, step_fix = 0;
         int step_dx = 0, step_dy = 0;  // the step's move, sixteenths of a GS pixel
         int cdx = 0, cdy = 0;  // the primitive being drawn: an averaging sprite's read, in target pixels (DrawUniforms::cdx, cdy when it is a copy)
+        // (#361) accum_take answered Draw for a primitive that is no averaging sprite, under this setup (g_setup_generation) in this frame. It reads registers and what is
+        // above, which only it changes, and a second call would change nothing: before() leaves it out until the setup or the frame is another.
+        bool quiet = false;
+        std::uint32_t quiet_setup = 0;
+        std::uint64_t quiet_frame = 0;
         std::uint64_t renders = 0, reads = 0, skipped = 0, lost = 0, uncopied = 0;
     } accum;
     std::vector<std::function<void()>> deferred;  // work that records GPU work, in stream order

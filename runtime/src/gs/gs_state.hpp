@@ -83,6 +83,7 @@ void read_from_memory(std::uint8_t *data, std::uint32_t qwords);
 
 // ---- capture.cpp ----
 namespace capture {
+extern const bool g_on;  // PS2_CAPTURE is set
 bool active();
 void prim(const State &s, int needed);
 void transfer(const State &s, std::uint64_t dir);
@@ -91,5 +92,6 @@ void vblank();
 
 // ---- gs.cpp ----
 void start_hw_draws();
+extern bool g_draw_hooks;
 
 }  // namespace ps2::gs

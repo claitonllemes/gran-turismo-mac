@@ -56,7 +56,12 @@ bool averaging(const Raw &r) {
 
 Accum::Take accum_take(const State &st) {
     Accum &A = g->accum;
-    if (!A.on) return Accum::Take::Draw;
+    A.quiet = false;
+    const auto quiet = [&] {
+        A.quiet = true, A.quiet_setup = g_setup_generation, A.quiet_frame = g->frame_no;
+        return Accum::Take::Draw;
+    };
+    if (!A.on) return quiet();
     A.cdx = A.cdy = 0;
     const Raw r = raw(st);
     if (A.frame != g->frame_no) {
@@ -110,11 +115,11 @@ Accum::Take accum_take(const State &st) {
             ++A.skipped;
             return Accum::Take::Skip;
         }
-        return Accum::Take::Draw;
+        return quiet();
     }
     if (A.phase == Accum::Phase::Skip) ++A.lost;
     A.phase = Accum::Phase::Idle;
-    return Accum::Take::Draw;
+    return quiet();
 }
 
 }  // namespace ps2::gs::hwdraw::detail

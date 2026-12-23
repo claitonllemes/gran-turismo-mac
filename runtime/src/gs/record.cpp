@@ -5,6 +5,7 @@
 
 #include "census.hpp"
 #include "gif.hpp"
+#include "gs_state.hpp"
 #include "hw/draw.hpp"
 #include "hw/metal.hpp"
 #include "hw/proto.hpp"
@@ -443,6 +444,7 @@ int replay_gs(const GsReplay &options) {
         record::g_snapshot = options.snapshot;
     }
     if (metal) hwproto::start(first);
+    g_draw_hooks = true;  // the snapshot count and the prototype start here
     const auto start = std::chrono::steady_clock::now();
     play(false);
     if (failed) return 1;

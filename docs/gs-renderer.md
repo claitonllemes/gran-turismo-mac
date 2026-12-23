@@ -358,6 +358,12 @@ Measuring traps:
   A loop with the no-kick bit is decoded only when a later triangle or the end of the run needs its vertex. `g_state` is
   current at every drawing kick and at the end of the run, not between: code called for each vertex or register write
   must be reached from there too, or refuse the loop as traces and the census do. `build/vertex-check` compares both paths.
+- Per-primitive hooks (#361): `draw_queue` tests one flag, `g_draw_hooks`, true until a primitive finds no capture, census,
+  trace, prototype, snapshot count or checked run; a new hook joins the expression at the end of `draw_queue_hooked`, and one
+  switched on after the first primitive sets the flag back to true. Texture dumps and the target check sit behind
+  `Draws::prim_hooks`. `accum_take` and `tone_take` are not called again under the `g_setup_generation` (for the first, also
+  the frame) that last answered "draw as usual" with nothing open (`quiet`). **That holds while both decide it from registers
+  and their own state only**: a test on vertices, page state or the CLUT added there must not set `quiet`.
 - Two-variant draws (AFAIL FB_ONLY / ZB_ONLY / RGB_ONLY) are one batch entry with the fail variant in `pso2` /
   `dstate2` / `v2`. Consecutive primitives that share no sample (`pair_groups`) draw pass variants in one call, then
   fail variants; overlapping ones stay pass then fail per primitive, or the order of writes changes.

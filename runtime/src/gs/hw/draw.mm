@@ -342,6 +342,7 @@ bool start(const Options &o) {
         }
         g = d;
         g_on = true;
+        d->prim_hooks = texdump() || o.check_targets;
         // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
         // before its end still keeps them, and the next launch makes them from the archive. No build is in flight yet (prebuild starts below).
         write_archive();
@@ -354,12 +355,20 @@ bool start(const Options &o) {
 bool before(const State &st, const Vertex *v, int count) {
     if (!g) return false;
     uploads_now();
-    if (TexDump *td = texdump(); td && texdump_prim(*td, st, v, count)) return true;
-    checkpoint();
-    if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
+    if (g->prim_hooks) [[unlikely]] {
+        if (TexDump *td = texdump(); td && texdump_prim(*td, st, v, count)) return true;
+        checkpoint();
+        if (g->options.check_targets) g->event = "primitive " + std::to_string(g->totals.draws);
+    }
     g->drew = false;
-    if (accum_take(st) == Accum::Take::Skip) return true;
-    if (tone_take(&st, v, count, 0, 0)) return true;
+    Accum &A = g->accum;
+    if (!A.quiet || A.quiet_setup != g_setup_generation || A.quiet_frame != g->frame_no) {
+        if (accum_take(st) == Accum::Take::Skip) return true;
+    }
+    Draws::Tone &K = g->tone;
+    if (!K.quiet || K.quiet_setup != g_setup_generation) {
+        if (tone_take(&st, v, count, 0, 0)) return true;
+    }
     if (draw_fast(v, count)) return true;
     const bool taken = draw_metal(decode(st), st.clut, v, count);
     if (!g->drew) {
@@ -919,6 +928,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
 }
 
 bool cpu_left_out() { return g && g->options.cpu_off; }
+bool unchecked_game() { return cpu_left_out() && !g->options.check; }
 
 void scale(double &x, double &y) {
     x = g ? g->options.scale_x : 1.0;
