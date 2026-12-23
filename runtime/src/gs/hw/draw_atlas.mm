@@ -7,12 +7,15 @@
 namespace ps2::gs::hwdraw {
 
 constexpr std::uint32_t kAtlasCols = 16, kAtlasRows = 10;  // 160 slots: a progressive frame has 140 tiles
+constexpr std::uint32_t kCalmEpochs = 600;                 // epochs in a row that need one row only before a full atlas goes back to it
 
+// The atlas has one row while the tone pass (#128) takes the loop: only the first and last tiles of a run are drawn then, 2 slots a frame, and every pass on the atlas loads and
+// stores all of it (#367). It has every row when the pass is off, and from the epoch after one that needed more than a row (the pass declined the loop).
 bool atlas_make() {
     Draws &D = *g;
     Draws::Atlas &A = D.atlas;
     if (A.tex) return true;
-    A.cols = kAtlasCols, A.rows = kAtlasRows;
+    A.cols = kAtlasCols, A.rows = A.full || !D.tone.on ? kAtlasRows : 1;
     A.slot_w = scaled(64, D.options.scale_x), A.slot_h = scaled(32, D.options.scale_y);
     if (A.cols * A.slot_w > 16384 || A.rows * A.slot_h > 16384) {
         A.enabled = false;
@@ -48,29 +51,47 @@ void atlas_init(const Target &t) {
             destinationOrigin:MTLOriginMake((i % A.cols) * A.slot_w, (i / A.cols) * A.slot_h, 0)];
 }
 
-// The next slot. Palettes still live in it (a lap of the atlas) are copied out first, and the strips waiting for it are recorded.
-void atlas_advance() {
+// Palettes still live in the atlas are copied out: every slot is about to be written over (an epoch or a lap begins).
+static void atlas_keep_palettes() {
     Draws &D = *g;
-    Draws::Atlas &A = D.atlas;
-    const std::uint32_t cap = A.cols * A.rows;
-    const std::uint32_t next = A.slot_valid ? (A.cur + 1) % cap : 0;
-    if (A.slot_valid && next == 0) {
-        ++A.wraps;
-        if (!D.deferred.empty()) settle("wrap");
-    }
-    const std::int32_t ox = -static_cast<std::int32_t>((next % A.cols) * A.slot_w), oy = -static_cast<std::int32_t>((next / A.cols) * A.slot_h);
     const std::size_t n = D.clut_srcs.size();
     for (std::size_t i = 0; i < n; ++i) {
-        if (D.clut_srcs[i].tex != A.tex || D.clut_srcs[i].ox != ox || D.clut_srcs[i].oy != oy) continue;
+        if (D.clut_srcs[i].tex != D.atlas.tex) continue;
         bool live = false;
         for (const Draws::ClutEntry &e : D.clut) live = live || e.src == static_cast<int>(i);
         if (live) snapshot_clut(static_cast<int>(i), false);
     }
+}
+
+// The size the next epoch needs, from the slots the last one used (atlas_make).
+static void atlas_resize() {
+    Draws &D = *g;
+    Draws::Atlas &A = D.atlas;
+    if (A.used > kAtlasCols) A.full = true, A.calm = 0;
+    else if (A.full && ++A.calm >= kCalmEpochs) A.full = false;
+    if (!D.tone.on || A.full == (A.rows > 1)) return;
+    A.tex = nil;
+    atlas_make();
+}
+
+// The next slot. True: a lap of the atlas began. The strips waiting for its slots are recorded, and the atlas is to be filled from the scratch again (which holds the last tile
+// then, as the GS's does), so that a lap starts as an epoch does.
+bool atlas_advance() {
+    Draws::Atlas &A = g->atlas;
+    const std::uint32_t next = A.slot_valid ? (A.cur + 1) % (A.cols * A.rows) : 0;
+    const bool lap = A.slot_valid && next == 0;
+    if (lap) {
+        ++A.wraps;
+        settle("wrap");
+        atlas_keep_palettes();
+    }
     A.cur = next;
     ++A.slots;
+    A.used_max = std::max(A.used_max, ++A.used);
     A.slot_valid = true, A.slot_read = false;
     std::memset(A.cov, 0, sizeof A.cov);
     A.cov_n = 0;
+    return lap;
 }
 
 // What the draw does to the current slot, in GS pixels of the scratch: reading pixels no draw has overwritten whole yet is counted (`uncovered`; a slot starts as the scratch's
@@ -156,16 +177,11 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
             A.tid = color.id, A.target = &color, A.slot_valid = false;
             rt.init = true;
             ++A.epochs;
-            // Every slot is about to be written over: palettes still live in one (the last tile of the epoch before) are copied out.
-            const std::size_t n = D.clut_srcs.size();
-            for (std::size_t i = 0; i < n; ++i) {
-                if (D.clut_srcs[i].tex != A.tex) continue;
-                bool live = false;
-                for (const Draws::ClutEntry &e : D.clut) live = live || e.src == static_cast<int>(i);
-                if (live) snapshot_clut(static_cast<int>(i), false);
-            }
+            atlas_keep_palettes();
+            atlas_resize();
+            A.used = 0;
         }
-        if (!A.slot_valid || A.slot_read) atlas_advance();
+        if ((!A.slot_valid || A.slot_read) && atlas_advance()) rt.init = true;
         rt.atlas = true;
         rt.ox = static_cast<std::int32_t>((A.cur % A.cols) * A.slot_w), rt.oy = static_cast<std::int32_t>((A.cur / A.cols) * A.slot_h);
     } else if (scratch) {

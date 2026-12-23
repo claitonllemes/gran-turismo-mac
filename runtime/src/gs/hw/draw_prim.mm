@@ -50,6 +50,10 @@ void px_note(const Cfg &c, const Rect &r, int fetch_why) {
     PxStat &s = g_px[static_cast<std::uint32_t>(c.fbp)];
     ++s.draws, s.px += px;
     if (fetch_why >= 0) ++s.fetch_draws[fetch_why], s.fetch_px[fetch_why] += px;
+    Draws::ETime::Load &l = g->batch.load;  // (#367) the primitive is in the pending batch by now
+    auto &k = l.keys[g->batch.key];
+    ++l.draws, l.px += px, ++k.first, k.second += px;
+    if (fetch_why >= 0) ++l.fetch_draws[fetch_why], l.fetch_px[fetch_why] += px;
     s.abe += c.abe ? px : 0, s.tme += c.tme ? px : 0, s.ate += c.ate ? px : 0, s.zte += c.zte ? px : 0, s.date += c.date ? px : 0;
 }
 
@@ -760,6 +764,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                     B.mgx = mgx, B.mgy = mgy, B.sc[0] = sc_x0, B.sc[1] = sc_y0, B.sc[2] = sc_x1 - sc_x0, B.sc[3] = sc_y1 - sc_y0;
                     for (int si = 0; si < 3; ++si) B.srcs[si] = plan.srcs[si];
                     B.v = va, B.view = plan.view;
+                    if (D.et.on) B.key = keys[0].pack();
                     B.has_clut = plan.has_clut, B.clut_lo = plan.clut_lo, B.clut_n = plan.clut_n;
                     if (plan.has_clut) std::memcpy(B.clut + plan.clut_lo, plan.clut + plan.clut_lo, plan.clut_n * 4);
                 }

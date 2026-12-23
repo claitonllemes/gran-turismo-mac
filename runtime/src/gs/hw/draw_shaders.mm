@@ -466,6 +466,24 @@ inline int4 direct_sample(float u, float v, constant Draw &d, St s, thread const
     const float2 p = float2(u, v) * sc - 0.5;
     const int2 x0 = int2(floor(p));
     const float2 f = p - float2(x0);
+    // (#367) Where the four pixels' texels are ones the wrap leaves where they are, direct_px(X) is the pixel X itself, moved by the texture's place in the target (a whole
+    // number of target pixels here): X's centre is in its texel, so neither clamp moves it. The plain CT32 case of it, without the arithmetic; the edges go the long way,
+    // and so does the ubershader, which it would make far slower to compile. GT4's glow is such a draw: a 64 x 64 target over the whole scene, ~2 ms at 5x.
+    constant Src &c = m.w->src[0];
+    const float2 move = float2(m.w->dx, m.w->dy) * sc;
+    if (!kUber && c.kind == 0u && m.w->tpsm == 0u && s.wms < 3u && s.wmt < 3u && all(move == floor(move))) {
+        const int2 t0 = int2(s.wms == 2u ? int(d.minu) : 0, s.wmt == 2u ? int(d.minv) : 0);
+        const int2 t1 = int2(s.wms == 2u ? int(d.maxu) : int(d.texw) - 1, s.wmt == 2u ? int(d.maxv) : int(d.texh) - 1);
+        const int2 o = int2(move) - int2(c.ox, c.oy);
+        const int2 lo = max(int2(ceil(float2(t0) * sc - 0.5)), -o), hi = min(int2(ceil(float2(t1 + 1) * sc - 0.5)) - 1, int2(int(c.w), int(c.h)) - 1 - o);
+        if (all(x0 >= lo) && all(x0 < hi)) {
+            const uint2 q = uint2(x0 + o);
+            const float4 k00 = float4(uint4(m.f[0].read(q) * 255.0 + 0.5)), k10 = float4(uint4(m.f[0].read(q + uint2(1, 0)) * 255.0 + 0.5));
+            const float4 k01 = float4(uint4(m.f[0].read(q + uint2(0, 1)) * 255.0 + 0.5)), k11 = float4(uint4(m.f[0].read(q + uint2(1, 1)) * 255.0 + 0.5));
+            const float4 kt = k00 + (k10 - k00) * f.x, kb = k01 + (k11 - k01) * f.x;
+            return int4(clamp(kt + (kb - kt) * f.y + 0.5, 0.0, 255.0));
+        }
+    }
     const float4 c00 = float4(direct_px(x0, d, s, m)), c10 = float4(direct_px(x0 + int2(1, 0), d, s, m));
     const float4 c01 = float4(direct_px(x0 + int2(0, 1), d, s, m)), c11 = float4(direct_px(x0 + int2(1, 1), d, s, m));
     const float4 top = c00 + (c10 - c00) * f.x, bottom = c01 + (c11 - c01) * f.x;

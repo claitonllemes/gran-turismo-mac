@@ -780,14 +780,26 @@ struct Draws {
     struct ETime {
         static constexpr std::size_t kCap = 1024;  // encoders sampled per command buffer: four samples each, a sample buffer is at most 32 KB
         enum Kind : std::uint8_t { Draw, Pass, Compute, Blit };
+        // What a draw pass draws (#367): primitives and GS pixels (bounding boxes), those of the framebuffer fetch by first reason (kFetchWhy), and by pipeline key.
+        struct Load {
+            std::uint64_t draws = 0, px = 0, fetch_draws[9] = {}, fetch_px[9] = {};
+            std::map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> keys;  // PipeKey::pack() -> draws, pixels
+            void add(const Load &o) {
+                draws += o.draws, px += o.px;
+                for (int w = 0; w < 9; ++w) fetch_draws[w] += o.fetch_draws[w], fetch_px[w] += o.fetch_px[w];
+                for (const auto &k : o.keys) keys[k.first].first += k.second.first, keys[k.first].second += k.second.second;
+            }
+        };
         struct Enc {
             Kind kind;
             std::string key;
+            Load load;
         };
         struct Rec {
             Kind kind;
             std::string key;
             std::uint64_t t[4];
+            Load load;
         };  // start of vertex, end of vertex, start of fragment, end of fragment (compute and blit: start, -, -, end)
         struct Cb {
             std::uint64_t no;
@@ -910,6 +922,8 @@ struct Draws {
         id<MTLRenderPipelineState> pso2 = nil;
         id<MTLDepthStencilState> dstate2 = nil;
         DrawUniforms v2{};
+        std::uint64_t key = 0;  // PS2_HW_ETIME only (#367): the first variant's PipeKey, and what the batch draws, for its pass's row
+        ETime::Load load;
     } batch;
     bool recording = false;  // flush_batch is recording `batch` in place
     // A run of primitives with one GS setup (#103): most primitives (88% in the race) differ from the one before only in their vertices. After a primitive took the full path
@@ -950,6 +964,9 @@ struct Draws {
         PageSet dirty;  // pages whose newest contents are in the atlas, not in the target's texture
         std::uint64_t cov[32] = {};  // GS pixels of the current slot written by a draw that overwrote them whole (a row per word, bit x)
         std::uint32_t cov_n = 0;
+        std::uint32_t used = 0, used_max = 0;  // slots taken in this epoch, and in the epoch that took most
+        bool full = false;  // every row, not one (atlas_make)
+        std::uint32_t calm = 0;  // with `full`: epochs in a row that one row would have held
         std::uint64_t epochs = 0, slots = 0, wraps = 0, strips = 0, convs = 0, settles = 0, uncovered = 0, copy_backs = 0, ineligible = 0;
         std::map<std::string, std::uint64_t> why;  // settles by reason
     } atlas;
@@ -1328,7 +1345,7 @@ void et_report();
 // Defined in draw_atlas.mm.
 struct Route {
     bool atlas = false;  // the draw goes into a slot of the scratch atlas
-    bool init = false;  // ... the first of an epoch: the slots start as the scratch's texture is (after its pages are loaded)
+    bool init = false;  // ... the first of an epoch or of a lap of the atlas: the slots start as the scratch's texture is (after its pages are loaded)
     bool strip = false;  // a strip of the loop: the draw, and the conversions of the pages it draws into, wait in the deferred list
     std::int32_t ox = 0, oy = 0;  // the slot's origin in the atlas (scaled pixels)
 };

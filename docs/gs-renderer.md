@@ -88,7 +88,9 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   #108, #283; the "charged" column includes waiting, read fragment spans for cost; `PS2_HW_ETIME_FULL=a-b,c` prints
   those frames' encoders in full besides the three slowest, #347: fragment spans overlap and follow the GPU clock,
   so compare the union of the encoders' spans per frame across runs at the same clock), and the fill table by frame
-  buffer with its framebuffer-fetch draws by first reason (#300). Draw-pass rows name their GS buffer and the loads,
+  buffer with its framebuffer-fetch draws by first reason (#300). "draw passes one by one" (#367) gives the n-th pass of
+  a row in the frame, with its draws, GS Mpx, fetch reasons and largest pipeline keys; the atlas line gives its slots,
+  the most used in an epoch and its laps. Draw-pass rows name their GS buffer and the loads,
   conversions or tone strips that joined the pass; "shared" splits overlapping spans among the encoders running, so it
   adds up (the sum of fragment spans counts overlap twice: a small pass waiting beside a scene pass gets a long span)
   (#301). The slowest frames list idle GPU time under the CPU wait behind it (`idle after write-back (<reason>)`, or
@@ -307,6 +309,11 @@ Measuring traps:
   the texture's place in the target cancel, wrap leaves it) reads the source pixel under the fragment and skips the
   UV arithmetic and the snap (`copy_texel`), gated on `kTsrc` 3 so other pipelines fold it out (as a plain uniform
   test it cost Tokyo's scene pass 0.4 ms at 5x). With the held conversions: Tokyo's display pass 0.75 -> 0.46 ms at 2.5x.
+- A bilinear in-place read above 1x (`direct_sample`, #367) reads its four target pixels as they are where the wrap leaves
+  their texels alone and the source and texture are CT32; at the texture's edges it takes `direct_px`. The ubershader
+  always does. GT4's glow is one (20 strips, `Cs * Ad + Cd`, a 64 x 64 target over the scene), most of the colour-only
+  scene pass's 2.5 ms at 5x: that pass 2.49 -> 1.53 ms. The 10 strips of `Cd * 0x7F` after it are not fused with it:
+  the pipeline blends them, and no shader is proven to round as it does.
 - Mipmaps (#73): LOD per PS2 pixel (Q carried to the integer GS pixel with screen derivatives); MMIN 2/4 round the LOD
   (decided, the GS manual is silent); levels from MIPTBP1/2, clamped to MXL; `kMip` is a function constant. Levels
   that do not halve stay on the CPU renderer. MTBA is not implemented: GT4 never sets it.
@@ -414,6 +421,9 @@ Measuring traps:
   blocks (`def_w`, `def_r`, `def_cw`) make `settle()` run before anything that could touch deferred work. Z32 page
   loads go inside the strips' pass (`Draws::defer_z`, `fs_load_z32`), other Z32 loads are one compute encoder (`load_cs`;
   a render pass only if that pipeline fails to build), and conversions outside it share one pass (`tail_conv_add`).
+- The atlas (`draw_atlas.mm`, #367) has 16 slots, one row, while the tone pass takes the loop (2 slots a frame are used),
+  and 160 when the pass is off or once an epoch needed more than a row; it goes back to one row after 600 epochs that
+  did not. Every lap fills it from the scratch again, as an epoch does, so a small atlas is exact too, only slower.
 - A draw with ZTE, ZTST ALWAYS and ZMSK decodes as one without Z (`decode`, #119): GT4 points ZBUF at the frame that
   way and each such draw used to pull the frame's pages into the Z target.
 

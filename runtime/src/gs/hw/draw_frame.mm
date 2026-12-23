@@ -95,7 +95,7 @@ int et_next(Draws::ETime::Kind kind, const char *key, const char *more = "") {
     if (!D.et.on) return -1;
     auto &v = D.et.encs[D.slot];
     if (v.size() >= Draws::ETime::kCap) return ++D.et.unsampled, -1;
-    v.push_back({kind, std::string(key) + more});
+    v.push_back({kind, std::string(key) + more, {}});
     return static_cast<int>((v.size() - 1) * 4);
 }
 
@@ -171,7 +171,7 @@ void submit(bool wait_done) {
                     } else {
                         t[1] = t[0], t[2] = t[0];
                     }
-                    out.push_back({encs[i].kind, encs[i].key, {t[0], t[1], t[2], t[3]}});
+                    out.push_back({encs[i].kind, encs[i].key, {t[0], t[1], t[2], t[3]}, encs[i].load});
                     lo = std::min(lo, t[0]), hi = std::max(hi, t[3]);
                 }
                 if (hi) d->et.cbs.push_back({no, ms, lo, hi, encs.size()});
@@ -433,6 +433,21 @@ void wait(id<MTLCommandBuffer> cb, meters::Wait what, const char *why) {
 
 namespace ps2::gs::hwdraw {
 
+// A pipeline key in words, for the pass rows below (#367): primitive, texture source, blend equation (the GS's A B C D) and who blends, tests.
+static std::string key_text(std::uint64_t pack) {
+    const PipeKey k = PipeKey::unpack(pack);
+    static constexpr const char *prim[4] = {"point", "line", "tri", "sprite"}, *cs[4] = {"Cs", "Cd", "0", "?"}, *as[4] = {"As", "Ad", "FIX", "?"};
+    std::string t = prim[k.prim & 3];
+    if (k.tme) t += " tex" + std::to_string(k.tsrc) + (k.bilinear ? " bilinear" : "") + (k.mip ? " mip" : "");
+    if (k.fixed) t += " pipeline blend";
+    else if (k.abe) t += std::string(" (") + cs[k.abcd & 3] + "-" + cs[(k.abcd >> 2) & 3] + ")*" + as[(k.abcd >> 4) & 3] + "+" + cs[(k.abcd >> 6) & 3];
+    if (k.fetch) t += " fetch";
+    if (k.ate) t += " ate" + std::to_string(k.atst);
+    if (k.fge) t += " fog";
+    if (k.wmask != 15) t += " mask" + std::to_string(k.wmask);
+    return t;
+}
+
 // ---- Per-encoder timestamps report (#94) ----
 // Per frame with 50+ draws: the encoders are sorted by the end of their last stage, and each is charged the time from the previous encoder's end (or the frame's first start) to its own
 // end, so the charges add up to the frame's GPU time exactly. Apple GPUs overlap the vertex work of later passes with the fragment work of earlier ones, so a span from the start of
@@ -469,6 +484,12 @@ void et_report() {
         double n = 0, charge = 0, frag = 0, vert = 0, shared = 0;
     };
     std::map<std::string, Agg> by_key;
+    // (#367) The draw passes one by one: the same key's passes of a frame by their order in it, with what each draws.
+    struct PassAgg {
+        double n = 0, frag = 0, shared = 0;
+        Draws::ETime::Load load;
+    };
+    std::map<std::pair<std::string, int>, PassAgg> by_pass;
     Agg by_kind[4];
     double frames = 0, window = 0;
     // (#346) The slowest sampled frames with their costliest encoder keys: the sums below mix the seconds that drop with the calm ones.
@@ -491,6 +512,14 @@ void et_report() {
         std::vector<const Draws::ETime::Rec *> recs;
         std::uint64_t first = ~0ull;
         for (const Draws::ETime::Rec &r : it->second) recs.push_back(&r), first = std::min(first, r.t[0]);
+        std::map<const Draws::ETime::Rec *, PassAgg *> pass_of;
+        std::map<std::string, int> nth;
+        for (const Draws::ETime::Rec *r : recs)
+            if (r->kind == Draws::ETime::Draw) {
+                PassAgg &p = by_pass[{r->key, nth[r->key]++}];
+                p.n += 1, p.frag += static_cast<double>(r->t[3] - r->t[2]) * ms_per_tick, p.load.add(r->load);
+                pass_of[r] = &p;
+            }
         std::sort(recs.begin(), recs.end(), [](const auto *a, const auto *b) { return a->t[3] < b->t[3]; });
         std::uint64_t prev = first;
         std::map<std::string, double> frame_charge;
@@ -525,7 +554,11 @@ void et_report() {
             for (std::size_t e = 0; e < ev.size(); ++e) {
                 if (e && !on.empty() && ev[e].first > ev[e - 1].first) {
                     const double dt = static_cast<double>(ev[e].first - ev[e - 1].first) * ms_per_tick / static_cast<double>(on.size());
-                    for (const int i : on) by_key[recs[static_cast<std::size_t>(i)]->key].shared += dt, by_kind[recs[static_cast<std::size_t>(i)]->kind].shared += dt;
+                    for (const int i : on) {
+                        const Draws::ETime::Rec *r = recs[static_cast<std::size_t>(i)];
+                        by_key[r->key].shared += dt, by_kind[r->kind].shared += dt;
+                        if (const auto p = pass_of.find(r); p != pass_of.end()) p->second->shared += dt;
+                    }
                 }
                 if (ev[e].second > 0) on.push_back(ev[e].second - 1);
                 else on.erase(std::find(on.begin(), on.end(), -ev[e].second - 1));
@@ -588,6 +621,24 @@ void et_report() {
     for (std::size_t i = 0; i < rows.size() && i < 40; ++i)
         std::fprintf(stderr, "[hw]   %-86s %6.1f per frame, charged %6.2f ms, fragment %6.2f ms, vertex %6.2f ms, shared %6.2f ms\n", rows[i].first.c_str(),
                      rows[i].second.n / frames, rows[i].second.charge / frames, rows[i].second.frag / frames, rows[i].second.vert / frames, rows[i].second.shared / frames);
+    std::vector<std::pair<std::pair<std::string, int>, PassAgg>> passes(by_pass.begin(), by_pass.end());
+    std::sort(passes.begin(), passes.end(), [](const auto &a, const auto &b) { return a.second.shared > b.second.shared; });
+    std::fprintf(
+        stderr,
+        "[hw]   draw passes one by one (#367): the n-th pass of its row in the frame, shared and fragment ms per frame; per pass draws and GS Mpx (bounding boxes), those of the "
+        "framebuffer fetch by first reason, the largest pipeline keys:\n");
+    for (std::size_t i = 0; i < passes.size() && i < 16; ++i) {
+        const PassAgg &p = passes[i].second;
+        std::fprintf(stderr, "[hw]     %s #%d: %.2f per frame, shared %.2f ms, fragment %.2f ms; %.0f draws %.2f Mpx", passes[i].first.first.c_str(), passes[i].first.second + 1,
+                     p.n / frames, p.shared / frames, p.frag / frames, p.load.draws / p.n, p.load.px / p.n / 1e6);
+        for (int w = 0; w < 9; ++w)
+            if (p.load.fetch_draws[w]) std::fprintf(stderr, "; fetch %s %.0f %.2f", kFetchWhy[w], p.load.fetch_draws[w] / p.n, p.load.fetch_px[w] / p.n / 1e6);
+        std::vector<std::pair<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>>> keys(p.load.keys.begin(), p.load.keys.end());
+        std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.second.second > b.second.second; });
+        for (std::size_t j = 0; j < keys.size() && j < 5; ++j)
+            std::fprintf(stderr, " | %s %.0f %.2f", key_text(keys[j].first).c_str(), keys[j].second.first / p.n, keys[j].second.second / p.n / 1e6);
+        std::fprintf(stderr, "\n");
+    }
     std::sort(slow.begin(), slow.end(), [](const Slow &a, const Slow &b) { return a.window > b.window; });
     std::size_t over8 = 0;
     for (const Slow &s : slow) over8 += s.window > 8.0;
@@ -723,6 +774,10 @@ void waits_report() {
         settle("exit");
         submit(true);
         et_report();
+        const Draws::Atlas &A = g->atlas;
+        std::fprintf(stderr, "[hw] colour-tile atlas (#367): %u slots, %llu used in %llu epochs, at most %u in one; %llu laps, %llu pixels read before a draw covered them\n",
+                     A.cols * A.rows, static_cast<unsigned long long>(A.slots), static_cast<unsigned long long>(A.epochs), A.used_max, static_cast<unsigned long long>(A.wraps),
+                     static_cast<unsigned long long>(A.uncovered));
         const double n = std::max<double>(1.0, static_cast<double>(g->frame_recs.size()));
         {
             std::vector<std::pair<std::uint32_t, PxStat>> rows(g_px.begin(), g_px.end());
