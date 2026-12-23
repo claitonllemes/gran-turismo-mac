@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Context, FocusHandle, FontWeight, Image,
-    ImageFormat, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div, ease_out_quint, img,
-    prelude::FluentBuilder, px, relative, rgb,
+    ImageFormat, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Pixels, RenderImage,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, bounce, canvas, div, ease_in_out,
+    ease_out_quint, img, prelude::FluentBuilder, px, relative, rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
@@ -43,20 +43,26 @@ const PANEL_PAD: f32 = 28.;
 /// The panel coming in from the edge, and the picture growing to fill the launcher.
 const SLIDE: Duration = Duration::from_millis(320);
 const GROW: Duration = Duration::from_millis(320);
+/// The picture taking the skeleton's place, and one beat of the skeleton.
+const APPEAR: Duration = Duration::from_millis(200);
+const BEAT: Duration = Duration::from_millis(1600);
+/// The skeleton's blocks, on the pictures' page colour.
+const SKELETON: u32 = 0xe3e3e8;
 /// The shape the pictures have, until this one arrives.
 const PICTURE_ASPECT: f32 = 16. / 9.;
 /// The pictures' own page colour (`PAGE` in `examples/release_image.rs`): it fills their rounded
 /// corners.
 const PICTURE_PAGE: u32 = 0xf5f5f7;
 
-/// The picture of the release What's new shows (#388): fetched when What's new opens, never before.
+/// The picture of the release What's new shows (#388): read and decoded when What's new opens, from
+/// the copy a check already kept (#396).
 #[derive(Default)]
 enum Picture {
     #[default]
     None,
     Loading,
     /// With its width over height.
-    Ready(Arc<Image>, f32),
+    Ready(Arc<RenderImage>, f32),
 }
 
 /// Which release What's new is open for.
@@ -139,6 +145,7 @@ pub fn check(this: &mut Launcher, asked: bool, cx: &mut Context<Launcher>) {
                     this.updates.checked = true;
                     this.updates.update = found.update;
                     this.updates.current = found.current;
+                    keep_pictures(&this.updates, cx);
                     fetch_picture(this, cx);
                 }
                 Err(error) => {
@@ -173,6 +180,19 @@ pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Con
     cx.notify();
 }
 
+/// Has the pictures What's new may show on the Mac before it opens, the newer release's first.
+fn keep_pictures(state: &State, cx: &mut Context<Launcher>) {
+    let update = state.update.as_ref().map(|update| &update.news);
+    let files: Vec<File> = update
+        .into_iter()
+        .chain(&state.current)
+        .filter_map(|news| news.picture.clone())
+        .collect();
+    cx.background_executor()
+        .spawn(async move { updates::keep_pictures(&files) })
+        .detach();
+}
+
 /// Fetches the picture of the release What's new is open for, unless it is there already. When it
 /// cannot be had, What's new is the notes alone, and opening it again tries again.
 fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
@@ -191,7 +211,16 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
     state.picture = Picture::Loading;
     let fetch = cx.background_executor().spawn({
         let file = file.clone();
-        async move { updates::picture(&file) }
+        let svg = cx.svg_renderer();
+        // Decoded here too: an `img` that decodes shows nothing meanwhile.
+        async move {
+            let picture = updates::picture(&file)?;
+            let image = Image::from_bytes(ImageFormat::Png, picture.png)
+                .to_image_data(svg)
+                .inspect_err(|e| log::warn!("release picture: {e:#}"))
+                .ok()?;
+            Some((image, picture.aspect))
+        }
     });
     cx.spawn(async move |this, cx| {
         let picture = fetch.await;
@@ -201,10 +230,7 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
                 return;
             }
             this.updates.picture = match picture {
-                Some(picture) => Picture::Ready(
-                    Arc::new(Image::from_bytes(ImageFormat::Png, picture.png)),
-                    picture.aspect,
-                ),
+                Some((image, aspect)) => Picture::Ready(image, aspect),
                 None => Picture::None,
             };
             cx.notify();
@@ -447,6 +473,8 @@ pub fn render(
     let width = px(PANEL_W).min(viewport.width - px(PANEL_LEAVES));
     // The picture, or only its place while it arrives.
     let picture = match &state.picture {
+        // The release itself is still being read.
+        Picture::None if news.is_none() && state.checking => Some((None, PICTURE_ASPECT)),
         Picture::None => None,
         Picture::Loading => Some((None, PICTURE_ASPECT)),
         Picture::Ready(image, aspect) => Some((Some(image.clone()), *aspect)),
@@ -456,7 +484,6 @@ pub fn render(
             image.clone(),
             *aspect,
             state.small_at.get(),
-            p,
             window,
             cx,
         )),
@@ -486,7 +513,13 @@ pub fn render(
                 .child(small(p, about).text_size(px(13.))),
         )
         .child(
-            close_button("close-updates", t("Fechar", "Close"), p)
+            Button::new("close-updates")
+                .ghost()
+                .accessibility_label(t("Fechar", "Close"))
+                .tooltip(t("Fechar", "Close"))
+                .size(px(32.))
+                .rounded(px(999.))
+                .child(div().text_size(px(18.)).text_color(p.muted).child("×"))
                 .mr(px(-8.))
                 .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
         );
@@ -664,19 +697,9 @@ pub fn render(
     Some(crate::overlay::backdrop(this, any(whole), close, cx))
 }
 
-fn close_button(id: &'static str, label: &'static str, p: &Palette) -> Button {
-    Button::new(id)
-        .ghost()
-        .accessibility_label(label)
-        .tooltip(label)
-        .size(px(32.))
-        .rounded(px(999.))
-        .child(div().text_size(px(18.)).text_color(p.muted).child("×"))
-}
-
 /// The release's picture over the notes: a click enlarges it.
 fn small_picture(
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
     width: Pixels,
     aspect: f32,
     at: Rc<Cell<Bounds<Pixels>>>,
@@ -695,13 +718,18 @@ fn small_picture(
         .border_color(p.line)
         .bg(rgb(PICTURE_PAGE))
         .overflow_hidden()
-        .when_some(image, |place, image| {
-            place
+        .map(|place| match image {
+            None => place.child(skeleton()),
+            Some(image) => place
                 .cursor_pointer()
                 .hover(|place| place.border_color(p.muted))
                 .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
                 .on_click(cx.listener(|this, _, _, cx| enlarge(this, true, cx)))
-                .child(img(image).size_full().rounded(px(11.)))
+                .child(img(image).size_full().rounded(px(11.)).with_animation(
+                    "update-picture-in",
+                    Animation::new(APPEAR),
+                    |image, delta| image.opacity(delta),
+                )),
         })
         .child(
             canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {})
@@ -712,13 +740,50 @@ fn small_picture(
         ))
 }
 
+/// What stands for the picture until it arrives: blocks laid out like its cards, breathing.
+fn skeleton() -> AnyElement {
+    let block = || div().flex_1().min_h_0().rounded(px(6.)).bg(rgb(SKELETON));
+    let column = || div().h_full().flex().flex_col().gap(px(5.));
+    let side = || column().flex_1().child(block()).child(block());
+    any(div()
+        .size_full()
+        .p(px(12.))
+        .flex()
+        .flex_row()
+        .gap(px(5.))
+        .child(side())
+        .child(
+            column()
+                .flex_grow(2.)
+                .flex_basis(px(5.))
+                .child(block().flex_grow(2.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_row()
+                        .gap(px(5.))
+                        .child(block())
+                        .child(block()),
+                ),
+        )
+        .child(side())
+        .with_animation(
+            "update-picture-skeleton",
+            Animation::new(BEAT)
+                .repeat()
+                .with_easing(bounce(ease_in_out)),
+            |blocks, delta| blocks.opacity(1. - 0.5 * delta),
+        ))
+}
+
 /// The picture as large as the launcher, on its own page colour, growing from the small one. It
 /// hides the notes, so there is one thing on screen; a click anywhere goes back to them.
 fn large_picture(
-    image: Arc<Image>,
+    image: Arc<RenderImage>,
     aspect: f32,
     from: Bounds<Pixels>,
-    p: &Palette,
     window: &Window,
     cx: &mut Context<Launcher>,
 ) -> AnyElement {
@@ -759,21 +824,5 @@ fn large_picture(
                     .w(between(from.size.width, width))
                     .h(between(from.size.height, height))
             },
-        ))
-        // In the picture's empty margin, below the strip that moves the launcher.
-        .child(
-            close_button(
-                "update-picture-close",
-                t("Voltar às novidades", "Back to the notes"),
-                p,
-            )
-            .absolute()
-            .top(px(DRAG_H + 2.))
-            .right(px(4.))
-            .on_click(cx.listener(|this, _, _, cx| {
-                // Not also the click on the picture under it.
-                cx.stop_propagation();
-                enlarge(this, false, cx)
-            })),
-        ))
+        )))
 }

@@ -16,6 +16,7 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use prep::i18n::t;
@@ -238,8 +239,23 @@ fn file(assets: &[Asset], named: impl Fn(&str) -> bool, test: bool) -> Option<Fi
     })
 }
 
-/// Downloads a release's picture. The notes say the same in words, so an error is only logged.
+/// A release's picture: the copy kept on the Mac or, without one, GitHub's, which is then kept.
+/// The notes say the same in words, so an error is only logged.
 pub fn picture(file: &File) -> Option<Picture> {
+    // One at a time, so What's new opened while its picture is being kept waits for that copy.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = pictures().map(|dir| dir.join(format!("{}.png", file.sha256)));
+    let checked = |png: Vec<u8>| {
+        let aspect = (hex(&Sha256::digest(&png)) == file.sha256)
+            .then(|| png_aspect(&png))
+            .flatten()?;
+        Some(Picture { png, aspect })
+    };
+    let copy = kept.as_ref().and_then(|path| fs::read(path).ok());
+    if let Some(picture) = copy.and_then(checked) {
+        return Some(picture);
+    }
     let output = curl(feed().1)
         .args(["--max-time", "30", "--max-filesize"])
         .arg(PICTURE_MAX.to_string())
@@ -251,16 +267,55 @@ pub fn picture(file: &File) -> Option<Picture> {
         log::warn!("release picture: {}", text(&output.stderr));
         return None;
     }
-    let picture = (hex(&Sha256::digest(&output.stdout)) == file.sha256)
-        .then(|| png_aspect(&output.stdout))
-        .flatten();
-    if picture.is_none() {
-        log::warn!("release picture: not the PNG GitHub published");
+    let picture = checked(output.stdout);
+    match (&picture, kept) {
+        (Some(picture), Some(path)) => {
+            if let Err(e) = keep(&path, &picture.png) {
+                log::warn!("release picture not kept: {e}");
+            }
+        }
+        (None, _) => log::warn!("release picture: not the PNG GitHub published"),
+        _ => {}
     }
-    Some(Picture {
-        aspect: picture?,
-        png: output.stdout,
-    })
+    picture
+}
+
+/// Where the pictures are kept: macOS may empty it, and then they are downloaded again.
+fn pictures() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        Path::new(&home)
+            .join("Library/Caches")
+            .join(IDENTIFIER)
+            .join("whats-new"),
+    )
+}
+
+/// Writes a picture whole or not at all.
+fn keep(path: &Path, png: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let part = path.with_extension("part");
+    fs::write(&part, png)?;
+    fs::rename(&part, path)
+}
+
+/// Keeps the pictures of these releases, so What's new opens with them (#396), and drops the
+/// other releases'.
+pub fn keep_pictures(files: &[File]) {
+    for file in files {
+        picture(file);
+    }
+    let Some(entries) = pictures().and_then(|dir| fs::read_dir(dir).ok()) else {
+        return;
+    };
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let name = path.file_stem().and_then(|name| name.to_str());
+        if !files.iter().any(|file| Some(file.sha256.as_str()) == name) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 /// Width over height, from the PNG's header; nothing for another format or an absurd size.
