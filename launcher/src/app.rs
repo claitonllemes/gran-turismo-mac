@@ -101,6 +101,7 @@ pub struct Launcher {
     pub support_logs: screens::settings::Fold,
     pub support_tools: screens::settings::Fold,
     pub support_advanced: screens::settings::Fold,
+    pub support_credits: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
     status_generation: u64,
     /// Home's main button (Play, Install), where the controller's focus starts on Home (#273).
@@ -209,6 +210,7 @@ impl Launcher {
             support_logs: screens::settings::Fold::new(false),
             support_tools: screens::settings::Fold::new(false),
             support_advanced: screens::settings::Fold::new(false),
+            support_credits: screens::settings::Fold::new(false),
             status_generation: 0,
             home_focus: cx.focus_handle(),
             screen_scroll: ScrollHandle::new(),

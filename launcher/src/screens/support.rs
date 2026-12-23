@@ -1,7 +1,7 @@
 //! The Support section of Settings: only foldable panels, like Video's. Logs (export them for a
 //! problem report) come first; then the tools the installation needs, folded while they are all
 //! there and open on their own when one is missing; then clearing the logs or every file the
-//! launcher keeps in Advanced.
+//! launcher keeps in Advanced; last, Credits: who develops the app and its repository.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, ParentElement,
@@ -13,12 +13,17 @@ use gpui_component::button::ButtonVariants;
 use prep::i18n::t;
 use prep::tr;
 
-use super::settings::{fold, option_row};
+use super::settings::{Fold, fold, option_row};
 use crate::app::{Launcher, Removal};
 use crate::art::Icon;
 use crate::state::Busy;
 use crate::theme::Palette;
 use crate::ui::{self, any, muted, small};
+
+/// Who develops the app.
+const DEVELOPER: &str = "Claiton Lemes";
+/// The project's page, opened in the browser.
+const REPOSITORY: &str = "https://github.com/claitonllemes/gran-turismo-mac";
 
 pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
     let mut out = vec![logs(this, p, cx)];
@@ -29,7 +34,18 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
         out.push(tools_panel(this, p, cx));
     }
     out.push(advanced(this, p, cx));
+    out.push(credits(this, p, cx));
     out
+}
+
+/// The section's panels, in order: one open folds the others.
+fn panels(this: &mut Launcher) -> Vec<&mut Fold> {
+    vec![
+        &mut this.support_logs,
+        &mut this.support_tools,
+        &mut this.support_advanced,
+        &mut this.support_credits,
+    ]
 }
 
 /// What to do when something goes wrong: Export Logs, whose .zip goes with the problem report
@@ -77,13 +93,7 @@ fn logs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
         "Logs",
         t("Exportar, abrir a pasta", "Export, open the folder").to_string(),
         &this.support_logs,
-        |this| {
-            vec![
-                &mut this.support_logs,
-                &mut this.support_tools,
-                &mut this.support_advanced,
-            ]
-        },
+        panels,
         0,
         rows,
         cx,
@@ -167,13 +177,7 @@ fn tools_fold(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyEl
         t("Ferramentas", "Tools"),
         t("Tudo instalado", "All installed").to_string(),
         &this.support_tools,
-        |this| {
-            vec![
-                &mut this.support_logs,
-                &mut this.support_tools,
-                &mut this.support_advanced,
-            ]
-        },
+        panels,
         1,
         rows,
         cx,
@@ -360,14 +364,48 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Avançado", "Advanced"),
         t("Limpar logs, apagar dados", "Clear logs, delete data").to_string(),
         &this.support_advanced,
-        |this| {
-            vec![
-                &mut this.support_logs,
-                &mut this.support_tools,
-                &mut this.support_advanced,
-            ]
-        },
+        panels,
         2,
+        rows,
+        cx,
+    )
+}
+
+/// Who develops the app, also on the folded panel's line, and the repository.
+fn credits(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let rows = vec![
+        // As `option_row`, without its (i): there is nothing more to say.
+        any(div()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .py(px(10.))
+            .child(div().text_size(px(14.)).child(DEVELOPER))
+            .child(small(p, t("Desenvolvedor", "Developer")))),
+        option_row(
+            p,
+            "support-repository",
+            t("Repositório", "Repository"),
+            t(
+                "O código, as versões novas e os relatos de problemas.",
+                "The code, new versions and problem reports.",
+            ),
+            REPOSITORY,
+            any(
+                ui::button("support-repository", t("Abrir no GitHub", "Open on GitHub"))
+                    .on_click(|_, _, cx| cx.open_url(REPOSITORY)),
+            ),
+        ),
+    ];
+    fold(
+        p,
+        "support-credits",
+        Icon::Info,
+        t("Créditos", "Credits"),
+        tr!("Desenvolvido por {DEVELOPER}", "Developed by {DEVELOPER}"),
+        &this.support_credits,
+        panels,
+        3,
         rows,
         cx,
     )
