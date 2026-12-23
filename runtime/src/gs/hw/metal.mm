@@ -801,6 +801,7 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
     const std::uint32_t gx1 = d.dbx + w - 1, gy1 = d.dby + hs - 1;
     bool memory_pages = false;
     bool bottom = false;  // a target of the read-out was last drawn as the bottom field
+    std::uint64_t written = 0;  // the newest frame command buffer that wrote a target of the read-out
     ReadoutStats &st = g->readouts;
     ++st.readouts;
     for (std::uint32_t r = d.dby / ph; r <= gy1 / ph; ++r)
@@ -820,6 +821,7 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
                     if (usable) {
                         pc.tex = t.tex;
                         bottom = bottom || t.bottom;
+                        written = std::max(written, t.written);
                         pc.ox = static_cast<double>(tx) - static_cast<double>(col * pw);
                         pc.oy = static_cast<double>(ty) - static_cast<double>(r * ph);
                     }
@@ -849,6 +851,8 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
         [slot.stage replaceRegion:MTLRegionMake2D(0, 0, w, hs) mipmapLevel:0 withBytes:g->stage_px.data() bytesPerRow:static_cast<NSUInteger>(w) * 4];
     }
 
+    // The draws are on another queue, and Metal does not order the two (#371).
+    st.waited += hwdraw::wait_written(cb, written);
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass_to(slot.picture, MTLLoadActionClear)];
     enc.label = @"Read-out";
     [enc setViewport:MTLViewport{0.0, 0.0, double(W), double(H), 0.0, 1.0}];
@@ -1694,9 +1698,9 @@ void stats() {
     }
     const ReadoutStats &r = g->readouts;
     if (r.readouts)
-        std::fprintf(stderr, "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu\n",
+        std::fprintf(stderr, "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu; %llu waited for their draws\n",
                      static_cast<unsigned long long>(r.readouts), static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory),
-                     static_cast<unsigned long long>(r.unusable));
+                     static_cast<unsigned long long>(r.unusable), static_cast<unsigned long long>(r.waited));
 }
 
 }

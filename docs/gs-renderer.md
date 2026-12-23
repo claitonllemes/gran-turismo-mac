@@ -335,6 +335,11 @@ Measuring traps:
   car entry; one commit per frame settles 40-50 % higher with 16-20 % idle and the render thread no slower. The knob
   stays for headless runs, where emulation and encode share one thread and `PS2_HW_EARLY=40` is ~2.5 ms a frame faster. CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
   (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
+- Two queues, no order between them (#371): draws run on the GS frames' queue (#345), the read-out (window and dumps) on
+  the window passes', and Metal did not order a texture's write on one before its read on the other (hold the draws back
+  20 ms: a wholly magenta first frame, then pictures one frame old). Each frame command buffer signals `drawn_event`;
+  the read-out waits on the GPU for the one that last wrote what it shows (`wait_written`), only while that one is not
+  complete. Any new pass on another queue that reads a target needs the same wait.
 - Consecutive draws into the same colour and depth attachments share a render pass; page loads and conversions into
   the draw's own target join it (`Draws::hint_depth`, `load_pso_d` / `conv_pso_d`).
 - Batching: `encode` appends a primitive's vertices to `Draws::batch` when target, depth attachment, pipeline, depth

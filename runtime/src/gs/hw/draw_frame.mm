@@ -136,6 +136,7 @@ void submit(bool wait_done) {
     }
     if (!D.rec_cb) return;
     eager_copies();
+    [D.rec_cb encodeSignalEvent:D.drawn_event value:D.cb_seq];
     id<MTLCommandBuffer> cb = D.rec_cb;
     D.rec_cb = nil;
     Draws *d = &D;

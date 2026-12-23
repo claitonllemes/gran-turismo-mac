@@ -110,8 +110,12 @@ struct PageTarget {
     id<MTLTexture> tex = nil;
     std::uint32_t bp = 0, bw = 0, psm = 0, w1 = 0, h1 = 0;  // base block, width in 64-pixel units, format, size in GS pixels
     bool bottom = false;  // its last draw was offset as the bottom field (XYOFFSET's OFY half a row or more past the whole row, #126)
+    std::uint64_t written = 0;  // the frame command buffer that last wrote `tex` (wait_written), 0 for one long complete
 };
 bool page_target(std::uint32_t page, PageTarget &out);
+// Before a pass of `cb`, a command buffer of another queue, reads a PageTarget's texture (#371): `cb` waits on the GPU for frame command buffer `written`, committed first when
+// it is still open. Nothing is encoded when that one is complete (false). No encoder of `cb` may be open.
+bool wait_written(id<MTLCommandBuffer> cb, std::uint64_t written);
 #endif
 
 // After hwmetal::init(). False means the device or the MSL did not come up.

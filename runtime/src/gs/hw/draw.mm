@@ -34,11 +34,13 @@ bool start(const Options &o) {
         d->device = hwmetal::device();
         // (#339) The frame command buffers get a queue of their own. On the window passes' queue a frame buffer's completion reached the CPU ~13 ms after the GPU ended it
         // while the GPU was nearly idle (one write-back per frame waits for it: 30 fps), though a buffer on the write-back queue below completes in 0.25 ms. PS2_HW_SHARED_QUEUE=1
-        // puts them back on the shared one to compare. Metal orders tracked resources across queues.
+        // puts them back on the shared one to compare. Nothing orders the two queues but `drawn_event` (#371): a read-out made while the frame buffer that drew its target was still
+        // held back showed the target as it was before (undefined when new: a wholly magenta or black first frame; one frame old after that).
         d->queue = std::getenv("PS2_HW_SHARED_QUEUE") ? hwmetal::queue() : [d->device newCommandQueue];
         d->queue.label = @"GS frames";
         d->back_queue = [d->device newCommandQueue];
         d->back_queue.label = @"GS write-backs";
+        d->drawn_event = [d->device newEvent];
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
         // Texture replacement (#240): the launcher's "Sharp text" sets PS2_HW_REPLACE to the folder `prep fonts` wrote (#242).
@@ -949,8 +951,21 @@ bool page_target(std::uint32_t page, PageTarget &out) {
     }
     const Target *t = g->owner[page % kPages];
     if (!t || t->depth || !t->tex) return false;
-    out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1, t->bottom};
+    const auto w = g->wrote_at.find((__bridge const void *)t->tex);
+    out = PageTarget{t->tex, t->bp, t->bw, t->psm, t->w1, t->h1, t->bottom, w == g->wrote_at.end() ? 0 : w->second};
     return true;
+}
+
+bool wait_written(id<MTLCommandBuffer> cb, std::uint64_t written) {
+    if (!g || !written) return false;
+    Draws &D = *g;
+    if (D.rec_cb && written == D.cb_seq) submit(false);  // still open: a wait for a buffer nobody commits would never end
+    for (const auto &r : D.recent)
+        if (r.first == written && r.second.status < MTLCommandBufferStatusCompleted) {
+            [cb encodeWaitForEvent:D.drawn_event value:written];
+            return true;
+        }
+    return false;  // complete (a buffer no longer in `recent` is)
 }
 
 void transfer(const State &s, std::uint64_t dir) {

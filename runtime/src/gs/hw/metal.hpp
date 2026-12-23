@@ -79,6 +79,7 @@ bool window_pass(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 // layout the read-out cannot use (shown from GS memory, which a game run keeps current while the CPU rasteriser runs).
 struct ReadoutStats {
     std::uint64_t readouts = 0, from_targets = 0, from_memory = 0, unusable = 0;
+    std::uint64_t waited = 0;  // read-outs that waited on the GPU for the draws of a target they show (#371)
 };
 ReadoutStats readout_stats();
 

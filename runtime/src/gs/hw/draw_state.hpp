@@ -822,6 +822,8 @@ struct Draws {
     std::deque<std::pair<std::uint64_t, id<MTLCommandBuffer>>> recent;  // committed frame command buffers, the newest kSlots
     std::unordered_map<const void *, std::uint64_t> wrote_at;
     id<MTLCommandQueue> back_queue = nil;
+    // Signalled with its number at the end of each frame command buffer (#371): the read-out, on the window passes' queue, waits for the buffer that wrote what it shows.
+    id<MTLEvent> drawn_event = nil;
     // A download's pages (#105): noted at TRXDIR (dl_src), then written back (download_now) or copied on the GPU for a later read (download_defer: dl_buf, made in dl_seq).
     PageSet dl_src;
     struct DlPiece {
