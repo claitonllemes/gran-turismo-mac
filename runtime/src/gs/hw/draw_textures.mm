@@ -732,13 +732,17 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         // Pages of a target and pages GS memory has that no source covers (#256: the License FAIL replay's PSMT4 texture at 0x343F over a 64 x 192 CT32 target at 0x34A0 and
         // three pages nobody owns). Left to the CPU renderer, the draw wrote back its frame too and gave the scene's pages to GS memory, which the scene target then reloaded at
         // 1x: blocks in the picture and a wait per draw. The texture's target pages are written back instead (skipped while synced) and the whole texture is decoded from GS
-        // memory, as when nobody owns it; the draw stays on the GPU at the scale.
+        // memory, as when nobody owns it; the draw stays on the GPU at the scale. (#370) Not a page of which it reads only blocks just uploaded there, which GS memory has: a
+        // race uploads a 128 x 128 PSMT4 texture at 0x3CF5 whose end lies in a 64 x 64 light target's page at 0x3D00, a wait in each frame that did.
         PageSet held;
         tp.each([&](std::uint32_t p) {
             if (D.owner[p] && !keeps_no_high_byte(D.owner[p])) held.set(p);
         });
-        g->why_read = "texture over target pages and pages no target covers";
-        write_back(held, Back::Read);
+        held = not_uploaded_pages_of(held, c.tpsm, tw, th, 0, c.lvtbp, c.lvtbw);
+        if (held.any()) {
+            g->why_read = "texture over target pages and pages no target covers";
+            write_back(held, Back::Read);
+        }
         if (z24) z24_to_memory(tp, true);
         ++T.x_cover_back;
         return from_memory();

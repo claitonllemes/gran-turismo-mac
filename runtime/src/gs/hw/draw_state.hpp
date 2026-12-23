@@ -604,6 +604,10 @@ struct Draws {
     std::vector<Upload> ups;
     std::vector<PixRect> up_rects;
     std::vector<std::uint16_t> up_blocks;
+    // (#370) The blocks those uploads filled whole, which GS memory therefore has although a target owns their page: true of page p while up_serial[p] is still its serial (every
+    // later write moves it), so draws have nothing to clear. A texture that reads only such blocks of a target's page needs no write-back (not_uploaded_pages_of).
+    BlockSet up_have;
+    std::uint64_t up_serial[kPages] = {};
     std::uint32_t next_target = 1;
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
     // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
@@ -1164,6 +1168,8 @@ inline bool newest_copy(const Target &t, std::uint32_t logical, std::uint32_t p)
 // The pages of `pages` that hold a stale block (a tall view newer than GS memory) among those the w x h pixels of a texture read at (psm, lvtbp[n], lvtbw[n]), halved for each
 // of its levels 0..mxl.
 PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
+// (#370) As stale_pages_of, for a target of any size: the pages in which the texture reads a block GS memory may not have (no upload the owner took was the last to write it).
+PageSet not_uploaded_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
 std::uint64_t memory_write(const PageSet &pages, bool owed_done = false);
 bool keeps_no_high_byte(const Target *t);
 void check_stale(const PageSet &pages, const char *what, const Target *self = nullptr);

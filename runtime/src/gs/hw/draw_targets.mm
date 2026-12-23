@@ -173,8 +173,10 @@ void tall_drawn(const PageSet &pages, const DrawnRect *box) {
                           [&](std::uint32_t logical, std::uint32_t p) { D.copy[p] = static_cast<std::uint8_t>(logical / kPages); });
 }
 
-PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw) {
-    Draws &D = *g;
+// The pages of `pages` in which one of the texture's blocks passes `hit(block)`.
+template <typename F>
+static PageSet pages_where(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw,
+                           F hit) {
     PageSet out;
     std::uint32_t bkw, bkh;
     hwpages::block_dims(psm, bkw, bkh);
@@ -185,10 +187,20 @@ PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w,
                 std::uint32_t a, bytes, bits;
                 pixel_bits(psm, lvtbp[n], lvtbw[n], bx * bkw, by * bkh, a, bytes, bits);
                 const std::uint32_t block = (a >> 8) & 0x3FFFu;
-                if (pages.test(block >> 5) && D.stale.test(block)) out.set(block >> 5);
+                if (pages.test(block >> 5) && hit(block)) out.set(block >> 5);
             }
     }
     return out;
+}
+
+PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw) {
+    return pages_where(pages, psm, w, h, mxl, lvtbp, lvtbw, [](std::uint32_t block) { return g->stale.test(block); });
+}
+
+PageSet not_uploaded_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp,
+                              const std::uint32_t *lvtbw) {
+    const Draws &D = *g;
+    return pages_where(pages, psm, w, h, mxl, lvtbp, lvtbw, [&](std::uint32_t block) { return D.up_serial[block >> 5] != D.serial[block >> 5] || !D.up_have.test(block); });
 }
 
 // A draw on the GPU wrote `pages` in `t`: they are its now, and every other target loses them. A tall view marks the blocks it wrote stale (#318): `box` if given, else the whole of
@@ -983,7 +995,12 @@ PageSet upload_to_owners(const PageSet &partial, std::uint32_t dbp, std::uint32_
         D.ups.push_back({t, mine, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(D.up_rects.size() - first), static_cast<std::uint32_t>(bfirst),
                          static_cast<std::uint32_t>(D.up_blocks.size() - bfirst)});
         kept |= mine;
+        // (#370) Blocks of earlier uploads stay known only while nothing else wrote the page.
+        mine.each([&](std::uint32_t p) {
+            if (D.up_serial[p] != D.serial[p]) D.up_have.clear_run(p * 32u, 32);
+        });
         drawn(*t, mine, nullptr, true);
+        mine.each([&](std::uint32_t p) { D.up_serial[p] = D.serial[p]; });
     });
     return kept;
 }
@@ -1006,8 +1023,11 @@ void apply_uploads(bool early) {
         load_rects(t, D.up_rects.data() + u.first, u.n, depth, color);
         ++T.t_up_gpu, T.t_up_gpu_pages += u.pages.count(), T.t_up_gpu_rects += u.n, T.t_up_early += early;
         // (#318) A tall view now has the blocks the upload filled whole as GS memory has them (an early load may have taken older bytes of pixels still to come).
-        if (t.tall && !early)
-            for (std::uint32_t i = u.bfirst; i < u.bfirst + u.bn; ++i) D.stale.clear_run(D.up_blocks[i], 1);
+        if (!early)
+            for (std::uint32_t i = u.bfirst; i < u.bfirst + u.bn; ++i) {
+                D.up_have.set_run(D.up_blocks[i], 1);
+                if (t.tall) D.stale.clear_run(D.up_blocks[i], 1);
+            }
     }
     D.ups.clear();
     D.up_rects.clear();

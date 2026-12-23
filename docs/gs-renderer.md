@@ -185,7 +185,9 @@ Measuring traps:
   from every other target; a host upload, local copy or CPU-rendered draw gives them back to GS memory
   (`hwdraw::transfer` at TRXDIR, `hwdraw::memory_loaded` on state load or reset). Pages a draw touches that its target
   does not hold are loaded from GS memory at the scale (`load_pages`); pages another target owns are converted on the
-  GPU (`convert_pages`).
+  GPU (`convert_pages`). A sprite with whole-pixel corners touches only the pages it draws: its edges are GS pixel
+  edges at any scale (MSL `vs`, #161). The pixel of margin loaded around it before #370 took in a neighbour page that
+  GS memory owed, a wait in each of ~75 frames of the New York grid.
 - Held conversions (#303, `hold_conv`): a conversion into the colour target of the draw being prepared waits while
   the draws after it only overwrite (`overwrites`: a sprite, no blend, mask, test or fetch); at the next other work
   (`flush_batch`) only the GS pixels they left are converted. GT4's race keeps its Z buffer in the next display
@@ -257,7 +259,10 @@ Measuring traps:
   `pages_of`, whose over-counting is safe there.
 - Textures over target pages and pages nobody covers (#256): with no target page in the UV box the texture is decoded
   from GS memory; otherwise its target pages are written back and the whole texture decoded. The draw stays on the
-  GPU. Draws left to the CPU for "pages no target covers" should be 0.
+  GPU. Draws left to the CPU for "pages no target covers" should be 0. A page of which the texture reads only blocks
+  an upload just filled is not written back (#370, `not_uploaded_pages_of`): GS memory has them. `Draws::up_have`
+  holds the blocks of the uploads owners took, and counts for a page only while `up_serial` is its serial, so every
+  other write ends it without clearing anything.
 
 ### Textures and CLUTs (#73, #74, #81, #82, #98, #125, #129, #152, #153)
 
