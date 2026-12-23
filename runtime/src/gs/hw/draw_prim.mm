@@ -262,11 +262,10 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             return false;
         }
         // The schedule of the colour-tile loop (#90, step 3) needs to know which blocks of GS memory a draw reads and writes, and the pages it claims. A sprite with whole-pixel corners
-        // covers exactly [x0, x1) x [y0, y1) (the rectangle above, a pixel wider on every side, would claim the neighbouring tiles' pages as well).
+        // covers exactly [x0, x1) x [y0, y1) at any scale (MSL `vs`, #161), so it needs no other page: the rectangle above, a pixel wider on every side, would claim and load the
+        // neighbouring tiles' pages as well (#370: one of them owed by GS memory was a wait per frame on the New York grid).
         const bool sched = D.atlas.enabled && !checked_run() && !D.options.check_targets && D.options.pipelines != Options::Pipelines::Compare;
         bool tight = false;
-        const Rect r_margin =
-            r;  // what ensure() loads: a scaled sprite spills half a GS pixel past its rectangle, onto pages the margin covers (they must be loaded before it is drawn)
         if (sched && c.prim == 6) {
             const std::int32_t x0 = static_cast<std::int32_t>(v[0].x) - c.ofx, x1 = static_cast<std::int32_t>(v[1].x) - c.ofx, y0 = static_cast<std::int32_t>(v[0].y) - c.ofy,
                                y1 = static_cast<std::int32_t>(v[1].y) - c.ofy;
@@ -309,16 +308,12 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         else if (!D.deferred.empty() || D.atlas.dirty.any()) settle("unscheduled draw");
         D.defer_ctx = rt.strip;
         D.hint_atlas = rt.atlas;
-        const auto pages_m = [&](std::uint32_t psm, std::uint32_t bp) {
-            return hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0), static_cast<std::uint32_t>(r_margin.x1),
-                                     static_cast<std::uint32_t>(r_margin.y1));
-        };
         if (D.owed_all.any() && !rt.strip && !rt.atlas) overwrites_owed(c, c.prim == 6 ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1});
-        ensure(color, tight ? pages_m(c.fpsm, c.fbp) : color_pages);
+        ensure(color, color_pages);
         D.defer_ctx = false;
         if (rt.init) atlas_init(color);
         D.defer_z = rt.strip;
-        if (zt) ensure(*zt, tight ? pages_m(c.zpsm, c.zbp) : z_pages);
+        if (zt) ensure(*zt, z_pages);
         D.defer_z = false;
         // CLUT entries that live where the draw writes are copied out first (#82).
         before_write(color, color_pages);
@@ -889,7 +884,6 @@ bool draw_fast(const Vertex *v, int count) {
     const int nverts = R.nverts;
     Rect r = draw_rect(c, v, nverts);
     if (r.empty()) return false;
-    const Rect r_margin = r;
     bool tight = false;
     if (R.sched && c.prim == 6) {
         const std::int32_t x0 = static_cast<std::int32_t>(v[0].x) - c.ofx, x1 = static_cast<std::int32_t>(v[1].x) - c.ofx, y0 = static_cast<std::int32_t>(v[0].y) - c.ofy,
@@ -904,7 +898,7 @@ bool draw_fast(const Vertex *v, int count) {
     Target *zt = R.zt;
     const Rect cells = D.held_tex && R.overwrites ? sprite_cells(c, v, r) : Rect{0, 0, -1, -1};
     if (D.held_tex && (cells.empty() || color.tex != D.held_tex)) return false;  // the full path records the held conversion first (#303)
-    // Over cells the run has drawn, none of the page checks below can fail and no mark says anything new (#359). Work waiting is checked by block, a tight sprite loads a margin.
+    // Over cells the run has drawn, none of the page checks below can fail and no mark says anything new (#359). Work waiting is checked by block, an atlas slot by its bounds.
     const bool covered = !tight && !D.held_tex && D.deferred.empty() && run_covers(R, r);
     const std::uint32_t rx0 = static_cast<std::uint32_t>(r.x0), ry0 = static_cast<std::uint32_t>(r.y0), rx1 = static_cast<std::uint32_t>(r.x1),
                         ry1 = static_cast<std::uint32_t>(r.y1);
@@ -932,16 +926,11 @@ bool draw_fast(const Vertex *v, int count) {
             if (writes(D.def_w) || writes(D.def_r) || (color.tex == D.def_cw_tex && writes(D.def_cw))) return false;
             if (zt && !R.zwrite && rect_hits(D.def_w, c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1)) return false;
         }
-        const auto held = [&](const Target &t, std::uint32_t psm, std::uint32_t bp, const PageSet &pages) {  // ensure() would load nothing
-            const PageSet touched = tight ? hwpages::pages_of(psm, bp, c.fbw, static_cast<std::uint32_t>(r_margin.x0), static_cast<std::uint32_t>(r_margin.y0),
-                                                              static_cast<std::uint32_t>(r_margin.x1), static_cast<std::uint32_t>(r_margin.y1))
-                                          : pages;
-            return !(touched & t.pages).without(t.valid).any();
-        };
-        if (!held(color, c.fpsm, c.fbp, color_pages)) return false;
+        const auto held = [](const Target &t, const PageSet &pages) { return !(pages & t.pages).without(t.valid).any(); };  // ensure() would load nothing
+        if (!held(color, color_pages)) return false;
         if (zt) {
             z_pages = hwpages::pages_of(c.zpsm, c.zbp, c.fbw, rx0, ry0, rx1, ry1);
-            if ((R.zwrite && z_pages.without(R.zpages).intersects(R.tex)) || !held(*zt, c.zpsm, c.zbp, z_pages)) return false;
+            if ((R.zwrite && z_pages.without(R.zpages).intersects(R.tex)) || !held(*zt, z_pages)) return false;
         }
         if (!R.atlas && D.atlas.dirty.any() && (color_pages.intersects(D.atlas.dirty) || (R.zwrite && z_pages.intersects(D.atlas.dirty)))) return false;
     }
