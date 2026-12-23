@@ -8,8 +8,9 @@
 //! The overlay is borderless, as large as the launcher and its child window, so it stays over
 //! it and moves with it. Its root is the same [`Launcher`] entity, so the state is one: the
 //! launcher's render draws only the dialog when it renders for the overlay. The overlay covers
-//! the launcher's edges and title bar, so the launcher cannot be resized while it is open; its
-//! top strip still moves the launcher.
+//! the launcher's edges and title bar, but its top strip still moves the launcher, and macOS
+//! resizes a window dragged to or from a tiled place, so the overlay follows the launcher's size
+//! ([`follow`]).
 //!
 //! What it costs: one more window while the dialog is open; the blur is the compositor's, with
 //! nothing drawn per frame for it. If the overlay cannot open, the dialog falls back to being
@@ -25,7 +26,7 @@ use objc2::msg_send;
 use objc2::runtime::{AnyObject, Bool, Sel};
 
 use crate::app::{DRAG_H, Launcher};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSRect, NSString};
 use std::time::Duration;
 
 /// How much the overlay blurs the launcher behind it, in points, with no colour added: a
@@ -174,8 +175,28 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
             if !this.prepare_screen.open && !this.updates.is_open() {
                 hide(this, cx);
             }
+            // Resized while it was opening.
+            follow(this, cx);
             cx.notify();
         });
+    })
+    .detach();
+}
+
+/// Gives the overlay, if open, the launcher's place and size: a child window moves with its
+/// parent but keeps its own size (#391). Called each time the launcher's window changes.
+pub fn follow(this: &Launcher, cx: &mut Context<Launcher>) {
+    let Some(overlay) = &this.overlay.open else {
+        return;
+    };
+    let (main, child) = (overlay.main, overlay.handle);
+    cx.spawn(async move |_, cx| {
+        let main = main.update(cx, |_, window, _| ns_window(window));
+        let child = child.update(cx, |_, window, _| ns_window(window));
+        // Outside of any update: AppKit tells GPUI about the new size before it returns.
+        if let (Ok(Some(main)), Ok(Some(child))) = (main, child) {
+            match_frame(main, child);
+        }
     })
     .detach();
 }
@@ -292,6 +313,19 @@ fn attach(main: usize, child: usize) {
         if !layer.is_null() {
             let _: () = msg_send![layer, setCornerRadius: radius];
             let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
+        }
+    }
+}
+
+/// Sets the overlay's frame to the launcher's, when they differ.
+fn match_frame(main: usize, child: usize) {
+    let (main, child) = (main as *mut AnyObject, child as *mut AnyObject);
+    // SAFETY: both are live NSWindows of this app, on the main thread.
+    unsafe {
+        let wanted: NSRect = msg_send![main, frame];
+        let frame: NSRect = msg_send![child, frame];
+        if frame != wanted {
+            let _: () = msg_send![child, setFrame: wanted, display: Bool::YES];
         }
     }
 }

@@ -131,6 +131,8 @@ impl Launcher {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Launcher {
         cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx))
             .detach();
+        cx.observe_window_bounds(window, |this, _, cx| crate::overlay::follow(this, cx))
+            .detach();
         // Coming back to the window checks again: the Command Line Tools may have been installed
         // or the ISO moved in the meantime.
         cx.observe_window_activation(window, |this, window, cx| {
