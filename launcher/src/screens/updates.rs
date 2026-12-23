@@ -4,42 +4,45 @@
 //! What's new also opens for the running version (#389), from Support and from the version at the
 //! foot of the sidebar: then there is nothing to install in it.
 //!
+//! It is a panel along the launcher's right edge (#395), with the release's picture small at the
+//! top. The picture's texts are too small to read there: a click makes it fill the launcher.
+//!
 //! A check at start that fails only goes to the log; one asked for in Support always answers.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, Image, ImageFormat, InteractiveElement,
-    KeyDownEvent, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
-    Window, div, img, prelude::FluentBuilder, px, relative, rgb,
+    Animation, AnimationExt, AnyElement, Bounds, Context, FocusHandle, FontWeight, Image,
+    ImageFormat, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Pixels,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div, ease_out_quint, img,
+    prelude::FluentBuilder, px, relative, rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_component::text::TextView;
+use gpui_component::tooltip::Tooltip;
 
 use prep::i18n::t;
 use prep::tr;
 
 use super::settings::{fold, option_row};
-use crate::app::Launcher;
+use crate::app::{DRAG_H, Launcher};
 use crate::art::Icon;
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, small};
 use crate::updates::{self, File, News, Progress, Update, Version};
 
-/// The widest and tallest What's new gets; on a smaller window it keeps a margin around it.
-const MODAL_W: f32 = 640.;
-const MODAL_H: f32 = 640.;
-const MODAL_MARGIN: f32 = 40.;
-/// With the release's picture the window is wider, so the small texts drawn in it can be read, and
-/// closer to the edges. It is as wide as leaves the whole picture on screen over the start of the
-/// notes (`PEEK`), which says there is more below.
-const PICTURE_W: f32 = 1000.;
-const PICTURE_MARGIN: f32 = 28.;
-const PEEK: f32 = 44.;
-/// What the header over the picture and the footer take of the height.
-const PICTURE_CHROME: f32 = 72. + 75.;
+/// What's new's width, and what it always leaves of the launcher beside it.
+const PANEL_W: f32 = 480.;
+const PANEL_LEAVES: f32 = 80.;
+const PANEL_PAD: f32 = 28.;
+/// The panel coming in from the edge, and the picture growing to fill the launcher.
+const SLIDE: Duration = Duration::from_millis(320);
+const GROW: Duration = Duration::from_millis(320);
 /// The shape the pictures have, until this one arrives.
 const PICTURE_ASPECT: f32 = 16. / 9.;
 /// The pictures' own page colour (`PAGE` in `examples/release_image.rs`): it fills their rounded
@@ -85,6 +88,10 @@ pub struct State {
     /// Why the last installation failed, shown in What's new.
     error: Option<String>,
     scroll: ScrollHandle,
+    /// The picture fills the launcher.
+    enlarged: bool,
+    /// Where the small picture was last drawn: the large one grows from there.
+    small_at: Rc<Cell<Bounds<Pixels>>>,
     /// Takes the keyboard while What's new is open, for Escape.
     focus: Option<FocusHandle>,
 }
@@ -157,6 +164,7 @@ pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Con
     let state = &mut this.updates;
     state.shown = Some(shown);
     state.error = None;
+    state.enlarged = false;
     state.scroll = ScrollHandle::new();
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&focus, cx);
@@ -207,12 +215,31 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.updates.shown = None;
+    this.updates.enlarged = false;
     crate::overlay::hide(this, cx);
     cx.notify();
 }
 
-/// The controller's A in What's new: the main button of the release it shows.
+/// Escape and the controller's B: from the large picture to the notes, and from them out.
+pub fn back(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    if this.updates.enlarged {
+        enlarge(this, false, cx);
+    } else {
+        close(this, cx);
+    }
+}
+
+fn enlarge(this: &mut Launcher, enlarged: bool, cx: &mut Context<Launcher>) {
+    this.updates.enlarged = enlarged;
+    cx.notify();
+}
+
+/// The controller's A in What's new: the main button of the release it shows. Over the large
+/// picture, which hides that button, it only goes back to the notes.
 pub fn accept(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    if this.updates.enlarged {
+        return enlarge(this, false, cx);
+    }
     match this.updates.shown {
         Some(Shown::Update) => install(this, cx),
         _ => close(this, cx),
@@ -417,21 +444,24 @@ pub fn render(
     };
 
     let viewport = window.viewport_size();
-    // The picture with its width and height, or only its place while it arrives.
+    let width = px(PANEL_W).min(viewport.width - px(PANEL_LEAVES));
+    // The picture, or only its place while it arrives.
     let picture = match &state.picture {
         Picture::None => None,
         Picture::Loading => Some((None, PICTURE_ASPECT)),
         Picture::Ready(image, aspect) => Some((Some(image.clone()), *aspect)),
-    }
-    .map(|(image, aspect)| {
-        let room = viewport.height - px(2. * PICTURE_MARGIN + PICTURE_CHROME + PEEK);
-        let width = (viewport.width - px(2. * PICTURE_MARGIN))
-            .min(px(PICTURE_W))
-            .min(room * aspect)
-            .max(px(MODAL_W));
-        (image, width, width / aspect)
-    });
-    let wide = picture.is_some();
+    };
+    let large = match &state.picture {
+        Picture::Ready(image, aspect) if state.enlarged => Some(large_picture(
+            image.clone(),
+            *aspect,
+            state.small_at.get(),
+            p,
+            window,
+            cx,
+        )),
+        _ => None,
+    };
 
     let header = div()
         .flex()
@@ -439,16 +469,13 @@ pub fn render(
         .flex_none()
         .items_start()
         .justify_between()
-        .px(px(36.))
+        .px(px(PANEL_PAD))
+        .pb(px(20.))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                // Over the picture the header is one line, to leave it the height.
-                .when(wide, |title| {
-                    title.flex_row().items_baseline().gap(px(14.)).pb(px(16.))
-                })
                 .child(
                     div()
                         .text_size(px(28.))
@@ -459,15 +486,8 @@ pub fn render(
                 .child(small(p, about).text_size(px(13.))),
         )
         .child(
-            Button::new("close-updates")
-                .ghost()
-                .accessibility_label(t("Fechar", "Close"))
-                .tooltip(t("Fechar", "Close"))
-                .size(px(32.))
-                .rounded(px(999.))
+            close_button("close-updates", t("Fechar", "Close"), p)
                 .mr(px(-8.))
-                .mt(px(-4.))
-                .child(div().text_size(px(18.)).text_color(p.muted).child("×"))
                 .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
         );
 
@@ -489,24 +509,24 @@ pub fn render(
         .id("update-notes")
         .flex_1()
         .min_h_0()
-        .when(!wide, |notes| notes.mt(px(20.)))
         .overflow_y_scroll()
         .track_scroll(&state.scroll)
         .text_size(px(14.))
-        // Edge to edge, over the notes.
-        .children(picture.as_ref().map(|(image, width, height)| {
-            div()
-                .w(*width)
-                .h(*height)
-                .bg(rgb(PICTURE_PAGE))
-                .children(image.clone().map(|image| img(image).size_full()))
-        }))
         // The room below is inside the scroll, so the text runs down to the divider.
         .child(
             div()
-                .px(px(36.))
-                .when(wide, |notes| notes.pt(px(20.)))
+                .px(px(PANEL_PAD))
                 .pb(px(20.))
+                .children(picture.map(|(image, aspect)| {
+                    small_picture(
+                        image,
+                        width - px(2. * PANEL_PAD),
+                        aspect,
+                        state.small_at.clone(),
+                        p,
+                        cx,
+                    )
+                }))
                 .child(TextView::markdown("update-notes-text", notes)),
         );
 
@@ -538,39 +558,40 @@ pub fn render(
         }
         None => div()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.))
+            .flex_col()
+            .gap(px(16.))
+            .child(small(
+                p,
+                if installed {
+                    t(
+                        "Seus saves e ajustes ficam. O jogo pode pedir para ser reinstalado, \
+                         uns 3 minutos.",
+                        "Your saves and settings stay. The game may ask to be installed again, \
+                         about 3 minutes.",
+                    )
+                } else {
+                    t(
+                        "Este launcher roda do repositório e não se atualiza por aqui.",
+                        "This launcher runs from the repository and is not updated from here.",
+                    )
+                },
+            ))
             .child(
-                small(
-                    p,
-                    if installed {
-                        t(
-                            "Seus saves e ajustes ficam. O jogo pode pedir para ser reinstalado, \
-                             uns 3 minutos.",
-                            "Your saves and settings stay. The game may ask to be installed again, \
-                             about 3 minutes.",
-                        )
-                    } else {
-                        t(
-                            "Este launcher roda do repositório e não se atualiza por aqui.",
-                            "This launcher runs from the repository and is not updated from here.",
-                        )
-                    },
-                )
-                .flex_1()
-                .min_w_0()
-                .pr(px(14.)),
-            )
-            .child(
-                ui::button("update-later", t("Depois", "Later"))
-                    .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
-            )
-            .child(
-                ui::button("update-now", t("Atualizar", "Update"))
-                    .primary()
-                    .disabled(!installed || this.backend.busy != Busy::Idle)
-                    .on_click(cx.listener(|this, _, _, cx| install(this, cx))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(10.))
+                    .child(
+                        ui::button("update-later", t("Depois", "Later"))
+                            .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
+                    )
+                    .child(
+                        ui::button("update-now", t("Atualizar", "Update"))
+                            .primary()
+                            .disabled(!installed || this.backend.busy != Busy::Idle)
+                            .on_click(cx.listener(|this, _, _, cx| install(this, cx))),
+                    ),
             ),
     };
     let error = state.error.clone().filter(|_| update.is_some());
@@ -596,55 +617,163 @@ pub fn render(
             )
     });
 
-    let (width, height) = match &picture {
-        // On a tall screen more of the notes shows, up to a point.
-        Some((_, width, height)) => (
-            *width,
-            (viewport.height - px(2. * PICTURE_MARGIN))
-                .min(*height + px(PICTURE_CHROME + 5. * PEEK)),
-        ),
-        None => (
-            (viewport.width - px(2. * MODAL_MARGIN)).min(px(MODAL_W)),
-            (viewport.height - px(2. * MODAL_MARGIN)).min(px(MODAL_H)),
-        ),
-    };
-    let modal = div()
+    let panel = div()
         .id("updates-details")
+        .absolute()
+        .top_0()
+        .right_0()
+        .h_full()
+        .w(width)
         .flex()
         .flex_col()
-        .w(width)
-        .max_h(height)
         .bg(p.panel)
-        .rounded(px(20.))
         .shadow_2xl()
-        .pt(px(if wide { 22. } else { 30. }))
-        // A click inside the modal does not reach the backdrop.
+        // Below the strip that moves the launcher, which would take the close button's clicks.
+        .pt(px(DRAG_H + 4.))
+        // A click inside the panel does not reach the backdrop.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "escape" {
-                close(this, cx);
-            }
-        }))
-        .when_some(state.focus.as_ref(), |modal, focus| {
-            modal.track_focus(focus)
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(header)
-                .child(notes),
-        )
+        .child(header)
+        .child(notes)
         .child(div().flex_none().h(px(1.)).w_full().bg(p.line))
         .child(
             div()
                 .flex_none()
-                .px(px(36.))
+                .px(px(PANEL_PAD))
                 .py(px(20.))
                 .children(error)
                 .child(footer),
+        )
+        .with_animation(
+            "updates-slide",
+            Animation::new(SLIDE).with_easing(ease_out_quint()),
+            move |panel, delta| panel.right(-width * (1. - delta)),
         );
-    Some(crate::overlay::backdrop(this, any(modal), close, cx))
+    let whole = div()
+        .relative()
+        .size_full()
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                back(this, cx);
+            }
+        }))
+        .when_some(state.focus.as_ref(), |whole, focus| {
+            whole.track_focus(focus)
+        })
+        .child(panel)
+        .children(large);
+    Some(crate::overlay::backdrop(this, any(whole), close, cx))
+}
+
+fn close_button(id: &'static str, label: &'static str, p: &Palette) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
+        .tooltip(label)
+        .size(px(32.))
+        .rounded(px(999.))
+        .child(div().text_size(px(18.)).text_color(p.muted).child("×"))
+}
+
+/// The release's picture over the notes: a click enlarges it.
+fn small_picture(
+    image: Option<Arc<Image>>,
+    width: Pixels,
+    aspect: f32,
+    at: Rc<Cell<Bounds<Pixels>>>,
+    p: &Palette,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t("Ampliar a imagem", "Enlarge the picture");
+    any(div()
+        .id("update-picture")
+        .relative()
+        .w(width)
+        .h(width / aspect)
+        .mb(px(20.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.line)
+        .bg(rgb(PICTURE_PAGE))
+        .overflow_hidden()
+        .when_some(image, |place, image| {
+            place
+                .cursor_pointer()
+                .hover(|place| place.border_color(p.muted))
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                .on_click(cx.listener(|this, _, _, cx| enlarge(this, true, cx)))
+                .child(img(image).size_full().rounded(px(11.)))
+        })
+        .child(
+            canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        ))
+}
+
+/// The picture as large as the launcher, on its own page colour, growing from the small one. It
+/// hides the notes, so there is one thing on screen; a click anywhere goes back to them.
+fn large_picture(
+    image: Arc<Image>,
+    aspect: f32,
+    from: Bounds<Pixels>,
+    p: &Palette,
+    window: &Window,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let room = window.viewport_size();
+    let width = room.width.min(room.height * aspect);
+    let height = width / aspect;
+    let (left, top) = ((room.width - width) / 2., (room.height - height) / 2.);
+    let grow = || Animation::new(GROW).with_easing(ease_out_quint());
+    any(div()
+        .id("update-picture-large")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _, _, cx| enlarge(this, false, cx)))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(rgb(PICTURE_PAGE))
+                .with_animation("update-picture-page", grow(), |page, delta| {
+                    page.opacity(delta)
+                }),
+        )
+        .child(img(image).absolute().with_animation(
+            "update-picture-grow",
+            grow(),
+            move |image, delta| {
+                let between = |a: Pixels, b: Pixels| a + (b - a) * delta;
+                image
+                    .left(between(from.origin.x, left))
+                    .top(between(from.origin.y, top))
+                    .w(between(from.size.width, width))
+                    .h(between(from.size.height, height))
+            },
+        ))
+        // In the picture's empty margin, below the strip that moves the launcher.
+        .child(
+            close_button(
+                "update-picture-close",
+                t("Voltar às novidades", "Back to the notes"),
+                p,
+            )
+            .absolute()
+            .top(px(DRAG_H + 2.))
+            .right(px(4.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                // Not also the click on the picture under it.
+                cx.stop_propagation();
+                enlarge(this, false, cx)
+            })),
+        ))
 }

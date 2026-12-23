@@ -261,10 +261,10 @@ impl Launcher {
             }
             return None;
         }
-        // What's new sits there too: A is its main button (Update or Close), B closes.
+        // What's new sits there too: A is its main button (Update or Close), B goes back.
         if self.updates.is_open() {
             match nav {
-                Nav::Back => screens::updates::close(self, cx),
+                Nav::Back => screens::updates::back(self, cx),
                 Nav::Accept(true) => screens::updates::accept(self, cx),
                 _ => {}
             }
