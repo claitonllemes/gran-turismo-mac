@@ -69,6 +69,8 @@ void write(std::uint32_t reg, std::uint64_t value);
 void signal(std::uint32_t reg, std::uint64_t value);
 void note_transfer(std::uint32_t reg, std::uint64_t value);
 void write_packed(std::uint32_t reg, const Reg128 &q);
+// Whole ST / RGBAQ / XYZF2 loops of a PACKED tag at once (#360, strip_loop.hpp). False, with nothing done, when they are not a triangle strip or a trace or census wants each write.
+bool write_strip(const std::uint8_t *data, std::uint32_t loops);
 void write_image(const std::uint8_t *data, std::uint32_t qwords);
 void read_image(std::uint8_t *data, std::uint32_t qwords);
 // GS->host downloads the emulation thread made through queue: misses waited for the render thread, hits came from the cache.

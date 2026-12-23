@@ -6,6 +6,7 @@
 #include "gs.hpp"
 #include "queue.hpp"
 #include "record.hpp"
+#include "strip_loop.hpp"
 
 #include "ps2/state.hpp"
 
@@ -50,6 +51,15 @@ void walk(Path &p, const std::uint8_t *data, std::uint32_t qwc, Sink &sink) {
         }
         switch (p.flg) {
         case 0:
+            if (!p.reg && p.nreg == 3 && (p.regs & 0xFFFu) == gs::kStripLoopRegs) {
+                const std::uint32_t loops = std::min(p.nloop - p.loop, (qwc - i) / 3);
+                if (loops && sink.strip(data + static_cast<std::size_t>(i) * 16, loops)) {
+                    p.loop += loops;
+                    i += loops * 3 - 1;
+                    if (p.loop >= p.nloop) p.active = false;
+                    break;
+                }
+            }
             sink.packed(static_cast<std::uint32_t>(p.regs >> (p.reg * 4)) & 0xFu, q);
             if (++p.reg >= p.nreg) {
                 p.reg = 0;
@@ -85,6 +95,7 @@ struct GsSink {
         if (((q.d[0] >> 46) & 1u) && p.flg == 0) gs::write(0x00, (q.d[0] >> 47) & 0x7FFu);
     }
     void packed(std::uint32_t reg, const Reg128 &q) { gs::write_packed(reg, q); }
+    bool strip(const std::uint8_t *data, std::uint32_t loops) { return gs::write_strip(data, loops); }
     void reglist(std::uint32_t reg, std::uint64_t value) { gs::write(reg, value); }
     void image(const std::uint8_t *data, std::uint32_t qwords) { gs::write_image(data, qwords); }
 };

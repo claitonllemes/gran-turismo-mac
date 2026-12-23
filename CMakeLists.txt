@@ -142,6 +142,11 @@ add_executable(transfer-check runtime/tools/transfer_check.cpp)
 target_link_libraries(transfer-check PRIVATE ps2runtime)
 target_include_directories(transfer-check PRIVATE runtime/src)
 
+# vertex-check: a strip's vertex loops decoded at once leave the same state and draw the same triangles as one register write at a time (#360)
+add_executable(vertex-check runtime/tools/vertex_check.cpp)
+target_link_libraries(vertex-check PRIVATE ps2runtime)
+target_include_directories(vertex-check PRIVATE runtime/src)
+
 # lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)

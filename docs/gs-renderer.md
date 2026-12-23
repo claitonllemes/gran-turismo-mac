@@ -348,6 +348,11 @@ Measuring traps:
   and marks are skipped too: a page's serial, owner and `synced` bit are written once per run. That holds only while
   nothing reads them between two primitives of a run, so **a new reader of `Draws::serial`, `owner` or `synced` bumps
   `epoch` or flushes the batch**. Tall views, and colour and Z over the same pages, keep no cells (`run_cover`).
+- Before that, `gif.cpp`'s `walk` gives whole ST / RGBAQ / XYZF2 loops of a PACKED triangle strip (~80 % of a race's
+  vertices, about 30 loops a tag) to `write_strip` (`strip_loop.hpp`, #360) instead of one `write_packed` per quadword.
+  A loop with the no-kick bit is decoded only when a later triangle or the end of the run needs its vertex. `g_state` is
+  current at every drawing kick and at the end of the run, not between: code called for each vertex or register write
+  must be reached from there too, or refuse the loop as traces and the census do. `build/vertex-check` compares both paths.
 - Two-variant draws (AFAIL FB_ONLY / ZB_ONLY / RGB_ONLY) are one batch entry with the fail variant in `pso2` /
   `dstate2` / `v2`. Consecutive primitives that share no sample (`pair_groups`) draw pass variants in one call, then
   fail variants; overlapping ones stay pass then fail per primitive, or the order of writes changes.

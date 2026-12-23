@@ -14,6 +14,7 @@
 #include "queue.hpp"
 #include "raster.hpp"
 #include "record.hpp"
+#include "strip_loop.hpp"
 #include "../hw.hpp"
 
 #include "ps2/state.hpp"
@@ -285,35 +286,38 @@ void start_hw_draws() {
     if (!hwdraw::start(o)) std::fprintf(stderr, "[gs] the Metal draw path did not start: the window shows GS memory\n");
 }
 
+// Draws the primitive whose vertices are the first `needed` of the queue.
+void draw_queue(State &s, int needed) {
+    if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
+    if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
+    // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
+    const bool hw_drawn = hwdraw::g_on && [&] {
+        MsgScope m(16);
+        return hwdraw::before(s, s.queue, needed);
+    }();
+    // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
+    if (!(hw_drawn && hwdraw::cpu_left_out())) {
+        MsgScope m(17);
+        raster::draw(s, s.queue, needed);
+    }
+    if (hw_drawn) {
+        MsgScope m(18);
+        hwdraw::after();
+    }
+    // A movie uploaded one field per vsync is shown deinterlaced by the presenter (#154).
+    if (hwdraw::g_on) movie::draw(s, needed);
+    capture::prim(s, needed);
+    if (census::g_on) census::draw(s, s.queue, needed);
+    ++g_primitives;
+    record::step(record::Step::primitive);
+}
+
 void kick(bool draw) {
     State &s = g_state;
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
-    if (draw) {
-        if (hwproto::g_on) hwproto::draw(s, s.queue, needed);
-        if (!hwdraw::g_on && hwmetal::active()) start_hw_draws();
-        // gs-replay --renderer hw (#69): Metal draws the untextured primitive from the memory the CPU renderer is about to change.
-        const bool hw_drawn = hwdraw::g_on && [&] {
-            MsgScope m(16);
-            return hwdraw::before(s, s.queue, needed);
-        }();
-        // A game run (#97): a primitive the Metal path drew is not drawn again by the CPU rasteriser (draws the Metal path declines still are).
-        if (!(hw_drawn && hwdraw::cpu_left_out())) {
-            MsgScope m(17);
-            raster::draw(s, s.queue, needed);
-        }
-        if (hw_drawn) {
-            MsgScope m(18);
-            hwdraw::after();
-        }
-        // A movie uploaded one field per vsync is shown deinterlaced by the presenter (#154).
-        if (hwdraw::g_on) movie::draw(s, needed);
-        capture::prim(s, needed);
-        if (census::g_on) census::draw(s, s.queue, needed);
-        ++g_primitives;
-        record::step(record::Step::primitive);
-    }
+    if (draw) draw_queue(s, needed);
     switch (prim) {
     case 2:
         s.queue[0] = s.queue[1];
@@ -591,6 +595,16 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
     case 0xF: break;
     default: write(reg, q.d[0]); break;
     }
+}
+
+bool write_strip(const std::uint8_t *data, std::uint32_t loops) {
+    State &s = g_state;
+    static const bool traced = std::getenv("PS2_TRACE_GSSEQ") != nullptr;
+    if ((s.prim & 7u) != 4 || s.count > 2 || traced || census::g_on || hwproto::g_on) return false;
+    const std::uint32_t kicks = strip_loop(s, data, loops, [] { draw_queue(g_state, 3); });
+    g_writes[0x04] += kicks;
+    g_writes[0x0C] += loops - kicks;
+    return true;
 }
 
 std::uint64_t read_privileged(std::uint32_t address) {
