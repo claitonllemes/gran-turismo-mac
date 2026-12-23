@@ -12,13 +12,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Context, FocusHandle, FontWeight, Image,
     ImageFormat, InteractiveElement, KeyDownEvent, MouseButton, ParentElement, Pixels, RenderImage,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window, bounce, canvas, div, ease_in_out,
-    ease_out_quint, img, prelude::FluentBuilder, px, relative, rgb,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, canvas, div, ease_in_out,
+    ease_out_quint, img, linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative,
+    rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
@@ -43,11 +44,15 @@ const PANEL_PAD: f32 = 28.;
 /// The panel coming in from the edge, and the picture growing to fill the launcher.
 const SLIDE: Duration = Duration::from_millis(320);
 const GROW: Duration = Duration::from_millis(320);
-/// The picture taking the skeleton's place, and one beat of the skeleton.
+/// The picture taking the shimmer's place, and one pass of the shimmer.
 const APPEAR: Duration = Duration::from_millis(200);
-const BEAT: Duration = Duration::from_millis(1600);
-/// The skeleton's blocks, on the pictures' page colour.
-const SKELETON: u32 = 0xe3e3e8;
+const PASS: Duration = Duration::from_millis(1400);
+/// What stands for the picture while it is on its way; the shimmer over it is white.
+const PLACE: u32 = 0xe9e9ed;
+/// A picture ready this soon after What's new opened is simply there, with no fade.
+const SOON: Duration = Duration::from_millis(150);
+/// The longest Home's notice waits for the picture, so What's new opens with it.
+const NOTICE_WAIT: Duration = Duration::from_secs(3);
 /// The shape the pictures have, until this one arrives.
 const PICTURE_ASPECT: f32 = 16. / 9.;
 /// The pictures' own page colour (`PAGE` in `examples/release_image.rs`): it fills their rounded
@@ -61,8 +66,16 @@ enum Picture {
     #[default]
     None,
     Loading,
-    /// With its width over height.
-    Ready(Arc<RenderImage>, f32),
+    Ready(Ready),
+}
+
+#[derive(Clone)]
+struct Ready {
+    image: Arc<RenderImage>,
+    /// Width over height.
+    aspect: f32,
+    /// The shimmer was seen before it, so it fades in.
+    late: bool,
 }
 
 /// Which release What's new is open for.
@@ -78,6 +91,8 @@ pub enum Shown {
 pub struct State {
     /// The newer release, once a check found one.
     update: Option<Update>,
+    /// Home may tell of it: its picture is on the Mac, or took too long.
+    notice: bool,
     /// What the running version brought, once a check read it.
     current: Option<News>,
     picture: Picture,
@@ -180,17 +195,36 @@ pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Con
     cx.notify();
 }
 
-/// Has the pictures What's new may show on the Mac before it opens, the newer release's first.
+/// Has the pictures What's new may show on the Mac before it opens, the newer release's first:
+/// Home tells of that release once its picture is there (#397).
 fn keep_pictures(state: &State, cx: &mut Context<Launcher>) {
-    let update = state.update.as_ref().map(|update| &update.news);
-    let files: Vec<File> = update
-        .into_iter()
-        .chain(&state.current)
-        .filter_map(|news| news.picture.clone())
-        .collect();
-    cx.background_executor()
-        .spawn(async move { updates::keep_pictures(&files) })
+    let picture = |news: &News| news.picture.clone();
+    let update = state.update.as_ref().and_then(|u| picture(&u.news));
+    let current = state.current.as_ref().and_then(picture);
+    let files: Vec<File> = update.iter().cloned().chain(current).collect();
+    let executor = cx.background_executor().clone();
+    let (done, first) = smol::channel::bounded::<()>(1);
+    executor
+        .spawn(async move {
+            if let Some(file) = update {
+                updates::picture(&file);
+            }
+            drop(done);
+            updates::keep_pictures(&files);
+        })
         .detach();
+    cx.spawn(async move |this, cx| {
+        let first = async {
+            // Ends when the first picture's end drops the sender.
+            let _ = first.recv().await;
+        };
+        smol::future::or(first, executor.timer(NOTICE_WAIT)).await;
+        let _ = this.update(cx, |this, cx| {
+            this.updates.notice = true;
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Fetches the picture of the release What's new is open for, unless it is there already. When it
@@ -209,6 +243,7 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
         return;
     };
     state.picture = Picture::Loading;
+    let asked = Instant::now();
     let fetch = cx.background_executor().spawn({
         let file = file.clone();
         let svg = cx.svg_renderer();
@@ -230,7 +265,11 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
                 return;
             }
             this.updates.picture = match picture {
-                Some((image, aspect)) => Picture::Ready(image, aspect),
+                Some((image, aspect)) => Picture::Ready(Ready {
+                    image,
+                    aspect,
+                    late: asked.elapsed() > SOON,
+                }),
                 None => Picture::None,
             };
             cx.notify();
@@ -334,6 +373,9 @@ pub fn step(this: &Launcher) -> String {
 /// and lighter than it. It opens What's new.
 pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Option<AnyElement> {
     let update = this.updates.update.as_ref()?;
+    if !this.updates.notice {
+        return None;
+    }
     let label = tr!(
         "Versão {} disponível",
         "Version {} available",
@@ -477,12 +519,12 @@ pub fn render(
         Picture::None if news.is_none() && state.checking => Some((None, PICTURE_ASPECT)),
         Picture::None => None,
         Picture::Loading => Some((None, PICTURE_ASPECT)),
-        Picture::Ready(image, aspect) => Some((Some(image.clone()), *aspect)),
+        Picture::Ready(ready) => Some((Some(ready.clone()), ready.aspect)),
     };
     let large = match &state.picture {
-        Picture::Ready(image, aspect) if state.enlarged => Some(large_picture(
-            image.clone(),
-            *aspect,
+        Picture::Ready(ready) if state.enlarged => Some(large_picture(
+            ready.image.clone(),
+            ready.aspect,
             state.small_at.get(),
             window,
             cx,
@@ -550,9 +592,9 @@ pub fn render(
             div()
                 .px(px(PANEL_PAD))
                 .pb(px(20.))
-                .children(picture.map(|(image, aspect)| {
+                .children(picture.map(|(ready, aspect)| {
                     small_picture(
-                        image,
+                        ready,
                         width - px(2. * PANEL_PAD),
                         aspect,
                         state.small_at.clone(),
@@ -699,7 +741,7 @@ pub fn render(
 
 /// The release's picture over the notes: a click enlarges it.
 fn small_picture(
-    image: Option<Arc<RenderImage>>,
+    ready: Option<Ready>,
     width: Pixels,
     aspect: f32,
     at: Rc<Cell<Bounds<Pixels>>>,
@@ -718,9 +760,9 @@ fn small_picture(
         .border_color(p.line)
         .bg(rgb(PICTURE_PAGE))
         .overflow_hidden()
-        .map(|place| match image {
-            None => place.child(skeleton()),
-            Some(image) => place
+        .map(|place| match ready {
+            None => place.bg(rgb(PLACE)).child(shimmer(width)),
+            Some(Ready { image, late, .. }) => place
                 .cursor_pointer()
                 .hover(|place| place.border_color(p.muted))
                 .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
@@ -728,7 +770,7 @@ fn small_picture(
                 .child(img(image).size_full().rounded(px(11.)).with_animation(
                     "update-picture-in",
                     Animation::new(APPEAR),
-                    |image, delta| image.opacity(delta),
+                    move |image, delta| image.opacity(if late { delta } else { 1. }),
                 )),
         })
         .child(
@@ -740,41 +782,30 @@ fn small_picture(
         ))
 }
 
-/// What stands for the picture until it arrives: blocks laid out like its cards, breathing.
-fn skeleton() -> AnyElement {
-    let block = || div().flex_1().min_h_0().rounded(px(6.)).bg(rgb(SKELETON));
-    let column = || div().h_full().flex().flex_col().gap(px(5.));
-    let side = || column().flex_1().child(block()).child(block());
+/// The light that keeps passing over the picture's place until it arrives. It has no layout of
+/// its own: every release's picture has a different one.
+fn shimmer(width: Pixels) -> AnyElement {
+    let half = |angle: f32| {
+        div().flex_1().h_full().bg(linear_gradient(
+            angle,
+            linear_color_stop(gpui::white().opacity(0.), 0.),
+            linear_color_stop(gpui::white().opacity(0.75), 1.),
+        ))
+    };
+    let band = width * 0.6;
     any(div()
-        .size_full()
-        .p(px(12.))
+        .absolute()
+        .top_0()
+        .h_full()
+        .w(band)
         .flex()
         .flex_row()
-        .gap(px(5.))
-        .child(side())
-        .child(
-            column()
-                .flex_grow(2.)
-                .flex_basis(px(5.))
-                .child(block().flex_grow(2.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_row()
-                        .gap(px(5.))
-                        .child(block())
-                        .child(block()),
-                ),
-        )
-        .child(side())
+        .child(half(90.))
+        .child(half(270.))
         .with_animation(
-            "update-picture-skeleton",
-            Animation::new(BEAT)
-                .repeat()
-                .with_easing(bounce(ease_in_out)),
-            |blocks, delta| blocks.opacity(1. - 0.5 * delta),
+            "update-picture-shimmer",
+            Animation::new(PASS).repeat().with_easing(ease_in_out),
+            move |light, delta| light.left((width + band) * delta - band),
         ))
 }
 
