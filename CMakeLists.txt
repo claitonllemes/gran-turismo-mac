@@ -91,6 +91,27 @@ target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 # Metal and MetalFX are Objective-C only: the hardware renderer's files are Objective-C++ with ARC. They stay CXX
 # sources so that enabling OBJCXX does not also change how SDL2 compiles its .m files.
 set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/proto_record.mm runtime/src/gs/hw/proto_shader.mm runtime/src/gs/hw/proto_pipelines.mm runtime/src/gs/hw/proto_schedule.mm runtime/src/gs/hw/proto_encode.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/draw_batch.mm runtime/src/gs/hw/draw_prim.mm runtime/src/gs/hw/draw_atlas.mm runtime/src/gs/hw/draw_frame.mm runtime/src/gs/hw/draw_pipelines.mm runtime/src/gs/hw/draw_shaders.mm runtime/src/gs/hw/draw_targets.mm runtime/src/gs/hw/draw_textures.mm runtime/src/gs/hw/draw_clut.mm runtime/src/gs/hw/draw_texdump.mm runtime/src/gs/hw/draw_tone.mm runtime/src/gs/hw/draw_accum.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+# PGO (#369): the runtime is laid out by a profile of real races (docs/building.md, "The runtime's profile"). It never decides whether the build works:
+# no file, or one this compiler cannot read (tried here), builds without it, and a function that changed since is compiled as if it had no profile.
+# Names of static functions carry the file's name without its folder, so the profile matches a checkout anywhere.
+option(GT4_PGO_GENERATE "Instrument the runtime to collect a new profile (tools/pgo.sh)" OFF)
+set(PGO_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pgo/ps2runtime.profdata")
+set(PGO_NAMES "SHELL:-mllvm -static-func-full-module-prefix=false")
+file(GLOB PGO_FOUND CONFIGURE_DEPENDS "${PGO_PROFILE}")  # configures again when the file appears or goes
+if(GT4_PGO_GENERATE)
+    target_compile_options(ps2runtime PRIVATE -fprofile-generate -fprofile-update=atomic "${PGO_NAMES}")
+elseif(PGO_FOUND)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PGO_PROFILE}")
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" "-fprofile-use=${PGO_PROFILE}" -mllvm -static-func-full-module-prefix=false -O1 -x c++ -c /dev/null -o "${CMAKE_CURRENT_BINARY_DIR}/pgo-try.o"
+        RESULT_VARIABLE PGO_TRIED OUTPUT_QUIET ERROR_QUIET)
+    if(PGO_TRIED EQUAL 0)
+        target_compile_options(ps2runtime PRIVATE "-fprofile-use=${PGO_PROFILE}" "${PGO_NAMES}" -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin)
+        get_target_property(PGO_SOURCES ps2runtime SOURCES)
+        set_property(SOURCE ${PGO_SOURCES} APPEND PROPERTY OBJECT_DEPENDS "${PGO_PROFILE}")
+    else()
+        message(STATUS "The runtime's profile cannot be read by this compiler: built without it")
+    endif()
+endif()
 target_link_libraries(ps2runtime PUBLIC
     "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework Foundation" "-framework AppKit" "-framework CoreFoundation"
     "-framework IOKit" "-framework IOSurface" "-framework ImageIO" "-framework CoreGraphics" objc)

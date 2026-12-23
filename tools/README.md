@@ -10,6 +10,8 @@
 - `relink.sh`: `tools/relink.sh [--force] <dir>` links the installed game's objects against this checkout's
   `build/lib*.a` into `<dir>/gt4-run` (the dir must have no spaces), refusing when a kit header the game includes
   differs from `runtime/include/ps2` unless `--force` (#142, #292). The frame gate uses it.
+- `pgo.sh`: `tools/pgo.sh <dir> [<out.profdata>]` collects the runtime's profile again from three windowed runs (#369);
+  when to do it is in [`docs/building.md`](../docs/building.md), "The runtime's profile".
 - `token-audit`: where the context of this repo's Claude Code sessions went (#289, #292): fixed cost per session,
   tool results by tool, Bash output by kind, biggest results, files read 3+ times, nested CLAUDE.md loads and
   subagents. Reads only the local transcripts, writes nothing. `tools/token-audit [--since D] [--until D]`.

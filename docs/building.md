@@ -27,6 +27,21 @@ The launcher does the same without a command line, see [Launcher](launcher.md):
 cd launcher && cargo run
 ```
 
+## The runtime's profile
+
+`libps2runtime.a` is compiled with a profile of real game runs, `runtime/pgo/ps2runtime.profdata` (#369): names and counters of our own functions, nothing from the disc. `CMakeLists.txt` uses it in every build, the app's engine kit included. It cannot break a build: without the file, or with a compiler that cannot read it, the runtime is built as before, and a function that changed since the profile was taken is compiled without one. So it ages: the gain fades as the hot code changes.
+
+Take it again:
+
+- before a release, when hot code of the runtime (the GS front end, the Metal renderer, VIF, VU, the queue) changed since the last profile;
+- before measuring a change to that code, when the gain claimed is near the profile's own (about 0.25 ms per frame of render thread at 2.5x).
+
+```bash
+tools/pgo.sh /tmp/pgo      # a folder without spaces; about a minute of game, in a window
+```
+
+It builds an instrumented runtime there, runs New York, Tokyo and a prize-car screen from the save states in `GT4-dev/` (windowed, because a plain headless run has no render or VU thread) and writes the merged profile over the old one. Then build, run the frame gate and commit the file. No LTO: whether a pre-linked LTO object works with older linkers on the player's Mac is not verified.
+
 ## Tests
 
 ```bash

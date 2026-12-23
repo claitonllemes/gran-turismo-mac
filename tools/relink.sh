@@ -10,6 +10,7 @@
 # --force links even when those headers differ (the install lags the repo and no prep run is wanted): correct only
 # while the differing headers change nothing the game objects use, so say so wherever its frames are reported.
 # Exit status: 0 linked, 1 the link failed (log in <out-dir>/link.log), 2 refused (see the message).
+# RELINK_BUILD=<dir> takes the libraries from another build folder and RELINK_ARGS=<args> goes to the link (tools/pgo.sh).
 # Used by tools/frame-gate/frame-gate.sh; the relink skill (.claude/skills/relink) shows how to run the result.
 set -u
 
@@ -55,10 +56,10 @@ fi
 
 mkdir -p "$out" || die "cannot create $out"
 out=$(cd "$out" && pwd)
-for l in gt4runner gt4hooks ps2runtime; do cp "$REPO/build/lib$l.a" "$out/" || die "no build/lib$l.a (build first)"; done
+for l in gt4runner gt4hooks ps2runtime; do cp "${RELINK_BUILD:-$REPO/build}/lib$l.a" "$out/" || die "no ${RELINK_BUILD:-build}/lib$l.a (build first)"; done
 for l in gt4runner gt4hooks ps2runtime; do libs=${libs//kit\/lib\/lib$l.a/$out\/lib$l.a}; done
 # shellcheck disable=SC2086 # word splitting is intended: relative object paths and flags, no spaces
-if ! (cd "$B" && clang++ $ldflags -o "$out/gt4-run" $objs $libs) > "$out/link.log" 2>&1; then
+if ! (cd "$B" && clang++ $ldflags -o "$out/gt4-run" ${RELINK_ARGS:-} $objs $libs) > "$out/link.log" 2>&1; then
     echo "relink: link failed, see $out/link.log" >&2
     grep -m 10 -E 'error|undefined' "$out/link.log" >&2
     exit 1
