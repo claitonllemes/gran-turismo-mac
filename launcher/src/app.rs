@@ -198,7 +198,7 @@ impl Launcher {
             show_tail: false,
             prep: Prep::default(),
             prepare_screen: Default::default(),
-            overlay: Default::default(),
+            overlay: crate::overlay::State::new(window.window_handle()),
             controls: Default::default(),
             controls_keyboard: screens::settings::Fold::new(false),
             card: Default::default(),

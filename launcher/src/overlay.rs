@@ -52,16 +52,14 @@ unsafe impl objc2::encode::RefEncode for CGColor {
 /// The open overlay.
 pub struct Overlay {
     handle: AnyWindowHandle,
-    /// The launcher's window, to make way for the overlay and move it from the overlay's top
-    /// strip.
-    main: AnyWindowHandle,
     /// The launcher's `NSWindow`, kept as an address: AppKit keeps it alive with the window.
     main_ns: usize,
 }
 
 /// The overlay's own state in [`Launcher`].
-#[derive(Default)]
 pub struct State {
+    /// The launcher's own window.
+    main: AnyWindowHandle,
     pub open: Option<Overlay>,
     /// Opening, between the request and the window being there.
     pending: bool,
@@ -70,11 +68,21 @@ pub struct State {
 }
 
 impl State {
-    /// Whether `window` is the overlay.
+    pub fn new(main: AnyWindowHandle) -> State {
+        State {
+            main,
+            open: None,
+            pending: false,
+            failed: false,
+        }
+    }
+
+    /// Whether `window` is the overlay: any window but the launcher's own. Not asked of `open`,
+    /// which is set after the overlay's first frame and cleared before its last: in those it
+    /// would draw the whole launcher over the launcher, with Home's photo starting its fade
+    /// again from the other one (#392).
     pub fn is(&self, window: &Window) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|overlay| overlay.handle == window.window_handle())
+        window.window_handle() != self.main
     }
 
     /// Whether the dialog is drawn in the overlay, and so not in the launcher's window.
@@ -94,7 +102,6 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
         return;
     };
     state.pending = true;
-    let main = window.window_handle();
     let bounds = window.bounds();
     let focus = if this.updates.is_open() {
         this.updates.focus()
@@ -148,6 +155,18 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                 window.focus(focus, cx);
             }
         });
+        let _ = this.update(cx, |this, cx| {
+            this.overlay.pending = false;
+            this.overlay.open = Some(Overlay { handle, main_ns });
+            if this.prepare_screen.open || this.updates.is_open() {
+                // Resized while it was opening.
+                follow(this, cx);
+            } else {
+                // Closed while it was opening.
+                hide(this, cx);
+            }
+            cx.notify();
+        });
         // The backdrop layer may only exist once the window has drawn: soften it again then.
         cx.background_executor()
             .timer(Duration::from_millis(150))
@@ -164,21 +183,6 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                 );
             }
         });
-        let _ = this.update(cx, |this, cx| {
-            this.overlay.pending = false;
-            this.overlay.open = Some(Overlay {
-                handle,
-                main,
-                main_ns,
-            });
-            // Closed while it was opening.
-            if !this.prepare_screen.open && !this.updates.is_open() {
-                hide(this, cx);
-            }
-            // Resized while it was opening.
-            follow(this, cx);
-            cx.notify();
-        });
     })
     .detach();
 }
@@ -189,7 +193,7 @@ pub fn follow(this: &Launcher, cx: &mut Context<Launcher>) {
     let Some(overlay) = &this.overlay.open else {
         return;
     };
-    let (main, child) = (overlay.main, overlay.handle);
+    let (main, child) = (this.overlay.main, overlay.handle);
     cx.spawn(async move |_, cx| {
         let main = main.update(cx, |_, window, _| ns_window(window));
         let child = child.update(cx, |_, window, _| ns_window(window));
@@ -206,6 +210,7 @@ pub fn hide(this: &mut Launcher, cx: &mut Context<Launcher>) {
     let Some(overlay) = this.overlay.open.take() else {
         return;
     };
+    let main = this.overlay.main;
     cx.spawn(async move |_, cx| {
         let _ = overlay.handle.update(cx, |_, window, _| {
             if let Some(child) = ns_window(window) {
@@ -213,9 +218,7 @@ pub fn hide(this: &mut Launcher, cx: &mut Context<Launcher>) {
             }
             window.remove_window();
         });
-        let _ = overlay
-            .main
-            .update(cx, |_, window, _| window.activate_window());
+        let _ = main.update(cx, |_, window, _| window.activate_window());
     })
     .detach();
     cx.notify();
