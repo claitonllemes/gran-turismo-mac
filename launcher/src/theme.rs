@@ -34,8 +34,22 @@ pub struct Palette {
     pub warn: Hsla,
     pub error: Hsla,
     pub info: Hsla,
+    /// Home's notice of a new version (#394).
+    pub news: News,
     /// Background and border of the notice banners: ok, warn, error, info.
     notes: [(Hsla, Hsla); 4],
+}
+
+/// A yellow pill's colours: a purer yellow than `warn`, whose orange dot on Home says something
+/// needs doing. The text is dark brown, to be read over the yellow.
+#[derive(Clone, Copy)]
+pub struct News {
+    pub bg: Hsla,
+    pub hover: Hsla,
+    pub active: Hsla,
+    pub border: Hsla,
+    pub dot: Hsla,
+    pub text: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -58,6 +72,14 @@ impl Palette {
             warn: c(0xff9100),
             error: c(0xc93030),
             info: c(0x2f63c0),
+            news: News {
+                bg: c(0xfff6d6),
+                hover: c(0xffefb8),
+                active: c(0xffe79a),
+                border: c(0xf0d98a),
+                dot: c(0xf5b400),
+                text: c(0x5c4300),
+            },
             notes: [
                 (c(0xeef7f1), c(0xc4e3d1)),
                 (c(0xfbf4e6), c(0xead5a6)),

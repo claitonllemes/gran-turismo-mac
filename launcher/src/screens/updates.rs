@@ -14,13 +14,13 @@ use gpui::{
     Window, div, img, prelude::FluentBuilder, px, relative, rgb,
 };
 use gpui_component::Disableable;
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_component::text::TextView;
 
 use prep::i18n::t;
 use prep::tr;
 
-use super::settings::{fold, new_dot, option_row};
+use super::settings::{fold, option_row};
 use crate::app::Launcher;
 use crate::art::Icon;
 use crate::state::Busy;
@@ -277,8 +277,8 @@ pub fn step(this: &Launcher) -> String {
     }
 }
 
-/// Home's notice, alone in the top right corner: a small white pill with the dot that marks
-/// something new, far from Play and lighter than it. It opens What's new.
+/// Home's notice, alone in the top right corner: a small yellow pill (#394), far from Play
+/// and lighter than it. It opens What's new.
 pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Option<AnyElement> {
     let update = this.updates.update.as_ref()?;
     let label = tr!(
@@ -286,7 +286,17 @@ pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> 
         "Version {} available",
         update.news.version
     );
+    let news = &p.news;
+    let colours = ButtonCustomVariant::new(cx)
+        .color(news.border)
+        .foreground(news.text)
+        .hover(news.hover)
+        .active(news.active);
     Some(any(Button::new("home-update")
+        .custom(colours)
+        .bg(news.bg)
+        .border_1()
+        .border_color(news.border)
         .accessibility_label(label.clone())
         .tooltip(t("Ver as novidades", "See What's New"))
         .h(px(34.))
@@ -298,7 +308,7 @@ pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> 
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(new_dot(p))
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(news.dot))
                 .child(div().text_size(px(13.)).child(label)),
         )
         .on_click(cx.listener(|this, _, window, cx| {
