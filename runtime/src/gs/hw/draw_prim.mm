@@ -141,6 +141,7 @@ void cpu_draw(const State &st, const Vertex *v, int count) {
     if (!cw.fbw) cw.fbw = 1;
     const Rect r = draw_rect(cw, v, nverts);
     if (r.empty()) return;
+    if (c.tme) clut_copy();
     PageSet pages = hwpages::pages_of(c.fpsm, c.fbp, c.fbw, static_cast<std::uint32_t>(r.x0), static_cast<std::uint32_t>(r.y0), static_cast<std::uint32_t>(r.x1),
                                       static_cast<std::uint32_t>(r.y1));
     if (c.zte && !c.zmsk)

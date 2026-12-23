@@ -4,6 +4,8 @@
 
 #include "draw_state.hpp"
 
+#include <arm_neon.h>
+
 namespace ps2::gs::hwdraw::detail {
 
 // Copies CLUT entries into a new snapshot (a 512 x 1 texture of their raw values, the MSL's source kind 7) and points them there: those from source `which`, or with `all` every
@@ -44,7 +46,7 @@ void snapshot_clut(int which, bool all) {
             for (std::uint32_t x = 0; x < 512; ++x) {
                 const Draws::ClutEntry &e = D.clut[x];
                 if (!srcs.empty() && e.src == srcs[n]) tags[x] = e.half ? 2u : e.rgb ? 4u : 3u, tags[512 + x] = e.v;
-                else if (all && n == 0 && e.src < 0) tags[x] = 1u, tags[512 + x] = e.v;
+                else if (all && n == 0 && e.src < 0) tags[x] = 1u, tags[512 + x] = D.clut_values[x];
             }
             ViewUniforms w{};
             id<MTLTexture> tex[3] = {nil, nil, nil};
@@ -74,6 +76,7 @@ void snapshot_clut(int which, bool all) {
             Draws::ClutEntry &e = D.clut[x];
             if ((e.src >= 0 && std::find(srcs.begin(), srcs.end(), e.src) != srcs.end()) || (all && e.src < 0)) e.src = at, e.v = x;
         }
+        if (all) D.clut_ptrs = ~0u;
     }
     ++D.totals.x_snaps;
 }
@@ -111,7 +114,9 @@ void compact_clut() {
 // The CLUT as GS memory has it (a state load, a reset, the start): every entry a value.
 void clut_from_state() {
     Draws &D = *g;
-    for (std::uint32_t i = 0; i < 512; ++i) D.clut[i] = {-1, g_state.clut[i], false, false}, D.clut_values[i] = g_state.clut[i];
+    for (Draws::ClutEntry &e : D.clut) e = {};
+    std::memcpy(D.clut_values, g_state.clut, sizeof D.clut_values);
+    D.clut_ptrs = D.clut_not32 = 0;
     D.clut_srcs.clear();
     D.clut_compact = true;
     std::fill(std::begin(D.clut_stamp), std::end(D.clut_stamp), 0ull);
@@ -171,7 +176,7 @@ bool clut_from_tall_views(const Cfg &c) {
             std::memcpy(&v, mem + e.v, 4);
             if (e.rgb) v &= 0xFFFFFFu;
         }
-        e = {-1, v, e.half, e.rgb};
+        e.src = -1;
         D.clut_values[i] = v;
     }
     std::fill(std::begin(D.clut_stamp), std::end(D.clut_stamp), 0ull);  // no CLUT load's memo may take these entries for its own
@@ -186,6 +191,11 @@ bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt)
     Draws &D = *g;
     const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
     const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
+    if (!(D.clut_ptrs & (eight ? 0xFFFFu : 1u << (c.csa & 15u)))) {
+        pl.has_clut = true, pl.clut_lo = lo, pl.clut_n = n;
+        std::memcpy(pl.clut + lo, D.clut_values + lo, n * 4);
+        return false;
+    }
     const auto scan = [&](int &src, bool &values, bool &many) {
         src = -1, values = false, many = false;
         for (std::uint32_t i = lo; i < lo + n; ++i) {
@@ -234,39 +244,55 @@ bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt)
     return true;
 }
 
-// A CLUT load (CLD, #82), after gs.cpp decided that it loads: each entry is the value GS memory has, or, where a target owns the page, its GS address there.
-// The entry list of a CLUT load (slot and GS address of each entry) and its pages, from the plan cache (#104).
-Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut) {
-    Draws &D = *g;
-    const std::uint32_t cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu, psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
-    const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u,
-                        csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
-    const std::uint32_t cformat = cpsm == 0 ? PSMCT32 : cpsm;
-    const bool eight = psm == PSMT8 || psm == PSMT8H;
-    const std::uint32_t tc = static_cast<std::uint32_t>(texclut), cbw = tc & 0x3Fu, cou = (tc >> 6) & 0x3Fu, cov = (tc >> 12) & 0x3FFu;
-    const std::uint64_t key = cbp | (static_cast<std::uint64_t>(cformat) << 14) | (static_cast<std::uint64_t>(csm) << 18) | (static_cast<std::uint64_t>(csa) << 19) |
-                              (static_cast<std::uint64_t>(eight) << 24) | (csm ? static_cast<std::uint64_t>(tc & 0x3FFFFFu) << 25 : 0ull);
-    Draws::ClutPlan &P = D.clut_plans[(key ^ (key >> 17) ^ (key >> 31)) % D.clut_plans.size()];
-    if (P.key != key) {
-        const std::uint32_t entries = eight ? 256u : 16u;
-        P.key = key, P.seed = mix(0, key), P.n = entries, P.pages = PageSet{};
-        for (std::uint32_t i = 0; i < entries; ++i) {
-            std::uint32_t x, y, bw, slot;
-            if (csm) {
-                x = cou * 16 + i, y = cov, bw = cbw, slot = (csa * 16 + i) & 511u;
-            } else {
-                if (eight) {
-                    const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
-                    x = j & 15u, y = j >> 4;
-                } else {
-                    x = i & 7u, y = i >> 3;
-                }
-                bw = 1, slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
-            }
-            P.slot[i] = static_cast<std::uint16_t>(slot);
-            P.a[i] = pixel_address(cformat, cbp, bw, x, y);
-            P.pages.set((P.a[i] >> 13) % kPages);
+// A load's registers, decoded (#104). The key holds all that its entries depend on.
+struct ClutRegs {
+    std::uint32_t cbp, cformat, csm, csa, cbw, cou, cov;
+    bool eight;
+    std::uint64_t key;
+    ClutRegs(std::uint64_t tex0, std::uint64_t texclut) {
+        const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu, cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, tc = static_cast<std::uint32_t>(texclut);
+        cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu, cformat = cpsm == 0 ? PSMCT32 : cpsm;
+        csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+        cbw = tc & 0x3Fu, cou = (tc >> 6) & 0x3Fu, cov = (tc >> 12) & 0x3FFu;
+        eight = psm == PSMT8 || psm == PSMT8H;
+        key = cbp | (static_cast<std::uint64_t>(cformat) << 14) | (static_cast<std::uint64_t>(csm) << 18) | (static_cast<std::uint64_t>(csa) << 19) |
+              (static_cast<std::uint64_t>(eight) << 24) | (csm ? static_cast<std::uint64_t>(tc & 0x3FFFFFu) << 25 : 0ull);
+    }
+};
+
+std::uint64_t clut_key(std::uint64_t tex0, std::uint64_t texclut) { return ClutRegs(tex0, texclut).key; }
+
+// The GS address of each entry of a load (the first ClutPlan::n of `a`).
+void clut_addresses(std::uint64_t tex0, std::uint64_t texclut, std::uint32_t (&a)[256]) {
+    const ClutRegs r(tex0, texclut);
+    for (std::uint32_t i = 0; i < (r.eight ? 256u : 16u); ++i) {
+        if (r.csm) {
+            a[i] = pixel_address(r.cformat, r.cbp, r.cbw, r.cou * 16 + i, r.cov);
+        } else if (r.eight) {
+            const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+            a[i] = pixel_address(r.cformat, r.cbp, 1, j & 15u, j >> 4);
+        } else {
+            a[i] = pixel_address(r.cformat, r.cbp, 1, i & 7u, i >> 3);
         }
+    }
+}
+
+// What a CLUT load reads, without its entries' addresses (#363): in CSM1 with the GS's CLUT formats they are the bytes from CBP on, 64 of them for 16 entries, else the format's
+// first 16 x 16 pixels, whole blocks in a row (4 of a 32-bit format, 2 of a 16-bit one).
+Draws::ClutPlan clut_plan(std::uint64_t tex0, std::uint64_t texclut) {
+    const ClutRegs r(tex0, texclut);
+    Draws::ClutPlan P;
+    P.key = r.key, P.seed = mix(0, r.key), P.n = r.eight ? 256u : 16u;
+    P.first = r.csm ? r.csa * 16u : r.eight ? 0u : (r.csa & 15u) * 16u;
+    const bool half = r.cformat == PSMCT16 || r.cformat == PSMCT16S;
+    if (!r.csm && (half || r.cformat == PSMCT32 || r.cformat == PSMCT24)) {
+        P.base = (r.cbp * 256u) & (kMemorySize - 1);
+        P.pages.set(P.base >> 13);
+        P.pages.set((P.base + (!r.eight ? 63u : half ? 511u : 1023u)) >> 13);
+    } else {
+        std::uint32_t a[256];
+        clut_addresses(tex0, texclut, a);
+        for (std::uint32_t i = 0; i < P.n; ++i) P.pages.set((a[i] >> 13) % kPages);
     }
     return P;
 }
@@ -285,27 +311,27 @@ std::uint64_t clut_token(const Draws::ClutPlan &P) {
     return owned ? 0 : mix(mix(P.seed, newest), D.clut_gen) | 1ull;
 }
 
-// The same for GS memory's bytes alone, whoever owns the pages (the CPU copy of the CLUT reads memory, #327): a page's bytes change when a write bumps its serial or a write-back
-// stamps `written_back`.
-std::uint64_t clut_mem_token(const Draws::ClutPlan &P) {
-    Draws &D = *g;
-    std::uint64_t newest = 0;
-    P.pages.each([&](std::uint32_t p) { newest = std::max({newest, D.serial[p], D.written_back[p]}); });
-    return mix(mix(P.seed, newest), D.clut_gen) | 1ull;
+// 16 entries of a CSM1 CT32 load: two rows of 8 pixels, a 64-byte column whose 64-bit pairs belong to the first and the second row in turn.
+inline void clut_column(const std::uint8_t *from, std::uint32_t *to) {
+    const std::uint64_t *s = reinterpret_cast<const std::uint64_t *>(from);
+    const uint64x2x2_t a = vld2q_u64(s), b = vld2q_u64(s + 4);
+    vst1q_u32(to, vreinterpretq_u32_u64(a.val[0])), vst1q_u32(to + 4, vreinterpretq_u32_u64(b.val[0]));
+    vst1q_u32(to + 8, vreinterpretq_u32_u64(a.val[1])), vst1q_u32(to + 12, vreinterpretq_u32_u64(b.val[1]));
 }
 
-void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t token) {
+// A CLUT load (CLD, #82), after gs.cpp decided that it loads: each entry is the value GS memory has, or, where a target owns the page, its GS address there.
+void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut) {
     Draws &D = *g;
     Totals &T = D.totals;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu, cformat = cpsm == 0 ? PSMCT32 : cpsm;
     const bool half = cformat == PSMCT16 || cformat == PSMCT16S, rgb = cformat == PSMCT24;
-    Draws::ClutPlan &P = clut_plan(tex0, texclut);
+    const Draws::ClutPlan P = clut_plan(tex0, texclut);
     const std::uint32_t n = P.n;
     ++T.x_cluts;
     // The slots of a load are whole groups of 16 (CSA * 16, 16 or 256 of them), and the last load that wrote each group says what it holds: the same load of pages that were not
     // written since left it as it is.
-    if (token == kNoClutToken) token = clut_token(P);
-    const std::uint32_t g0 = P.slot[0] >> 4, ng = n >> 4;
+    const std::uint64_t token = clut_token(P);
+    const std::uint32_t g0 = P.first >> 4, ng = n >> 4, groups = std::rotl(ng == 1 ? 1u : 0xFFFFu, static_cast<int>(g0));
     if (token) {
         bool same = true;
         for (std::uint32_t k = 0; k < ng; ++k) same = same && D.clut_stamp[(g0 + k) & 31u] == token;
@@ -318,18 +344,30 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
     // The entries this load replaces are dead from here: nothing copies them out when their pages are drawn over.
     // Compacted only when that changes something: an entry that pointed at a source died, or something left the sources uncompacted (#100: two compactions per load, ~1600
     // loads per race frame).
-    bool killed = false;
-    for (std::uint32_t i = 0; i < n; ++i) {
-        Draws::ClutEntry &c = D.clut[P.slot[i]];
-        killed = killed || c.src >= 0;
-        c = {-1, 0u, half, rgb};
-    }
+    const bool killed = D.clut_ptrs & groups;
+    if (killed)
+        for (std::uint32_t i = 0; i < n; ++i) D.clut[P.slot(i)].src = -1;
+    D.clut_ptrs &= ~groups;
+    if (cformat == PSMCT32) D.clut_not32 &= ~groups;
+    else D.clut_not32 |= groups;
     if (killed || !D.clut_compact) compact_clut();
+    const std::uint8_t *mem = memory();
+    // (#363) The loads of a race: colours that GS memory has (a token says that no target owns their pages, and no debt is on them), so every entry is a value. Of a 256-entry load's
+    // 16 columns, bit 0 is the block's column, bits 1-2 the column in the block, bit 3 the block's row (entries 8-15 and 16-23 trade places in CSM1).
+    if (token && cformat == PSMCT32 && !((tex0 >> 55) & 1u) && P.base + 1024u <= kMemorySize && !D.owed_all.intersects(P.pages)) {
+        const std::uint8_t *from = mem + P.base;
+        if (n == 16) clut_column(from, D.clut_values + P.first);
+        else
+            for (std::uint32_t k = 0; k < 16; ++k) clut_column(from + ((k & 1u) + (k >> 3) * 2u) * 256u + ((k >> 1) & 3u) * 64u, D.clut_values + k * 16u);
+        return;
+    }
+    std::uint32_t addr[256];
+    clut_addresses(tex0, texclut, addr);
     if (checked_run()) {
         // The reference's entries (see checked_run): the owned pages it reads loaded again from GS memory.
         std::vector<std::pair<Target *, PageSet>> by;
         for (std::uint32_t i = 0; i < n; ++i) {
-            const std::uint32_t p = (P.a[i] >> 13) % kPages;
+            const std::uint32_t p = (addr[i] >> 13) % kPages;
             Target *o = D.owner[p];
             if (!o || keeps_no_high_byte(o)) continue;
             auto it = std::find_if(by.begin(), by.end(), [&](const auto &b) { return b.first == o; });
@@ -338,7 +376,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         }
         for (auto &[o, pages] : by) seed(*o, pages, true);
     }
-    settle_owed_entries(P.a, n, cformat == PSMCT32 ? 4u : 2u, "palette load", true);  // (#346) entries read from GS memory
+    settle_owed_entries(addr, n, cformat == PSMCT32 ? 4u : 2u, "palette load", true);  // (#346) entries read from GS memory
     z24_to_memory(P.pages);
     bool from = false;
     // The source found last: consecutive entries mostly come from the same one, and the list only grows here, so the first match stays the first match.
@@ -354,7 +392,6 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         if (at >= 0) last_tex = tex, last_ox = ox, last_oy = oy, last_at = at;
         return at;
     };
-    const std::uint8_t *mem = memory();
     Draws::Atlas &A = D.atlas;
     // The owner of the page the entries are in, resolved once per page (consecutive entries share it).
     std::uint32_t cur_p = ~0u;
@@ -363,8 +400,12 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
     bool atlas_owner = false, z24 = false;
     Target *page_o = nullptr;
     for (std::uint32_t i = 0; i < n; ++i) {
-        const std::uint32_t a = P.a[i], p = (a >> 13) % kPages;
-        Draws::ClutEntry &c = D.clut[P.slot[i]];
+        const std::uint32_t a = addr[i], p = (a >> 13) % kPages;
+        Draws::ClutEntry &c = D.clut[P.slot(i)];
+        // The value GS memory has, as read_pixel reads it at this address (16 bits for CT16 / CT16S, 24 for CT24, else 32).
+        std::uint32_t v = 0;
+        std::memcpy(&v, mem + a, half ? 2 : 4);
+        D.clut_values[P.slot(i)] = rgb ? v & 0xFFFFFFu : v;
         if (p != cur_p) {
             cur_p = p;
             page_o = o = D.owner[p];
@@ -387,21 +428,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
             c = {at, a, half, rgb};
             continue;
         }
-        if (!o) {
-            // The value GS memory has, as read_pixel reads it at this address (16 bits for CT16 / CT16S, 24 for CT24, else 32).
-            std::uint32_t v;
-            if (half) {
-                std::uint16_t h;
-                std::memcpy(&h, mem + a, 2);
-                v = h;
-            } else {
-                std::memcpy(&v, mem + a, 4);
-                if (rgb) v &= 0xFFFFFFu;
-            }
-            c = {-1, v, half, rgb};
-            D.clut_values[P.slot[i]] = v;
-            continue;
-        }
+        if (!o) continue;
         from = true;
         int at = -1;
         if (atlas_owner && a >= slot_lo && a < slot_lo + 8192u) {
@@ -421,7 +448,7 @@ void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t tok
         c = {at, a, half, rgb};
     }
     T.x_clut_from += from;
-    if (from) compact_clut();  // (entries set to values only leave the sources as compact as they were)
+    if (from) D.clut_ptrs |= groups, compact_clut();  // (entries set to values only leave the sources as compact as they were)
 }
 
 }  // namespace ps2::gs::hwdraw::detail

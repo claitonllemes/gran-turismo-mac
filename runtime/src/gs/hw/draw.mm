@@ -345,6 +345,7 @@ bool start(const Options &o) {
         g = d;
         g_on = true;
         d->prim_hooks = texdump() || o.check_targets;
+        d->clut_kept_here = o.keys && o.cpu_off && !o.check && !d->prim_hooks;  // (Options::keys: a game, not a replay; the texture dump reads State::clut)
         // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
         // before its end still keeps them, and the next launch makes them from the archive. No build is in flight yet (prebuild starts below).
         write_archive();
@@ -1047,14 +1048,16 @@ void transfer(const State &s, std::uint64_t dir) {
     }
 }
 
-std::uint64_t clut_load(std::uint64_t tex0, std::uint64_t texclut) {
-    if (!g) return 0;
+bool clut_load(std::uint64_t tex0, std::uint64_t texclut) {
+    if (!g) return false;
     uploads_now();
-    const Draws::ClutPlan &P = clut_plan(tex0, texclut);
-    const std::uint64_t mem = clut_mem_token(P);
-    if (tone_take(nullptr, nullptr, 0, tex0, texclut)) return mem;
-    ++g->epoch, clut_load_impl(tex0, texclut, clut_token(P));
-    return mem;
+    if (!tone_take(nullptr, nullptr, 0, tex0, texclut)) ++g->epoch, clut_load_impl(tex0, texclut);
+    return g->clut_kept_here;
+}
+
+// (A tile run keeps its loads until it ends: the callers are past tone_end().)
+void clut_copy() {
+    if (g && g->clut_kept_here) std::memcpy(g_state.clut, g->clut_values, sizeof g_state.clut);
 }
 
 void memory_loaded() {
@@ -1196,6 +1199,7 @@ void save_memory() {
     PageSet all;
     for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
     write_back(all, Back::State);
+    clut_copy();
 }
 
 void compare_memory() {

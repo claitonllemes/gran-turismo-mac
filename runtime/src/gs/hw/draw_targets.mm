@@ -1263,10 +1263,7 @@ std::uint32_t write_back(const PageSet &want, Back why) {
         return n;
     }
     D.synced |= done;
-    done.each([&](std::uint32_t p) {
-        D.written_back[p] = ++D.clock;
-        D.stale.clear_run(p * 32u, 32);
-    });
+    done.each([&](std::uint32_t p) { D.stale.clear_run(p * 32u, 32); });
     if (g_trace_waits)
         g_wait_stats[g_wait_reason.empty() ? "other" : g_wait_reason].wb_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     if (why == Back::Download) ++T.b_downloads, T.b_download_pages += n;

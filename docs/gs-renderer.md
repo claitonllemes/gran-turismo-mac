@@ -277,8 +277,13 @@ Measuring traps:
   per-draw hash. A texture is made once per key and never written again; its uploads go to a command buffer of their
   own committed ahead of the frame's (#95, `upload_enc`).
 - A CLUT load keeps each entry's GS address in the target that owns it (`Draws::clut`) and the shader reads it there;
-  `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. Entry lists come from
-  a 64-entry cache keyed by TEX0 / TEXCLUT (`Draws::ClutPlan`, #104).
+  `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. In a race nearly every
+  load is CSM1 CT32 from pages GS memory has: 64 or 1024 bytes in a row, copied into `clut_values` with NEON and no
+  address worked out (#363). The rest go entry by entry (`clut_addresses`).
+- **In a game run a CLUT load does not fill `State::clut`** (#363): call `clut_copy()` before reading it, as `cpu_draw`
+  and `save_memory` do. It copies `clut_values`, which keep what GS memory had at the load, so it is right after those
+  bytes are written over; reading GS memory again is not. Checked runs, `gs-replay` and the texture dump fill it at
+  every load.
 - UV box (`uv_box_pages`, `TexPlan::uv_box`): tried only when the whole 2^TW x 2^TH extent would leave the draw to the
   CPU, would span more than two targets, or would have two owners. With two owners of one `layout_class` at one base
   and width, the smaller's pages are converted into the larger and the texture is read from it in place (#153).

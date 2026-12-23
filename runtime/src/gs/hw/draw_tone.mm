@@ -91,17 +91,19 @@ bool tone_pal_check(std::uint64_t tex0, std::uint64_t texclut) {
     Draws &D = *g;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
     if (cpsm != 0 && cpsm != PSMCT32) return false;
-    const Draws::ClutPlan &P = clut_plan(tex0, texclut);
+    const Draws::ClutPlan P = clut_plan(tex0, texclut);
     if (P.n != 256) return false;
-    settle_owed_entries(P.a, P.n, 4, "colour-tile palette");  // (#346)
+    std::uint32_t a[256];
+    clut_addresses(tex0, texclut, a);
+    settle_owed_entries(a, P.n, 4, "colour-tile palette");  // (#346)
     const std::uint8_t *mem = memory();
     bool seen[256] = {};
     for (std::uint32_t i = 0; i < 256; ++i) {
-        if (P.slot[i] >= 256 || D.owner[(P.a[i] >> 13) % kPages]) return false;
+        if (P.slot(i) >= 256 || D.owner[(a[i] >> 13) % kPages]) return false;
         std::uint32_t val;
-        std::memcpy(&val, mem + (P.a[i] & (kMemorySize - 4)), 4);
-        if (val != D.tone.pal[P.slot[i]]) return false;
-        seen[P.slot[i]] = true;
+        std::memcpy(&val, mem + (a[i] & (kMemorySize - 4)), 4);
+        if (val != D.tone.pal[P.slot(i)]) return false;
+        seen[P.slot(i)] = true;
     }
     for (bool b : seen)
         if (!b) return false;
@@ -181,11 +183,13 @@ bool tone_prove() {
         if (it.kind == Tone::Kind::Load) {
             const std::uint32_t cpsm = static_cast<std::uint32_t>(it.tex0 >> 51) & 0xFu;
             if (cpsm != 0 && cpsm != PSMCT32) return fail("a CLUT load from the scratch that is not CT32");
-            const Draws::ClutPlan &L = clut_plan(it.tex0, it.texclut);
+            const Draws::ClutPlan L = clut_plan(it.tex0, it.texclut);
             if (L.n != 256) return fail("a CLUT load from the scratch that is not 256 entries");
+            std::uint32_t a[256];
+            clut_addresses(it.tex0, it.texclut, a);
             for (std::uint32_t i = 0; i < 256; ++i) {
-                if (L.slot[i] >= 256) return fail("a CLUT load from the scratch past entry 255");
-                entry[L.slot[i]] = L.a[i];
+                if (L.slot(i) >= 256) return fail("a CLUT load from the scratch past entry 255");
+                entry[L.slot(i)] = a[i];
             }
             loaded = true;
             continue;
@@ -442,11 +446,11 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
         if (!st || K.reject_frame == D.frame || count != 2) return false;
         if (checked_run() || D.options.check_targets || D.options.pipelines == Options::Pipelines::Compare) return false;
         // The palette the scratch sprites read: 256 CT32 values in the CLUT.
-        for (std::uint32_t i = 0; i < 256; ++i) {
-            const Draws::ClutEntry &e = D.clut[i];
-            if (e.src != -1 || e.half || e.rgb) return false;
-            K.pal[i] = e.v;
-        }
+        if (D.clut_not32 & 0xFFFFu) return false;
+        if (D.clut_ptrs & 0xFFFFu)
+            for (std::uint32_t i = 0; i < 256; ++i)
+                if (D.clut[i].src >= 0) return false;
+        std::memcpy(K.pal, D.clut_values, sizeof K.pal);
         K.items.clear(), K.strip_seen = false, K.scratch_pages = PageSet{}, K.pal_known = false;
         K.phase = Tone::Phase::Record;
     }
@@ -460,7 +464,7 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
         }();
         bool scratch_load = false;
         if (!st) {
-            const Draws::ClutPlan &P = clut_plan(tex0, texclut);
+            const Draws::ClutPlan P = clut_plan(tex0, texclut);
             scratch_load = P.pages.any() && !P.pages.without(K.scratch_pages).any();
         }
         if (K.strip_seen && (scratch || (!st && !scratch_load))) {
@@ -502,7 +506,7 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
                     K.phase = Tone::Phase::Idle;
                     return false;
                 }
-                it.kind = Tone::Kind::Load, it.tex0 = tex0, it.texclut = texclut, it.key = clut_plan(tex0, texclut).key;
+                it.kind = Tone::Kind::Load, it.tex0 = tex0, it.texclut = texclut, it.key = clut_key(tex0, texclut);
             }
             K.items.push_back(it);
             return false;
@@ -512,8 +516,8 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
     ++K.events;
     if (K.pos == 0) {
         if (!st) {
-            if (!K.pre && (K.pal_known ? clut_plan(tex0, texclut).key == K.pal_key : tone_pal_check(tex0, texclut))) {
-                if (!K.pal_known) K.pal_known = true, K.pal_key = clut_plan(tex0, texclut).key, K.pal_tex0 = tex0, K.pal_texclut = texclut;
+            if (!K.pre && (K.pal_known ? clut_key(tex0, texclut) == K.pal_key : tone_pal_check(tex0, texclut))) {
+                if (!K.pal_known) K.pal_known = true, K.pal_key = clut_key(tex0, texclut), K.pal_tex0 = tex0, K.pal_texclut = texclut;
                 K.pre = true;
                 return true;
             }
@@ -527,7 +531,7 @@ bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, 
         }
     } else {
         const Tone::Item &it = K.items[K.pos];
-        const bool ok = st ? tone_match(it, *st, v, count, K.cur) : it.kind == Tone::Kind::Load && clut_plan(tex0, texclut).key == it.key;
+        const bool ok = st ? tone_match(it, *st, v, count, K.cur) : it.kind == Tone::Kind::Load && clut_key(tex0, texclut) == it.key;
         if (ok) {
             if (++K.pos == K.items.size()) {
                 const Tone::Tile &t = K.cur;

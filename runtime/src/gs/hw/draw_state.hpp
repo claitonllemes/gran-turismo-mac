@@ -579,7 +579,6 @@ struct Draws {
     // The page table (#80): the target that holds each page's newest contents (null: GS memory), the serial of each page's last write, the clock those serials come from.
     Target *owner[kPages] = {};
     std::uint64_t serial[kPages] = {};
-    std::uint64_t written_back[kPages] = {};  // the last write-back that put a target's pixels into the page's bytes in GS memory (serial does not move for it, #327)
     std::uint64_t clock = 0;
     // Pages a target owns whose GS memory copy is current too: written back at 1x for a download or a state save (#84, #88). The owner keeps them (its texture holds them at
     // the scale); the next write anywhere takes them out of this set.
@@ -662,8 +661,8 @@ struct Draws {
         bool tall = false;  // (#356) the texture of a tall view (Target::tall): see clut_from_tall_views
     };
     struct ClutEntry {
-        int src = -1;  // -1: v is the value
-        std::uint32_t v = 0;  // value, or GS byte address
+        int src = -1;  // -1: a value, in clut_values; the fields below are a pointer's
+        std::uint32_t v = 0;  // GS byte address
         bool half = false;  // a 16-bit entry (CPSM CT16/CT16S)
         bool rgb = false;  // a 24-bit entry (CPSM CT24, as read_pixel reads it)
     };
@@ -672,18 +671,21 @@ struct Draws {
     bool clut_compact = true;  // clut_srcs is as compact_clut leaves it (no unused source, numbered in entry order): compacting again would change nothing
     std::vector<ClutSrc> clut_kept;
     ClutEntry clut[512];
-    std::uint32_t clut_values[512] = {};  // the values of the value entries (for the CPU decode and its key)
-    // CLUT loads' entry lists by TEX0 / TEXCLUT (#104): the slots, GS addresses and pages of a load depend on its registers only, and the race repeats ~1600 loads per frame
-    // over a few dozen keys. Direct-mapped, the full key compared.
+    // What GS memory had at each entry's address when it was loaded: the value of a value entry; of a pointer, bits that may be older than the target's (what a CPU copy of the CLUT
+    // has there). So State::clut can be filled from it at any time (#363, clut_copy).
+    std::uint32_t clut_values[512] = {};
+    bool clut_kept_here = false;  // State::clut is not filled by each load (a game run): see clut_copy
+    // By group of 16 slots, the unit of a load: groups that may hold a pointer (a clear bit: 16 values), and groups whose last load was not 32-bit colours.
+    std::uint32_t clut_ptrs = 0, clut_not32 = 0;
+    // What a CLUT load reads, from its registers (#104, #363): `n` entries into the slots from `first` on (modulo 512), and the pages they are in.
     struct ClutPlan {
         std::uint64_t key = ~0ull;
         std::uint64_t seed = 0;  // the key spread over 64 bits, what the tokens mix the serial into: `mix` of two small numbers collides (#359)
-        std::uint32_t n = 0;
-        std::uint16_t slot[256];
-        std::uint32_t a[256];
+        std::uint32_t n = 0, first = 0;
+        std::uint32_t base = 0;  // CSM1: the entries' first byte in GS memory
         PageSet pages;
+        std::uint32_t slot(std::uint32_t i) const { return (first + i) & 511u; }
     };
-    std::array<ClutPlan, 64> clut_plans;
     // Which load the CLUT's 32 groups of 16 slots hold (#327): the token of the last load that wrote the group (0: unknown, or entries a target owns). A load whose token is in all of
     // its groups changes nothing. `clut_gen` goes into the token and moves when the entries are written some other way (clut_from_state).
     std::uint64_t clut_stamp[32] = {};
@@ -1267,11 +1269,10 @@ void before_write(Target &t, const PageSet &pages);
 void compact_clut();
 void clut_from_state();
 bool plan_clut(const Cfg &c, TexPlan &pl, const Target &color, const Target *zt);
-Draws::ClutPlan &clut_plan(std::uint64_t tex0, std::uint64_t texclut);
-constexpr std::uint64_t kNoClutToken = ~0ull;
-std::uint64_t clut_token(const Draws::ClutPlan &P);
-std::uint64_t clut_mem_token(const Draws::ClutPlan &P);
-void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut, std::uint64_t token = kNoClutToken);
+std::uint64_t clut_key(std::uint64_t tex0, std::uint64_t texclut);
+Draws::ClutPlan clut_plan(std::uint64_t tex0, std::uint64_t texclut);
+void clut_addresses(std::uint64_t tex0, std::uint64_t texclut, std::uint32_t (&a)[256]);
+void clut_load_impl(std::uint64_t tex0, std::uint64_t texclut);
 
 // Defined in draw_texdump.mm.
 TexDump *texdump();

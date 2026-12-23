@@ -111,26 +111,6 @@ struct MsgScope {
 // CBP0 and CBP1: the CLUT base pointers CLD 2 and 3 store, which CLD 4 and 5 compare with.
 std::uint32_t cbp0 = ~0u, cbp1 = ~0u;
 
-// The entries a CLUT load read, by the token hwdraw::clut_load gives it (#327): the token is the same for the same palette read from GS memory bytes that were not written since, so a
-// load with a token in the memo copies the entries it read then. Races reload a few dozen palettes ~1600 times a frame, in turns, so each token keeps its own entries.
-struct ClutMemo {
-    std::uint64_t token = 0;
-    std::uint32_t v[256];
-};
-ClutMemo g_clut_memo[64];
-
-// The slots a load writes: `n` entries from slot `first`, wrapping at 512 (CSM2 with CSA above 16). `put` copies the memo into them, else they are copied out to the memo.
-void clut_slots(std::uint32_t first, std::uint32_t n, std::uint32_t *memo, bool put) {
-    const std::uint32_t head = std::min(n, 512u - first);
-    if (put) {
-        std::memcpy(g_state.clut + first, memo, head * 4u);
-        std::memcpy(g_state.clut, memo + head, (n - head) * 4u);
-    } else {
-        std::memcpy(memo, g_state.clut + first, head * 4u);
-        std::memcpy(memo + head, g_state.clut, (n - head) * 4u);
-    }
-}
-
 void load_clut(std::uint64_t tex0) {
     const std::uint32_t cld = static_cast<std::uint32_t>(tex0 >> 61) & 7u;
     const std::uint32_t cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu;
@@ -151,10 +131,9 @@ void load_clut(std::uint64_t tex0) {
     }
     if (census::g_on) census::clut_load(tex0, g_state.texclut);
     if (hwproto::g_on) hwproto::clut_load(tex0, g_state.texclut);
-    std::uint64_t token = 0;
     if (hwdraw::g_on) {
         MsgScope m(20);
-        token = hwdraw::clut_load(tex0, g_state.texclut);
+        if (hwdraw::clut_load(tex0, g_state.texclut)) return;  // a game run (#363): g_state.clut is filled by hwdraw::clut_copy, before it is read
     }
     const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
     const std::uint32_t cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
@@ -163,46 +142,33 @@ void load_clut(std::uint64_t tex0) {
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t texclut = static_cast<std::uint32_t>(g_state.texclut);
-    const std::uint32_t first = csm ? csa * 16u : eight ? 0u : (csa & 15u) * 16u;
-    ClutMemo *memo = token ? &g_clut_memo[token & 63u] : nullptr;
-    if (memo && memo->token == token) {
-        clut_slots(first, entries, memo->v, true);
+    std::uint32_t block[256];
+    if (!csm && read_clut_block(cpsm == 0 ? PSMCT32 : cpsm, cbp, eight, block)) {
+        for (std::uint32_t i = 0; i < entries; ++i) g_state.clut[eight ? i : ((csa & 15u) * 16u + i) & 255u] = block[i];
         return;
     }
-    const auto read = [&] {
-        std::uint32_t block[256];
-        if (!csm && read_clut_block(cpsm == 0 ? PSMCT32 : cpsm, cbp, eight, block)) {
-            for (std::uint32_t i = 0; i < entries; ++i) g_state.clut[eight ? i : ((csa & 15u) * 16u + i) & 255u] = block[i];
-            return;
-        }
-        for (std::uint32_t i = 0; i < entries; ++i) {
-            std::uint32_t x, y;
-            if (csm) {
-                const std::uint32_t cbw = texclut & 0x3Fu, cou = (texclut >> 6) & 0x3Fu, cov = (texclut >> 12) & 0x3FFu;
-                x = cou * 16 + i;
-                y = cov;
-                const std::uint32_t c = read_pixel(cpsm == 0 ? PSMCT32 : cpsm, cbp, cbw, x, y);
-                const std::uint32_t slot = (csa * 16 + i) & 511u;
-                g_state.clut[slot] = c;
-                continue;
-            }
-            if (eight) {
-                const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
-                x = j & 15u;
-                y = j >> 4;
-            } else {
-                x = i & 7u;
-                y = i >> 3;
-            }
-            const std::uint32_t c = read_pixel(cpsm == 0 ? PSMCT32 : cpsm, cbp, 1, x, y);
-            const std::uint32_t slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
+    for (std::uint32_t i = 0; i < entries; ++i) {
+        std::uint32_t x, y;
+        if (csm) {
+            const std::uint32_t cbw = texclut & 0x3Fu, cou = (texclut >> 6) & 0x3Fu, cov = (texclut >> 12) & 0x3FFu;
+            x = cou * 16 + i;
+            y = cov;
+            const std::uint32_t c = read_pixel(cpsm == 0 ? PSMCT32 : cpsm, cbp, cbw, x, y);
+            const std::uint32_t slot = (csa * 16 + i) & 511u;
             g_state.clut[slot] = c;
+            continue;
         }
-    };
-    read();
-    if (memo) {
-        memo->token = token;
-        clut_slots(first, entries, memo->v, false);
+        if (eight) {
+            const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+            x = j & 15u;
+            y = j >> 4;
+        } else {
+            x = i & 7u;
+            y = i >> 3;
+        }
+        const std::uint32_t c = read_pixel(cpsm == 0 ? PSMCT32 : cpsm, cbp, 1, x, y);
+        const std::uint32_t slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
+        g_state.clut[slot] = c;
     }
 }
 
@@ -886,6 +852,9 @@ std::string g_state_error;
 
 void render_state(ps2::state::Stream &s) {
     finish_deferred_download();  // the transfer and the download cache as they stand (#105)
+    // The hardware renderer's targets hold the newest contents of the pages they drew: written back at 1x first, so the state is GS memory as every renderer writes it (#88). Before
+    // g_state, whose CLUT it fills (#363).
+    if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.pod(g_state);
     ++g_setup_generation;
     s.pod(g_pmode);
@@ -916,8 +885,6 @@ void render_state(ps2::state::Stream &s) {
     // made by the compute renderer still load (GS memory below is complete in them).
     std::vector<std::uint32_t> vram, clut;
     std::uint32_t scale = 1;
-    // The hardware renderer's targets hold the newest contents of the pages they drew: written back at 1x first, so the state is GS memory as every renderer writes it (#88).
-    if (s.saving() && hwdraw::g_on) hwdraw::save_memory();
     s.bytes(g_memory, kMemorySize);
     if (s.loading() && hwdraw::g_on) hwdraw::memory_loaded(), hwdraw::display_mode((g_smode2 & 3u) == 3u);
     if (s.loading()) movie::reset();

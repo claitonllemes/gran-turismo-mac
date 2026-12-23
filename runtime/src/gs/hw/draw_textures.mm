@@ -601,7 +601,7 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         // The hardware path's CLUT values against the CPU renderer's (they are loaded side by side): a difference is a load the mirror missed.
         const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
         const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
-        for (std::uint32_t i = lo; i < lo + n; ++i) T.x_clut_bad += D.clut[i & 511u].src < 0 && D.clut[i & 511u].v != g_state.clut[i & 511u];
+        for (std::uint32_t i = lo; i < lo + n; ++i) T.x_clut_bad += D.clut[i & 511u].src < 0 && D.clut_values[i & 511u] != g_state.clut[i & 511u];
     }
     // GS memory has every page the texture reads: decoded on the CPU; with a CLUT from drawn pages, the indices only and the palette on the GPU.
     const auto from_memory = [&] {
