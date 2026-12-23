@@ -477,9 +477,9 @@ struct Totals {
     // (#314) Host uploads a target took on the GPU instead of a write-back (times, pages, rectangles loaded), and those loaded before the upload had all its pixels.
     std::uint64_t t_up_gpu = 0, t_up_gpu_pages = 0, t_up_gpu_rects = 0, t_up_early = 0;
     std::uint64_t z_inpass = 0, z_compute = 0;  // Z32 page rectangles written inside a draw pass / by a compute dispatch (#92)
-    std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0, t_tex_from = 0;
-    // Texture contents (#80): versions recomputed because a page changed, by kind (a content hash of pages that only GS memory wrote, or the write serial of pages a target drew).
-    std::uint64_t v_hashes = 0, v_hash_pages = 0, v_serials = 0;
+    std::uint64_t t_loads = 0, t_loaded = 0, t_loaded_other = 0, t_copies_from = 0, t_downloads = 0, t_downloads_from = 0;
+    // Texture contents (#80, #365): versions taken again because a page changed, and the blocks hashed for them.
+    std::uint64_t v_hashes = 0, v_blocks = 0;
     // Pages written back from the targets into GS memory (#84, #88): for downloads and state saves (times, pages), the time in all; gs-replay --hw-states's comparisons with the
     // CPU renderer's memory (colour pixels exact / within after()'s tolerance / beyond, the worst channel; the same for Z).
     std::uint64_t b_downloads = 0, b_download_pages = 0, b_states = 0, b_state_pages = 0, b_ns = 0, b_compares = 0, b_compare_pages = 0, b_reads = 0, b_read_pages = 0,
@@ -497,7 +497,7 @@ struct Totals {
     // decoded again and compared with the cached pixels (base level).
     std::uint64_t k_points = 0, k_changed = 0, k_missed = 0, k_over = 0, k_owner = 0, k_px = 0, k_px_bad = 0, k_draws_bad = 0, k_hits = 0, k_stale = 0;
     struct TableFrame {
-        std::uint64_t frame, targets, draw_pages, uploads, uploads_over, invalidated, loaded, cpu_pages, hashes, serials, tex_from;
+        std::uint64_t frame, targets, draw_pages, uploads, uploads_over, invalidated, loaded, cpu_pages, hashes;
     };
     // Textures and CLUTs from pages the GPU drew (#81, #82). Textured draws by where their texels came from: read in place from one target (the same layout), read through GS
     // addresses from one or two targets, of them reading the target they draw into (through a copy of the region); CPU-decoded indices with the palette on the GPU; draws left to
@@ -610,13 +610,17 @@ struct Draws {
     std::uint32_t next_target = 1;
     bool prim_hooks = false;  // a texture dump or the target check wants every primitive (#361)
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
-    // The contents of the pages one texture level reads, keyed by (format, base, width, size): `seen` is the newest serial of its pages when `version` was taken.
+    // The texels one texture level has in GS memory, keyed by (format, base, width, size): the pages and the blocks it reads (source_blocks[first, first + n), in the texture's order),
+    // and `version` as of `seen`, the newest serial or write-back of its pages (source_version).
     struct Source {
         PageSet pages;
         std::uint64_t seen = ~0ull, version = 0;
-        bool drawn = false;  // a target owned one of its pages then
+        std::uint32_t first = 0, n = 0;
     };
     std::unordered_map<std::uint64_t, Source> sources;
+    std::vector<std::uint16_t> source_blocks;  // grows with new sources only
+    // (#365) The clock when a write-back last changed a page's bytes in GS memory. Its serial stays: what the page shows did not change.
+    std::uint64_t written_back[kPages] = {};
     // The CLUT entries a texture reads (16 at CSA for T4, 256 for T8) and their hash, re-hashed only when they differ.
     struct ClutSlot {
         bool ok = false;

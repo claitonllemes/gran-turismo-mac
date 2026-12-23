@@ -926,8 +926,8 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if (cmp && !g->options.cpu_off && frame >= std::strtoull(cmp, nullptr, 10)) compare_memory();
     if (!g->options.check) return;  // a game run keeps no per-frame report
     T.tex_frames.push_back({g->frame, T.tex_key_ns, T.tex_loop_ns, T.tex_up_ns, T.tex_hits, T.tex_misses, T.tex_loop_px});
-    T.table_frames.push_back({g->frame, g->colors.size() + g->depths.size(), T.t_draw_pages, T.t_uploads, T.t_uploads_over, T.t_invalidated, T.t_loaded, T.t_cpu_pages, T.v_hashes,
-                              T.v_serials, T.t_tex_from});
+    T.table_frames.push_back(
+        {g->frame, g->colors.size() + g->depths.size(), T.t_draw_pages, T.t_uploads, T.t_uploads_over, T.t_invalidated, T.t_loaded, T.t_cpu_pages, T.v_hashes});
 }
 
 bool cpu_left_out() { return g && g->options.cpu_off; }
@@ -1369,8 +1369,8 @@ int finish() {
                          u(T.b_owed), u(T.b_owed_pages), u(T.b_owed_kept), u(T.b_owed_dropped), u(T.b_owed_settled));
         std::fprintf(
             stderr,
-            "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84), %llu textured draws (#81); texture contents versioned again %llu times by a content hash (%llu pages hashed), %llu by a draw's serial\n",
-            u(T.t_copies_from), u(T.t_copies), u(T.t_downloads_from), u(T.t_downloads), u(T.t_tex_from), u(T.v_hashes), u(T.v_hash_pages), u(T.v_serials));
+            "[hw] reads of pages a target owns: %llu of %llu local copies (#83), %llu of %llu downloads (#84); texture contents versioned again %llu times (%llu blocks hashed)\n",
+            u(T.t_copies_from), u(T.t_copies), u(T.t_downloads_from), u(T.t_downloads), u(T.v_hashes), u(T.v_blocks));
         std::fprintf(
             stderr,
             "[hw] written back from the targets into GS memory (#84, #88): %llu downloads (%llu pages), %llu state saves (%llu pages), %llu reads for the CPU (#97: Z24 pages, local copies, transfers over drawn pages, draws left to the CPU renderer; %llu pages), %.1f ms in all with "
@@ -1386,10 +1386,9 @@ int finish() {
         for (const auto &f : T.table_frames) {
             std::fprintf(
                 stderr,
-                "[hw]   frame %llu: %llu targets, %llu pages marked drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu hashes, %llu serial versions, %llu draws reading target pages\n",
+                "[hw]   frame %llu: %llu targets, %llu pages marked drawn, %llu uploads (%llu over a target), %llu target pages invalidated, %llu loaded, %llu written by CPU draws, %llu texture contents versioned again\n",
                 u(f.frame), u(f.targets), u(f.draw_pages - prev.draw_pages), u(f.uploads - prev.uploads), u(f.uploads_over - prev.uploads_over),
-                u(f.invalidated - prev.invalidated), u(f.loaded - prev.loaded), u(f.cpu_pages - prev.cpu_pages), u(f.hashes - prev.hashes), u(f.serials - prev.serials),
-                u(f.tex_from - prev.tex_from));
+                u(f.invalidated - prev.invalidated), u(f.loaded - prev.loaded), u(f.cpu_pages - prev.cpu_pages), u(f.hashes - prev.hashes));
             prev = f;
         }
         std::vector<const Target *> live;

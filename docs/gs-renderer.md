@@ -218,7 +218,7 @@ Measuring traps:
   bits are owed (`settle_owed_entries`), textures only where the draw's UVs, or every texel of its levels, reach owed bits (`settle_owed_rect`),
   the colour-tile proof only for an index it reads. Vblank settles debts whose copy is done, a state load forgets
   them; up to 8 at once, then it writes back.
-  Owed pages are versioned by serial, not by a content hash. GT4's prize-car screens upload a 640x446 PSMT4
+  GT4's prize-car screens upload a 640x446 PSMT4
   background over the CT32 scene at 0x1A40 every frame: its five partial pages were a wait per frame (60/s), which
   turned the frame into CPU + GPU and kept the GPU clock low on entry (40-54 fps); now no wait (frames identical).
 - Two reads of owed bits that need no wait (#358; both came from GT4's races, whose 64x64 light targets, CT32, CT16
@@ -273,9 +273,16 @@ Measuring traps:
   from GS memory with a drawn palette are `kTsrc` 1. A 1:1 point sprite reading its own pixels uses the framebuffer
   fetch (`kTsrc` 4, `own_axis`, checked per scale). Other self-reads
   read a blit copy of the region their UVs reach. Chosen over a compute decode because it adds no pass.
-- Texture keys use page versions (content hash after GS memory wrote the pages, newest serial for owned pages), not a
-  per-draw hash. A texture is made once per key and never written again; its uploads go to a command buffer of their
-  own committed ahead of the frame's (#95, `upload_enc`).
+- Texture keys use versions, not a per-draw hash: a hash of the 256-byte blocks each level reads, in the texture's
+  order, taken again only when one of its pages moved its serial or was written back (`source_version`, #365). It
+  holds for owned and owed pages too, because the decode reads GS memory's bytes. **Whatever changes GS memory's bytes
+  moves the page's `serial`, or stamps `written_back` as `write_back` does**, or a stale texture is drawn. The base
+  and width are not in the key: a block holds its pixels the same way anywhere, so equal texels at another address are
+  one texture (except a clamped region while replacements are on, which go by TW, TH and a region that may be larger).
+  Races upload the same bytes again every frame (97 % of Tokyo's 500 versions per frame did not change), and before,
+  the prize-car screens decoded a 640x446 background each frame because five of its pages are owed. A texture is made
+  once per key and never written again; its uploads go to a command buffer of their own committed ahead of the frame's
+  (#95, `upload_enc`).
 - A CLUT load keeps each entry's GS address in the target that owns it (`Draws::clut`) and the shader reads it there;
   `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. In a race nearly every
   load is CSM1 CT32 from pages GS memory has: 64 or 1024 bytes in a row, copied into `clut_values` with NEON and no

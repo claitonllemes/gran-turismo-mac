@@ -22,16 +22,14 @@ std::uint32_t expand16(std::uint32_t c, std::uint32_t ta0, std::uint32_t ta1, bo
     return r | (g << 8) | (b << 16) | (a << 24);
 }
 
-// A content hash of a set of pages of GS memory. It is only a version key (#324): each page is read as four independent
-// multiply-xor lanes (the serial chain ran at the multiply latency, not at memory speed) and the lanes are mixed at the end.
-std::uint64_t hash_pages(const PageSet &pages) {
+// A content hash of `n` blocks (256 bytes each) of GS memory, in their order. It is only a version key (#324): four independent multiply-xor lanes (one serial chain runs at the
+// multiply latency, not at memory speed), mixed at the end.
+static std::uint64_t hash_blocks(const std::uint16_t *blocks, std::uint32_t n) {
     const std::uint8_t *m = memory();
-    std::uint64_t h = 0x84222325CBF29CE4ull;
-    pages.each([&](std::uint32_t p) {
-        h = mix(h, p);
-        const std::uint8_t *at = m + static_cast<std::size_t>(p) * 8192;
-        std::uint64_t l0 = 0x9E3779B97F4A7C15ull, l1 = 0xC2B2AE3D27D4EB4Full, l2 = 0x165667B19E3779F9ull, l3 = 0x85EBCA77C2B2AE63ull;
-        for (std::size_t i = 0; i < 8192; i += 32) {
+    std::uint64_t l0 = 0x9E3779B97F4A7C15ull, l1 = 0xC2B2AE3D27D4EB4Full, l2 = 0x165667B19E3779F9ull, l3 = 0x85EBCA77C2B2AE63ull;
+    for (std::uint32_t k = 0; k < n; ++k) {
+        const std::uint8_t *at = m + static_cast<std::size_t>(blocks[k]) * 256;
+        for (std::size_t i = 0; i < 256; i += 32) {
             std::uint64_t v[4];
             std::memcpy(v, at + i, 32);
             l0 = (l0 ^ v[0]) * 0x100000001B3ull;
@@ -43,9 +41,8 @@ std::uint64_t hash_pages(const PageSet &pages) {
             l2 ^= l2 >> 29;
             l3 ^= l3 >> 29;
         }
-        h = mix(mix(mix(mix(h, l0), l1), l2), l3);
-    });
-    return h;
+    }
+    return mix(mix(mix(mix(0x84222325CBF29CE4ull, l0), l1), l2), l3);
 }
 
 // The part of the texture the CLAMP modes can reach: the whole 2^TW x 2^TH, or the region (which may run past it).
@@ -158,33 +155,40 @@ std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint
     return pixels;
 }
 
-// The version of the contents of the pages a w x h texture level at (bp, bw, psm) reads (#80). It changes only when one of its pages is written, which the page serials say
-// without reading memory. Then: pages that only GS memory wrote (host uploads, local copies) get a content hash, so a texture uploaded again with the same bytes keeps its decode
-// (#50); pages a target owns get the newest serial, since their bytes are the GPU's (#81 samples them there). `drawn` says which.
-std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t w, std::uint32_t h, bool &drawn) {
+// The version of the texels a w x h texture level at (bp, bw, psm) has in GS memory (#80, #365): a hash of the blocks it reads, in the texture's order. A block holds its pixels the
+// same way wherever it is, so two levels of one format and size with equal versions decode to the same texels, at any base and width. GS memory is read only when a page of the level
+// took a write since the last look (its serial, or a write-back's stamp). By blocks, not pages: a race uploads the same textures over themselves every frame, several to a page, and
+// they read a fifth of their pages' bytes (sharing hashes between textures saves nothing more). That holds for any page, also one a target owns or GS memory owes bits to (#346):
+// the decode reads GS memory's bytes, and a write-back or a settled debt stamps the page.
+static std::uint64_t source_version(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t w, std::uint32_t h) {
     Draws &D = *g;
-    if (D.sources.size() > (1u << 16)) D.sources.clear();
-    const std::uint64_t key = mix(psm | (static_cast<std::uint64_t>(bp) << 8) | (static_cast<std::uint64_t>(bw) << 24), w | (static_cast<std::uint64_t>(h) << 16));
+    if (D.sources.size() > (1u << 16) || D.source_blocks.size() > (4u << 20)) D.sources.clear(), D.source_blocks.clear();
+    // The fields themselves, no hash of them: a collision would give another texture's blocks.
+    const std::uint64_t key = (psm & 63u) | (static_cast<std::uint64_t>(bp & 0x3FFFu) << 6) | (static_cast<std::uint64_t>(bw & 63u) << 20) | (static_cast<std::uint64_t>(w) << 26) |
+                              (static_cast<std::uint64_t>(h) << 42);
     auto [it, fresh] = D.sources.try_emplace(key);
     Draws::Source &s = it->second;
-    if (fresh) s.pages = hwpages::pages_exact(psm, bp, bw, 0, 0, w - 1, h - 1);
+    if (fresh) {
+        s.first = static_cast<std::uint32_t>(D.source_blocks.size());
+        std::uint32_t bkw, bkh;
+        hwpages::block_dims(psm, bkw, bkh);
+        for (std::uint32_t y = 0; y < h; y += bkh)
+            for (std::uint32_t x = 0; x < w; x += bkw) {
+                std::uint32_t a, bytes, bits;
+                pixel_bits(psm, bp, bw, x, y, a, bytes, bits);
+                const std::uint32_t block = (a >> 8) & 0x3FFFu;
+                D.source_blocks.push_back(static_cast<std::uint16_t>(block));
+                s.pages.set(block >> 5);
+            }
+        s.n = static_cast<std::uint32_t>(D.source_blocks.size()) - s.first;
+    }
     std::uint64_t newest = 0;
-    s.pages.each([&](std::uint32_t p) { newest = std::max(newest, D.serial[p]); });
+    s.pages.each([&](std::uint32_t p) { newest = std::max({newest, D.serial[p], D.written_back[p]}); });
     if (newest != s.seen) {
         s.seen = newest;
-        s.drawn = false;
-        // (#346) A page GS memory owes bits to is versioned by its serial too: its hash would not be its content's (settling it bumps the serial).
-        s.pages.each([&](std::uint32_t p) { s.drawn = s.drawn || D.owner[p] || D.owed_all.test(p); });
-        if (s.drawn) {
-            s.version = mix(0x5E41A1ull, newest);
-            ++D.totals.v_serials;
-        } else {
-            s.version = hash_pages(s.pages);
-            ++D.totals.v_hashes;
-            D.totals.v_hash_pages += s.pages.count();
-        }
+        s.version = hash_blocks(D.source_blocks.data() + s.first, s.n);
+        ++D.totals.v_hashes, D.totals.v_blocks += s.n;
     }
-    drawn = s.drawn;
     return s.version;
 }
 
@@ -227,7 +231,7 @@ const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t 
     return nullptr;
 }
 
-// The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by TEX0, TEXA, the CLUT and the contents of its pages.
+// The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by its format, size, TEXA, the CLUT and its texels in GS memory.
 // With mipmaps (c.mxl > 0) every level is decoded from its own place (MIPTBP1/2) into the texture's levels. Returns null when the texture could not be made.
 // `clut`: the 512 CLUT values to apply. `indices`: the CLUT indices instead, for a palette read on the GPU (#82; the key then has no CLUT). `upload` false keeps only the pixels
 // (the exact model's copy of a texture the GPU reads from the targets, decoded from the reference's GS memory and CLUT in checked runs only): no Metal texture.
@@ -240,13 +244,16 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     const std::uint32_t gen = !indices && upload ? auto_mip_levels(c) : 0u;  // #309: levels built from level 0 (c.mxl is 0 then)
     const std::uint32_t levels = src_levels + gen;
     const std::uint32_t w = texture_extent(c.tw, c.wms, c.minu, c.maxu), h = texture_extent(c.th, c.wmt, c.minv, c.maxv);
-    std::uint64_t key = mix(mix(c.tpsm | (static_cast<std::uint64_t>(c.tbp) << 8) | (static_cast<std::uint64_t>(c.tbw) << 24), w | (static_cast<std::uint64_t>(h) << 16)),
-                            c.ta0 | (c.aem ? 0x100u : 0u) | (static_cast<std::uint64_t>(c.ta1) << 9));
     const bool idx = indexed(c.tpsm);
-    if (indices || !upload) key = mix(key, (indices ? 0x1D1CE5ull : 0) | (upload ? 0 : 0x30DE1ull << 24));
-    if (idx) key = mix(key, c.csa & 15u);
+    // What the decode depends on besides the texels and the palette, field by field (#365). The base and width are not part of it: equal texels anywhere are one texture.
+    const std::uint32_t pal = !idx ? 0u : (indices ? c.csa : c.cpsm) & 15u;
+    std::uint64_t key = (c.tpsm & 63u) | (static_cast<std::uint64_t>(w) << 6) | (static_cast<std::uint64_t>(h) << 22) | (static_cast<std::uint64_t>(c.ta0 & 255u) << 38) |
+                        (static_cast<std::uint64_t>(c.ta1 & 255u) << 46) | (static_cast<std::uint64_t>(c.aem ? 1u : 0u) << 54) | (static_cast<std::uint64_t>(indices) << 55) |
+                        (static_cast<std::uint64_t>(!upload) << 56) | (static_cast<std::uint64_t>(pal) << 57);
+    // A replacement (#240) goes by TW and TH and may cover more than a CLAMP region reaches, so such a texture stays apart by its place.
+    if (D.replace && (w != 1u << c.tw || h != 1u << c.th))
+        key = mix(key, c.tbp | (static_cast<std::uint64_t>(c.tbw) << 14) | (static_cast<std::uint64_t>(c.tw) << 20) | (static_cast<std::uint64_t>(c.th) << 24));
     if (idx && !indices) {
-        key = mix(key, c.cpsm | (c.csa << 8));
         // The CLUT entries the texture reads, hashed again only when they differ from the last ones hashed for this CSA (a compare of 64 or 1024 bytes per draw).
         const bool eight = c.tpsm == PSMT8 || c.tpsm == PSMT8H;
         const std::uint32_t lo = eight ? 0u : (c.csa & 15u) * 16u, n = eight ? 256u : 16u;
@@ -261,16 +268,9 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     }
     const auto level_w = [&](std::uint32_t n) { return std::max(w >> n, 1u); };
     const auto level_h = [&](std::uint32_t n) { return std::max(h >> n, 1u); };
-    // The contents of each level's pages by their write serials: no hashing on a draw, only when GS memory wrote them since the last look (#80).
-    bool from_targets = false;
+    // The texels of each level by their version: no hashing on a draw, only when GS memory took a write there since the last look (#80).
     if (gen) key = mix(key, 0xA070C0ull + gen);
-    for (std::uint32_t n = 0; n < src_levels; ++n) {
-        if (n) key = mix(key, c.lvtbp[n] | (static_cast<std::uint64_t>(c.lvtbw[n]) << 16) | (static_cast<std::uint64_t>(n) << 24));
-        bool drawn = false;
-        key = mix(key, source_version(c.tpsm, c.lvtbp[n], c.lvtbw[n], level_w(n), level_h(n), drawn));
-        from_targets = from_targets || drawn;
-    }
-    D.totals.t_tex_from += from_targets;
+    for (std::uint32_t n = 0; n < src_levels; ++n) key = mix(key, source_version(c.tpsm, c.lvtbp[n], c.lvtbw[n], level_w(n), level_h(n)));
     auto it = D.textures.find(key);
     std::chrono::steady_clock::time_point tk1{};
     if (timed) {
