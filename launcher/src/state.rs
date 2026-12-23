@@ -29,6 +29,8 @@ pub enum Busy {
     /// Making the sharp fonts (#242) before the game opens.
     Fonts,
     Playing,
+    /// Installing a new version of the launcher (#383), which then opens again.
+    Updating,
 }
 
 #[derive(Clone, Debug)]
@@ -194,6 +196,11 @@ impl Backend {
             )
             .into()),
             Busy::Playing => Err(t("o jogo está aberto", "the game is open").into()),
+            Busy::Updating => Err(t(
+                "o launcher está sendo atualizado",
+                "the launcher is being updated",
+            )
+            .into()),
         }
     }
 
@@ -202,6 +209,11 @@ impl Backend {
         self.idle()?;
         self.busy = next;
         Ok(())
+    }
+
+    /// Nothing else starts while the launcher is replaced; [`Self::release`] ends it.
+    pub fn begin_update(&mut self) -> Result<(), String> {
+        self.claim(Busy::Updating)
     }
 
     pub fn release(&mut self) {

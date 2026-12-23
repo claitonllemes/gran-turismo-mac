@@ -1,6 +1,6 @@
 //! Home, Settings and the Settings sections that have their own file (Video, Controls, Memory
 //! card, Game, Support),
-//! plus the installation's details modal (`prepare`). Each has `render`, `on_enter` when it
+//! plus the installation's details modal (`prepare`) and the launcher's updates (`updates`). Each has `render`, `on_enter` when it
 //! opens and, if needed, the state in `State`.
 
 pub mod card;
@@ -12,4 +12,5 @@ pub mod home;
 pub mod prepare;
 pub mod settings;
 pub mod support;
+pub mod updates;
 pub mod video;

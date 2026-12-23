@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, FocusHandle, FontWeight,
     InteractiveElement, KeyDownEvent, MouseButton, ParentElement, PathBuilder, Rgba, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window, canvas, div, hsla, point, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::FluentBuilder,
     pulsating_between, px, relative, rgb,
 };
 use gpui_component::Disableable;
@@ -515,29 +515,7 @@ pub fn render(
         modal = modal.track_focus(focus);
     }
 
-    // Over the overlay's blur nothing is added, the blur alone; drawn in the launcher's own
-    // window, where nothing blurs, a dim sets the modal apart.
-    let backdrop = if this.overlay.shows_dialog() {
-        hsla(0., 0., 0., 0.)
-    } else {
-        hsla(0., 0., 0.08, 0.28)
-    };
-    Some(any(div()
-        .id("install-backdrop")
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(backdrop)
-        .occlude()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| close(this, cx)),
-        )
-        .child(modal)))
+    Some(crate::overlay::backdrop(this, any(modal), close, cx))
 }
 
 /// Each step's mark: an empty ring to come; while it runs, the ring fills clockwise in ink with

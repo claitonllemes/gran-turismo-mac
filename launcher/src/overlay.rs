@@ -1,4 +1,4 @@
-//! The installation's dialog in a window of its own over the launcher, so macOS blurs the real
+//! A dialog (the installation's, or What's new) in a window of its own over the launcher, so macOS blurs the real
 //! screen behind it. GPUI draws a window into one Metal layer and cannot blur what is under an
 //! element, but a window whose background is [`WindowBackgroundAppearance::Blurred`] gets an
 //! `NSVisualEffectView` that blurs whatever is behind the window: here, the launcher itself.
@@ -16,8 +16,9 @@
 //! drawn inside the launcher's window, over a plain dim.
 
 use gpui::{
-    AnyWindowHandle, AppContext, Context, InteractiveElement, MouseButton, ParentElement, Styled,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, px,
+    AnyWindowHandle, AppContext, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, div, px,
 };
 use gpui_component::Root;
 use objc2::msg_send;
@@ -94,7 +95,11 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
     state.pending = true;
     let main = window.window_handle();
     let bounds = window.bounds();
-    let focus = this.prepare_screen.focus();
+    let focus = if this.updates.open {
+        this.updates.focus()
+    } else {
+        this.prepare_screen.focus()
+    };
     cx.spawn(async move |this, cx| {
         let Some(launcher) = this.upgrade() else {
             return;
@@ -166,7 +171,7 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                 main_ns,
             });
             // Closed while it was opening.
-            if !this.prepare_screen.open {
+            if !this.prepare_screen.open && !this.updates.open {
                 hide(this, cx);
             }
             cx.notify();
@@ -213,6 +218,39 @@ pub fn render(this: &Launcher, dialog: Option<gpui::AnyElement>) -> gpui::Div {
                 }
             }),
     )
+}
+
+/// What a dialog sits on, over the whole window: a click on it closes the dialog. Over the
+/// overlay's blur nothing is added, the blur alone; drawn in the launcher's own window, where
+/// nothing blurs, a dim sets the dialog apart.
+pub fn backdrop(
+    this: &Launcher,
+    dialog: gpui::AnyElement,
+    close: fn(&mut Launcher, &mut Context<Launcher>),
+    cx: &mut Context<Launcher>,
+) -> gpui::AnyElement {
+    let dim = if this.overlay.shows_dialog() {
+        0.
+    } else {
+        0.28
+    };
+    div()
+        .id("dialog-backdrop")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::hsla(0., 0., 0.08, dim))
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| close(this, cx)),
+        )
+        .child(dialog)
+        .into_any_element()
 }
 
 /// The `NSWindow` of a GPUI window, through its view.

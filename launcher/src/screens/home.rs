@@ -133,6 +133,11 @@ fn stage(this: &Launcher) -> Stage {
             }),
             tone: Tone::Info,
         },
+        Busy::Updating => Stage {
+            title: t("Atualizando o launcher", "Updating the launcher"),
+            detail: super::updates::step(this),
+            tone: Tone::Info,
+        },
         // No disc yet is the same as never installed: Install starts by asking for the ISO.
         Busy::Idle if s.disc.is_none() => Stage {
             title: t("Não instalado", "Not installed"),
@@ -425,6 +430,9 @@ pub fn render(
         .min_w_0()
         .child(headline)
         .children(session.map(|session| small(p, session).pl(px(18.))))
+        .when(busy == Busy::Idle, |state| {
+            state.children(super::updates::home_line(this, p, cx))
+        })
         .when(busy == Busy::Preparing, |state| {
             let (step, _) = install_progress(this);
             let elapsed = this

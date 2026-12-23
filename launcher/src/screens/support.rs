@@ -1,5 +1,5 @@
 //! The Support section of Settings: only foldable panels, like Video's. Logs (export them for a
-//! problem report) come first; then the tools the installation needs, folded while they are all
+//! problem report) come first; then the launcher's updates (`screens/updates.rs`); then the tools the installation needs, folded while they are all
 //! there and open on their own when one is missing; then clearing the logs or every file the
 //! launcher keeps in Advanced; last, Credits: who develops the app and its repository.
 
@@ -19,15 +19,17 @@ use crate::art::Icon;
 use crate::state::Busy;
 use crate::theme::Palette;
 use crate::ui::{self, any, muted, small};
+use crate::updates::REPOSITORY;
 
 /// Who develops the app.
 const DEVELOPER: &str = "Claiton Lemes";
-/// The project's page, opened in the browser.
-const REPOSITORY: &str = "https://github.com/claitonllemes/gran-turismo-mac";
 
 pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<AnyElement> {
-    let mut out = vec![logs(this, p, cx)];
-    // A missing tool stops the installation: it shows open, right under the logs.
+    let mut out = vec![
+        logs(this, p, cx),
+        super::updates::panel(this, p, panels, 1, cx),
+    ];
+    // A missing tool stops the installation: it shows open.
     if this.status.tools.ready() {
         out.push(tools_fold(this, p, cx));
     } else {
@@ -42,6 +44,7 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
 fn panels(this: &mut Launcher) -> Vec<&mut Fold> {
     vec![
         &mut this.support_logs,
+        &mut this.support_updates,
         &mut this.support_tools,
         &mut this.support_advanced,
         &mut this.support_credits,
@@ -178,7 +181,7 @@ fn tools_fold(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyEl
         t("Tudo instalado", "All installed").to_string(),
         &this.support_tools,
         panels,
-        1,
+        2,
         rows,
         cx,
     )
@@ -365,7 +368,7 @@ fn advanced(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         t("Limpar logs, apagar dados", "Clear logs, delete data").to_string(),
         &this.support_advanced,
         panels,
-        2,
+        3,
         rows,
         cx,
     )
@@ -405,7 +408,7 @@ fn credits(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyEleme
         tr!("Desenvolvido por {DEVELOPER}", "Developed by {DEVELOPER}"),
         &this.support_credits,
         panels,
-        3,
+        4,
         rows,
         cx,
     )

@@ -71,6 +71,8 @@ pub struct Launcher {
     pub controls_keyboard: screens::settings::Fold,
     pub card: screens::card::State,
     pub slideshow: screens::home::Slideshow,
+    /// The newer release found on GitHub, What's new and the installation of it (#383).
+    pub updates: screens::updates::State,
     /// The open section of Settings.
     pub settings_tab: screens::settings::Tab,
     /// When the Settings sidebar last collapsed or expanded: it eases for a moment after.
@@ -100,6 +102,7 @@ pub struct Launcher {
     /// all folded at start.
     pub support_logs: screens::settings::Fold,
     pub support_tools: screens::settings::Fold,
+    pub support_updates: screens::settings::Fold,
     pub support_advanced: screens::settings::Fold,
     pub support_credits: screens::settings::Fold,
     /// Grows with each status check; only the latest check's result is kept.
@@ -172,6 +175,12 @@ impl Launcher {
             }
         })
         .detach();
+        if crate::updates::checks_at_start() {
+            // After the launcher exists: the check answers into it.
+            cx.defer(|cx| {
+                with_launcher(cx, |this, cx| screens::updates::check(this, false, cx));
+            });
+        }
         let backend = Backend::new();
         // The first check runs before the window shows, so Home never draws an empty state.
         let status = crate::state::status(&backend.status_inputs());
@@ -192,6 +201,7 @@ impl Launcher {
             controls_keyboard: screens::settings::Fold::new(false),
             card: Default::default(),
             slideshow: Default::default(),
+            updates: Default::default(),
             settings_tab: Default::default(),
             sidebar_moved: None,
             video_quality: screens::settings::Fold::new(false),
@@ -209,6 +219,7 @@ impl Launcher {
             game_manage: None,
             support_logs: screens::settings::Fold::new(false),
             support_tools: screens::settings::Fold::new(false),
+            support_updates: screens::settings::Fold::new(false),
             support_advanced: screens::settings::Fold::new(false),
             support_credits: screens::settings::Fold::new(false),
             status_generation: 0,
@@ -245,6 +256,15 @@ impl Launcher {
         if self.prepare_screen.open {
             if nav == Nav::Back {
                 screens::prepare::close(self, cx);
+            }
+            return None;
+        }
+        // What's new sits there too: A installs, B closes.
+        if self.updates.open {
+            match nav {
+                Nav::Back => screens::updates::close(self, cx),
+                Nav::Accept(true) => screens::updates::install(self, cx),
+                _ => {}
             }
             return None;
         }
@@ -809,6 +829,17 @@ impl Launcher {
         cx.notify();
     }
 
+    /// The open dialog: the installation's details or What's new.
+    fn dialog(
+        &mut self,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        screens::prepare::render(self, p, window, cx)
+            .or_else(|| screens::updates::render(self, p, window, cx))
+    }
+
     fn body(
         &mut self,
         p: &Palette,
@@ -897,7 +928,7 @@ impl Render for Launcher {
         let banners: Vec<gpui::Stateful<gpui::Div>> = error.into_iter().chain(notice).collect();
         // The overlay's window draws only the installation's modal, over the blur.
         if self.overlay.is(window) {
-            let dialog = screens::prepare::render(self, &p, window, cx);
+            let dialog = self.dialog(&p, window, cx);
             return crate::overlay::render(self, dialog)
                 .text_color(p.text)
                 .text_size(px(14.));
@@ -934,7 +965,7 @@ impl Render for Launcher {
         let details = if self.overlay.shows_dialog() {
             None
         } else {
-            screens::prepare::render(self, &p, window, cx)
+            self.dialog(&p, window, cx)
         };
         if self.screen == Screen::Home {
             return root

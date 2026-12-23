@@ -227,6 +227,10 @@ fn status(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElemen
                 .into(),
             ),
         ),
+        Busy::Updating => (
+            t("Atualizando o launcher", "Updating the launcher").into(),
+            Some(super::updates::step(this)),
+        ),
         Busy::Idle if s.disc.is_none() => (
             t("Não instalado", "Not installed").into(),
             Some(

@@ -18,6 +18,7 @@ mod state;
 mod theme;
 mod tools;
 mod ui;
+mod updates;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,

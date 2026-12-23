@@ -155,6 +155,12 @@ cannot see the unbundled binary; wrapping it in a temporary `.app` with its own 
 `build/package/Gran Turismo 4.app` can be an old package with its own kit: opening it prepares the install again with
 old code (it undid #247 once). Open the launcher with `cd launcher && cargo run`.
 
+To try an update without publishing one (#383), a debug build reads the releases from `GT4_UPDATE_FEED`: a `file://` or
+`http://` address of a JSON shaped like GitHub's `releases` answer, whose DMG may be local too. *Update* needs an app to
+replace, so put the debug binary and `build/package/kit` in a throwaway `.app` with an `Info.plist` and sign it with
+`codesign -s -`. The launcher that opens after the swap comes from `open`, with the real `HOME`: give the fake new
+version a script as its executable, not the launcher.
+
 ## Finding values in the game's code
 
 - A runtime value: `PS2_DUMP` and a RAM scan, then `PS2_WATCH=<hex addr>,<hex len>`; inside callees `pc` is stale,
