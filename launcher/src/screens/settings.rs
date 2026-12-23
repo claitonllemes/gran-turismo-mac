@@ -23,6 +23,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui::Anchor;
 use prep::i18n::t;
 use prep::kit::Engine;
+use prep::tr;
 
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
@@ -359,11 +360,16 @@ pub fn toolbar(
     vec![any(toggle), any(breadcrumb)]
 }
 
+/// Who develops the app, as About shows it.
+const DEVELOPER: &str = "Claiton Lemes";
+/// The project's page, which About opens in the browser.
+const REPOSITORY: &str = "https://github.com/claitonllemes/gran-turismo-mac";
+
 /// The foot of the sidebar: an (i) in the icons' column and, open, the version and build beside
 /// it, faint; it grows with the panel like the rows above (`k` and `inner` as in [`item`]).
 /// Clicked it opens a popover above it with the app, its version and build, the DEV badge for a repository engine,
-/// the full versions (the commit, the build the game was installed with) and a button that
-/// copies them for a problem report.
+/// who develops it, the full versions (the commit, the build the game was installed with), a button that
+/// copies them for a problem report and one that opens the repository in the browser.
 fn about(
     this: &Launcher,
     p: &Palette,
@@ -444,6 +450,10 @@ fn about(
                         .child(t("Gran Turismo 4 para macOS", "Gran Turismo 4 for macOS")),
                 )
                 .child(version_row(p, short.clone(), dev))
+                .child(small(
+                    p,
+                    tr!("Desenvolvido por {DEVELOPER}", "Developed by {DEVELOPER}"),
+                ))
                 .child(
                     div()
                         .flex()
@@ -459,21 +469,37 @@ fn about(
                         .children(lines.clone()),
                 )
                 .child(
-                    // A row, so the button is only as wide as its label.
-                    div().flex().flex_row().mt(px(8.)).child(
-                        ui::button("settings-about-copy", t("Copiar", "Copy")).on_click(
-                            move |_, window, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                let _ = launcher.update(cx, |this, cx| {
-                                    this.show_notice(
-                                        t("Versões copiadas.", "Versions copied."),
-                                        cx,
-                                    );
-                                });
-                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            },
+                    // A row, so each button is only as wide as its label.
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.))
+                        .mt(px(8.))
+                        .child(
+                            ui::button("settings-about-copy", t("Copiar", "Copy")).on_click(
+                                move |_, window, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copied.clone(),
+                                    ));
+                                    let _ = launcher.update(cx, |this, cx| {
+                                        this.show_notice(
+                                            t("Versões copiadas.", "Versions copied."),
+                                            cx,
+                                        );
+                                    });
+                                    let _ =
+                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                },
+                            ),
+                        )
+                        .child(
+                            ui::button(
+                                "settings-about-repository",
+                                t("Repositório no GitHub", "GitHub Repository"),
+                            )
+                            .tooltip(REPOSITORY)
+                            .on_click(|_, _, cx| cx.open_url(REPOSITORY)),
                         ),
-                    ),
                 )
         }))
 }
