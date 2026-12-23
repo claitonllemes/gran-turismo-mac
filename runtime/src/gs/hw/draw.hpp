@@ -182,8 +182,8 @@ void waits_report();
 struct CbTotals {
     std::uint64_t n = 0;
     double queue_ms = 0, sched_ms = 0, run_ms = 0, callback_ms = 0, queue_max_ms = 0, callback_max_ms = 0;
-    std::uint32_t targets = 0;
-    double alloc_mb = 0;
+    std::uint32_t targets = 0, textures = 0;  // `textures`, `texture_mb`: the texture cache (#366)
+    double alloc_mb = 0, texture_mb = 0;
 };
 CbTotals cb_totals();
 

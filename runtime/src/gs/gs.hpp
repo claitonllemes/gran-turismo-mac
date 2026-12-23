@@ -156,7 +156,8 @@ struct RenderProfile {
     // completion handler (callback), running totals in ms over cb_n buffers; the two maxima are those since the last call; the state that could pile up.
     std::uint64_t cb_n = 0;
     double cb_queue = 0, cb_sched = 0, cb_run = 0, cb_callback = 0, cb_queue_max = 0, cb_callback_max = 0, alloc_mb = 0;
-    std::uint32_t targets = 0;
+    std::uint32_t targets = 0, textures = 0;  // `textures`, `texture_mb`: the texture cache (#366)
+    double texture_mb = 0;
     // Always on (#355), running totals: the GPU's own time in the GS work and in the window side (ms), and the render thread's waits on the GPU that blocked, by class
     // (write-back, settle, download, semaphore: meters::Wait). Then the render thread's longest message since the last call, and its type.
     double gpu_gs = 0, gpu_window = 0, wait_ms[4] = {};

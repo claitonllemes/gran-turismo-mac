@@ -28,7 +28,10 @@ Loaded when working in `runtime/src/gs/hw/` (epic #63). Rules only. How each par
   `def_w` / `def_r` / `def_cw` with `rect_hits` / `rect_mark`, never a `BlockSet` per draw; counters use integer keys.
 - The CPU rasteriser is out of game runs: CPU work that reads GS memory writes back what it needs first (`Back::Read`).
   A new reader of GS memory also settles the debts on what it reads (`settle_owed*`, #346).
-- A texture is made once per key and never written again; texture keys use page versions, never a per-draw hash.
+- A texture is made once per key and never written again; texture keys use page versions, never a per-draw hash. A
+  `TexEntry *` is good only within its draw: `evict_textures` frees old ones at vblank (#366).
+- **Nothing stays autoreleased** (#366): the render thread has no pool around it. A function returning a Metal object is
+  `NS_RETURNS_RETAINED`; descriptors and encoders made outside a pool get an `@autoreleasepool`.
 - A state save writes every page back first, so a state is 1x GS memory and loads at any scale and renderer.
 - Overlapping two-variant (AFAIL) primitives stay pass then fail per primitive; only primitives sharing no sample pair.
 - GT4-specific shortcuts (colour-tile loop, Z-less ZBUF decode) must prove themselves against raster.cpp's rules.

@@ -283,6 +283,12 @@ Measuring traps:
   the prize-car screens decoded a 640x446 background each frame because five of its pages are owed. A texture is made
   once per key and never written again; its uploads go to a command buffer of their own committed ahead of the frame's
   (#95, `upload_enc`).
+- The cache is bounded by last use (#366, `evict_textures`): over 128 MB as Metal allocates them (about twice the
+  texels' bytes, as most are small), the textures no draw used for 600 vblanks go at vblank, oldest first, 16 a frame
+  at most. A lap of New York makes ~4400 textures (128 MB); any ten seconds of 30 minutes there and in Tokyo used 7 to
+  55 MB of them. A texture that comes back costs one decode and is the same texture, because its key is its content.
+  Over 512 MB the whole cache still goes at once, as a last resort; the exit line `[hw] texture cache (#366)` counts
+  evictions and full clears.
 - A CLUT load keeps each entry's GS address in the target that owns it (`Draws::clut`) and the shader reads it there;
   `before_write` snapshots live entries (512x1) only when that target is about to be drawn over. In a race nearly every
   load is CSM1 CT32 from pages GS memory has: 64 or 1024 bytes in a row, copied into `clut_values` with NEON and no
@@ -347,6 +353,12 @@ Measuring traps:
   car entry; one commit per frame settles 40-50 % higher with 16-20 % idle and the render thread no slower. The knob
   stays for headless runs, where emulation and encode share one thread and `PS2_HW_EARLY=40` is ~2.5 ms a frame faster. CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
   (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
+- Nothing may be left autoreleased (#366): neither the render thread's loop nor a headless run has a pool around it, so
+  such an object lives to the end of the run (~8 encoders a frame did, 100 KB of RAM per second). Functions that return
+  a Metal object are `NS_RETURNS_RETAINED`, and a descriptor or encoder made outside a pool gets an `@autoreleasepool`.
+  Check with two `heap -s <pid>` a minute apart: only the textures' classes may grow.
+- The per-frame records (`frame_recs`, `gpu_iv`) are kept only for a report that reads them: a replay, or a game run
+  with `PS2_HW_ETIME`, `PS2_HW_WAITS` or `PS2_HW_BATCHES` (`Draws::records`, #366).
 - Two queues, no order between them (#371): draws run on the GS frames' queue (#345), the read-out (window and dumps) on
   the window passes', and Metal did not order a texture's write on one before its read on the other (hold the draws back
   20 ms: a wholly magenta first frame, then pictures one frame old). Each frame command buffer signals `drawn_event`;

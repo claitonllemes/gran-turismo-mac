@@ -35,6 +35,7 @@ RenderProfile render_profile() {
         const hwdraw::CbTotals c = hwdraw::cb_totals();
         p.cb_n = c.n, p.cb_queue = c.queue_ms, p.cb_sched = c.sched_ms, p.cb_run = c.run_ms, p.cb_callback = c.callback_ms;
         p.cb_queue_max = c.queue_max_ms, p.cb_callback_max = c.callback_max_ms, p.targets = c.targets, p.alloc_mb = c.alloc_mb;
+        p.textures = c.textures, p.texture_mb = c.texture_mb;
         const hwmetal::GpuTotals t = hwmetal::gpu_totals();
         p.gpu_gs = t.gs, p.gpu_window = t.window;
         static_assert(std::size(p.wait_ms) == meters::kWaits);

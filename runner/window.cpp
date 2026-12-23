@@ -539,11 +539,16 @@ double process_cpu_seconds() {
     return static_cast<double>(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + static_cast<double>(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
 }
 
-double resident_mb() {
-    mach_task_basic_info_data_t task{};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&task), &count) != KERN_SUCCESS) return 0.0;
-    return static_cast<double>(task.resident_size) / (1024.0 * 1024.0);
+// The process's memory in MB: `resident`, and `footprint`, what Activity Monitor shows and the system limits (compressed pages and most GPU memory count in it, clean file pages do not).
+struct MemoryMb {
+    double resident = 0, footprint = 0;
+};
+
+MemoryMb memory_mb() {
+    task_vm_info_data_t task{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&task), &count) != KERN_SUCCESS) return {};
+    return {static_cast<double>(task.resident_size) / (1024.0 * 1024.0), static_cast<double>(task.phys_footprint) / (1024.0 * 1024.0)};
 }
 
 // Running totals the speed line turns into per-second rates.
@@ -583,6 +588,7 @@ void show_speed() {
     const double queued = queued_bytes / static_cast<double>(kAudioBytesPerMs);
     const double queued_min = std::min(g_audio_min_bytes.exchange(UINT32_MAX, std::memory_order_relaxed), queued_bytes) / static_cast<double>(kAudioBytesPerMs);
     static std::uint64_t empty_before = 0;
+    const MemoryMb memory = memory_mb();
     const std::uint64_t empty_now = g_audio_empty.load(std::memory_order_relaxed);
     char title[1536];
     int used = std::snprintf(title, sizeof title, "Gran Turismo 4  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% [present %.0f pace %.0f fence %.0f download %.0f ring %.0f",
@@ -593,9 +599,9 @@ void show_speed() {
         if (used > 0 && static_cast<std::size_t>(used) < sizeof title) used += std::snprintf(title + used, sizeof title - used, format, args...);
     };
     if (w1.state_ms > w0.state_ms) append(" state %.0f", pct(w0.state_ms, w1.state_ms));
-    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB  audio %.0f ms (min %.0f empty %llu)", pct(before.vu, after.vu),
-           pct(before.gs, after.gs), rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), resident_mb(),
-           queued, queued_min, static_cast<unsigned long long>(empty_now - empty_before));
+    append("]  vu %.0f%%  gs %.0f%%  downloads %.0f/s hit %.0f/s readback %.0f/s  RAM %.0f MB footprint %.0f MB  audio %.0f ms (min %.0f empty %llu)", pct(before.vu, after.vu),
+           pct(before.gs, after.gs), rate(w0.download_misses, w1.download_misses), rate(w0.download_hits, w1.download_hits), rate(w0.readbacks, w1.readbacks), memory.resident,
+           memory.footprint, queued, queued_min, static_cast<unsigned long long>(empty_now - empty_before));
     empty_before = empty_now;
     if (after.interpreted > before.interpreted) append("  vu1 interpreted %.0f/s", rate(before.interpreted, after.interpreted));
     append("  clock %s", g_tick_locked.load(std::memory_order_relaxed) ? "display" : "audio");
@@ -637,9 +643,9 @@ void show_speed() {
     if (after.render.cb_n > before.render.cb_n) {
         const ps2::RenderProfile &r0 = before.render, &r1 = after.render;
         const double per = 1.0 / static_cast<double>(r1.cb_n - r0.cb_n);
-        append("  cb ms: queue %.1f (max %.1f) sched %.1f run %.1f callback %.1f (max %.1f) | targets %u gpu mem %.0f MB", (r1.cb_queue - r0.cb_queue) * per, r1.cb_queue_max,
-               (r1.cb_sched - r0.cb_sched) * per, (r1.cb_run - r0.cb_run) * per, (r1.cb_callback - r0.cb_callback) * per, r1.cb_callback_max, static_cast<unsigned>(r1.targets),
-               r1.alloc_mb);
+        append("  cb ms: queue %.1f (max %.1f) sched %.1f run %.1f callback %.1f (max %.1f) | targets %u textures %u %.0f MB gpu mem %.0f MB", (r1.cb_queue - r0.cb_queue) * per,
+               r1.cb_queue_max, (r1.cb_sched - r0.cb_sched) * per, (r1.cb_run - r0.cb_run) * per, (r1.cb_callback - r0.cb_callback) * per, r1.cb_callback_max,
+               static_cast<unsigned>(r1.targets), static_cast<unsigned>(r1.textures), r1.texture_mb, r1.alloc_mb);
     }
     // The display link's pacing over this second (#61): the interval between presented frames, in ms, and the ticks that repeated a picture or lost one.
     {

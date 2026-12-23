@@ -460,7 +460,8 @@ struct Totals {
     };
     std::vector<TexFrame> tex_frames;
     std::uint64_t repl_hashed = 0, repl_matched = 0, repl_draws = 0;  // #240: textures whose region was hashed, those that matched an entry, draws that read a replacement
-    std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, z_interp = 0, z_uv = 0, interp_edge = 0;
+    std::uint64_t tex_hits = 0, tex_misses = 0, tex_decode_us = 0, feedback = 0, uv_edge = 0, tex_bytes_max = 0, tex_evicted = 0, tex_clears = 0, z_interp = 0, z_uv = 0,
+                  interp_edge = 0;
     std::uint64_t by_tpsm[64] = {};  // by TEX0.PSM (6 bits)
     std::uint64_t f_abe = 0, f_pabe = 0, f_fog = 0, f_ate = 0, f_afail = 0, f_date = 0, f_mask = 0, f_z = 0, f_z32 = 0, f_zlt = 0, f_ct16 = 0, f_ct24 = 0, f_fba = 0, f_noclamp = 0,
                   f_scanmsk = 0, f_flat = 0;
@@ -644,8 +645,13 @@ struct Draws {
         std::uint32_t gen = 0;  // #309: levels below the base the runtime built from it (PS2_HW_AUTOMIP); 0 for a texture with the game's own levels
         id<MTLTexture> hview = nil;  // #320: with PS2_HW_AUTOMIP_HW, `tex` as RGBA8Unorm for the hardware sampler (generated levels only)
         const hwreplace::Replacement *repl = nullptr;  // #240: the replacement whose keys this texture has; drawn with it (kTsrc 5) once its file is loaded
+        std::uint64_t key = 0, used = 0;  // #366: its key in `textures`, the frame_no of its last draw
+        std::size_t bytes = 0;  // what Metal allocated for it
+        TexEntry *older = nullptr, *newer = nullptr;  // its neighbours by last use
     };
     std::unordered_map<std::uint64_t, TexEntry> textures;
+    // (#366) The entries with a Metal texture as a list by last use, linked through the entries (a map's nodes do not move), and their bytes: evict_textures drops from the oldest end.
+    TexEntry *tex_oldest = nullptr, *tex_newest = nullptr;
     std::size_t texture_bytes = 0;
     id<MTLTexture> dummy_tex = nil, dummy_h = nil;
     id<MTLSamplerState> hw_sampler[2] = {nil, nil};  // #320: REPEAT and CLAMP, trilinear, anisotropy PS2_HW_AUTOMIP taps
@@ -873,6 +879,7 @@ struct Draws {
         {};  // draw passes ended by: another colour target, a depth attachment change, a blit (upload, region copy, clear copy), another pass (snapshot, page kinds), a submit
     const char *blit_why = "blit";
     std::vector<FrameRec> frame_recs;
+    bool records = false;  // (#366) keep frame_recs and gpu_iv: a replay, or a game run with an exit report that reads them. They grow for as long as the run lasts.
     // The pending batch (#91): consecutive primitives with the same state are one draw call. Everything else that records GPU work flushes it first (`flush_batch`).
     struct Batch {
         id<MTLTexture> color = nil, depth = nil, zsrc = nil, tex = nil, htex = nil;  // htex: the texture's hardware-sampler view (#320)
@@ -1052,9 +1059,8 @@ struct Draws {
     std::map<std::string, std::uint64_t> flushes;
     std::vector<std::uint32_t> pair_ends;  // record_batch's groups of a two-variant batch (#237), kept to reuse its storage
     std::mutex rec_mutex;
-    std::unordered_map<std::uint64_t, double> gpu_by_frame;  // written by completion handlers
     std::unordered_map<std::uint64_t, std::vector<std::pair<double, double>>>
-        gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame; the frame's GPU time is their union
+        gpu_iv;  // (#95) GPUStartTime / GPUEndTime of each command buffer of a frame, written by completion handlers; the frame's GPU time is their union
     bool async_failed = false;
 };
 
@@ -1101,6 +1107,9 @@ void each_target(F f) {
 enum class Back { Download, State, Compare, Read };
 
 inline std::atomic<std::uint64_t> g_readbacks{0};
+// The texture cache (#366), set at each vblank for the speed line.
+inline std::atomic<std::uint32_t> g_tex_count{0};
+inline std::atomic<std::uint64_t> g_tex_bytes{0};
 
 // kTsrc 5 (#240): a replacement read over its region, the texture decoded from GS memory elsewhere. It reads no target.
 constexpr std::uint32_t kTsrcReplace = 5;
@@ -1173,26 +1182,29 @@ struct TexDump {
 };
 
 // Defined in draw_frame.mm.
-id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes);
+// (#366) NS_RETURNS_RETAINED on what returns a Metal object: the caller owns the reference and lets it go. Without it the object may be returned autoreleased, and neither the render
+// thread's loop nor a headless run has a pool around it, so it would live to the end of the run: about 8 encoders a frame did, 160 bytes each. The same goes for a descriptor or an
+// encoder made outside a pool: give it an @autoreleasepool of its own.
+id<MTLBuffer> scratch(__strong id<MTLBuffer> &buf, std::size_t bytes) NS_RETURNS_RETAINED;
 void add_wait(double ms);
 // Blocks until `cb` is done, charged to `what` in the speed line (`why` names it in PS2_HW_ETIME's report); no clock is read when it already is. Returns the ms blocked.
 double block_on(id<MTLCommandBuffer> cb, meters::Wait what, const char *why);
 void submit(bool wait_done);
 void wrote(id<MTLTexture> tex);
 Staged stage_alloc(std::size_t bytes, bool flush = true);
-id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit");
-id<MTLBlitCommandEncoder> upload_enc();
-id<MTLComputeCommandEncoder> comp_enc();
-id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label);
-id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth);
-id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why);
+id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") NS_RETURNS_RETAINED;
+id<MTLBlitCommandEncoder> upload_enc() NS_RETURNS_RETAINED;
+id<MTLComputeCommandEncoder> comp_enc() NS_RETURNS_RETAINED;
+id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) NS_RETURNS_RETAINED;
+id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> depth) NS_RETURNS_RETAINED;
+id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why) NS_RETURNS_RETAINED;
 void wait(id<MTLCommandBuffer> cb, meters::Wait what, const char *why);
 
 // Defined in draw_targets.mm.
 std::uint32_t scaled(std::uint32_t n, double s);
 Target &target_for(std::unordered_map<std::uint64_t, Target> &map, std::uint64_t key, MTLPixelFormat format, bool depth, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm,
                    std::uint32_t rows, bool z32);
-id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write);
+id<MTLDepthStencilState> depth_state(MTLCompareFunction fn, bool write) NS_RETURNS_RETAINED;
 void eager_copies();
 void bump(const PageSet &pages);
 void checkpoint();
@@ -1256,6 +1268,7 @@ std::uint32_t automip_option();
 // #320: with PS2_HW_AUTOMIP, a generated chain is sampled by the hardware sampler (trilinear, anisotropic) where its wrap is plain REPEAT or CLAMP; PS2_HW_AUTOMIP_HW=0 keeps the manual taps.
 bool automip_hw();
 Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t *clut, bool indices = false, bool upload = true);
+void evict_textures();
 bool checked_run();
 std::uint32_t pixel_address(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
 void seed(Target &t, const PageSet &pages, bool clut);
@@ -1292,7 +1305,7 @@ int debug_view();
 PipeKey uber_key(int kind);
 id<MTLRenderPipelineState> make_pipeline(const PipeKey &k, double *ms, bool *hit);
 Draws::Seen &note_key(const PipeKey &k);
-id<MTLRenderPipelineState> specialised(Draws::Seen &s, bool block);
+id<MTLRenderPipelineState> specialised(Draws::Seen &s, bool block) NS_RETURNS_RETAINED;
 void prebuild();
 
 // Defined in draw_accum.mm. Skip: a primitive of a render the group does not draw. An averaging sprite's read is left in Accum::cdx, cdy.

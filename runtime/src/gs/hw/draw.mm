@@ -345,6 +345,7 @@ bool start(const Options &o) {
         g = d;
         g_on = true;
         d->prim_hooks = texdump() || o.check_targets;
+        d->records = !o.keys || d->et.on || g_trace_waits || g_batch_census;  // (Options::keys: a game, not a replay)
         d->clut_kept_here = o.keys && o.cpu_off && !o.check && !d->prim_hooks;  // (Options::keys: a game, not a replay; the texture dump reads State::clut)
         // The ubershaders are minutes of compile on a cold cache (#120): written now, so a game closed or killed
         // before its end still keeps them, and the next launch makes them from the archive. No build is in flight yet (prebuild starts below).
@@ -900,6 +901,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     settle("vblank");
     g->atlas.tid = 0, g->atlas.target = nullptr, g->atlas.slot_valid = false;  // the targets may be dropped below: the next frame's loop starts over
     submit(false);
+    evict_textures();
     settle_owed_done();  // (#346) debts whose copy is done (none waited for)
     if (g_trace_waits) g_wait_per_frame.push_back({g_wait_frame_ms, g_wait_frame_n}), g_wait_frame_ms = 0, g_wait_frame_n = 0;
     g->cur.no = g->frame_no++;
@@ -915,7 +917,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
         g->cur.alloc_mb = static_cast<double>(g->device.currentAllocatedSize) / (1024.0 * 1024.0);
         g->cur.targets = static_cast<std::uint32_t>(g->colors.size() + g->depths.size());
     }
-    if (g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
+    if (g->records && g->frame_recs.size() < 200000 && (g->cur.draws || g->cur.cbs)) g->frame_recs.push_back(g->cur);
     g->cur = {};
     checkpoint();
     if (g->options.check_targets) g->event = "vblank";

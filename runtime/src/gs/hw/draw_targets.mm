@@ -9,28 +9,32 @@ std::uint32_t scaled(std::uint32_t n, double s) { return std::max<std::uint32_t>
 
 // A render target at the scale, private and without ShaderWrite or PixelFormatView: the GPU keeps it
 // compressed. Cleared when made; a larger one copies the old contents.
-id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_t h1, id<MTLTexture> old, std::uint32_t old_w1, std::uint32_t old_h1, bool z32) {
+NS_RETURNS_RETAINED id<MTLTexture> make_target(MTLPixelFormat format, std::uint32_t w1, std::uint32_t h1, id<MTLTexture> old, std::uint32_t old_w1, std::uint32_t old_h1,
+                                               bool z32) {
     if (old) settle("grow");  // work waiting for the old texture is recorded before its contents are copied
-    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y)
-                                                                             mipmapped:false];
-    // Colour and depth targets are also read by a shader: presenting reads the picture out of them (#87), textures and CLUTs are read from them (#81, #82). ShaderRead keeps the
-    // lossless compression; ShaderWrite would not.
-    d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
-    d.storageMode = MTLStorageModePrivate;
-    id<MTLTexture> t = [g->device newTextureWithDescriptor:d];
-    MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
-    if (format == MTLPixelFormatDepth32Float) {
-        p.depthAttachment.texture = t;
-        p.depthAttachment.loadAction = MTLLoadActionClear;
-        p.depthAttachment.clearDepth = 0.0;
-        p.depthAttachment.storeAction = MTLStoreActionStore;
-    } else {
-        p.colorAttachments[0].texture = t;
-        p.colorAttachments[0].loadAction = MTLLoadActionClear;
-        p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-        p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLTexture> t = nil;
+    @autoreleasepool {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:scaled(w1, g->options.scale_x) height:scaled(h1, g->options.scale_y)
+                                                                                 mipmapped:false];
+        // Colour and depth targets are also read by a shader: presenting reads the picture out of them (#87), textures and CLUTs are read from them (#81, #82). ShaderRead keeps the
+        // lossless compression; ShaderWrite would not.
+        d.usage = z32 ? (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite) : (MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        d.storageMode = MTLStorageModePrivate;
+        t = [g->device newTextureWithDescriptor:d];
+        MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+        if (format == MTLPixelFormatDepth32Float) {
+            p.depthAttachment.texture = t;
+            p.depthAttachment.loadAction = MTLLoadActionClear;
+            p.depthAttachment.clearDepth = 0.0;
+            p.depthAttachment.storeAction = MTLStoreActionStore;
+        } else {
+            p.colorAttachments[0].texture = t;
+            p.colorAttachments[0].loadAction = MTLLoadActionClear;
+            p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+            p.colorAttachments[0].storeAction = MTLStoreActionStore;
+        }
+        pass_enc(p, @"Target clear");
     }
-    pass_enc(p, @"Target clear");
     if (old) {
         id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
         [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1) toTexture:t destinationSlice:0
@@ -846,24 +850,26 @@ void load_rects(Target &t, const PixRect *rects, std::size_t n, id<MTLTexture> w
         enc = draw_enc(with_color, t.tex, "pages");  // the draw's own depth target: its pass has both attachments
         pso = D.load_pso_z;
     } else {
-        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        if (kind == 2) {
-            pass.depthAttachment.texture = t.tex;
-            pass.depthAttachment.loadAction = MTLLoadActionLoad;
-            pass.depthAttachment.storeAction = MTLStoreActionStore;
-        } else {
-            pass.colorAttachments[0].texture = t.tex;
-            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        @autoreleasepool {
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (kind == 2) {
+                pass.depthAttachment.texture = t.tex;
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+            } else {
+                pass.colorAttachments[0].texture = t.tex;
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            }
+            // A pass of its own covers only up to the rectangles' far corner, so it loads and stores those tiles, not the whole target (#314: a 32x16 upload into
+            // GT4's 640x2048 view was a pass over its 2080x6656 texture at 3.25x, +0.9 ms of GPU per frame).
+            std::uint32_t rw = 0, rh = 0;
+            for (std::size_t i = 0; i < n; ++i) rw = std::max(rw, std::min(lo(rects[i].x1 + 1, sx), tw)), rh = std::max(rh, std::min(lo(rects[i].y1 + 1, sy), th));
+            if (!rw || !rh) return;
+            pass.renderTargetWidth = rw, pass.renderTargetHeight = rh;
+            enc = pass_enc(pass, @"Pages from GS memory");
+            vw = rw, vh = rh;
         }
-        // A pass of its own covers only up to the rectangles' far corner, so it loads and stores those tiles, not the whole target (#314: a 32x16 upload into
-        // GT4's 640x2048 view was a pass over its 2080x6656 texture at 3.25x, +0.9 ms of GPU per frame).
-        std::uint32_t rw = 0, rh = 0;
-        for (std::size_t i = 0; i < n; ++i) rw = std::max(rw, std::min(lo(rects[i].x1 + 1, sx), tw)), rh = std::max(rh, std::min(lo(rects[i].y1 + 1, sy), th));
-        if (!rw || !rh) return;
-        pass.renderTargetWidth = rw, pass.renderTargetHeight = rh;
-        enc = pass_enc(pass, @"Pages from GS memory");
-        vw = rw, vh = rh;
     }
     [enc setViewport:MTLViewport{0.0, 0.0, double(vw), double(vh), 0.0, 1.0}];
     [enc setDepthClipMode:MTLDepthClipModeClamp];

@@ -231,6 +231,43 @@ const hwreplace::Replacement *replacement_for(const Cfg &c, const std::uint32_t 
     return nullptr;
 }
 
+// The texture cache's bounds (#366). A course's textures come back every lap, so they stay until the cache is over kTexBudget; past it, the ones no draw used for kTexAge vblanks go,
+// the oldest first and at most kTexPerFrame a vblank. A key is the texture's content (#365), so one that comes back costs a decode and an upload and is the same texture. kTexLimit
+// is the last resort, for a scene whose textures of the last seconds alone pass it: the whole cache goes at once and what is on screen is decoded again.
+constexpr std::size_t kTexBudget = 128u << 20, kTexLimit = 512u << 20;
+constexpr std::uint64_t kTexAge = 600;
+constexpr int kTexPerFrame = 16;
+
+static void unlink(Draws::TexEntry &e) {
+    Draws &D = *g;
+    (e.older ? e.older->newer : D.tex_oldest) = e.newer;
+    (e.newer ? e.newer->older : D.tex_newest) = e.older;
+    e.older = e.newer = nullptr;
+}
+
+static void link_newest(Draws::TexEntry &e) {
+    Draws &D = *g;
+    e.older = D.tex_newest, e.newer = nullptr;
+    (e.older ? e.older->newer : D.tex_oldest) = &e;
+    D.tex_newest = &e;
+    e.used = D.frame_no;
+}
+
+// At vblank, with the batch flushed and the frame committed: a TexPlan points into the map only within its draw, and the command buffers in flight hold their textures.
+void evict_textures() {
+    Draws &D = *g;
+    for (int n = 0; n < kTexPerFrame && D.texture_bytes > kTexBudget; ++n) {
+        Draws::TexEntry *e = D.tex_oldest;
+        if (!e || D.frame_no - e->used < kTexAge) break;
+        unlink(*e);
+        D.texture_bytes -= e->bytes;
+        ++D.totals.tex_evicted;
+        D.textures.erase(D.textures.find(e->key));
+    }
+    g_tex_count.store(static_cast<std::uint32_t>(D.textures.size()), std::memory_order_relaxed);
+    g_tex_bytes.store(D.texture_bytes, std::memory_order_relaxed);
+}
+
 // The texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory and cached by its format, size, TEXA, the CLUT and its texels in GS memory.
 // With mipmaps (c.mxl > 0) every level is decoded from its own place (MIPTBP1/2) into the texture's levels. Returns null when the texture could not be made.
 // `clut`: the 512 CLUT values to apply. `indices`: the CLUT indices instead, for a palette read on the GPU (#82; the key then has no CLUT). `upload` false keeps only the pixels
@@ -280,6 +317,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     const bool check = D.options.check_targets;
     if (it != D.textures.end() && (!(keep_pixels || check) || it->second.pixels)) {
         ++D.totals.tex_hits;
+        if (Draws::TexEntry &e = it->second; e.used != D.frame_no && e.tex) unlink(e), link_newest(e);  // once a frame
         if (check && it->second.pixels) {
             // The cached decode against a fresh one from GS memory (the reference's): a difference is a write the page table missed.
             std::uint32_t unused = 0;
@@ -309,13 +347,14 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         return &e;
     }
     // Private, shader-read only, filled by blits: the GPU keeps it compressed (#63).
-    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
-    td.mipmapLevelCount = levels;
-    td.usage = MTLTextureUsageShaderRead | (gen && automip_hw() ? MTLTextureUsagePixelFormatView : 0);
-    td.storageMode = MTLStorageModePrivate;
-    id<MTLTexture> t = [D.device newTextureWithDescriptor:td];
-    std::size_t bytes = 0;
-    for (std::uint32_t n = 0; n < levels; ++n) bytes += static_cast<std::size_t>(level_w(n)) * level_h(n) * 4;
+    id<MTLTexture> t = nil;
+    @autoreleasepool {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Uint width:w height:h mipmapped:false];
+        td.mipmapLevelCount = levels;
+        td.usage = MTLTextureUsageShaderRead | (gen && automip_hw() ? MTLTextureUsagePixelFormatView : 0);
+        td.storageMode = MTLStorageModePrivate;
+        t = [D.device newTextureWithDescriptor:td];
+    }
     for (std::uint32_t n = 0; n < levels; ++n) {
         const std::uint32_t lw = level_w(n), lh = level_h(n);
         const Staged up = stage_alloc(level_pixels[n]->size() * 4, false);  // its own command buffer: the batch can stay open
@@ -332,13 +371,19 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         D.failed = true;
         return nullptr;
     }
-    if (D.texture_bytes > (512u << 20)) {
+    if (D.texture_bytes > kTexLimit) {
         D.textures.clear();
+        D.tex_oldest = D.tex_newest = nullptr;
         D.texture_bytes = 0;
+        ++D.totals.tex_clears;
     }
-    D.texture_bytes += bytes;
-    D.totals.tex_bytes_max = std::max<std::uint64_t>(D.totals.tex_bytes_max, D.texture_bytes);
     Draws::TexEntry &e = D.textures[key];
+    if (e.tex) unlink(e), D.texture_bytes -= e.bytes;  // a checked run decodes an entry without pixels again
+    e.key = key;
+    e.bytes = t.allocatedSize;
+    D.texture_bytes += e.bytes;
+    D.totals.tex_bytes_max = std::max<std::uint64_t>(D.totals.tex_bytes_max, D.texture_bytes);
+    link_newest(e);
     e.tex = t;
     e.w = w;
     e.h = h;
@@ -462,7 +507,7 @@ bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t 
 }
 
 // A scratch texture for copies, by pixel format.
-id<MTLTexture> copy_texture(id<MTLTexture> like, std::uint32_t w, std::uint32_t h) {
+NS_RETURNS_RETAINED id<MTLTexture> copy_texture(id<MTLTexture> like, std::uint32_t w, std::uint32_t h) {
     Draws &D = *g;
     const int k = like.pixelFormat == MTLPixelFormatR32Uint ? 1 : like.pixelFormat == MTLPixelFormatDepth32Float ? 2 : 0;
     __strong id<MTLTexture> &t = D.copies[k];

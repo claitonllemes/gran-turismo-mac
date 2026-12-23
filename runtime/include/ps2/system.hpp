@@ -200,7 +200,8 @@ struct RenderProfile {
     // Always on, hardware renderer only (#339): see gs::RenderProfile.
     std::uint64_t cb_n = 0;
     double cb_queue = 0, cb_sched = 0, cb_run = 0, cb_callback = 0, cb_queue_max = 0, cb_callback_max = 0, alloc_mb = 0;
-    std::uint32_t targets = 0;
+    std::uint32_t targets = 0, textures = 0;  // `textures`, `texture_mb`: the texture cache (#366)
+    double texture_mb = 0;
     // Always on (#355): see gs::RenderProfile.
     double gpu_gs = 0, gpu_window = 0, wait_ms[4] = {};
     std::uint64_t wait_n[4] = {};

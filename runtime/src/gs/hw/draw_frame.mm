@@ -60,7 +60,7 @@ void note_cb(double committed, id<MTLCommandBuffer> b) {
 }
 
 // The frame's command buffer; starting one waits for the one that used the same arena slot kSlots buffers ago.
-id<MTLCommandBuffer> cmd() {
+NS_RETURNS_RETAINED id<MTLCommandBuffer> cmd() {
     Draws &D = *g;
     if (!D.rec_cb) {
         if (dispatch_semaphore_wait(D.inflight, DISPATCH_TIME_NOW) != 0) {
@@ -76,8 +76,10 @@ id<MTLCommandBuffer> cmd() {
         }
         D.slot = (D.slot + 1) % Draws::kSlots;
         D.arena_off = 0;
-        D.rec_cb = [D.queue commandBuffer];
-        D.rec_cb.label = @"GS frame";
+        @autoreleasepool {
+            D.rec_cb = [D.queue commandBuffer];
+            D.rec_cb.label = @"GS frame";
+        }
         ++D.cb_seq;
         D.et.encs[D.slot].clear();
         ++D.cur.cbs;
@@ -126,7 +128,7 @@ void submit(bool wait_done) {
         [ucb addCompletedHandler:^(id<MTLCommandBuffer> b) {
             hwmetal::gpu_span(b, hwmetal::GpuWork::Gs);
             std::lock_guard<std::mutex> lock(d->rec_mutex);
-            if (b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
+            if (d->records && b.GPUEndTime > b.GPUStartTime) d->gpu_iv[uno].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
             if (b.status == MTLCommandBufferStatusError) {
                 std::fprintf(stderr, "[hw] upload command buffer: %s\n", b.error.localizedDescription.UTF8String);
                 d->async_failed = true;
@@ -152,7 +154,7 @@ void submit(bool wait_done) {
         {
             std::lock_guard<std::mutex> lock(d->rec_mutex);
             const double ms = (b.GPUEndTime - b.GPUStartTime) * 1000.0;
-            if (ms > 0) d->gpu_by_frame[no] += ms, d->gpu_iv[no].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
+            if (d->records && ms > 0) d->gpu_iv[no].push_back({b.GPUStartTime * 1000.0, b.GPUEndTime * 1000.0});
             if (!encs.empty() && sbuf) {
                 // Resolved here, before the slot's semaphore is signalled, so the next command buffer of the slot cannot overwrite the samples.
                 NSData *data = [sbuf resolveCounterRange:NSMakeRange(0, encs.size() * 4)];
@@ -224,14 +226,16 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why) {
     D.brk[2] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
-    if (const int i = et_next(Draws::ETime::Blit, "blit: ", why); i >= 0) {
-        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
-        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
-        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
-        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
-        D.rec_blit = [cb blitCommandEncoderWithDescriptor:bp];
-    } else {
-        D.rec_blit = [cb blitCommandEncoder];
+    @autoreleasepool {
+        if (const int i = et_next(Draws::ETime::Blit, "blit: ", why); i >= 0) {
+            MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+            bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+            bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+            bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+            D.rec_blit = [cb blitCommandEncoderWithDescriptor:bp];
+        } else {
+            D.rec_blit = [cb blitCommandEncoder];
+        }
     }
     ++D.cur.blits;
     return D.rec_blit;
@@ -243,19 +247,21 @@ id<MTLBlitCommandEncoder> upload_enc() {
     Draws &D = *g;
     if (D.up_blit) return D.up_blit;
     cmd();
-    if (!D.up_cb) {
-        D.up_cb = [D.queue commandBuffer];
-        D.up_cb.label = @"GS texture uploads";
-        ++D.cur.cbs;
-    }
-    if (const int i = et_next(Draws::ETime::Blit, "blit: texture upload (own command buffer)"); i >= 0) {
-        MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
-        bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
-        bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
-        bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
-        D.up_blit = [D.up_cb blitCommandEncoderWithDescriptor:bp];
-    } else {
-        D.up_blit = [D.up_cb blitCommandEncoder];
+    @autoreleasepool {
+        if (!D.up_cb) {
+            D.up_cb = [D.queue commandBuffer];
+            D.up_cb.label = @"GS texture uploads";
+            ++D.cur.cbs;
+        }
+        if (const int i = et_next(Draws::ETime::Blit, "blit: texture upload (own command buffer)"); i >= 0) {
+            MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
+            bp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+            bp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+            bp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+            D.up_blit = [D.up_cb blitCommandEncoderWithDescriptor:bp];
+        } else {
+            D.up_blit = [D.up_cb blitCommandEncoder];
+        }
     }
     ++D.cur.blits;
     return D.up_blit;
@@ -313,16 +319,18 @@ id<MTLComputeCommandEncoder> comp_enc() {
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
-    if (const int i = et_next(Draws::ETime::Compute, "compute: Z32 pages from GS memory"); i >= 0) {
-        MTLComputePassDescriptor *cp = [MTLComputePassDescriptor computePassDescriptor];
-        cp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
-        cp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
-        cp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
-        D.rec_comp = [cb computeCommandEncoderWithDescriptor:cp];
-    } else {
-        D.rec_comp = [cb computeCommandEncoder];
+    @autoreleasepool {
+        if (const int i = et_next(Draws::ETime::Compute, "compute: Z32 pages from GS memory"); i >= 0) {
+            MTLComputePassDescriptor *cp = [MTLComputePassDescriptor computePassDescriptor];
+            cp.sampleBufferAttachments[0].sampleBuffer = D.et.buf[D.slot];
+            cp.sampleBufferAttachments[0].startOfEncoderSampleIndex = static_cast<NSUInteger>(i);
+            cp.sampleBufferAttachments[0].endOfEncoderSampleIndex = static_cast<NSUInteger>(i + 3);
+            D.rec_comp = [cb computeCommandEncoderWithDescriptor:cp];
+        } else {
+            D.rec_comp = [cb computeCommandEncoder];
+        }
+        D.rec_comp.label = @"Z32 pages from GS memory";
     }
-    D.rec_comp.label = @"Z32 pages from GS memory";
     ++D.cur.other_passes;
     return D.rec_comp;
 }
@@ -335,13 +343,15 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
-    if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
-    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
-    D.rec_enc.label = label;
-    wrote(pass.colorAttachments[0].texture), wrote(pass.depthAttachment.texture);
-    ++D.cur.other_passes;
-    D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
-    if (D.et.on) note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    @autoreleasepool {
+        if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
+        D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
+        D.rec_enc.label = label;
+        wrote(pass.colorAttachments[0].texture), wrote(pass.depthAttachment.texture);
+        ++D.cur.other_passes;
+        D.cur.other_ld += attachment_bytes(pass, true), D.cur.other_st += attachment_bytes(pass, false);
+        if (D.et.on) note_traffic(pass, label ? std::string([label UTF8String]) : std::string("pass"), attachment_bytes(pass, true) + attachment_bytes(pass, false));
+    }
     return D.rec_enc;
 }
 
@@ -351,29 +361,31 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
     if (D.rec_enc && D.rec_color == color && D.rec_depth == depth) return D.rec_enc;
     if (D.rec_color) ++D.brk[D.rec_color != color ? 0 : 1];
     end_encoders();
-    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    pass.colorAttachments[0].texture = color;
-    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-    if (depth) {
-        pass.depthAttachment.texture = depth;
-        pass.depthAttachment.loadAction = MTLLoadActionLoad;
-        pass.depthAttachment.storeAction = MTLStoreActionStore;
+    @autoreleasepool {
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = color;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        if (depth) {
+            pass.depthAttachment.texture = depth;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+        }
+        id<MTLCommandBuffer> cb = cmd();
+        D.et.open = -1;
+        if (D.et.on) {
+            const std::size_t n = D.et.encs[D.slot].size();
+            et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass") + target_name(color ? color : depth));
+            if (D.et.encs[D.slot].size() > n) D.et.open = static_cast<int>(n);
+        }
+        D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
+        D.rec_enc.label = @"GS draws";
+        wrote(color), wrote(depth);
+        D.rec_color = color, D.rec_depth = depth;
+        ++D.cur.draw_passes;
+        D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
+        if (D.et.on) note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
     }
-    id<MTLCommandBuffer> cb = cmd();
-    D.et.open = -1;
-    if (D.et.on) {
-        const std::size_t n = D.et.encs[D.slot].size();
-        et_render(pass, Draws::ETime::Draw, pass_key(pass, "draw pass") + target_name(color ? color : depth));
-        if (D.et.encs[D.slot].size() > n) D.et.open = static_cast<int>(n);
-    }
-    D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
-    D.rec_enc.label = @"GS draws";
-    wrote(color), wrote(depth);
-    D.rec_color = color, D.rec_depth = depth;
-    ++D.cur.draw_passes;
-    D.cur.draw_ld += attachment_bytes(pass, true), D.cur.draw_st += attachment_bytes(pass, false);
-    if (D.et.on) note_traffic(pass, "GS draws", attachment_bytes(pass, true) + attachment_bytes(pass, false));
     return D.rec_enc;
 }
 
@@ -638,12 +650,16 @@ CbTotals cb_totals() {
     t.queue_max_ms = static_cast<double>(g_cb_queue_max_us.exchange(0, std::memory_order_relaxed)) / 1000.0;
     t.callback_max_ms = static_cast<double>(g_cb_callback_max_us.exchange(0, std::memory_order_relaxed)) / 1000.0;
     t.targets = g_target_count.load(std::memory_order_relaxed);
+    t.textures = g_tex_count.load(std::memory_order_relaxed), t.texture_mb = static_cast<double>(g_tex_bytes.load(std::memory_order_relaxed)) / (1024.0 * 1024.0);
     if (g && g->device) t.alloc_mb = static_cast<double>(g->device.currentAllocatedSize) / (1024.0 * 1024.0);
     return t;
 }
 
 void waits_report() {
     if (!g) return;
+    std::fprintf(stderr, "[hw] texture cache (#366): %llu textures made, %llu evicted, %llu full clears, at most %.0f MB, %zu textures and %.0f MB at the end\n",
+                 static_cast<unsigned long long>(g->totals.tex_misses), static_cast<unsigned long long>(g->totals.tex_evicted),
+                 static_cast<unsigned long long>(g->totals.tex_clears), g->totals.tex_bytes_max / 1048576.0, g->textures.size(), g->texture_bytes / 1048576.0);
     if (g_trace_waits)
         std::fprintf(stderr, "[waits] primitives drawn %llu, %llu of them the next of a run with one setup (#103: not planned again)\n",
                      static_cast<unsigned long long>(g->totals.drawn), static_cast<unsigned long long>(g->totals.fast));
