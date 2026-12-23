@@ -31,6 +31,9 @@ const RELEASES: &str =
 /// The app inside the DMG and its identifier, as `package/` writes them.
 const APP: &str = "Gran Turismo 4.app";
 const IDENTIFIER: &str = "com.github.claitonllemes.gt4";
+/// The picture of a release's highlights, and the most it may weigh (they are about 0.5 MB).
+const PICTURE: &str = "whats-new.png";
+const PICTURE_MAX: u64 = 8 << 20;
 /// The folder an update is prepared in, beside the installed app: only folders of the same disk
 /// can trade places. The name is fixed, so an update cut short is cleaned by the next one.
 const STAGING: &str = ".gt4-launcher-update";
@@ -65,9 +68,25 @@ pub struct Update {
     /// What is new since the running version, in Markdown: the newest release first, each under
     /// its version when there is more than one.
     pub notes: String,
+    /// The DMG.
+    pub package: File,
+    /// The newest release's picture of its highlights, when it has one.
+    pub picture: Option<File>,
+}
+
+/// A release's file, as GitHub describes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
     pub size: u64,
     url: String,
     sha256: String,
+}
+
+/// A PNG whose bytes were checked.
+pub struct Picture {
+    pub png: Vec<u8>,
+    /// Width over height.
+    pub aspect: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,14 +172,16 @@ fn newer(json: &[u8], current: Version, test: bool) -> Result<Option<Update>, St
             "GitHub answered something the launcher does not understand",
         )
     })?;
-    let mut found: Vec<(Version, String, Asset, String)> = releases
+    let mut found: Vec<(Version, String, File, Option<File>)> = releases
         .into_iter()
         .filter(|release| !release.draft && !release.prerelease)
         .filter_map(|release| {
             let version = Version::parse(release.tag_name.strip_prefix('v')?)?;
-            let (asset, sha256) = package(release.assets, test)?;
+            let package = file(&release.assets, |name| name.ends_with(".dmg"), test)?;
+            let picture = file(&release.assets, |name| name == PICTURE, test)
+                .filter(|picture| picture.size <= PICTURE_MAX);
             let news = what_is_new(release.body.as_deref().unwrap_or_default());
-            (version > current).then_some((version, news, asset, sha256))
+            (version > current).then_some((version, news, package, picture))
         })
         .collect();
     found.sort_by_key(|(version, ..)| std::cmp::Reverse(*version));
@@ -176,28 +197,62 @@ fn newer(json: &[u8], current: Version, test: bool) -> Result<Option<Update>, St
     Ok(found
         .into_iter()
         .next()
-        .map(|(version, _, asset, sha256)| Update {
+        .map(|(version, _, package, picture)| Update {
             version,
             notes,
-            size: asset.size,
-            url: asset.browser_download_url,
-            sha256,
+            package,
+            picture,
         }))
 }
 
-/// The release's DMG and its SHA-256.
-fn package(assets: Vec<Asset>, test: bool) -> Option<(Asset, String)> {
-    let asset = assets
-        .into_iter()
-        .find(|asset| asset.name.ends_with(".dmg"))?;
+/// The first file with such a name, if it is the project's own and has a SHA-256.
+fn file(assets: &[Asset], named: impl Fn(&str) -> bool, test: bool) -> Option<File> {
+    let asset = assets.iter().find(|asset| named(&asset.name))?;
     let ours = asset
         .browser_download_url
         .strip_prefix(REPOSITORY)
         .is_some_and(|path| path.starts_with("/releases/download/"));
     let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
     let whole = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
-    let sha256 = sha256.to_ascii_lowercase();
-    ((ours || test) && whole).then_some((asset, sha256))
+    ((ours || test) && whole).then(|| File {
+        size: asset.size,
+        url: asset.browser_download_url.clone(),
+        sha256: sha256.to_ascii_lowercase(),
+    })
+}
+
+/// Downloads a release's picture. The notes say the same in words, so an error is only logged.
+pub fn picture(file: &File) -> Option<Picture> {
+    let output = curl(feed().1)
+        .args(["--max-time", "30", "--max-filesize"])
+        .arg(PICTURE_MAX.to_string())
+        .arg(&file.url)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        log::warn!("release picture: {}", text(&output.stderr));
+        return None;
+    }
+    let picture = (hex(&Sha256::digest(&output.stdout)) == file.sha256)
+        .then(|| png_aspect(&output.stdout))
+        .flatten();
+    if picture.is_none() {
+        log::warn!("release picture: not the PNG GitHub published");
+    }
+    Some(Picture {
+        aspect: picture?,
+        png: output.stdout,
+    })
+}
+
+/// Width over height, from the PNG's header; nothing for another format or an absurd size.
+fn png_aspect(png: &[u8]) -> Option<f32> {
+    let header = png.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")?;
+    let side = |at: usize| Some(u32::from_be_bytes(header.get(at..at + 4)?.try_into().ok()?));
+    let (width, height) = (side(0)?, side(4)?);
+    let sane = 1..=8192;
+    (sane.contains(&width) && sane.contains(&height)).then(|| width as f32 / height as f32)
 }
 
 /// The "What is new" section of a release's text, without its title, the pictures and the issue
@@ -252,7 +307,7 @@ fn install_from(
     let staging = Staging::new(app)?;
     let dmg = staging.0.join("update.dmg");
     fetch(&dmg)?;
-    if sha256(&dmg)? != update.sha256 {
+    if sha256(&dmg)? != update.package.sha256 {
         log::error!(
             "update {}: the SHA-256 differs from GitHub's",
             update.version
@@ -337,7 +392,7 @@ fn download(update: &Update, to: &Path, progress: &impl Fn(Progress)) -> Result<
     let mut child = curl(feed().1)
         .args(["--speed-limit", "1", "--speed-time", "30", "--output"])
         .arg(to)
-        .arg(&update.url)
+        .arg(&update.package.url)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -348,7 +403,7 @@ fn download(update: &Update, to: &Path, progress: &impl Fn(Progress)) -> Result<
         }
         let done = fs::metadata(to).map_or(0, |file| file.len());
         progress(Progress::Downloading(
-            (done as f32 / update.size.max(1) as f32).min(1.),
+            (done as f32 / update.package.size.max(1) as f32).min(1.),
         ));
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -363,7 +418,11 @@ fn sha256(file: &Path) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut file = fs::File::open(file).map_err(|e| e.to_string())?;
     io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(&hash.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The new app is this one, in the version the release promised, and arrived whole.
@@ -490,7 +549,39 @@ mod tests {
         .unwrap();
         assert_eq!(update.version, Version(0, 10, 0));
         assert_eq!(update.notes, "# 0.10.0\n\nten\n\n# 0.6.0\n\nsix");
-        assert_eq!((update.size, update.sha256.as_str()), (7, SHA));
+        let package = &update.package;
+        assert_eq!((package.size, package.sha256.as_str()), (7, SHA));
+    }
+
+    #[test]
+    fn takes_the_picture_only_when_it_can_be_checked() {
+        let digest = format!("sha256:{SHA}");
+        let picture = |digest: &str, size: u64| {
+            let mut release = release("v0.6.0", "", &format!("sha256:{SHA}"));
+            release["assets"][0] = serde_json::json!({
+                "name": PICTURE, "size": size, "digest": digest,
+                "browser_download_url": format!("{REPOSITORY}/releases/download/v0.6.0/{PICTURE}"),
+            });
+            read(&[release]).unwrap().picture
+        };
+        assert_eq!(picture(&digest, 9).unwrap().size, 9);
+        assert_eq!(picture("", 9), None);
+        assert_eq!(picture(&digest, PICTURE_MAX + 1), None);
+    }
+
+    #[test]
+    fn reads_the_shape_of_a_png() {
+        let png = |width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            png.extend(width.to_be_bytes());
+            png.extend(height.to_be_bytes());
+            png
+        };
+        assert_eq!(png_aspect(&png(3200, 1800)), Some(16. / 9.));
+        assert_eq!(png_aspect(&png(0, 1800)), None);
+        assert_eq!(png_aspect(&png(3200, 1 << 20)), None);
+        assert_eq!(png_aspect(&png(3200, 1800)[..20]), None);
+        assert_eq!(png_aspect(b"<html>"), None);
     }
 
     #[test]
@@ -591,9 +682,12 @@ mod tests {
             let update = Update {
                 version,
                 notes: String::new(),
-                size: 0,
-                url: String::new(),
-                sha256: sha256.into(),
+                package: File {
+                    size: 0,
+                    url: String::new(),
+                    sha256: sha256.into(),
+                },
+                picture: None,
             };
             install_from(&update, &app, |to| {
                 fs::copy(&dmg, to).map(|_| ()).map_err(|e| e.to_string())

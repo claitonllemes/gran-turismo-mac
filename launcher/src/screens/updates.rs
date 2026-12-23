@@ -3,10 +3,12 @@
 //!
 //! A check at start that fails only goes to the log; one asked for in Support always answers.
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, KeyDownEvent, MouseButton,
-    ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px, relative,
+    AnyElement, Context, FocusHandle, FontWeight, Image, ImageFormat, InteractiveElement,
+    KeyDownEvent, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
+    Window, div, img, prelude::FluentBuilder, px, relative, rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
@@ -27,11 +29,35 @@ use crate::updates::{self, Progress, Update, Version};
 const MODAL_W: f32 = 640.;
 const MODAL_H: f32 = 640.;
 const MODAL_MARGIN: f32 = 40.;
+/// With the release's picture the window is wider, so the small texts drawn in it can be read, and
+/// closer to the edges. It is as wide as leaves the whole picture on screen over the start of the
+/// notes (`PEEK`), which says there is more below.
+const PICTURE_W: f32 = 1000.;
+const PICTURE_MARGIN: f32 = 28.;
+const PEEK: f32 = 44.;
+/// What the header over the picture and the footer take of the height.
+const PICTURE_CHROME: f32 = 72. + 75.;
+/// The shape the pictures have, until this one arrives.
+const PICTURE_ASPECT: f32 = 16. / 9.;
+/// The pictures' own page colour (`PAGE` in `examples/release_image.rs`): it fills their rounded
+/// corners.
+const PICTURE_PAGE: u32 = 0xf5f5f7;
+
+/// The newest release's picture (#388): fetched when What's new opens, never before.
+#[derive(Default)]
+enum Picture {
+    #[default]
+    None,
+    Loading,
+    /// With its width over height.
+    Ready(Arc<Image>, f32),
+}
 
 #[derive(Default)]
 pub struct State {
     /// The newer release, once a check found one.
     update: Option<Update>,
+    picture: Picture,
     checking: bool,
     /// A check ended well, so Support can say there is nothing newer.
     checked: bool,
@@ -73,7 +99,10 @@ pub fn check(this: &mut Launcher, asked: bool, cx: &mut Context<Launcher>) {
                         None => log::info!("no update available"),
                     }
                     this.updates.checked = true;
-                    this.updates.update = update;
+                    if this.updates.update != update {
+                        this.updates.picture = Picture::None;
+                        this.updates.update = update;
+                    }
                 }
                 Err(error) if asked => this.attempt(Err(error), cx),
                 Err(_) => {}
@@ -93,7 +122,42 @@ pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&focus, cx);
     crate::overlay::show(this, window, cx);
+    fetch_picture(this, cx);
     cx.notify();
+}
+
+/// Fetches the picture, once per release. When it cannot be had, What's new is the notes alone,
+/// and opening it again tries again.
+fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    let state = &mut this.updates;
+    let file = state.update.as_ref().and_then(|u| u.picture.clone());
+    let (Some(file), Picture::None) = (file, &state.picture) else {
+        return;
+    };
+    state.picture = Picture::Loading;
+    let fetch = cx.background_executor().spawn({
+        let file = file.clone();
+        async move { updates::picture(&file) }
+    });
+    cx.spawn(async move |this, cx| {
+        let picture = fetch.await;
+        let _ = this.update(cx, |this, cx| {
+            // A newer release may have been found meanwhile, with a picture of its own.
+            let current = this.updates.update.as_ref();
+            if current.and_then(|u| u.picture.as_ref()) != Some(&file) {
+                return;
+            }
+            this.updates.picture = match picture {
+                Some(picture) => Picture::Ready(
+                    Arc::new(Image::from_bytes(ImageFormat::Png, picture.png)),
+                    picture.aspect,
+                ),
+                None => Picture::None,
+            };
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
@@ -260,17 +324,39 @@ pub fn render(
     let state = &this.updates;
     let update = state.update.as_ref().filter(|_| state.open)?;
 
+    let viewport = window.viewport_size();
+    // The picture with its width and height, or only its place while it arrives.
+    let picture = match &state.picture {
+        Picture::None => None,
+        Picture::Loading => Some((None, PICTURE_ASPECT)),
+        Picture::Ready(image, aspect) => Some((Some(image.clone()), *aspect)),
+    }
+    .map(|(image, aspect)| {
+        let room = viewport.height - px(2. * PICTURE_MARGIN + PICTURE_CHROME + PEEK);
+        let width = (viewport.width - px(2. * PICTURE_MARGIN))
+            .min(px(PICTURE_W))
+            .min(room * aspect)
+            .max(px(MODAL_W));
+        (image, width, width / aspect)
+    });
+    let wide = picture.is_some();
+
     let header = div()
         .flex()
         .flex_row()
         .flex_none()
         .items_start()
         .justify_between()
+        .px(px(36.))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                // Over the picture the header is one line, to leave it the height.
+                .when(wide, |title| {
+                    title.flex_row().items_baseline().gap(px(14.)).pb(px(16.))
+                })
                 .child(
                     div()
                         .text_size(px(28.))
@@ -285,7 +371,7 @@ pub fn render(
                             "Você usa a {} · {:.0} MB para baixar",
                             "You have {} · {:.0} MB to download",
                             Version::current(),
-                            update.size as f64 / 1e6
+                            update.package.size as f64 / 1e6
                         ),
                     )
                     .text_size(px(13.)),
@@ -317,13 +403,23 @@ pub fn render(
         .id("update-notes")
         .flex_1()
         .min_h_0()
-        .mt(px(20.))
+        .when(!wide, |notes| notes.mt(px(20.)))
         .overflow_y_scroll()
         .track_scroll(&state.scroll)
         .text_size(px(14.))
+        // Edge to edge, over the notes.
+        .children(picture.as_ref().map(|(image, width, height)| {
+            div()
+                .w(*width)
+                .h(*height)
+                .bg(rgb(PICTURE_PAGE))
+                .children(image.clone().map(|image| img(image).size_full()))
+        }))
         // The room below is inside the scroll, so the text runs down to the divider.
         .child(
             div()
+                .px(px(36.))
+                .when(wide, |notes| notes.pt(px(20.)))
                 .pb(px(20.))
                 .child(TextView::markdown("update-notes-text", notes)),
         );
@@ -408,9 +504,18 @@ pub fn render(
             )
     });
 
-    let viewport = window.viewport_size();
-    let width = (viewport.width - px(2. * MODAL_MARGIN)).min(px(MODAL_W));
-    let height = (viewport.height - px(2. * MODAL_MARGIN)).min(px(MODAL_H));
+    let (width, height) = match &picture {
+        // On a tall screen more of the notes shows, up to a point.
+        Some((_, width, height)) => (
+            *width,
+            (viewport.height - px(2. * PICTURE_MARGIN))
+                .min(*height + px(PICTURE_CHROME + 5. * PEEK)),
+        ),
+        None => (
+            (viewport.width - px(2. * MODAL_MARGIN)).min(px(MODAL_W)),
+            (viewport.height - px(2. * MODAL_MARGIN)).min(px(MODAL_H)),
+        ),
+    };
     let modal = div()
         .id("updates-details")
         .flex()
@@ -420,7 +525,7 @@ pub fn render(
         .bg(p.panel)
         .rounded(px(20.))
         .shadow_2xl()
-        .pt(px(30.))
+        .pt(px(if wide { 22. } else { 30. }))
         // A click inside the modal does not reach the backdrop.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -437,7 +542,6 @@ pub fn render(
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .px(px(36.))
                 .child(header)
                 .child(notes),
         )
