@@ -422,45 +422,6 @@ en.how = Own a car with more than 1,000 PS.
 pt.how = Tenha um carro com mais de 1.000 PS.
 when = car-power ps-over=1000
 
-# ---- Odd ones ----
-
-[me-against-me]
-group = odd-ones
-level = bronze
-en = Me Against Me
-pt = Eu contra mim
-en.how = Beat a record of your own that is more than 30 days old.
-pt.how = Bata um recorde seu de mais de 30 dias atrás.
-when = own-record-beaten days-over=30
-
-[small-hours]
-group = odd-ones
-level = bronze
-en = Small Hours
-pt = Madrugada
-en.how = Win a race between 3 and 5 am by your Mac's clock.
-pt.how = Vença uma corrida entre 3 e 5 da manhã no relógio do Mac.
-when = win of=race hours=3-5
-
-[always-the-runner-up]
-group = odd-ones
-level = bronze
-en = Always the Runner-up
-pt = Eterno vice
-en.how = Finish second three times in a row.
-pt.how = Termine em segundo lugar três vezes seguidas.
-when = places-in-a-row place=2
-target = 3
-
-[tourist]
-group = odd-ones
-level = bronze
-en = Tourist
-pt = Turista
-en.how = Take a photo in Photo Travel.
-pt.how = Tire uma foto no Photo Travel.
-when = photo-travel-photo
-
 # ---- Second phase (#379): out of the list and its total until they work ----
 
 [last-to-first]

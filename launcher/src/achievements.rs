@@ -15,7 +15,7 @@ pub static CATALOGUE: LazyLock<Catalogue> =
     LazyLock::new(|| parse(FILE).expect("gt4/achievements/catalogue.txt"));
 
 /// The groups, in the order the list shows them.
-pub const GROUPS: [&str; 10] = [
+pub const GROUPS: [&str; 9] = [
     "career",
     "events",
     "special-condition",
@@ -24,7 +24,6 @@ pub const GROUPS: [&str; 10] = [
     "way-of-racing",
     "speed",
     "garage",
-    "odd-ones",
     "second-phase",
 ];
 
@@ -116,8 +115,6 @@ impl Catalogue {
 pub enum Value {
     /// A number, or `?` while nobody knows it.
     Number,
-    /// Two hours of the day, `3-5`: from the first up to the second, not included.
-    Hours,
     Word(&'static [&'static str]),
     Set(Of),
 }
@@ -189,7 +186,6 @@ pub const KINDS: &[Kind] = &[
         &[needs("from", Value::Number), needs("to", Value::Number)],
     ),
     count("cars-owned", &[needs("set", Value::Set(Of::Cars))]),
-    count("places-in-a-row", &[needs("place", Value::Number)]),
     fact("used-car-bought", &[]),
     fact(
         "win",
@@ -204,14 +200,11 @@ pub const KINDS: &[Kind] = &[
             may("km-over", Value::Number),
             may("dirt-from", Value::Number),
             may("oil-km-over", Value::Number),
-            may("hours", Value::Hours),
             may("start", Value::Word(&["last"])),
         ],
     ),
     fact("top-speed", &[needs("kmh-over", Value::Number)]),
     fact("car-power", &[needs("ps-over", Value::Number)]),
-    fact("own-record-beaten", &[needs("days-over", Value::Number)]),
-    fact("photo-travel-photo", &[]),
     fact(
         "acceleration",
         &[
@@ -421,9 +414,6 @@ fn condition(text: &'static str, catalogue: &Catalogue) -> Result<Condition, Str
         }
         let good = match param.value {
             Value::Number => value == "?" || value.parse::<f32>().is_ok_and(|v| v > 0.0),
-            Value::Hours => value.split_once('-').is_some_and(|(from, to)| {
-                matches!((from.parse::<u8>(), to.parse::<u8>()), (Ok(a), Ok(b)) if a < b && b <= 24)
-            }),
             Value::Word(known) => known.contains(&value),
             Value::Set(of) => catalogue.set(value).is_some_and(|s| s.of == of),
         };
@@ -445,7 +435,7 @@ mod tests {
 
     /// Every id there is, in the file's order. A released id is never changed or removed: a new achievement only adds
     /// a line here.
-    const IDS: [&str; 47] = [
+    const IDS: [&str; 43] = [
         "first-keys",
         "bronze-license",
         "silver-license",
@@ -487,10 +477,6 @@ mod tests {
         "timeline",
         "bloodline",
         "raw-power",
-        "me-against-me",
-        "small-hours",
-        "always-the-runner-up",
-        "tourist",
         "last-to-first",
         "blink-of-an-eye",
     ];
@@ -503,7 +489,7 @@ mod tests {
     fn the_ids_are_the_ones_agreed() {
         let ids: Vec<_> = CATALOGUE.achievements.iter().map(|a| a.id).collect();
         assert_eq!(ids, IDS);
-        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 47);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 43);
     }
 
     #[test]
@@ -512,7 +498,7 @@ mod tests {
             let all = CATALOGUE.achievements.iter();
             all.filter(|a| a.level == level).count()
         };
-        assert_eq!(of(Level::Bronze), 17);
+        assert_eq!(of(Level::Bronze), 13);
         assert_eq!(of(Level::Silver), 20);
         assert_eq!(of(Level::Gold), 7);
         assert_eq!(of(Level::Legendary), 3);
@@ -520,7 +506,7 @@ mod tests {
 
     #[test]
     fn the_second_phase_stays_out_of_the_first_release() {
-        assert_eq!(CATALOGUE.released().count(), 45);
+        assert_eq!(CATALOGUE.released().count(), 41);
         let later: Vec<_> = CATALOGUE
             .achievements
             .iter()
@@ -641,6 +627,5 @@ mod tests {
             "coffee-breaks takes no \"medal\""
         );
         assert_eq!(error("top-speed kmh-over=fast"), "kmh-over \"fast\"");
-        assert_eq!(error("win of=race hours=5-3"), "hours \"5-3\"");
     }
 }

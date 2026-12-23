@@ -51,7 +51,6 @@ out; `from` includes it.
 | `course-tests-one-car` | the Test Course tests (400 m, 1,000 m, top speed) run by the car that has the most of them | |
 | `car-decades` | the decades, `from` the first `to` the last, with a car in the garage | `from`, `to` |
 | `cars-owned` | the members of a set with a car in the garage | `set` |
-| `places-in-a-row` | the finishes in that place since the last one in another | `place` |
 
 | Kind | True when | Parameters |
 |---|---|---|
@@ -59,8 +58,6 @@ out; `from` includes it.
 | `win` | a race or a championship is won, and every parameter given holds | below |
 | `top-speed` | the top speed test passes that speed | `kmh-over` |
 | `car-power` | a car in the garage has more power than that | `ps-over` |
-| `own-record-beaten` | a record of the player's, older than that, is beaten | `days-over` |
-| `photo-travel-photo` | a photo is taken in Photo Travel | |
 | `acceleration` | the car goes from 0 `to-kmh` in less time than that | `to-kmh`, `seconds-below`, `driver` |
 
 The parameters of `win`; all but `of` may be left out:
@@ -74,7 +71,6 @@ The parameters of `win`; all but `of` may be left out:
 | `parts=none` | no part was ever bought for the car |
 | `ps-below`, `year-before`, `km-over` | the car's power, year and odometer |
 | `dirt-from`, `oil-km-over` | the car's dirt, and the distance since its last oil change |
-| `hours=3-5` | the Mac's clock is at 3:00 or later and before 5:00 |
 | `start=last` | the car started last |
 
 A number written `?` is not known yet: its condition is never true, and it must be settled before a release.
@@ -102,12 +98,6 @@ Nothing in the file was checked on a disc or in the running game.
 - The numbers: 5,000 km, 300 and 400 km/h, 100 and 1,000 PS, dirt 0.8 (GT4 Revisited's top value), and the kilometers
   of a long overdue oil change, which has no number yet.
 - Whether a car's PS is the car as it is now (with parts and old oil) or as sold.
-
-**For the player to decide**
-
-- The 30 days of Me Against Me: the game's calendar or the Mac's.
-- Whether a B-spec result counts for Small Hours and Always the Runner-up. The decisions name the other groups only; the
-  file lets both count.
 
 ## Sources
 
