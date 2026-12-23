@@ -1,0 +1,627 @@
+# The achievements (#375): the one list that the game (which decides when one is earned) and the launcher (which shows
+# them) both read. The format, the keys and the condition kinds are in README.md, beside this file.
+#
+# An id never changes once released, and a released achievement never leaves the file. The list, the Portuguese names,
+# the levels and the rules are the player's, closed on 2026-12-23 (#373). Speed, distance and time limits are first
+# guesses.
+
+# ---- Career ----
+
+[first-keys]
+group = career
+level = bronze
+en = First Keys
+pt = Primeiras chaves
+en.how = Buy your first used car.
+pt.how = Compre seu primeiro carro usado.
+when = used-car-bought
+
+[bronze-license]
+group = career
+level = bronze
+en = Bronze License
+pt = Habilitação de bronze
+en.how = Get bronze or better in every test of the five licenses.
+pt.how = Consiga bronze ou melhor em todos os testes das cinco habilitações.
+when = license-medals medal=bronze
+target = 80
+
+[silver-license]
+group = career
+level = silver
+en = Silver License
+pt = Habilitação de prata
+en.how = Get silver or better in every test of the five licenses.
+pt.how = Consiga prata ou melhor em todos os testes das cinco habilitações.
+when = license-medals medal=silver
+target = 80
+
+[gold-license]
+group = career
+level = gold
+en = Gold License
+pt = Habilitação de ouro
+en.how = Get gold in every test of the five licenses.
+pt.how = Consiga ouro em todos os testes das cinco habilitações.
+when = license-medals medal=gold
+target = 80
+
+[strong-coffee]
+group = career
+level = bronze
+en = Strong Coffee
+pt = Café forte
+en.how = Pass every Coffee Break.
+pt.how = Passe em todos os Coffee Breaks.
+when = coffee-breaks
+target = 5
+
+[first-mission]
+group = career
+level = bronze
+en = First Mission
+pt = Primeira missão
+en.how = Complete one of the five mission sets.
+pt.how = Complete uma das cinco séries de missões.
+when = mission-sets set=missions
+target = 1
+
+[mission-underway]
+group = career
+level = silver
+en = Mission Underway
+pt = Missão em andamento
+en.how = Complete three of the five mission sets.
+pt.how = Complete três das cinco séries de missões.
+when = mission-sets set=missions
+target = 3
+
+[mission-accomplished]
+group = career
+level = legendary
+en = Mission Accomplished
+pt = Missão cumprida
+en.how = Complete all 34 missions.
+pt.how = Complete todas as 34 missões.
+when = missions-completed
+target = 34
+
+[world-champion]
+group = career
+level = silver
+en = World Champion
+pt = Campeão mundial
+en.how = Win the Gran Turismo World Championship.
+pt.how = Vença o Gran Turismo World Championship.
+when = events-won set=world-championship
+target = 1
+
+[king-of-formula]
+group = career
+level = gold
+en = King of Formula
+pt = Rei da Fórmula
+en.how = Win the Formula GT championship.
+pt.how = Vença o campeonato Formula GT.
+when = events-won set=formula-gt
+target = 1
+
+[the-long-road]
+group = career
+level = silver
+en = The Long Road
+pt = Estrada afora
+en.how = Drive 5,000 km in total in A-spec, in any cars.
+pt.how = Dirija 5.000 km no total em A-spec, com qualquer carro.
+when = a-spec-km
+target = 5000
+
+[legendary]
+group = career
+level = legendary
+en = Legendary
+pt = Lendário
+en.how = Complete 100% of the game.
+pt.how = Complete 100% do jogo.
+when = game-percent
+target = 100
+
+# ---- Events ----
+
+[first-steps]
+group = events
+level = bronze
+en = First Steps
+pt = Primeiros passos
+en.how = Win every event in the Beginner hall.
+pt.how = Vença todos os eventos do salão Beginner.
+when = events-won set=beginner
+target = 8
+
+[professional]
+group = events
+level = silver
+en = Professional
+pt = Profissional
+en.how = Win every event in the Professional hall.
+pt.how = Vença todos os eventos do salão Professional.
+when = events-won set=professional
+target = 9
+
+[no-limits]
+group = events
+level = gold
+en = No Limits
+pt = Sem limites
+en.how = Win every event in the Extreme hall.
+pt.how = Vença todos os eventos do salão Extreme.
+when = events-won set=extreme
+target = 7
+
+[rising-sun]
+group = events
+level = silver
+en = Rising Sun
+pt = Sol nascente
+en.how = Win every Japanese event.
+pt.how = Vença todos os eventos japoneses.
+when = events-won set=japanese
+target = 6
+
+[route-66]
+group = events
+level = silver
+en = Route 66
+pt = Rota 66
+en.how = Win every American event.
+pt.how = Vença todos os eventos americanos.
+when = events-won set=american
+target = 4
+
+[old-continent]
+group = events
+level = silver
+en = Old Continent
+pt = Velho Continente
+en.how = Win every European event.
+pt.how = Vença todos os eventos europeus.
+when = events-won set=european
+target = 11
+
+# ---- Special Condition ----
+
+[mud-on-the-tires]
+group = special-condition
+level = bronze
+en = Mud on the Tires
+pt = Pé na lama
+en.how = Win the 11 Special Condition events on Easy.
+pt.how = Vença os 11 eventos Special Condition no nível Easy.
+when = events-won set=special-easy
+target = 11
+
+[off-the-road]
+group = special-condition
+level = silver
+en = Off the Road
+pt = Fora da estrada
+en.how = Win the 11 Special Condition events on Normal.
+pt.how = Vença os 11 eventos Special Condition no nível Normal.
+when = events-won set=special-normal
+target = 11
+
+[rally-master]
+group = special-condition
+level = gold
+en = Rally Master
+pt = Mestre do rali
+en.how = Win the 11 Special Condition events on Hard.
+pt.how = Vença os 11 eventos Special Condition no nível Hard.
+when = events-won set=special-hard
+target = 11
+
+# ---- Makers ----
+
+[french-style]
+group = makers
+level = bronze
+en = French Style
+pt = À francesa
+en.how = Win every event of the French makers.
+pt.how = Vença todos os eventos das montadoras francesas.
+when = events-won set=makers-france
+target = 5
+
+[muscle-car]
+group = makers
+level = bronze
+en = Muscle Car
+pt = Muscle car
+en.how = Win every event of the American makers.
+pt.how = Vença todos os eventos das montadoras americanas.
+when = events-won set=makers-united-states
+target = 5
+
+[tea-time]
+group = makers
+level = silver
+en = Tea Time
+pt = Chá das cinco
+en.how = Win every event of the British makers.
+pt.how = Vença todos os eventos das montadoras britânicas.
+when = events-won set=makers-united-kingdom
+target = 7
+
+[autobahn]
+group = makers
+level = silver
+en = Autobahn
+pt = Autobahn
+en.how = Win every event of the German makers.
+pt.how = Vença todos os eventos das montadoras alemãs.
+when = events-won set=makers-germany
+target = 10
+
+[made-in-japan]
+group = makers
+level = gold
+en = Made in Japan
+pt = Made in Japan
+en.how = Win every event of the Japanese makers.
+pt.how = Vença todos os eventos das montadoras japonesas.
+when = events-won set=makers-japan
+target = 20
+
+[around-the-world]
+group = makers
+level = legendary
+en = Around the World
+pt = Volta ao mundo
+en.how = Win all 49 makers' events.
+pt.how = Vença todos os 49 eventos de montadoras.
+when = events-won set=makers
+target = 49
+
+# ---- Endurance ----
+
+[all-nighter]
+group = endurance
+level = gold
+en = All-Nighter
+pt = Noite em claro
+en.how = Win a 24-hour race.
+pt.how = Vença uma corrida de 24 horas.
+when = events-won set=endurance-24h
+target = 1
+
+[insomnia]
+group = endurance
+level = gold
+en = Insomnia
+pt = Insônia
+en.how = Win every endurance race.
+pt.how = Vença todas as corridas de resistência.
+when = events-won set=endurance
+target = 16
+
+# ---- Way of racing: the player at the wheel, never B-spec ----
+
+[factory-fresh]
+group = way-of-racing
+level = silver
+en = Factory Fresh
+pt = De fábrica
+en.how = Win a championship in a car with no part bought.
+pt.how = Vença um campeonato com um carro sem nenhuma peça comprada.
+when = win of=championship driver=player parts=none
+
+[featherweight]
+group = way-of-racing
+level = silver
+en = Featherweight
+pt = Peso-pena
+en.how = Win a race in a car with less than 100 PS.
+pt.how = Vença uma corrida com um carro de menos de 100 PS.
+when = win of=race driver=player ps-below=100
+
+[museum-piece]
+group = way-of-racing
+level = bronze
+en = Museum Piece
+pt = Peça de museu
+en.how = Win a race in a car from before 1970.
+pt.how = Vença uma corrida com um carro de antes de 1970.
+when = win of=race driver=player year-before=1970
+
+[first-love]
+group = way-of-racing
+level = silver
+en = First Love
+pt = Primeiro amor
+en.how = Win a Professional hall championship in your first car.
+pt.how = Vença um campeonato do salão Professional com seu primeiro carro.
+when = win of=championship set=professional driver=player car=first
+
+[used-and-abused]
+group = way-of-racing
+level = silver
+en = Used and Abused
+pt = Usado e abusado
+en.how = Win a race in a car with more than 100,000 km.
+pt.how = Vença uma corrida com um carro de mais de 100.000 km.
+when = win of=race driver=player km-over=100000
+
+# 0.8 is the dirtiest a car gets in GT4 Revisited's notes, not checked here. Nobody has a number for the oil yet.
+[sloppy-owner]
+group = way-of-racing
+level = silver
+en = Sloppy Owner
+pt = Desleixado
+en.how = Win a race with the car as dirty as it gets and the oil change long overdue.
+pt.how = Vença uma corrida com o carro no máximo da sujeira e a troca de óleo muito atrasada.
+when = win of=race driver=player dirt-from=0.8 oil-km-over=?
+
+# ---- Speed: the Power & Speed tests on the Test Course, not the Las Vegas drag strip ----
+
+[spec-sheet]
+group = speed
+level = bronze
+en = Spec Sheet
+pt = Ficha técnica
+en.how = Run the three Test Course tests (400 m, 1,000 m and top speed) with the same car.
+pt.how = Faça os três testes da Test Course (400 m, 1.000 m e velocidade máxima) com o mesmo carro.
+when = course-tests-one-car
+target = 3
+
+[300-club]
+group = speed
+level = bronze
+en = 300 Club
+pt = Clube dos 300
+en.how = Pass 300 km/h in the top speed test.
+pt.how = Passe de 300 km/h no teste de velocidade máxima.
+when = top-speed kmh-over=300
+
+[400-club]
+group = speed
+level = silver
+en = 400 Club
+pt = Clube dos 400
+en.how = Pass 400 km/h in the top speed test.
+pt.how = Passe de 400 km/h no teste de velocidade máxima.
+when = top-speed kmh-over=400
+
+# ---- Garage ----
+
+[timeline]
+group = garage
+level = bronze
+en = Timeline
+pt = Linha do tempo
+en.how = Own a car from each decade, from the 1960s to the 2000s.
+pt.how = Tenha um carro de cada década, dos anos 1960 aos anos 2000.
+when = car-decades from=1960 to=2000
+target = 5
+
+[bloodline]
+group = garage
+level = silver
+en = Bloodline
+pt = Linhagem
+en.how = Own every generation of the Skyline GT-R.
+pt.how = Tenha todas as gerações do Skyline GT-R.
+when = cars-owned set=skyline-gt-r
+target = 5
+
+[raw-power]
+group = garage
+level = bronze
+en = Raw Power
+pt = Potência bruta
+en.how = Own a car with more than 1,000 PS.
+pt.how = Tenha um carro com mais de 1.000 PS.
+when = car-power ps-over=1000
+
+# ---- Odd ones ----
+
+[me-against-me]
+group = odd-ones
+level = bronze
+en = Me Against Me
+pt = Eu contra mim
+en.how = Beat a record of your own that is more than 30 days old.
+pt.how = Bata um recorde seu de mais de 30 dias atrás.
+when = own-record-beaten days-over=30
+
+[small-hours]
+group = odd-ones
+level = bronze
+en = Small Hours
+pt = Madrugada
+en.how = Win a race between 3 and 5 am by your Mac's clock.
+pt.how = Vença uma corrida entre 3 e 5 da manhã no relógio do Mac.
+when = win of=race hours=3-5
+
+[always-the-runner-up]
+group = odd-ones
+level = bronze
+en = Always the Runner-up
+pt = Eterno vice
+en.how = Finish second three times in a row.
+pt.how = Termine em segundo lugar três vezes seguidas.
+when = places-in-a-row place=2
+target = 3
+
+[tourist]
+group = odd-ones
+level = bronze
+en = Tourist
+pt = Turista
+en.how = Take a photo in Photo Travel.
+pt.how = Tire uma foto no Photo Travel.
+when = photo-travel-photo
+
+# ---- Second phase (#379): out of the list and its total until they work ----
+
+[last-to-first]
+group = second-phase
+level = silver
+phase = 2
+en = Last to First
+pt = De último a primeiro
+en.how = Start a race last and win it.
+pt.how = Largue em último e vença a corrida.
+when = win of=race driver=player start=last
+
+[blink-of-an-eye]
+group = second-phase
+level = silver
+phase = 2
+en = Blink of an Eye
+pt = Num piscar de olhos
+en.how = Go from 0 to 100 km/h in less than 3 seconds.
+pt.how = Vá de 0 a 100 km/h em menos de 3 segundos.
+when = acceleration driver=player to-kmh=100 seconds-below=3
+
+# ---- Sets: what the conditions above count ----
+#
+# The names are the ones of a fan guide (README.md, Sources), several of them shortened there, not the disc's labels.
+# `checked = no` until each set has been compared with the player's disc.
+
+[set beginner]
+of = events
+checked = no
+members = Sunday Cup | FF Challenge | FR Challenge | 4WD Challenge | MR Challenge | Lightweight K Cup
+members = Spider & Roadster | Sport Truck Race
+
+[set professional]
+of = events
+checked = no
+members = Clubman Cup | Tuning Car GP | Race of NA Sports | Race of Turbo Sports | Boxer Spirit | World Classics
+members = World Compact Car | Supercar Festival | Gran Turismo World
+
+[set world-championship]
+of = events
+checked = no
+members = Gran Turismo World
+
+[set extreme]
+of = events
+checked = no
+members = Gran Turismo All Stars | Dream Car | Polyphony Digital Cup | Like The Wind | Formula GT World
+members = Real Circuit Tours | Premium Sports Lounge
+
+[set formula-gt]
+of = events
+checked = no
+members = Formula GT World
+
+[set japanese]
+of = events
+checked = no
+members = Japan Championship | All Japan GT | Japanese 70's Classic | Japanese 80's Festival | Japanese 90's Challenge
+members = Japanese Compact
+
+[set american]
+of = events
+checked = no
+members = All American Championship | Stars and Stripes | Muscle Car | Old Muscle Car
+
+[set european]
+of = events
+checked = no
+members = Pan Euro Championship | British GT Series | British Lightweight Series | Deutsche Touring. Meisters.
+members = La Festa Italiano | Tous France Championnat | Europe Classic Car League | Euro Hot Hatch League
+members = 1000 Miles | Schwarzwald Liga A | Schwarzwald Liga B
+
+# Each level is a separate race on the disc, so each level is a set of its own with the same 11 names.
+[set special-easy]
+of = events
+checked = no
+members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
+members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+
+[set special-normal]
+of = events
+checked = no
+members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
+members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+
+[set special-hard]
+of = events
+checked = no
+members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
+members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+
+[set endurance]
+of = events
+checked = no
+members = Grand Valley 300km | Laguna Seca 200 Miles | Roadster 4 Hours | Tokyo R246 300km
+members = Super Speedway 150 Miles | Nurburgring 24 Hours | Nurburgring 4 Hours | Suzuka 1000km | Motegi 8 Hours
+members = Tsukuba 9 Hours | Sarthe Circuit 24 Hrs 1 | Sarthe Circuit 24 Hrs 2 | Fuji 1000km | Infineon World Sport
+members = El Capitan 200 Miles | New York 200 Miles
+
+[set endurance-24h]
+of = events
+checked = no
+members = Nurburgring 24 Hours | Sarthe Circuit 24 Hrs 1 | Sarthe Circuit 24 Hrs 2
+
+[set makers-japan]
+of = events
+checked = no
+members = Daihatsu Copen Race | Daihatsu Midget II Race | Honda Civic Race | Honda Type R Meeting
+members = Isuzu Sports Classics | Mazda 'RE' Club | Mazda Roadster Cup | Mazda RX-8 Cup | Mitsubishi Evolution Meeting
+members = Mitsubishi Mirage Cup | Nissan Micra Brothers | Nissan Red Emblem | Nissan Silvia Sisters | Nissan 'Z' Club
+members = Subaru 360 Race | Subaru Stars of Pleiades | Suzuki Concepts | Suzuki K Cup | Toyota Altezza Race
+members = Toyota Vitz Race
+
+[set makers-germany]
+of = events
+checked = no
+members = Audi A3 Cup | Audi Tourist Trophy | BMW 1 Series Trophy | BMW 'M' Club | Mercedes Silver Arrow
+members = Mercedes SL Challenge | Opel Speedster Cup | Volkswagen Beetle Cup | Volkswagen GTi Cup | Volkswagen Lupo Cup
+
+[set makers-united-kingdom]
+of = events
+checked = no
+members = Aston Martin Festival | Lotus Classics | Lotus Elise Trophy | MG Festival | Mini Sports Meeting
+members = Triumph Spitfire Cup | TVR Blackpool Racers
+
+[set makers-united-states]
+of = events
+checked = no
+members = Chevrolet Camaro Meeting | Chevrolet Corvette Festival | Chrysler Crossfire Trophy | Saleen S7 Club
+members = Shelby Cobra Cup
+
+[set makers-france]
+of = events
+checked = no
+members = Alpine Renault Alpine Cup | Citroen 2HP-2CV | Peugeot 206 Cup | Renault Clio Trophy | Renault Megane Cup
+
+[set makers-italy]
+of = events
+checked = no
+members = Alfa Romeo GTA Cup
+
+[set makers-korea]
+of = events
+checked = no
+members = Hyundai Sports Festival
+
+[set makers]
+of = events
+checked = no
+includes = makers-japan | makers-germany | makers-united-kingdom | makers-united-states | makers-france
+includes = makers-italy | makers-korea
+
+# The game's five mission sets, each with a prize car, by mission number.
+[set missions]
+of = missions
+checked = no
+members = 1-10 | 11-20 | 21-24 | 25-29 | 30-34
+
+# The generations sold as Skyline GT-R that the guide's car list has, by chassis code: any car of a generation counts.
+[set skyline-gt-r]
+of = cars
+checked = no
+members = KPGC10 | KPGC110 | R32 | R33 | R34
