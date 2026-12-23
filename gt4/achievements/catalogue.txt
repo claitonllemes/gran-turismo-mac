@@ -347,9 +347,9 @@ group = way-of-racing
 level = silver
 en = Used and Abused
 pt = Usado e abusado
-en.how = Win a race in a car with more than 100,000 km.
-pt.how = Vença uma corrida com um carro de mais de 100.000 km.
-when = win of=race driver=player km-over=100000
+en.how = Win a race in a car with more than 90,000 km.
+pt.how = Vença uma corrida com um carro de mais de 90.000 km.
+when = win of=race driver=player km-over=90000
 
 # 0.8 is the dirtiest a car gets in GT4 Revisited's notes, not checked here. Nobody has a number for the oil yet.
 [sloppy-owner]
@@ -359,7 +359,7 @@ en = Sloppy Owner
 pt = Desleixado
 en.how = Win a race with the car as dirty as it gets and the oil change long overdue.
 pt.how = Vença uma corrida com o carro no máximo da sujeira e a troca de óleo muito atrasada.
-when = win of=race driver=player dirt-from=0.8 oil-km-over=?
+when = win of=race driver=player dirt-from=0.8 oil-km-over=5000
 
 # ---- Speed: the Power & Speed tests on the Test Course, not the Las Vegas drag strip ----
 
@@ -446,143 +446,148 @@ when = acceleration driver=player to-kmh=100 seconds-below=3
 
 # ---- Sets: what the conditions above count ----
 #
-# The names are the ones of a fan guide (README.md, Sources), several of them shortened there, not the disc's labels.
-# `checked = no` until each set has been compared with the player's disc.
+# Events are the disc's own labels, in the order of its halls (README.md, Sets). `checked = yes`: compared with the disc
+# (SCUS-97328 v2.00) on 2026-12-23.
 
 [set beginner]
 of = events
-checked = no
-members = Sunday Cup | FF Challenge | FR Challenge | 4WD Challenge | MR Challenge | Lightweight K Cup
-members = Spider & Roadster | Sport Truck Race
+checked = yes
+members = am_sunday_0000 | am_ff_0000 | am_fr_0000 | am_4wd_0000 | am_mr_0000 | am_kcar_0000 | am_spider_0000
+members = am_pickup_0000
 
 [set professional]
 of = events
-checked = no
-members = Clubman Cup | Tuning Car GP | Race of NA Sports | Race of Turbo Sports | Boxer Spirit | World Classics
-members = World Compact Car | Supercar Festival | Gran Turismo World
+checked = yes
+members = pr_clubman_0000 | pr_tuning_0500 | pr_na_0000 | pr_turbo_0000 | pr_boxer_0000 | pr_classic_0500
+members = pr_compact_0500 | pr_supercar_0000 | pr_gtworld_1000
 
 [set world-championship]
 of = events
-checked = no
-members = Gran Turismo World
+checked = yes
+members = pr_gtworld_1000
 
 [set extreme]
 of = events
-checked = no
-members = Gran Turismo All Stars | Dream Car | Polyphony Digital Cup | Like The Wind | Formula GT World
-members = Real Circuit Tours | Premium Sports Lounge
+checked = yes
+members = ex_gtallstar_1000 | ex_dream_1000 | ex_polyphony_1000 | ex_wind_0001 | ex_formula_1500
+members = ex_real_circuit_0000 | ex_premium_0000
 
 [set formula-gt]
 of = events
-checked = no
-members = Formula GT World
+checked = yes
+members = ex_formula_1500
 
 [set japanese]
 of = events
-checked = no
-members = Japan Championship | All Japan GT | Japanese 70's Classic | Japanese 80's Festival | Japanese 90's Challenge
-members = Japanese Compact
+checked = yes
+members = jprjapan_0500 | jprjgtc_1000 | jprjp_70_0000 | jprjp_80_0000 | jprjp_90_0000 | jprjp_compact_0500
 
 [set american]
 of = events
-checked = no
-members = All American Championship | Stars and Stripes | Muscle Car | Old Muscle Car
+checked = yes
+members = usrusa_0500 | usrstar_0000 | usrmuscle_0000 | usrmuscle_old_0000
 
 [set european]
 of = events
-checked = no
-members = Pan Euro Championship | British GT Series | British Lightweight Series | Deutsche Touring. Meisters.
-members = La Festa Italiano | Tous France Championnat | Europe Classic Car League | Euro Hot Hatch League
-members = 1000 Miles | Schwarzwald Liga A | Schwarzwald Liga B
+checked = yes
+members = eureurope_0500 | eurbritish_gt_0500 | eurbritish_light_0000 | eurdeu_touring_0500 | euritaly_0000
+members = eurfrench_0500 | eureuro_classic_0500 | eureuro_hatch_0500 | eur1000mile_0400 | eurschvartz_a_0000
+members = eurschvartz_b_0000
 
-# Each level is a separate race on the disc, so each level is a set of its own with the same 11 names.
+# Each level is a separate event on the disc, so each level is a set of its own.
 [set special-easy]
 of = events
-checked = no
-members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
-members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+checked = yes
+members = rh_assisi_e_0001 | rh_capri_e_0001 | rh_grandcanyon_e_0001 | rh_icerace_e_0001 | rh_nursnow_e_0001
+members = rh_paris_rally_e_0001 | rh_smtsouth_e_0001 | rh_tahiti_maze_e_0001 | rh_tsukuba_wet_e_0001
+members = rh_yosemite_dirt_e_0001 | rh_yosemite_dirt_short_e_0001
 
 [set special-normal]
 of = events
-checked = no
-members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
-members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+checked = yes
+members = rh_assisi_n_0001 | rh_capri_n_0001 | rh_grandcanyon_n_0001 | rh_icerace_n_0001 | rh_nursnow_n_0001
+members = rh_paris_rally_n_0001 | rh_smtsouth_n_0001 | rh_tahiti_maze_n_0001 | rh_tsukuba_wet_n_0001
+members = rh_yosemite_dirt_n_0001 | rh_yosemite_dirt_short_n_0001
 
 [set special-hard]
 of = events
-checked = no
-members = Umbria Rally | Capri Rally | Grand Canyon Rally | Whistler Ice Race | Chamonix Rally | George V Rally
-members = Swiss Alps Rally | Tahiti Rally | Tsukuba Wet Circuit | Yosemite Rally I | Yosemite Rally II
+checked = yes
+members = rh_assisi_h_0001 | rh_capri_h_0001 | rh_grandcanyon_h_0001 | rh_icerace_h_0001 | rh_nursnow_h_0001
+members = rh_paris_rally_h_0001 | rh_smtsouth_h_0001 | rh_tahiti_maze_h_0001 | rh_tsukuba_wet_h_0001
+members = rh_yosemite_dirt_h_0001 | rh_yosemite_dirt_short_h_0001
 
 [set endurance]
 of = events
-checked = no
-members = Grand Valley 300km | Laguna Seca 200 Miles | Roadster 4 Hours | Tokyo R246 300km
-members = Super Speedway 150 Miles | Nurburgring 24 Hours | Nurburgring 4 Hours | Suzuka 1000km | Motegi 8 Hours
-members = Tsukuba 9 Hours | Sarthe Circuit 24 Hrs 1 | Sarthe Circuit 24 Hrs 2 | Fuji 1000km | Infineon World Sport
-members = El Capitan 200 Miles | New York 200 Miles
+checked = yes
+members = en_grandvalley300_0001 | en_laguna200_0001 | en_roadster4h_0001 | en_r246_300_0001 | en_ssw150_0001
+members = en_nur24h_0001 | en_nur4h_0001 | en_suzuka1000_0001 | en_motegi8h_0001 | en_tsukuba9h_0001
+members = en_sarthe24h_0001 | en_sarthe_old24h_0001 | en_fuji1000_0001 | en_infinion_alms_0001 | en_capitan200_0001
+members = en_newyork200_0001
 
 [set endurance-24h]
 of = events
-checked = no
-members = Nurburgring 24 Hours | Sarthe Circuit 24 Hrs 1 | Sarthe Circuit 24 Hrs 2
+checked = yes
+members = en_nur24h_0001 | en_sarthe24h_0001 | en_sarthe_old24h_0001
 
 [set makers-japan]
 of = events
-checked = no
-members = Daihatsu Copen Race | Daihatsu Midget II Race | Honda Civic Race | Honda Type R Meeting
-members = Isuzu Sports Classics | Mazda 'RE' Club | Mazda Roadster Cup | Mazda RX-8 Cup | Mitsubishi Evolution Meeting
-members = Mitsubishi Mirage Cup | Nissan Micra Brothers | Nissan Red Emblem | Nissan Silvia Sisters | Nissan 'Z' Club
-members = Subaru 360 Race | Subaru Stars of Pleiades | Suzuki Concepts | Suzuki K Cup | Toyota Altezza Race
-members = Toyota Vitz Race
+checked = yes
+members = jp_daihatsu_copen_0000 | jp_daihatsu_midget2_0000 | jp_honda_typer_0000 | jp_honda_civic_0000
+members = jp_isuzu_0000 | jp_mazda_rotary_0000 | jp_mazda_roadster_0500 | jp_mazda_rx8_0500 | jp_mitsubishi_evo_0000
+members = jp_mitsubishi_mirage_0500 | jp_nissan_gtr_0000 | jp_nissan_march_0000 | jp_nissan_silvia_0000
+members = jp_nissan_z_0000 | jp_subaru_360_0000 | jp_subaru_4wd_0500 | jp_suzuki_k_0000 | jp_suzuki_concept_0000
+members = jp_toyota_altezza_0000 | jp_toyota_vitz_0000
 
 [set makers-germany]
 of = events
-checked = no
-members = Audi A3 Cup | Audi Tourist Trophy | BMW 1 Series Trophy | BMW 'M' Club | Mercedes Silver Arrow
-members = Mercedes SL Challenge | Opel Speedster Cup | Volkswagen Beetle Cup | Volkswagen GTi Cup | Volkswagen Lupo Cup
+checked = yes
+members = de_audi_tt_0300 | de_audi_a3_0000 | de_bmw1_0000 | de_bmw_m_0500 | de_mercedes_arrow_0000
+members = de_mercedes_sl_0000 | de_opel_speed_0000 | de_vw_beetle_0500 | de_vw_lupo_0500 | de_vw_gti_0001
 
+# The disc labels Mini's event `de`, but its dealer page is in the United Kingdom.
 [set makers-united-kingdom]
 of = events
-checked = no
-members = Aston Martin Festival | Lotus Classics | Lotus Elise Trophy | MG Festival | Mini Sports Meeting
-members = Triumph Spitfire Cup | TVR Blackpool Racers
+checked = yes
+members = uk_aston_0000 | uk_lotus_elise_0500 | uk_lotus_classic_0500 | uk_mg_0000 | uk_triumph_spitfire_0000
+members = uk_tvr_0000 | de_mini_0000
 
 [set makers-united-states]
 of = events
-checked = no
-members = Chevrolet Camaro Meeting | Chevrolet Corvette Festival | Chrysler Crossfire Trophy | Saleen S7 Club
-members = Shelby Cobra Cup
+checked = yes
+members = us_chev_corvette_0000 | us_chev_camaro_0000 | us_chry_crossfire_0000 | us_saleen_s7_0000
+members = us_shelby_cobra_0000
 
 [set makers-france]
 of = events
-checked = no
-members = Alpine Renault Alpine Cup | Citroen 2HP-2CV | Peugeot 206 Cup | Renault Clio Trophy | Renault Megane Cup
+checked = yes
+members = fr_citroen_2cv_0500 | fr_peugeot_206_0000 | fr_renault_clio_0500 | fr_renault_megane_0500
+members = fr_renault_alpine_0500
 
 [set makers-italy]
 of = events
-checked = no
-members = Alfa Romeo GTA Cup
+checked = yes
+members = it_alfa_gta_0000
 
 [set makers-korea]
 of = events
-checked = no
-members = Hyundai Sports Festival
+checked = yes
+members = kr_hyundai_sport_0000
 
 [set makers]
 of = events
-checked = no
+checked = yes
 includes = makers-japan | makers-germany | makers-united-kingdom | makers-united-states | makers-france
 includes = makers-italy | makers-korea
 
-# The game's five mission sets, each with a prize car, by mission number.
+# The game's five mission sets, by mission number. Each gives its car when every mission in it is won, in first place.
 [set missions]
 of = missions
-checked = no
+checked = yes
 members = 1-10 | 11-20 | 21-24 | 25-29 | 30-34
 
-# The generations sold as Skyline GT-R that the guide's car list has, by chassis code: any car of a generation counts.
+# The generations of the Skyline GT-R, by the start of the car's label on the disc (`/`: either one): any car of a
+# generation counts. The R32 needs two, because the disc has other R32 Skylines.
 [set skyline-gt-r]
 of = cars
-checked = no
-members = KPGC10 | KPGC110 | R32 | R33 | R34
+checked = yes
+members = kpgc10_skyline_gtr_ | kpgc110_skyline_gtr_ | r32_gtr_/r32_skyline_gtr_ | r33_ | r34_

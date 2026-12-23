@@ -569,6 +569,46 @@ mod tests {
         }
     }
 
+    /// Reads the player's disc when `GT4_ISO` names it (`cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn every_event_and_car_is_on_the_disc() {
+        let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+        let labels = |table| crate::memcard::gt4::disc::labels(iso.as_ref(), table).unwrap();
+        let (races, cars) = (labels("RACE"), labels("GENERIC_CAR"));
+        for set in &CATALOGUE.sets {
+            for member in &set.members {
+                let found = match set.of {
+                    // The event's first race: `am_sunday_0000` is won in `am_sunday_0001` and on, a championship has
+                    // a row under its own name.
+                    Of::Events => {
+                        let own = member.replace("_0000", "_0001");
+                        races.contains(&own)
+                    }
+                    Of::Missions => {
+                        let (from, to) = member.split_once('-').unwrap();
+                        [from, to].iter().all(|n| {
+                            let n: u32 = n.parse().unwrap();
+                            races.contains(&format!("usl0m{n:04}"))
+                        })
+                    }
+                    Of::Cars => member
+                        .split('/')
+                        .all(|start| cars.iter().any(|c| c.starts_with(start))),
+                };
+                assert!(found, "[set {}] {member}", set.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_set_was_compared_with_the_disc_and_no_number_is_missing() {
+        assert!(CATALOGUE.sets.iter().all(|s| s.checked));
+        for a in &CATALOGUE.achievements {
+            assert!(a.when.params.iter().all(|p| p.1 != "?"), "{}", a.id);
+        }
+    }
+
     #[test]
     fn the_sets_agree_with_each_other() {
         let members = |id| &CATALOGUE.set(id).unwrap().members;

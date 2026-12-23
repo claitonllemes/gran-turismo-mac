@@ -44,13 +44,13 @@ out; `from` includes it.
 | `events-won` | the events of a set that are won | `set` |
 | `license-medals` | the tests of the five licenses with that medal or a better one | `medal` |
 | `coffee-breaks` | the Coffee Breaks passed | |
-| `missions-completed` | the missions completed | |
+| `missions-completed` | the missions won, in first place | |
 | `mission-sets` | the sets of missions complete, by the rule the game uses to give the set's car | `set` |
 | `a-spec-km` | the career's own total of A-spec kilometers | |
 | `game-percent` | the completion on the game's Home screen | |
 | `course-tests-one-car` | the Test Course tests (400 m, 1,000 m, top speed) run by the car that has the most of them | |
 | `car-decades` | the decades, `from` the first `to` the last, with a car in the garage | `from`, `to` |
-| `cars-owned` | the members of a set with a car in the garage | `set` |
+| `cars-owned` | the members of a set with a car in the garage: a member is the start of a car's label, or several separated by `/` | `set` |
 
 | Kind | True when | Parameters |
 |---|---|---|
@@ -75,32 +75,39 @@ The parameters of `win`; all but `of` may be left out:
 
 A number written `?` is not known yet: its condition is never true, and it must be settled before a release.
 
+## Sets
+
+Read from the player's disc (SCUS-97328 v2.00) on 2026-12-23 with the project's own reader: the menus' event lists, the
+`RACE` and `GENERIC_CAR` tables and the prize car lists of `GT4.VOL`. `cargo test -- --ignored` with `GT4_ISO` set
+checks every event of the file against the disc again.
+
+- **Events** are the labels of the menus' lists. The number at the end says what the event is: `_0000` and `_0001` are
+  races won one by one, `_0500` is a championship (5 races; `_1000` is 10). The races are the rows of `RACE` that follow
+  it, `am_sunday_0001` to `am_sunday_0005`; a championship also has a row, and so a record, of its own.
+- **When an event is won:** single races, when every race of it was won; a championship, when its own record is first
+  place (GT4 Revisited's notes on `wonRace`; #374 looks at the records in memory).
+- **Championships of the Professional hall:** four, the only ones that can earn First Love: Tuning Car Grand Prix, World
+  Classics, World Compact and the Gran Turismo World Championship.
+- **Missions:** the game gives each set's car when every mission in it is won in first place (`mission_1st`). A mission
+  is complete here by the same rule.
+- **A car's year** is the u16 at +0x0C of its `GENERIC_CAR` row. 51 cars are from before 1970, and every decade from the
+  1960s to the 2000s has cars.
+
+## The numbers
+
+- **Oil, 5,000 km:** where the game starts to take power from a car with old oil (down 5 % at 6,000 km, where the count
+  stops). A used car comes with oil as old as its odometer, up to that limit. Read in the game's program.
+- **Odometer, 90,000 km:** used cars are sold with at most 100,000 km (60,000 to 100,000 for the ones up to 1990, less
+  for newer ones). Read in the game's program.
+- **Dirt, 0.8:** the most the game lets a car get. Read in the game's program.
+- **Not tried in the game yet:** 5,000 km in total, 300 and 400 km/h, 100 and 1,000 PS, 0 to 100 km/h in 3 seconds.
+
 ## Not checked yet
 
-Nothing in the file was checked on a disc or in the running game.
-
-**On the player's disc**
-
-- Every set with `checked = no`: names, members and size. A set that changes size takes its `target` with it.
-- The disc's own label for each event. The members are a guide's headings, several of them shortened there ("World
-  Classics", "Dream Car", "Formula GT World"), so they do not match the disc's text as they are.
-- Which events are championships and which are single races. The guide counts none among the Beginner events and 4
-  among the 9 Professional ones, the only ones that can earn First Love.
-- The place each mission set needs, and the 80 license tests and 5 Coffee Breaks as the disc counts them.
-- The Skyline GT-R generations (the tuned, race and concept versions on the disc may need a rule), where a car's year
-  comes from, and whether used cars reach 100,000 km.
-
-**In the game or on a real card**
-
-- When the game itself calls an event won. For a championship the guide says first place overall is enough, without
-  winning each race; for single races it would be every race of the event.
-- How the completion is counted. The guide: races and missions count, licenses do not.
-- The numbers: 5,000 km, 300 and 400 km/h, 100 and 1,000 PS, dirt 0.8 (GT4 Revisited's top value), and the kilometers
-  of a long overdue oil change, which has no number yet.
+- Whether the game's completion counts as `game-percent` expects: the notes say races of every event and missions,
+  without the licenses.
 - Whether a car's PS is the car as it is now (with parts and old oil) or as sold.
 
 ## Sources
 
-The event names, the events of each hall, the mission sets and the Skyline GT-R chassis codes come from a fan guide,
-https://home.hccnet.nl/paul.schuurmans/gt/gt4.html, read on 2026-12-23. The makers' events are its 49, grouped by the
-country of the maker. The top value of dirt comes from GT4 Revisited (MIT).
+The disc and the installed program, as said above. The rule for a won event comes from GT4 Revisited (MIT).
