@@ -27,6 +27,7 @@ use prep::kit::Engine;
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
 use crate::pad;
+use crate::screens::updates::Shown;
 use crate::settings::{NEW_PROGRESS_EDITOR, Settings};
 use crate::theme::Palette;
 use crate::ui::{self, any, muted, small};
@@ -362,8 +363,8 @@ pub fn toolbar(
 /// The foot of the sidebar: an (i) in the icons' column and, open, the version and build beside
 /// it, faint; it grows with the panel like the rows above (`k` and `inner` as in [`item`]).
 /// Clicked it opens a popover above it with the app, its version and build, the DEV badge for a repository engine,
-/// the full versions (the commit, the build the game was installed with) and a button that
-/// copies them for a problem report.
+/// the full versions (the commit, the build the game was installed with), a button that
+/// copies them for a problem report and one that opens what is new in this version (#389).
 fn about(
     this: &Launcher,
     p: &Palette,
@@ -430,6 +431,7 @@ fn about(
             let copied = lines.join("\n");
             let launcher = launcher.clone();
             let popover = cx.entity().downgrade();
+            let (news_launcher, news_popover) = (launcher.clone(), popover.clone());
             div()
                 .flex()
                 .flex_col()
@@ -459,21 +461,40 @@ fn about(
                         .children(lines.clone()),
                 )
                 .child(
-                    // A row, so the button is only as wide as its label.
-                    div().flex().flex_row().mt(px(8.)).child(
-                        ui::button("settings-about-copy", t("Copiar", "Copy")).on_click(
-                            move |_, window, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                let _ = launcher.update(cx, |this, cx| {
-                                    this.show_notice(
-                                        t("Versões copiadas.", "Versions copied."),
-                                        cx,
-                                    );
-                                });
-                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            },
+                    // A row, so each button is only as wide as its label.
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.))
+                        .mt(px(8.))
+                        .child(
+                            ui::button("settings-about-copy", t("Copiar", "Copy")).on_click(
+                                move |_, window, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copied.clone(),
+                                    ));
+                                    let _ = launcher.update(cx, |this, cx| {
+                                        this.show_notice(
+                                            t("Versões copiadas.", "Versions copied."),
+                                            cx,
+                                        );
+                                    });
+                                    let _ =
+                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                },
+                            ),
+                        )
+                        .child(
+                            ui::button("settings-about-news", t("Novidades", "What's New"))
+                                .on_click(move |_, window, cx| {
+                                    // First: closing gives the focus back to the sidebar.
+                                    let _ = news_popover
+                                        .update(cx, |state, cx| state.dismiss(window, cx));
+                                    let _ = news_launcher.update(cx, |this, cx| {
+                                        super::updates::open(this, Shown::Current, window, cx);
+                                    });
+                                }),
                         ),
-                    ),
                 )
         }))
 }

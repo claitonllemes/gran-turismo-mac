@@ -61,16 +61,32 @@ impl std::fmt::Display for Version {
     }
 }
 
+/// What GitHub's releases say to this launcher.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The newest release, when it is newer than the running version.
+    pub update: Option<Update>,
+    /// The running version's own news (#389); a version not published yet has none.
+    pub current: Option<News>,
+}
+
 /// A release newer than the running launcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Update {
-    pub version: Version,
-    /// What is new since the running version, in Markdown: the newest release first, each under
-    /// its version when there is more than one.
-    pub notes: String,
+    /// What is new since the running version: the newest release first, each under its version
+    /// when there is more than one.
+    pub news: News,
     /// The DMG.
     pub package: File,
-    /// The newest release's picture of its highlights, when it has one.
+}
+
+/// What a release brought.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct News {
+    pub version: Version,
+    /// In Markdown; empty when the release does not say.
+    pub notes: String,
+    /// The picture of its highlights, when it has one.
     pub picture: Option<File>,
 }
 
@@ -129,8 +145,8 @@ pub fn checks_at_start() -> bool {
     installed_app().is_some() || feed().1
 }
 
-/// The newest release above the running version, if there is one.
-pub fn check() -> Result<Option<Update>, String> {
+/// Reads the releases: the newest above the running version, and the running version's own news.
+pub fn check() -> Result<Found, String> {
     let (feed, test) = feed();
     let output = curl(test)
         .args(["--max-time", "60", "--header"])
@@ -142,7 +158,7 @@ pub fn check() -> Result<Option<Update>, String> {
         log::warn!("update check: {}", text(&output.stderr));
         return Err(offline());
     }
-    newer(&output.stdout, Version::current(), test)
+    read(&output.stdout, Version::current(), test)
 }
 
 fn offline() -> String {
@@ -164,7 +180,7 @@ fn curl(test: bool) -> Command {
 }
 
 /// Reads GitHub's list of releases. Only published ones with a DMG that can be checked count.
-fn newer(json: &[u8], current: Version, test: bool) -> Result<Option<Update>, String> {
+fn read(json: &[u8], current: Version, test: bool) -> Result<Found, String> {
     let releases: Vec<Release> = serde_json::from_slice(json).map_err(|e| {
         log::warn!("update check: {e}");
         t(
@@ -172,7 +188,7 @@ fn newer(json: &[u8], current: Version, test: bool) -> Result<Option<Update>, St
             "GitHub answered something the launcher does not understand",
         )
     })?;
-    let mut found: Vec<(Version, String, File, Option<File>)> = releases
+    let mut releases: Vec<Update> = releases
         .into_iter()
         .filter(|release| !release.draft && !release.prerelease)
         .filter_map(|release| {
@@ -180,29 +196,30 @@ fn newer(json: &[u8], current: Version, test: bool) -> Result<Option<Update>, St
             let package = file(&release.assets, |name| name.ends_with(".dmg"), test)?;
             let picture = file(&release.assets, |name| name == PICTURE, test)
                 .filter(|picture| picture.size <= PICTURE_MAX);
-            let news = what_is_new(release.body.as_deref().unwrap_or_default());
-            (version > current).then_some((version, news, package, picture))
+            let notes = what_is_new(release.body.as_deref().unwrap_or_default());
+            let news = News {
+                version,
+                notes,
+                picture,
+            };
+            Some(Update { news, package })
         })
         .collect();
-    found.sort_by_key(|(version, ..)| std::cmp::Reverse(*version));
-    let notes = if let [(_, news, ..)] = &found[..] {
-        news.clone()
-    } else {
-        found
-            .iter()
-            .map(|(version, news, ..)| format!("# {version}\n\n{news}"))
+    releases.sort_by_key(|release| std::cmp::Reverse(release.news.version));
+    let running = releases.iter().find(|r| r.news.version == current);
+    let running = running.map(|release| release.news.clone());
+    releases.retain(|release| release.news.version > current);
+    if releases.len() > 1 {
+        let all = releases.iter().map(|r| &r.news);
+        releases[0].news.notes = all
+            .map(|news| format!("# {}\n\n{}", news.version, news.notes))
             .collect::<Vec<_>>()
-            .join("\n\n")
-    };
-    Ok(found
-        .into_iter()
-        .next()
-        .map(|(version, _, package, picture)| Update {
-            version,
-            notes,
-            package,
-            picture,
-        }))
+            .join("\n\n");
+    }
+    Ok(Found {
+        update: releases.into_iter().next(),
+        current: running,
+    })
 }
 
 /// The first file with such a name, if it is the project's own and has a SHA-256.
@@ -310,7 +327,7 @@ fn install_from(
     if sha256(&dmg)? != update.package.sha256 {
         log::error!(
             "update {}: the SHA-256 differs from GitHub's",
-            update.version
+            update.news.version
         );
         return Err(t(
             "o arquivo baixado não é o que o GitHub publicou; tente de novo",
@@ -319,9 +336,9 @@ fn install_from(
         .into());
     }
     let new = staging.unpack(&dmg)?;
-    verify(&new, update.version)?;
+    verify(&new, update.news.version)?;
     swap(&new, app, &staging.0.join("previous.app")).map_err(|e| not_replaced(&e))?;
-    log::info!("updated to {}: {}", update.version, app.display());
+    log::info!("updated to {}: {}", update.news.version, app.display());
     Ok(())
 }
 
@@ -408,7 +425,7 @@ fn download(update: &Update, to: &Path, progress: &impl Fn(Progress)) -> Result<
         std::thread::sleep(Duration::from_millis(100));
     };
     if !status.success() {
-        log::warn!("update {}: curl ended with {status}", update.version);
+        log::warn!("update {}: curl ended with {status}", update.news.version);
         return Err(offline());
     }
     Ok(())
@@ -533,22 +550,27 @@ mod tests {
         })
     }
 
-    fn read(releases: &[serde_json::Value]) -> Option<Update> {
+    fn found(releases: &[serde_json::Value]) -> Found {
         let json = serde_json::to_vec(releases).unwrap();
-        newer(&json, Version(0, 5, 0), false).unwrap()
+        read(&json, Version(0, 5, 0), false).unwrap()
     }
 
     #[test]
     fn offers_the_newest_with_the_notes_of_all() {
         let digest = format!("sha256:{SHA}");
-        let update = read(&[
+        let found = found(&[
             release("v0.6.0", "## What is new\nsix", &digest),
             release("v0.10.0", "## What is new\nten", &digest),
             release("v0.5.0", "## What is new\nfive", &digest),
-        ])
-        .unwrap();
-        assert_eq!(update.version, Version(0, 10, 0));
-        assert_eq!(update.notes, "# 0.10.0\n\nten\n\n# 0.6.0\n\nsix");
+        ]);
+        let update = found.update.unwrap();
+        assert_eq!(update.news.version, Version(0, 10, 0));
+        assert_eq!(update.news.notes, "# 0.10.0\n\nten\n\n# 0.6.0\n\nsix");
+        let current = found.current.unwrap();
+        assert_eq!(
+            (current.version, current.notes.as_str()),
+            (Version(0, 5, 0), "five")
+        );
         let package = &update.package;
         assert_eq!((package.size, package.sha256.as_str()), (7, SHA));
     }
@@ -562,7 +584,7 @@ mod tests {
                 "name": PICTURE, "size": size, "digest": digest,
                 "browser_download_url": format!("{REPOSITORY}/releases/download/v0.6.0/{PICTURE}"),
             });
-            read(&[release]).unwrap().picture
+            found(&[release]).update.unwrap().news.picture
         };
         assert_eq!(picture(&digest, 9).unwrap().size, 9);
         assert_eq!(picture("", 9), None);
@@ -608,10 +630,11 @@ mod tests {
             with("assets", serde_json::json!([])),
             elsewhere,
         ] {
-            assert_eq!(read(std::slice::from_ref(&refused)), None, "{refused}");
+            let update = found(std::slice::from_ref(&refused)).update;
+            assert_eq!(update, None, "{refused}");
         }
-        assert_eq!(read(&[]), None);
-        assert!(newer(b"<html>", Version(0, 5, 0), false).is_err());
+        assert_eq!(found(&[]), Found::default());
+        assert!(read(b"<html>", Version(0, 5, 0), false).is_err());
     }
 
     #[test]
@@ -680,14 +703,16 @@ mod tests {
         let good = sha256(&dmg).unwrap();
         let install = |sha256: &str, version: Version| {
             let update = Update {
-                version,
-                notes: String::new(),
+                news: News {
+                    version,
+                    notes: String::new(),
+                    picture: None,
+                },
                 package: File {
                     size: 0,
                     url: String::new(),
                     sha256: sha256.into(),
                 },
-                picture: None,
             };
             install_from(&update, &app, |to| {
                 fs::copy(&dmg, to).map(|_| ()).map_err(|e| e.to_string())

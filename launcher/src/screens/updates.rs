@@ -1,6 +1,9 @@
 //! The launcher's updates on screen (#386): the notice on Home, What's new with the button that
 //! installs, and Support's Updates panel. The work itself is in `crate::updates`.
 //!
+//! What's new also opens for the running version (#389), from Support and from the version at the
+//! foot of the sidebar: then there is nothing to install in it.
+//!
 //! A check at start that fails only goes to the log; one asked for in Support always answers.
 
 use std::sync::Arc;
@@ -23,7 +26,7 @@ use crate::art::Icon;
 use crate::state::Busy;
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any, small};
-use crate::updates::{self, Progress, Update, Version};
+use crate::updates::{self, File, News, Progress, Update, Version};
 
 /// The widest and tallest What's new gets; on a smaller window it keeps a margin around it.
 const MODAL_W: f32 = 640.;
@@ -43,7 +46,7 @@ const PICTURE_ASPECT: f32 = 16. / 9.;
 /// corners.
 const PICTURE_PAGE: u32 = 0xf5f5f7;
 
-/// The newest release's picture (#388): fetched when What's new opens, never before.
+/// The picture of the release What's new shows (#388): fetched when What's new opens, never before.
 #[derive(Default)]
 enum Picture {
     #[default]
@@ -53,16 +56,30 @@ enum Picture {
     Ready(Arc<Image>, f32),
 }
 
+/// Which release What's new is open for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The newer one, to install.
+    Update,
+    /// The running one, to read again.
+    Current,
+}
+
 #[derive(Default)]
 pub struct State {
     /// The newer release, once a check found one.
     update: Option<Update>,
+    /// What the running version brought, once a check read it.
+    current: Option<News>,
     picture: Picture,
+    /// The file `picture` is, or is being, read from.
+    picture_file: Option<File>,
     checking: bool,
     /// A check ended well, so Support can say there is nothing newer.
     checked: bool,
-    /// Whether What's new is open.
-    pub open: bool,
+    /// Why the last check failed; the running version's notes may be waiting for it.
+    check_error: Option<String>,
+    shown: Option<Shown>,
     /// Set while it is being installed.
     progress: Option<Progress>,
     /// Why the last installation failed, shown in What's new.
@@ -76,6 +93,19 @@ impl State {
     pub fn focus(&self) -> Option<FocusHandle> {
         self.focus.clone()
     }
+
+    /// Whether What's new is open.
+    pub fn is_open(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// The release What's new is open for, once it is known.
+    fn news(&self) -> Option<&News> {
+        match self.shown? {
+            Shown::Update => self.update.as_ref().map(|update| &update.news),
+            Shown::Current => self.current.as_ref(),
+        }
+    }
 }
 
 /// Looks for a newer release. `asked` is a check the player asked for: a failure shows on the
@@ -85,6 +115,7 @@ pub fn check(this: &mut Launcher, asked: bool, cx: &mut Context<Launcher>) {
         return;
     }
     this.updates.checking = true;
+    this.updates.check_error = None;
     let check = cx
         .background_executor()
         .spawn(async move { updates::check() });
@@ -93,19 +124,22 @@ pub fn check(this: &mut Launcher, asked: bool, cx: &mut Context<Launcher>) {
         let _ = this.update(cx, |this, cx| {
             this.updates.checking = false;
             match result {
-                Ok(update) => {
-                    match &update {
-                        Some(update) => log::info!("update available: {}", update.version),
+                Ok(found) => {
+                    match &found.update {
+                        Some(update) => log::info!("update available: {}", update.news.version),
                         None => log::info!("no update available"),
                     }
                     this.updates.checked = true;
-                    if this.updates.update != update {
-                        this.updates.picture = Picture::None;
-                        this.updates.update = update;
+                    this.updates.update = found.update;
+                    this.updates.current = found.current;
+                    fetch_picture(this, cx);
+                }
+                Err(error) => {
+                    this.updates.check_error = Some(error.clone());
+                    if asked {
+                        this.attempt(Err(error), cx);
                     }
                 }
-                Err(error) if asked => this.attempt(Err(error), cx),
-                Err(_) => {}
             }
             cx.notify();
         });
@@ -114,9 +148,14 @@ pub fn check(this: &mut Launcher, asked: bool, cx: &mut Context<Launcher>) {
     cx.notify();
 }
 
-pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+/// Opens What's new. The running version's notes may not be here yet (a launcher run from the
+/// repository does not check at start, or the check failed): then it opens while they come.
+pub fn open(this: &mut Launcher, shown: Shown, window: &mut Window, cx: &mut Context<Launcher>) {
+    if shown == Shown::Current && this.updates.current.is_none() {
+        check(this, false, cx);
+    }
     let state = &mut this.updates;
-    state.open = true;
+    state.shown = Some(shown);
     state.error = None;
     state.scroll = ScrollHandle::new();
     let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -126,11 +165,18 @@ pub fn open(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
     cx.notify();
 }
 
-/// Fetches the picture, once per release. When it cannot be had, What's new is the notes alone,
-/// and opening it again tries again.
+/// Fetches the picture of the release What's new is open for, unless it is there already. When it
+/// cannot be had, What's new is the notes alone, and opening it again tries again.
 fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
     let state = &mut this.updates;
-    let file = state.update.as_ref().and_then(|u| u.picture.clone());
+    if !state.is_open() {
+        return;
+    }
+    let file = state.news().and_then(|news| news.picture.clone());
+    if state.picture_file != file {
+        state.picture = Picture::None;
+        state.picture_file = file.clone();
+    }
     let (Some(file), Picture::None) = (file, &state.picture) else {
         return;
     };
@@ -142,9 +188,8 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
     cx.spawn(async move |this, cx| {
         let picture = fetch.await;
         let _ = this.update(cx, |this, cx| {
-            // A newer release may have been found meanwhile, with a picture of its own.
-            let current = this.updates.update.as_ref();
-            if current.and_then(|u| u.picture.as_ref()) != Some(&file) {
+            // What's new may have been opened for another release meanwhile.
+            if this.updates.picture_file.as_ref() != Some(&file) {
                 return;
             }
             this.updates.picture = match picture {
@@ -161,9 +206,17 @@ fn fetch_picture(this: &mut Launcher, cx: &mut Context<Launcher>) {
 }
 
 pub fn close(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    this.updates.open = false;
+    this.updates.shown = None;
     crate::overlay::hide(this, cx);
     cx.notify();
+}
+
+/// The controller's A in What's new: the main button of the release it shows.
+pub fn accept(this: &mut Launcher, cx: &mut Context<Launcher>) {
+    match this.updates.shown {
+        Some(Shown::Update) => install(this, cx),
+        _ => close(this, cx),
+    }
 }
 
 /// Installs the update and opens the launcher again. A failure shows in What's new, or on the
@@ -202,7 +255,7 @@ pub fn install(this: &mut Launcher, cx: &mut Context<Launcher>) {
             }
             this.backend.release();
             this.updates.progress = None;
-            if this.updates.open {
+            if this.updates.is_open() {
                 this.updates.error = result.err();
             } else {
                 this.attempt(result, cx);
@@ -231,7 +284,7 @@ pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> 
     let label = tr!(
         "Versão {} disponível",
         "Version {} available",
-        update.version
+        update.news.version
     );
     Some(any(Button::new("home-update")
         .accessibility_label(label.clone())
@@ -248,9 +301,9 @@ pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> 
                 .child(new_dot(p))
                 .child(div().text_size(px(13.)).child(label)),
         )
-        .on_click(
-            cx.listener(|this, _, window, cx| open(this, window, cx)),
-        )))
+        .on_click(cx.listener(|this, _, window, cx| {
+            open(this, Shown::Update, window, cx)
+        }))))
 }
 
 /// Support's panel: the version in use, what the last check found and the button for the next.
@@ -267,7 +320,7 @@ pub fn panel(
         Some(update) => tr!(
             "Versão {} disponível",
             "Version {} available",
-            update.version
+            update.news.version
         ),
         None if state.checking => t("Procurando", "Checking").into(),
         None if state.checked => t("É a versão mais nova", "This is the newest version").into(),
@@ -276,7 +329,7 @@ pub fn panel(
     let button = if state.update.is_some() {
         ui::button("updates-open", t("Ver as novidades", "See What's New"))
             .primary()
-            .on_click(cx.listener(|this, _, window, cx| open(this, window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| open(this, Shown::Update, window, cx)))
     } else {
         ui::button("updates-check", t("Procurar", "Check Now"))
             .disabled(state.checking)
@@ -287,7 +340,19 @@ pub fn panel(
     } else {
         tr!("Versão {current}", "Version {current}")
     };
-    let rows = vec![option_row(
+    let current_news = option_row(
+        p,
+        "updates-current",
+        t("Novidades desta versão", "What's new in this version"),
+        tr!("O que a {current} trouxe.", "What {current} brought."),
+        t(
+            "Vêm do texto da versão no GitHub, então precisam de internet.",
+            "They come from the version's text on GitHub, so they need a connection.",
+        ),
+        any(ui::button("updates-current", t("Abrir", "Open"))
+            .on_click(cx.listener(|this, _, window, cx| open(this, Shown::Current, window, cx)))),
+    );
+    let version = option_row(
         p,
         "updates-version",
         t("Versão do app", "App version"),
@@ -299,7 +364,8 @@ pub fn panel(
              downloaded unless you ask.",
         ),
         any(button),
-    )];
+    );
+    let rows = vec![version, current_news];
     fold(
         p,
         "support-updates",
@@ -314,7 +380,7 @@ pub fn panel(
     )
 }
 
-/// What's new: the notes of the release, and under them the one thing to decide.
+/// What's new: the notes of the release and, for a newer one, the one thing to decide under them.
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
@@ -322,7 +388,23 @@ pub fn render(
     cx: &mut Context<Launcher>,
 ) -> Option<AnyElement> {
     let state = &this.updates;
-    let update = state.update.as_ref().filter(|_| state.open)?;
+    let shown = state.shown?;
+    let news = state.news();
+    let update = state.update.as_ref().filter(|_| shown == Shown::Update);
+    // A release taken back while its notes were open leaves nothing to show.
+    if shown == Shown::Update && update.is_none() {
+        return None;
+    }
+    let version = news.map_or(Version::current(), |news| news.version);
+    let about = match update {
+        Some(update) => tr!(
+            "Você usa a {} · {:.0} MB para baixar",
+            "You have {} · {:.0} MB to download",
+            Version::current(),
+            update.package.size as f64 / 1e6
+        ),
+        None => t("A versão que você usa", "The version you have").into(),
+    };
 
     let viewport = window.viewport_size();
     // The picture with its width and height, or only its place while it arrives.
@@ -362,20 +444,9 @@ pub fn render(
                         .text_size(px(28.))
                         .font_weight(FontWeight::LIGHT)
                         .line_height(relative(1.1))
-                        .child(tr!("Novidades da {}", "What's New in {}", update.version)),
+                        .child(tr!("Novidades da {}", "What's New in {}", version)),
                 )
-                .child(
-                    small(
-                        p,
-                        tr!(
-                            "Você usa a {} · {:.0} MB para baixar",
-                            "You have {} · {:.0} MB to download",
-                            Version::current(),
-                            update.package.size as f64 / 1e6
-                        ),
-                    )
-                    .text_size(px(13.)),
-                ),
+                .child(small(p, about).text_size(px(13.))),
         )
         .child(
             Button::new("close-updates")
@@ -390,14 +461,19 @@ pub fn render(
                 .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
         );
 
-    let notes = if update.notes.is_empty() {
-        t(
+    let notes = match news {
+        Some(news) if !news.notes.is_empty() => news.notes.clone(),
+        None if state.checking => t("Buscando no GitHub", "Reading from GitHub").into(),
+        None if state.check_error.is_some() => tr!(
+            "As novidades não abriram: {}.",
+            "The notes could not be read: {}.",
+            state.check_error.as_deref().unwrap_or_default()
+        ),
+        _ => t(
             "Esta versão não traz uma lista de novidades.",
             "This version has no list of what is new.",
         )
-        .to_string()
-    } else {
-        update.notes.clone()
+        .into(),
     };
     let notes = div()
         .id("update-notes")
@@ -426,6 +502,11 @@ pub fn render(
 
     let installed = updates::installed_app().is_some();
     let footer = match state.progress {
+        _ if shown == Shown::Current => div().flex().flex_row().justify_end().child(
+            ui::button("news-close", t("Fechar", "Close"))
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| close(this, cx))),
+        ),
         Some(progress) => {
             let done = match progress {
                 Progress::Downloading(done) => done,
@@ -482,7 +563,8 @@ pub fn render(
                     .on_click(cx.listener(|this, _, _, cx| install(this, cx))),
             ),
     };
-    let error = state.error.clone().map(|error| {
+    let error = state.error.clone().filter(|_| update.is_some());
+    let error = error.map(|error| {
         ui::note_box(p, Tone::Error)
             .my(px(0.))
             .mb(px(16.))

@@ -95,7 +95,7 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
     state.pending = true;
     let main = window.window_handle();
     let bounds = window.bounds();
-    let focus = if this.updates.open {
+    let focus = if this.updates.is_open() {
         this.updates.focus()
     } else {
         this.prepare_screen.focus()
@@ -171,7 +171,7 @@ pub fn show(this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>
                 main_ns,
             });
             // Closed while it was opening.
-            if !this.prepare_screen.open && !this.updates.open {
+            if !this.prepare_screen.open && !this.updates.is_open() {
                 hide(this, cx);
             }
             cx.notify();

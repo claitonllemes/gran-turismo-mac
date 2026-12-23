@@ -259,11 +259,11 @@ impl Launcher {
             }
             return None;
         }
-        // What's new sits there too: A installs, B closes.
-        if self.updates.open {
+        // What's new sits there too: A is its main button (Update or Close), B closes.
+        if self.updates.is_open() {
             match nav {
                 Nav::Back => screens::updates::close(self, cx),
-                Nav::Accept(true) => screens::updates::install(self, cx),
+                Nav::Accept(true) => screens::updates::accept(self, cx),
                 _ => {}
             }
             return None;
