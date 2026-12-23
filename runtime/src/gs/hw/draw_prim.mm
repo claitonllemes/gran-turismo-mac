@@ -476,7 +476,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         }
         // The staged rectangle into the targets (a draw can be run twice on the same input: the A/B check).
         const auto blit_stage = [&]() {
-            id<MTLBlitCommandEncoder> blit = blit_enc("staged rectangle (checked)");
+            id<MTLBlitCommandEncoder> blit = blit_enc("staged rectangle (checked)", color.tex);
             [blit copyFromBuffer:D.stage sourceOffset:0 sourceBytesPerRow:r.w() * 4 sourceBytesPerImage:npx * 4 sourceSize:MTLSizeMake(r.w(), r.h(), 1) toTexture:color.tex
                    destinationSlice:0
                    destinationLevel:0

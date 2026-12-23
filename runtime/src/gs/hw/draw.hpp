@@ -116,6 +116,11 @@ bool page_target(std::uint32_t page, PageTarget &out);
 // Before a pass of `cb`, a command buffer of another queue, reads a PageTarget's texture (#371): `cb` waits on the GPU for frame command buffer `written`, committed first when
 // it is still open. Nothing is encoded when that one is complete (false). No encoder of `cb` may be open.
 bool wait_written(id<MTLCommandBuffer> cb, std::uint64_t written);
+// The other direction (#372): `cb` has recorded its passes that read `tex` (PageTarget textures, `n` of them, repeats allowed), and no encoder of it is open. The first pass of
+// a frame command buffer that writes one of them waits for those reads on the GPU, only while `cb` is not complete. On the drawing thread; `cb` is committed before any draw
+// is recorded, so waits only ever point at work committed earlier.
+void note_read(id<MTLCommandBuffer> cb, const id<MTLTexture> __strong *tex, std::size_t n);
+std::uint64_t read_waits();  // the waits note_read led to
 #endif
 
 // After hwmetal::init(). False means the device or the MSL did not come up.

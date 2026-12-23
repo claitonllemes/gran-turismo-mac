@@ -36,7 +36,7 @@ NS_RETURNS_RETAINED id<MTLTexture> make_target(MTLPixelFormat format, std::uint3
         pass_enc(p, @"Target clear");
     }
     if (old) {
-        id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy");
+        id<MTLBlitCommandEncoder> blit = blit_enc("target grow copy", t);
         [blit copyFromTexture:old sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(old.width, old.height, 1) toTexture:t destinationSlice:0
              destinationLevel:0
             destinationOrigin:MTLOriginMake(0, 0, 0)];

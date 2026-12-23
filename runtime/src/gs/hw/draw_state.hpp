@@ -848,6 +848,16 @@ struct Draws {
     id<MTLCommandQueue> back_queue = nil;
     // Signalled with its number at the end of each frame command buffer (#371): the read-out, on the window passes' queue, waits for the buffer that wrote what it shows.
     id<MTLEvent> drawn_event = nil;
+    // The other direction (#372): the textures a read-out command buffer on the window passes' queue reads, until it completes or a frame command buffer waited for it.
+    // Signalled with `seq` when its reads end.
+    struct PendingRead {
+        id<MTLTexture> tex;
+        id<MTLCommandBuffer> cb;
+        std::uint64_t seq;
+    };
+    std::vector<PendingRead> pending_reads;
+    id<MTLEvent> read_event = nil;
+    std::uint64_t read_seq = 0, read_waits = 0;
     // A download's pages (#105): noted at TRXDIR (dl_src), then written back (download_now) or copied on the GPU for a later read (download_defer: dl_buf, made in dl_seq).
     PageSet dl_src;
     struct DlPiece {
@@ -1209,7 +1219,8 @@ double block_on(id<MTLCommandBuffer> cb, meters::Wait what, const char *why);
 void submit(bool wait_done);
 void wrote(id<MTLTexture> tex);
 Staged stage_alloc(std::size_t bytes, bool flush = true);
-id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit") NS_RETURNS_RETAINED;
+// `into`: the target texture the blit writes, which may wait for a read-out of it (#372).
+id<MTLBlitCommandEncoder> blit_enc(const char *why = "blit", id<MTLTexture> into = nil) NS_RETURNS_RETAINED;
 id<MTLBlitCommandEncoder> upload_enc() NS_RETURNS_RETAINED;
 id<MTLComputeCommandEncoder> comp_enc() NS_RETURNS_RETAINED;
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) NS_RETURNS_RETAINED;

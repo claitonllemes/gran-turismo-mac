@@ -41,6 +41,7 @@ bool start(const Options &o) {
         d->back_queue = [d->device newCommandQueue];
         d->back_queue.label = @"GS write-backs";
         d->drawn_event = [d->device newEvent];
+        d->read_event = [d->device newEvent];
         d->ring = hwmetal::vertex_ring_buffer();
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
         // Texture replacement (#240): the launcher's "Sharp text" sets PS2_HW_REPLACE to the folder `prep fonts` wrote (#242).
@@ -970,6 +971,19 @@ bool wait_written(id<MTLCommandBuffer> cb, std::uint64_t written) {
         }
     return false;  // complete (a buffer no longer in `recent` is)
 }
+
+void note_read(id<MTLCommandBuffer> cb, const id<MTLTexture> __strong *tex, std::size_t n) {
+    if (!g || !n) return;
+    Draws &D = *g;
+    std::erase_if(D.pending_reads, [](const Draws::PendingRead &r) { return r.cb.status >= MTLCommandBufferStatusCompleted; });
+    [cb encodeSignalEvent:D.read_event value:++D.read_seq];
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto same = [&](const Draws::PendingRead &r) { return r.tex == tex[i] && r.seq == D.read_seq; };
+        if (tex[i] && std::none_of(D.pending_reads.begin(), D.pending_reads.end(), same)) D.pending_reads.push_back({tex[i], cb, D.read_seq});
+    }
+}
+
+std::uint64_t read_waits() { return g ? g->read_waits : 0; }
 
 void transfer(const State &s, std::uint64_t dir) {
     if (!g) return;

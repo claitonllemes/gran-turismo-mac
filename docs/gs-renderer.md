@@ -371,6 +371,13 @@ Measuring traps:
   20 ms: a wholly magenta first frame, then pictures one frame old). Each frame command buffer signals `drawn_event`;
   the read-out waits on the GPU for the one that last wrote what it shows (`wait_written`), only while that one is not
   complete. Any new pass on another queue that reads a target needs the same wait.
+- The other direction (#372): a draw into a target must not overtake an older read-out of it (hold the read-out back
+  20 ms: it shows the picture drawn two presents later, 293 of 300; at 5x New York ~1 frame in 10 has such a read-out
+  pending with nothing held back). The read-out signals `read_event` when its pass ends (`note_read`), and the first
+  pass or blit that writes one of its targets waits for it on the GPU (`wait_read`), only while it is not complete. A
+  new encoder that writes a colour target calls `wait_read` before it begins (`blit_enc` takes the target as `into`).
+  The two waits cannot block each other: each points at a command buffer committed earlier. The frame gate cannot see
+  this direction, because a dump stops the drawing thread until its read-out is done.
 - Consecutive draws into the same colour and depth attachments share a render pass; page loads and conversions into
   the draw's own target join it (`Draws::hint_depth`, `load_pso_d` / `conv_pso_d`).
 - Batching: `encode` appends a primitive's vertices to `Draws::batch` when target, depth attachment, pipeline, depth

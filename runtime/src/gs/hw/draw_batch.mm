@@ -246,7 +246,7 @@ void settle(const char *why) {
     }
     if (A.dirty.any() && A.target && A.slot_valid) {
         if (A.cov_n != 64u * 32u) ++A.uncovered;
-        id<MTLBlitCommandEncoder> blit = blit_enc("atlas copy-back");
+        id<MTLBlitCommandEncoder> blit = blit_enc("atlas copy-back", A.target->tex);
         [blit copyFromTexture:A.tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((A.cur % A.cols) * A.slot_w, (A.cur / A.cols) * A.slot_h, 0)
                    sourceSize:MTLSizeMake(A.slot_w, A.slot_h, 1)
                     toTexture:A.target->tex

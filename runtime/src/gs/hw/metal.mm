@@ -495,6 +495,7 @@ struct Backend {
     id<MTLTexture> previous = nil;
     bool previous_halved = false;
     std::vector<std::uint32_t> stage_px;
+    std::vector<id<MTLTexture>> read_tex;  // the targets a read-out shows (#372), cleared after each
     hwmetal::ReadoutStats readouts;
 
     // The menu overlay as the runner last set it; `overlay_gen` counts the changes, each slot copies it when it differs.
@@ -882,6 +883,12 @@ id<MTLTexture> read_out(id<MTLCommandBuffer> cb, Slot &slot, const DisplaySource
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
     [enc endEncoding];
+    // The other direction (#372): the next draws into these targets, on their own queue, wait for the pass above.
+    g->read_tex.clear();
+    for (const Piece &pc : pieces)
+        if (pc.tex && (g->read_tex.empty() || g->read_tex.back() != pc.tex)) g->read_tex.push_back(pc.tex);
+    hwdraw::note_read(cb, g->read_tex.data(), g->read_tex.size());
+    g->read_tex.clear();
     return slot.picture;
 }
 
@@ -1698,9 +1705,11 @@ void stats() {
     }
     const ReadoutStats &r = g->readouts;
     if (r.readouts)
-        std::fprintf(stderr, "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu; %llu waited for their draws\n",
-                     static_cast<unsigned long long>(r.readouts), static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory),
-                     static_cast<unsigned long long>(r.unusable), static_cast<unsigned long long>(r.waited));
+        std::fprintf(
+            stderr,
+            "[hw] %llu read-outs: pages from targets %llu, from GS memory %llu, owned by a target the read-out cannot use %llu; %llu waited for their draws, %llu waits of draws for a read-out\n",
+            static_cast<unsigned long long>(r.readouts), static_cast<unsigned long long>(r.from_targets), static_cast<unsigned long long>(r.from_memory),
+            static_cast<unsigned long long>(r.unusable), static_cast<unsigned long long>(r.waited), static_cast<unsigned long long>(hwdraw::read_waits()));
 }
 
 }

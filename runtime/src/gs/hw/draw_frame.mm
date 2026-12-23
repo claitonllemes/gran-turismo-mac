@@ -87,6 +87,30 @@ NS_RETURNS_RETAINED id<MTLCommandBuffer> cmd() {
     return D.rec_cb;
 }
 
+// A read-out of `tex` on the window passes' queue is not complete (#372).
+bool read_pending(id<MTLTexture> tex) {
+    if (tex)
+        for (const auto &r : g->pending_reads)
+            if (r.tex == tex && r.cb.status < MTLCommandBufferStatusCompleted) return true;
+    return false;
+}
+
+// Before `cb`, the open frame command buffer, begins an encoder that writes `tex` (#372): it waits on the GPU for the read-outs of `tex` still pending. Once per read-out: the
+// later writes are on this queue and follow this one. No encoder may be open. Z targets are never read out, so the writes shaders make into them do not come here.
+void wait_read(id<MTLCommandBuffer> cb, id<MTLTexture> tex) {
+    Draws &D = *g;
+    if (!tex || D.pending_reads.empty()) return;
+    std::uint64_t seq = 0;
+    std::erase_if(D.pending_reads, [&](const Draws::PendingRead &r) {
+        if (r.tex != tex) return false;
+        if (r.cb.status < MTLCommandBufferStatusCompleted) seq = std::max(seq, r.seq);
+        return true;
+    });
+    if (!seq) return;
+    [cb encodeWaitForEvent:D.read_event value:seq];
+    ++D.read_waits;
+}
+
 // ---- Per-encoder timestamps (#94) ----
 // Reserves four samples (vertex start and end, fragment start and end) for the encoder about to be made in the current command buffer; -1 when sampling is off or the buffer is full.
 // The key is key + more, built only when sampling is on (#283).
@@ -218,14 +242,15 @@ Staged stage_alloc(std::size_t bytes, bool flush) {
     return s;
 }
 
-id<MTLBlitCommandEncoder> blit_enc(const char *why) {
+id<MTLBlitCommandEncoder> blit_enc(const char *why, id<MTLTexture> into) {
     Draws &D = *g;
     flush_batch(why);
-    if (D.rec_blit) return D.rec_blit;
+    if (D.rec_blit && !read_pending(into)) return D.rec_blit;
     if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[2] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
+    wait_read(cb, into);
     @autoreleasepool {
         if (const int i = et_next(Draws::ETime::Blit, "blit: ", why); i >= 0) {
             MTLBlitPassDescriptor *bp = [MTLBlitPassDescriptor blitPassDescriptor];
@@ -343,6 +368,7 @@ id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *la
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
+    wait_read(cb, pass.colorAttachments[0].texture);
     @autoreleasepool {
         if (D.et.on) et_render(pass, Draws::ETime::Pass, pass_key(pass, label ? std::string([label UTF8String]) : std::string("pass")));
         D.rec_enc = [cb renderCommandEncoderWithDescriptor:pass];
@@ -372,6 +398,7 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
             pass.depthAttachment.storeAction = MTLStoreActionStore;
         }
         id<MTLCommandBuffer> cb = cmd();
+        wait_read(cb, color);
         D.et.open = -1;
         if (D.et.on) {
             const std::size_t n = D.et.encs[D.slot].size();
