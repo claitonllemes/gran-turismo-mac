@@ -778,9 +778,6 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 // A checked draw is read back next, a second variant outside a pair must follow the first in order, and a region copy is overwritten by the next one.
                 if (p.checked || D.options.check_targets || (nvar > 1 && !pair) || !plan.copies.empty() || B.verts.size() >= 65536)
                     flush_batch("checked, unpaired variant, region copy or full");
-                if (D.early_calls && D.since_commit >= D.early_calls) {
-                    D.early_due = true;  // committed where the open pass ends (#298)
-                }
             }
             if (p.checked || D.options.check_targets) submit(true);  // a checked draw is read back next
             return ok;

@@ -140,8 +140,6 @@ void submit(bool wait_done) {
     flush_batch("submit");
     D.brk[4] += D.rec_color != nil;
     end_encoders();
-    D.since_commit = 0;
-    D.early_due = false;
     if (D.up_cb) {
         // Ahead of the frame's own command buffer: the queue runs them in commit order.
         if (D.up_blit) [D.up_blit endEncoding], D.up_blit = nil;
@@ -246,7 +244,6 @@ id<MTLBlitCommandEncoder> blit_enc(const char *why, id<MTLTexture> into) {
     Draws &D = *g;
     flush_batch(why);
     if (D.rec_blit && !read_pending(into)) return D.rec_blit;
-    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[2] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -340,7 +337,6 @@ id<MTLComputeCommandEncoder> comp_enc() {
     Draws &D = *g;
     flush_batch("compute");
     if (D.rec_comp) return D.rec_comp;
-    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -364,7 +360,6 @@ id<MTLComputeCommandEncoder> comp_enc() {
 id<MTLRenderCommandEncoder> pass_enc(MTLRenderPassDescriptor *pass, NSString *label) {
     Draws &D = *g;
     flush_batch("other pass");
-    if (D.early_due) submit(false);  // an early commit that came due goes where the pass ends anyway (#298)
     D.brk[3] += D.rec_color != nil;
     end_encoders();
     id<MTLCommandBuffer> cb = cmd();
@@ -420,7 +415,6 @@ id<MTLRenderCommandEncoder> draw_enc_raw(id<MTLTexture> color, id<MTLTexture> de
 // PS2_HW_ETIME table, once per pass.
 id<MTLRenderCommandEncoder> draw_enc(id<MTLTexture> color, id<MTLTexture> depth, const char *why) {
     flush_batch("page load or conversion");
-    if (g->early_due && !(g->rec_enc && g->rec_color == color && g->rec_depth == depth)) submit(false);  // (#298) only where the open pass ends
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(color, depth);
     if (Draws &D = *g; D.et.on && D.et.open >= 0 && static_cast<std::size_t>(D.et.open) < D.et.encs[D.slot].size()) {
         std::string &k = D.et.encs[D.slot][static_cast<std::size_t>(D.et.open)].key;
@@ -831,7 +825,7 @@ void waits_report() {
         }
         std::fprintf(
             stderr,
-            "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (early commit, vblank, wait) %.1f\n",
+            "[hw] draw passes ended by, per frame (%.0f frames): another colour target %.1f, depth attachment change %.1f, blit %.1f, another pass %.1f, submit (vblank, wait) %.1f\n",
             n, g->brk[0] / n, g->brk[1] / n, g->brk[2] / n, g->brk[3] / n, g->brk[4] / n);
     }
     if (g_batch_census) {

@@ -105,6 +105,14 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 
+From a new card to a saved GT Mode card (#352, `--options` with `skipintro 1`):
+
+- `300:start 600:cross` opens the name entry with the cursor on Enter: a Cross there is an error (no name). Type first:
+  `1000:left:6 1060:cross:6 1120:right:6 1180:cross:6` (the name is "L"), then `1500:cross:10 1800:cross:10 2000:cross:10`.
+  The format question starts on Cancel: `2200:right:6 2260:cross:10`. Then `cross:10` every 300 frames from 2600; the card
+  is saved by about 2600 and the title is up by about 5500. Keep the `--memcard` file for the next runs.
+- With that card: `300:start`, title up by about 530, `700:down:6 760:cross:6`, map up by about 1200, `1300:cross:6` is Home.
+
 On an empty card (Arcade, #228, #231):
 
 - `300:start 1900:left 2000:cross` (cancel creating data), `2500:right 2600:cross` (start the game; the opening movie

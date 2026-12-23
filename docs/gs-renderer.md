@@ -210,6 +210,11 @@ Measuring traps:
   are not taken (over most targets the write-back is put off instead, #346, below): GT4's full-width buffers' old memory receives textures, and kept, those textures were
   read through the target and the race's draws left their runs; its 640x2048 view at 0x3E80 cost +0.8 ms of GPU per
   frame at 3.25x (a pass over its 2080x6656 texture per upload) to save 0.3 ms of waits.
+- Old memory of a target no draw used for a second goes back 32 pages at a time (#352, `transfer`): an upload that needs one
+  of its pages written back takes the next ones too, in the same wait (not the whole target: the read buffer keeps its size,
+  +58 MB of RAM at 5x). GT4 clears GS memory at boot through a 1024x1024 target; the mode change
+  writes it back up to 3.25x (`rescale`), but at 5x the vertical scale does not change, so the target lives on and the
+  title's uploads replaced it page by page: 100 waits in one frame (the 104 readbacks/s of #346's Ultra log), now 1.
 - Write-backs put off for host uploads (#346, `Draws::Owed`, `owe_pages`): an upload over part of the pages one CT32,
   CT24, CT16 or Z24 target owns (`owable`; not tall) copies them from the target into a buffer on the GPU (a blit in the open
   frame command buffer) instead of writing them back with a wait, and GS memory owes the bits the upload did not
@@ -354,11 +359,8 @@ Measuring traps:
 ### Frame recording and batching (#86, #91, #99, #103, #124, #237)
 
 - A frame's work goes into command buffers committed at vblank or by `wait()` (which commits first so queue order
-  holds); never waited for, at most 3 in flight (`Draws::inflight`). Early commits (`PS2_HW_EARLY=N`: after N draw
-  calls, at the next break of the open pass, `early_due`, #298) are off since #350: spreading the frame's GPU work over
-  the frame period let macOS settle the clock at the lowest step with the GPU 99-100 % active, leaving no slack for a
-  car entry; one commit per frame settles 40-50 % higher with 16-20 % idle and the render thread no slower. The knob
-  stays for headless runs, where emulation and encode share one thread and `PS2_HW_EARLY=40` is ~2.5 ms a frame faster. CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
+  holds); never waited for, at most 3 in flight (`Draws::inflight`). Nothing commits earlier (see "Tried and not
+  kept"). CPU staging comes from a 48 MB arena per buffer in flight (`stage_alloc`). Checked draws
   (`p.checked`) still submit and wait. The presenter calls `hwdraw::flush()` before reading targets.
 - Nothing may be left autoreleased (#366): neither the render thread's loop nor a headless run has a pool around it, so
   such an object lives to the end of the run (~8 encoders a frame did, 100 KB of RAM per second). Functions that return
@@ -371,6 +373,9 @@ Measuring traps:
   20 ms: a wholly magenta first frame, then pictures one frame old). Each frame command buffer signals `drawn_event`;
   the read-out waits on the GPU for the one that last wrote what it shows (`wait_written`), only while that one is not
   complete. Any new pass on another queue that reads a target needs the same wait.
+- The queue of their own stays (#352, measured with no write-back left per frame; Tokyo 5x windowed, 5 runs each): on the
+  shared queue (`PS2_HW_SHARED_QUEUE=1`, kept to compare) the GPU was busy the whole 16.7 ms of a frame in 3 runs, on its
+  own never over 14.3 ms; 60 fps in all ten. At 2.5x and 3.25x no difference.
 - The other direction (#372): a draw into a target must not overtake an older read-out of it (hold the read-out back
   20 ms: it shows the picture drawn two presents later, 293 of 300; at 5x New York ~1 frame in 10 has such a read-out
   pending with nothing held back). The read-out signals `read_event` when its pass ends (`note_read`), and the first
@@ -517,10 +522,10 @@ Measuring traps:
 ### Tried and not kept
 
 - More early commits or command buffers in flight (#107): no GPU gain. Commits only at pass breaks (#109) was judged
-  by GPU busy and dropped; re-measured on fragment spans it is kept (#298). Early commits as a whole were then turned
-  off (#350): with the GS frames on a queue of their own (#345) they no longer help the render thread, and they were
-  thought to let the GPU clock settle with no slack (never tested: the dips came from a per-frame write-back, #351;
-  whether the switch is still worth its slower headless runs is open). A higher threshold (160) settled as low as 40 in a race.
+  by GPU busy and dropped, then kept on fragment spans (#298). Early commits as a whole were turned off (#350) and their
+  code removed (#352), once no write-back waited per frame: windowed, a commit every 40 draw calls keeps the GPU 98-100 %
+  active against 81-96 % (Tokyo 5x, New York 2.5x, car-1 3.25x), busy +1.1 to +2.2 ms per frame, render thread up to
+  +1.3 ms; headless they gain nothing any more (Tokyo 2.5x 7.94 against 7.85 ms a frame, car-1 3.25x 4.50 against 4.41).
 - Merging host uploads into the owner of a partly written page (#114): correct, but cost more than it saved; code
   removed in #234.
 - Loading Z32 pages in the pass of the draw being prepared instead of deferring (#92): more passes.

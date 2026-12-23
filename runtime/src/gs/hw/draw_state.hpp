@@ -768,7 +768,7 @@ struct Draws {
         }
     } bound;
     dispatch_semaphore_t inflight = nullptr;
-    // Command buffers in flight, each with an arena of its own (#99: early commits make more of them per frame). 12 instead of 6 gave the same fps in the windowed grid
+    // Command buffers in flight, each with an arena of its own: a frame has one, a wait splits it in two. 12 instead of 6 gave the same fps in the windowed grid
     // (52.6 against 52.7, three interleaved rounds, +20 MB; needs `Target::copies` to match): the semaphore wait is a GPU that is behind, not a shallow queue (#61).
     static constexpr int kSlots = 6;
     static_assert(kSlots == sizeof(Target::copies) / sizeof(Target::copies[0]));
@@ -824,20 +824,6 @@ struct Draws {
         std::uint32_t targets = 0;  // colour and depth targets alive at the frame's end (same)
     };  // *_ld, *_st: bytes of attachments loaded / stored by the passes (#92)
     FrameRec cur{};
-    // (#99) Draw calls recorded since the last commit, and how many make an early commit (0: only vblank, a wait or a full arena commits): the GPU starts on a frame's work
-    // while the CPU still encodes the rest, so a wait for a readback finds little left to run.
-    // A commit that comes due waits for the next break of the open pass (`early_due`, #298): one in the middle of a pass splits it, and the scene pass reopens loading its whole
-    // colour and depth again. Tokyo R246 at 2.5x: scene passes 43.7 -> 14.0 per frame, command buffers 33.9 -> 6.5, their fragment time 7.05 -> 5.98 ms (3.25x 7.62 -> 6.54,
-    // 5x 13.47 -> 13.17; New York 2.5x 5.79 -> 5.34). #109 tried the same and judged it by GPU busy, which follows the GPU clock (#237).
-    // Tried in the windowed grid (2.5x, two interleaved rounds, mean fps): 40 gives 49.5 / 53.1, 120 gives 52.5 / 51.8 (within the noise), 0 gives 42.9 / 42.7 (worse). Keep 40.
-    // Headless GPU busy falls as commits get more frequent, but through the GPU's clock, not less work (#237, Tokyo R246 at 2.5x with pairs in groups: 40 / 24 / 16 give
-    // 8.7 / 7.6 / 6.5 ms busy in 34 / 54 / 74 command buffers, and the colour-only scene passes, the same work in all three, 2.66 / 2.20 / 1.75 ms of fragment time). Kept 40.
-    // (#350) Off by default since the GS frames have a queue of their own (#345): spread over the frame period, the work let macOS settle the GPU clock at the lowest step
-    // with the GPU 99-100 % active (car-1 windowed: 2.5x ~425 MHz, 3.25x ~435, 5x 680-780), so a car entry had no slack. One commit per frame settles 40-50 % higher with
-    // 16-20 % idle (610 / 590 / 910 MHz); the render thread is no slower (car-1 2.5x / 3.25x ~5.9 ms, 5x 4.9 against 5.9-11.9; Tokyo 2.5x 7.25 against 7.55). Headless
-    // runs, where emulation and encode share one thread, are slower without them (~8.5 -> ~11 ms a frame at 3.25x): PS2_HW_EARLY=40 brings them back there.
-    std::uint64_t since_commit = 0, early_calls = 0;
-    bool early_due = false;
     // Write-backs that wait only for what they read (#105). Each frame command buffer has a number (`cb_seq` is the open one's, or the last one's when none is open); `wrote_at`
     // keeps, per texture, the number of the last command buffer that recorded a write into it (render passes, compute, blits into targets). A write-back of a target written in
     // a committed buffer waits for that buffer only, and reads on `back_queue`: the work queued after it keeps running. Buffers kSlots behind the open one are complete (the

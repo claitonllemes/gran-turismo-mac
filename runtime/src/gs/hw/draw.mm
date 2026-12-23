@@ -34,7 +34,8 @@ bool start(const Options &o) {
         d->device = hwmetal::device();
         // (#339) The frame command buffers get a queue of their own. On the window passes' queue a frame buffer's completion reached the CPU ~13 ms after the GPU ended it
         // while the GPU was nearly idle (one write-back per frame waits for it: 30 fps), though a buffer on the write-back queue below completes in 0.25 ms. PS2_HW_SHARED_QUEUE=1
-        // puts them back on the shared one to compare. Nothing orders the two queues but `drawn_event` (#371): a read-out made while the frame buffer that drew its target was still
+        // puts them back on the shared one to compare. With that wait gone (#351) the queue still pays at 5x (#352, Tokyo windowed, 5 runs each): on the shared one the GPU was
+        // busy the whole 16.7 ms in 3 runs, on its own never over 14.3. Nothing orders the two queues but `drawn_event` (#371): a read-out made while the frame buffer that drew its target was still
         // held back showed the target as it was before (undefined when new: a wholly magenta or black first frame; one frame old after that).
         d->queue = std::getenv("PS2_HW_SHARED_QUEUE") ? hwmetal::queue() : [d->device newCommandQueue];
         d->queue.label = @"GS frames";
@@ -46,7 +47,6 @@ bool start(const Options &o) {
         d->inflight = dispatch_semaphore_create(Draws::kSlots);
         // Texture replacement (#240): the launcher's "Sharp text" sets PS2_HW_REPLACE to the folder `prep fonts` wrote (#242).
         if (const char *e = std::getenv("PS2_HW_REPLACE"); e && *e && !std::getenv("PS2_HW_NO_REPLACE")) d->replace = hwreplace::start(d->device, e);
-        if (const char *e = std::getenv("PS2_HW_EARLY")) d->early_calls = std::strtoull(e, nullptr, 10);
         if (std::getenv("PS2_HW_ETIME")) {
             // Per-encoder GPU timestamps (#94): the report is printed by finish().
             id<MTLCounterSet> set = nil;
@@ -1056,7 +1056,17 @@ void transfer(const State &s, std::uint64_t dir) {
                     std::fprintf(stderr, "[hw] transfer written back: dir %llu frame %llu dbp %X dbw %u dpsm %02X at %u,%u %ux%u, owners%s\n", static_cast<unsigned long long>(dir),
                                  static_cast<unsigned long long>(D.frame), dbp, dbw, dpsm, dsax, dsay, rrw, rrh, own.c_str());
             }
-            write_back(partial, Back::Read);
+            // (#352) A page of a target not drawn for a second takes others of the target back in the same wait: uploads replace such old memory page by page (GT4's title
+            // over the boot's 1024x1024 clear, which outlives the mode change at 5x: 100 waits in one frame). 32 pages: the buffer they are read through keeps its size (0.2 MB a
+            // page at 5x; the whole target was +58 MB of RAM for good).
+            PageSet back = partial;
+            partial.each([&](std::uint32_t p) {
+                const Target *t = D.owner[p];
+                if (!t || D.synced.test(p) || t->tall || t->used + 60 >= D.frame) return;
+                for (std::uint32_t i = 1; i < kPages && back.count() < 32; ++i)
+                    if (const std::uint32_t q = (p + i) % kPages; D.owner[q] == t && !D.synced.test(q)) back.set(q);
+            });
+            write_back(back, Back::Read);
         }
         const bool over = memory_write(dst.without(kept), D.options.cpu_off) != 0;
         if (dir == 0) ++T.t_uploads, T.t_upload_pages += dst.count(), T.t_uploads_over += over;

@@ -121,16 +121,14 @@ static void bind_variant(id<MTLRenderCommandEncoder> enc, Draws::Bound &k, const
 // from the batch before is not set again (#282, `Draws::Bound`).
 void record_batch(Draws::Batch &b) {
     Draws &D = *g;
-    if (D.early_due && !(D.rec_enc && D.rec_color == b.color && D.rec_depth == b.depth)) submit(false);  // a due early commit, where the open pass ends (#298)
     const Staged vs = stage_alloc(b.verts.size() * sizeof(HwVertex));  // may submit: the batch is already out of the way
     std::memcpy(vs.ptr, b.verts.data(), b.verts.size() * sizeof(HwVertex));
     id<MTLRenderCommandEncoder> enc = draw_enc_raw(b.color, b.depth);
     if (D.et.on && D.et.open >= 0 && static_cast<std::size_t>(D.et.open) < D.et.encs[D.slot].size()) D.et.encs[D.slot][static_cast<std::size_t>(D.et.open)].load.add(b.load);
     std::vector<std::uint32_t> &ends = D.pair_ends;
     if (b.two) pair_groups(b, ends);
-    const std::uint32_t calls = b.two ? 2 * static_cast<std::uint32_t>(ends.size()) : 1;  // (the early commits of #99 count draw calls)
+    const std::uint32_t calls = b.two ? 2 * static_cast<std::uint32_t>(ends.size()) : 1;
     D.cur.calls += calls;
-    D.since_commit += calls;
     if (g_batch_census && b.two) D.flushes["two-variant batches"] += 1, D.flushes["two-variant primitives"] += b.prims, D.flushes["two-variant groups"] += ends.size();
     Draws::Bound &k = D.bound;
     const bool known = k.valid;
