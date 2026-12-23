@@ -1,4 +1,4 @@
-//! The launcher's updates on screen (#386): the quiet line on Home, What's new with the button that
+//! The launcher's updates on screen (#386): the notice on Home, What's new with the button that
 //! installs, and Support's Updates panel. The work itself is in `crate::updates`.
 //!
 //! A check at start that fails only goes to the log; one asked for in Support always answers.
@@ -15,7 +15,7 @@ use gpui_component::text::TextView;
 use prep::i18n::t;
 use prep::tr;
 
-use super::settings::{fold, option_row};
+use super::settings::{fold, new_dot, option_row};
 use crate::app::Launcher;
 use crate::art::Icon;
 use crate::state::Busy;
@@ -160,29 +160,33 @@ pub fn step(this: &Launcher) -> String {
     }
 }
 
-/// Home's line, under the game's state: small and grey, it never competes with Play.
-pub fn home_line(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Option<AnyElement> {
+/// Home's notice, alone in the top right corner: a small white pill with the dot that marks
+/// something new, far from Play and lighter than it. It opens What's new.
+pub fn home_notice(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Option<AnyElement> {
     let update = this.updates.update.as_ref()?;
-    let text = p.text;
-    let line = small(
-        p,
-        tr!(
-            "Versão {} disponível · Ver as novidades",
-            "Version {} available · See what's new",
-            update.version
-        ),
-    )
-    .id("home-update")
-    .rounded(px(5.))
-    .cursor_pointer()
-    .hover(move |line| line.text_color(text))
-    .on_click(cx.listener(|this, _, window, cx| open(this, window, cx)));
-    // A row, so the line takes clicks only on its text.
-    Some(any(div()
-        .flex()
-        .flex_row()
-        .pl(px(18.))
-        .child(ui::pad_focus(line, p.panel_2))))
+    let label = tr!(
+        "Versão {} disponível",
+        "Version {} available",
+        update.version
+    );
+    Some(any(Button::new("home-update")
+        .accessibility_label(label.clone())
+        .tooltip(t("Ver as novidades", "See What's New"))
+        .h(px(34.))
+        .px(px(14.))
+        .rounded(px(999.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(new_dot(p))
+                .child(div().text_size(px(13.)).child(label)),
+        )
+        .on_click(
+            cx.listener(|this, _, window, cx| open(this, window, cx)),
+        )))
 }
 
 /// Support's panel: the version in use, what the last check found and the button for the next.

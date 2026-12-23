@@ -430,9 +430,6 @@ pub fn render(
         .min_w_0()
         .child(headline)
         .children(session.map(|session| small(p, session).pl(px(18.))))
-        .when(busy == Busy::Idle, |state| {
-            state.children(super::updates::home_line(this, p, cx))
-        })
         .when(busy == Busy::Preparing, |state| {
             let (step, _) = install_progress(this);
             let elapsed = this
@@ -522,7 +519,10 @@ pub fn render(
         .justify_between()
         .px(px(40.))
         .pt(px(TOP_ROW_Y))
-        .child(ui::logo(60.));
+        .child(ui::logo(60.))
+        .when(busy == Busy::Idle, |top| {
+            top.children(super::updates::home_notice(this, p, cx))
+        });
 
     let bottom = div()
         .absolute()
