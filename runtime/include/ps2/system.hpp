@@ -63,6 +63,9 @@ struct Options {
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
+    // The achievements earned, which the game writes, and what the launcher's save editor changed, which it reads (#376). Empty keeps nothing.
+    std::string achievements_path;
+    std::string save_edits_path;
 };
 
 extern Options g_options;

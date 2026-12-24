@@ -48,6 +48,7 @@ int usage() {
                          "              [--save-state frame:file] [--load-state file] [--widescreen] [--progressive] [--aspect auto|W:H]\n"
                          "              [--patches file] [--record-input file] [--play-input file]\n"
                          "              [--states dir] [--stamp prep.stamp] [--options file] [--upscale off|metalfx] [--renderer hw|cpu]\n"
+                         "              [--achievements file] [--save-edits file]\n"
                          "              [--luts dir] [--lut file.cube] [--lut-amount percent] [--saturation percent] [--contrast percent]\n"
                          "              [--sharpen percent] [--vignette percent] [--grain percent] [--crt percent] [--bloom percent] [--hdr]\n");
     return 2;
@@ -112,6 +113,9 @@ int main(int argc, char **argv) {
         else if (a == "--states" && i + 1 < argc) states_dir = argv[++i];
         else if (a == "--stamp" && i + 1 < argc) stamp_file = argv[++i];
         else if (a == "--options" && i + 1 < argc) options_path = argv[++i];
+        // Achievements (#376): the list the game writes, and what the launcher's save editor changed.
+        else if (a == "--achievements" && i + 1 < argc) ps2::g_options.achievements_path = argv[++i];
+        else if (a == "--save-edits" && i + 1 < argc) ps2::g_options.save_edits_path = argv[++i];
         // Colour grading (#246): the folder the menu lists, the LUT to start with and how much of it.
         else if (a == "--luts" && i + 1 < argc) grade.luts_dir = argv[++i];
         else if (a == "--lut" && i + 1 < argc) lut_path = argv[++i];

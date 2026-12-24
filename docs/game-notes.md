@@ -37,14 +37,14 @@ that "work" with triggers on R2/L2 rely on the player remapping gas and brake in
 
 ## Game date and hidden codes (#168)
 
-- The game date is a Julian day number (u32) at 0x00A18838; 2453461 is 1 April 2005, the first day. It is a heap
-  address, matched on two saves, not proven stable; 0x00A0D180 / 0x00A0D188 (days passed) and 0x006DDED0 moved with it.
-  A stable hook would find the date's writer with `PS2_WATCH`.
+- The game date is a Julian day number (u32) at `[0x622F4C] + 0xBC28` (0x00A18838 in every run so far); 2453461 is
+  1 April 2005, the first day. Its writer is the diary's append, 0x0042F0E0 (see "The career in memory").
 - The hidden button codes work only after 365 game days (checked by moving the date +400 in a state). The gold code
   golds one test (the trophy appears after re-entering the grid); "pass any license" passes all 16 tests without
   trophies; the 10M credits code works on the GT Mode map.
-- License results cannot be written directly: one gold changed ~150 RAM regions (ADHOC script objects), with no flat
-  trophy record.
+- License results are flat records after all: one u32 per test in the career's race units (590-674, see "The career in
+  memory"). The ~150 RAM regions one gold changes are mostly ADHOC script objects. Writing a unit marks the test passed
+  (done in a diagnostic, to open the map's locked places).
 
 ## License tests, replays and prizes (#226, #227, #248, #249)
 
@@ -71,6 +71,155 @@ that "work" with triggers on R2/L2 rely on the player remapping gas and brake in
   S Mercury Cougar XR-7 '67; all silver B Mazda KUSABI, A Acura DN-X, IB Mazda RX-8 Concept (Type-II), IA Nissan GT-R
   Concept (TokyoShow), S Solstice Coupe Concept; all gold B Honda S500 '63, A GT Skyline GT-R '01, IB Jensen
   Interceptor MkIII, IA DOME ZERO '78, S Ford Model T Tourer. Coffee breaks give nothing.
+
+## The career in memory and the diary (#374)
+
+The career is one `GranTurismo4::Status` object (vtable 0x687E50). **Always read its address from 0x00622F4C**: a boot
+builds it twice (0x0096E360, then 0x00A0CC10, where it stays). Every block of the save's payload has its place in it;
+all of the ones below were compared byte by byte with the save on the card, after a load and after a save the game made.
+
+| Block | Payload | Object + |
+|---|---|---|
+| Player block | 0x10 | 0x350 |
+| Diary: count, then 2,922 days of 16 bytes | 0x230, 0x234 | 0x570, 0x580 (object at 0x568) |
+| Today (Julian day) | 0xB8D4 | 0xBC28; 0xBC2C is "needs a save" |
+| Garage list, 1,000 x 0x20 | 0xB8E0 | 0xBC38 (object at 0xBC30) |
+| Place, key and serial of the car being driven | 0x135E0 | 0x13DF8 |
+| Record of the car being driven, 0x4B8 bytes | 0x135FC | 0x13940 |
+| Race units, 768 x u32 | 0x13AC0 | 0x13E2C |
+| Rankings: courses, machine tests, licenses | 0x146C0, 0x262C0, 0x26BA0 | 0x14A40, 0x26650, 0x26F34 |
+| Arcade's available lists | 0x361C0 | 0x36558 (object at 0x36550) |
+| Favorites | 0x385D0 | 0x38968 |
+| Presents given | 0x387F0 | 0x38B84 |
+| Used cars sold | 0x38900 | 0x38C8C |
+| Options (screen object) | 0x38930 | 0x38CB0 |
+
+- **Player block**, object offsets: A-spec points 0x388 (u64), prize money 0x390 (u64), prize cars 0x398, finishes by
+  place 0x39C (7 x u32), **A-spec distance 0x3B8 and B-spec 0x3C0 (u64, meters)**.
+- **Car being driven**, object offsets: parts (96 bits, record + 0x494; the ones it was built with are set too, so a
+  stock car is not zero) 0x13DCC, then the condition at 0x13DD8: odometer (u32,
+  meters), engine, oil, dirt and body (f32; oil is meters since the change).
+- **Units**: events and championships first (a championship's own unit, then its races: Japan Championship 256 and
+  257-261), licenses 590-674, missions from 675. Bits 0-3 are the kind (0 never run, 1 license, 2 event, 3 mission),
+  4-7 the best result, 8-11 the latest one, 12-15 the points (not studied). A result is the place from 0, or a license's
+  medal (11 bronze); 15 is none. 0xFFF0 is a unit never run, 0xF002 a race won.
+- **Machine rankings**: tables 0x238 apart (400 m, 1,000 m, top speed, Las Vegas 400 m); 10 entries of 48 bytes from
+  + 8: the value (u32 milliseconds, or **f32 meters per second** for top speed: 57.50 is the screen's 128.63 mph), the
+  real date (u16 year, u8 month, u8 day), the car's code (u64), 32 bytes not read. Only the ten best stay. The entry is
+  written at the end of the run, after 0x0010FBB8; the diary's day (kind 8) comes on leaving.
+- **Power**: a garage entry keeps PS x 100 in bits 9-26 of the word at + 8, with the car's wear and parts, but 0x434FD0
+  refreshes it only when the player gets in or out of a car, so for the car being driven it can be old. One Civic was
+  162.2 there, 160 HP on its garage page (the same power in HP) and 182 HP on a race's page (not worn). Some cars hide
+  their power (0x448820, 0x4489A0).
+- **How a car was got** is not in its record, only in the diary's day. The career's first car is the oldest day of kind
+  1; its place in the garage does not say so once it is sold.
+- **Loading**: 0x0043ABA0 (a0 the object, a1 the payload) reads a save; at its last block, **0x0043AC14**, all of it is
+  in place (s0 = the object). It must be `[0x622F4C]`: a trade loads the other card's game into a temporary one
+  (0x00175920). A save state does not go through it. The write is 0x0043AAF0.
+- **Key**: the u32 at 0x13DFC (payload 0x135E4) is drawn when a game starts and stays the same through days and saves, so
+  it tells one career from another (#376).
+
+### The diary
+
+**0x0042F0E0** (a0 = object + 0x568, a1 = the day) appends a day, adds one to today and asks for a save. Every event of
+GT Mode reaches it, through one small function per kind. A day is `u8 kind, u8 a, u8 b, u8 c, u32 value, u64 code`.
+
+| Kind | a, b, c, value | Seen in the game |
+|---|---|---|
+| 0 | empty day (0x42F198) | no |
+| 1 car got (0x42F1B8) | paint; how: 1 new, 2 used, 3 trade, 4 present; code: the car | 2 bought, 4 prize car |
+| 2 car sold (0x42F218) | 0; b and c: the price, u16, stops at 65,535; code: the car | yes |
+| 3 race (0x42F270) | place from 0 (15 unfinished); 14; best lap, ms (359999999 none); the race | A-spec, B-spec, series |
+| 4 license (0x42F2E0) | result (11 bronze); 14; time in ms; the test's race | bronze on B-1 |
+| 5 mission (0x42F350) | place from 0 (15 unfinished); 15; time; the mission's race | mission 1 |
+| 6 wheels, 7 wing (0x42F3C0, 0x42F408) | | no |
+| 8 course run (0x42F448) | 15; 14; what: 1 practice, 5 Photo Travel, 6 machine test | those three |
+
+For a race, b is 14 except on the last day of a championship, where it is 0 (won; the only end seen). For races,
+licenses and missions c was 0 or 1 and its meaning was not found. A license's day comes when the player
+leaves the test's page, not at the run; its unit is written at the run. **Arcade never reaches the diary.**
+
+### The disc's tables in memory
+
+The database is in memory all the time, races included. Its object is at 0x006235A8; for table t, + 0x88 + 4t points to
+the object of its labels (`GTID`) and + 0x134 + 4t to the one of its rows (`GTDB`). `GENERIC_CAR` is table 0x00 (year:
+u16 at + 0x0C of a row), `RACE` is 0x23. **A race's unit in the career is its row in `RACE`.** `gt4/achievements/disc_tables.cpp`
+reads them.
+
+### Completion
+
+Home's "Complete" is `won * 1000 / 589`, cut to one decimal (script `projects/gtmode/gtmode.adc`). It counts first places
+in: every race of the 143 events, each championship's own unit, the 34 missions. Licenses are out. A script keeps the
+number: after a change to the units in memory, Home shows the old one until an event is entered and left.
+
+### A car's power and factory parts, by the game's own functions
+
+- 0x00434FD0 (a0 a garage place, a1 a record) writes the power of the record's car, with wear and parts, into the place.
+- 0x0043DC20 (a0 a record) empties a record; 0x00440EC8 (a0 the record, a1 the car's code) makes it that car as it leaves
+  the factory, parts' bits included. Comparing those bits with the car's says whether a part was added.
+
+### The order at the end of a race
+
+1. The finishes, the prize money and the race's unit (0x00430A58: a0 the unit's address, a1 its kind, a2 the result) are
+   written. The unit is written only when the result beats the ones of the same visit.
+2. The diary's day.
+3. 0x0010FA58 copies the car's condition into the career; at its exit, **0x0010FBB8**, `[s2]` and `[s3]` are the meters
+   driven in A-spec and in B-spec.
+4. When the player leaves the event, the distance goes to the totals, then 0x001103E0 runs.
+5. The prize car, back on the map: garage first, then its day of kind 1.
+
+In the last race of a championship the championship's own unit is written before the diary and that race's unit after.
+At 0x0010FBB8 every unit is in place.
+
+- **Who drove**: the meters of step 3 (a B-spec race gave 0 and 3,155, an A-spec one 364 and 0). The race information
+  object also says it at + 0xCC8: 0 A-spec, 1 B-spec, 2 and 3 the same in a run where the player can switch.
+- **GT Mode or Arcade**: an Arcade race gets to none of steps 1 to 3. It does run 0x001103E0 on leaving, with an
+  uninitialized B-spec value on its stack, and adds nothing to the totals: read the totals there, not the arguments.
+- **Distance**: events, championships, machine tests and practice add to it (also free runs and photo drives, read in
+  the code only). Licenses, missions and Arcade do not. **Only the last run of a visit counts**: after a race of
+  3,155 m, a Retry of 364 m added 364.
+
+### Where to evaluate achievements
+
+Live detection works, off the frame's hot path: note the day at 0x0042F0E0; evaluate a race at 0x0010FBB8, the other
+kinds at the diary itself, the distance at 0x001103E0, a loaded save at 0x0043AC14. The memory card write is not needed.
+The career has no ranking for 0 to 100 km/h: the machine tests are the four above. It is timed in the test itself, below.
+
+### The grid, the A-spec points and the Power & Speed test (#379)
+
+**The race's object** is a0 at 0x0010FA58 and s1 at 0x0010FBB8:
+
+| At | Holds |
+|---|---|
+| +0x00 | in a machine test, which: 1 400 m (Las Vegas too), 2 1,000 m, 3 top speed |
+| +0x60 | the cars: their count at + 0, at + 8 a pointer to their pointers, the player's first, at + 0x14 the same by position |
+| +0x84 | the information object of the kind of race; its + 0xCC8 is who drives, and in a machine test 0 the player, 2 a replay, 4 the page before and after |
+| +0x96C | u8, the A-spec points of the win, 0 to 200 |
+
+- **A car there**: + 0x3444 is its **place on the grid, from 0**, written while the race is set up and still there at the finish; + 0x18 points
+  to the car as it is driven: position from 1 at + 0x5B3, finished at + 0x5B6, highest speed at + 0x6CC, **speed in m/s at + 0x6D0** (what the
+  speedometer shows: 27.07 is 61 mph), meters driven at + 0x6D4, of them in B-spec at + 0x7B0.
+- **The player starts last in every single race and in a championship's first one**: 0x003C0608 makes the default grid, 0x003C0650 moves the player to its
+  end. Only a qualifying lap changes it (0x003EE808 sorts by lap time). So "started last" alone is no feat.
+- **A-spec points** are counted when the player's car is first at the end and drove no meter in B-spec (0x003C0FF8, 0x003C1220):
+  (the rivals' mean rating + 0.03 - the player's) x 2,000, from 0 to 200. A B-spec win has 0.
+- **A step of a machine test** is **0x003F6A20** (a0 the test's conductor, a1 the car): once a frame while it runs, for no other kind of race, and
+  in a replay too. `[a0]` is the race's object; + 0xF898 of the conductor is the **clock, 3,000 a second**: 50 a step, 0 until the green light.
+- **0 to 100 km/h** (27.78 m/s), full throttle, cars as sold: Escudo Pikes Peak 2.433 s, Minolta 2.70, Formula GT 2.82, R8 race 3.000 on whole
+  steps, GT-ONE 3.08, ZZ2 3.52, a Civic Type R about 10.
+- **Checked** in headless runs with the hooks of the repo, the cars put in by the game's own 0x00440EC8. The Escudo earned Blink of an Eye on
+  the Test Course and in Las Vegas (2.467 s); the ZZ2, a replay and a state loaded in the middle of a run did not. Last to First: a Sunday Cup race
+  driven from 6th on the grid to a real finish in 1st by the game's own B-spec driver. As it was, it earned nothing. With its B-spec meters set to 0
+  and the car's rating changed to be worth 120 points it earned it, at 90 points not. Not seen: a win worth 100 points driven by a person, and a
+  championship's qualifying lap (read in the code).
+
+### How it was checked
+
+A diagnostic outside the repo logged these addresses and dumped the object, in headless runs on copies of a card. Played
+to a real finish: a B-spec race, two bronzes on B-1, the 400 m and top speed tests. Simulated, by marking the player's
+car as finished in first place right before the game reads the result: an A-spec win, a mission won, the five races of
+the Japan Championship. Not seen: a new or traded car, wheels, wing, free run, photo drive, an Arcade race driven to its
+finish (one was left from the pause menu; its result code calls none of the diary's functions).
 
 ## Car sounds (#164)
 

@@ -1,8 +1,9 @@
-//! Home, Settings and the Settings sections that have their own file (Video, Controls, Memory
+//! Home, Achievements, Settings and the Settings sections that have their own file (Video, Controls, Memory
 //! card, Game, Support),
 //! plus the installation's details modal (`prepare`) and the launcher's updates (`updates`). Each has `render`, `on_enter` when it
 //! opens and, if needed, the state in `State`.
 
+pub mod achievements;
 pub mod card;
 pub mod controls;
 mod controls_keys;

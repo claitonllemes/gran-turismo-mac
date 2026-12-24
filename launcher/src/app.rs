@@ -1,4 +1,4 @@
-//! The window: Home with the car and Play, and Settings with its sections under a header with
+//! The window: Home with the car and Play, the achievements, and Settings with its sections under a header with
 //! its photo and a way back to Home. The installation's details open as a modal over either.
 
 use std::path::PathBuf;
@@ -28,19 +28,10 @@ use crate::ui;
 pub enum Screen {
     /// The hero: the car, the game's state and Play.
     Home,
+    /// Every achievement, with what was earned (#378).
+    Achievements,
     /// Everything else, in sections: video, controls, memory card, game, support.
     Settings,
-}
-
-impl Launcher {
-    /// The secondary screens' header title: the open section. The screen's name is in the
-    /// breadcrumb above it. The photo is always the rear view.
-    fn header_title(&self) -> &'static str {
-        match self.screen {
-            Screen::Home => "",
-            Screen::Settings => self.settings_tab.label(),
-        }
-    }
 }
 
 pub struct Launcher {
@@ -71,6 +62,7 @@ pub struct Launcher {
     pub controls_keyboard: screens::settings::Fold,
     pub card: screens::card::State,
     pub slideshow: screens::home::Slideshow,
+    pub achievements: screens::achievements::State,
     /// The newer release found on GitHub, What's new and the installation of it (#383).
     pub updates: screens::updates::State,
     /// The open section of Settings.
@@ -109,7 +101,7 @@ pub struct Launcher {
     status_generation: u64,
     /// Home's main button (Play, Install), where the controller's focus starts on Home (#273).
     pub home_focus: FocusHandle,
-    /// The secondary screens' scrolling content, which follows the controller's focus.
+    /// Settings' scrolling content, which follows the controller's focus.
     screen_scroll: ScrollHandle,
     /// The controller's A sent Enter down: its release sends Enter up, which clicks.
     accept_down: bool,
@@ -143,6 +135,9 @@ impl Launcher {
                     && this.settings_tab == screens::settings::Tab::Video
                 {
                     this.luts = crate::luts::list(&this.backend.root);
+                }
+                if this.screen == Screen::Achievements {
+                    screens::achievements::read(this);
                 }
             }
         })
@@ -204,6 +199,7 @@ impl Launcher {
             controls_keyboard: screens::settings::Fold::new(false),
             card: Default::default(),
             slideshow: Default::default(),
+            achievements: Default::default(),
             updates: Default::default(),
             settings_tab: Default::default(),
             sidebar_moved: None,
@@ -304,7 +300,7 @@ impl Launcher {
                 std::mem::take(&mut self.accept_down).then_some(PadStep::KeyUp("enter"))
             }
             Nav::Back if menu => Some(PadStep::Key("escape")),
-            Nav::Back => (self.screen == Screen::Settings).then(|| {
+            Nav::Back => (self.screen != Screen::Home).then(|| {
                 self.go(Screen::Home, cx);
                 PadStep::Blur
             }),
@@ -324,12 +320,12 @@ impl Launcher {
         }
     }
 
-    /// Where the controller's focus starts: Home's main button, or the first item of the
-    /// Settings section.
+    /// Where the controller's focus starts: Home's main button, the first achievement
+    /// or the first item of the Settings section.
     fn first_focus(&self) -> PadStep {
         match self.screen {
             Screen::Home => PadStep::Focus(self.home_focus.clone()),
-            Screen::Settings => PadStep::Next,
+            Screen::Achievements | Screen::Settings => PadStep::Next,
         }
     }
 
@@ -382,6 +378,7 @@ impl Launcher {
         self.notice = None;
         match screen {
             Screen::Home => {}
+            Screen::Achievements => screens::achievements::on_enter(self),
             Screen::Settings => screens::settings::on_enter(self, cx),
         }
         cx.notify();
@@ -863,30 +860,34 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match self.screen {
-            Screen::Home => Vec::new(),
+            Screen::Home | Screen::Achievements => Vec::new(),
             Screen::Settings => screens::settings::render(self, p, window, cx),
         }
     }
 
-    /// The secondary screens' header, right of the sidebar: the section's title under the
-    /// toolbar, and the photo on the right, which fades into the same grey as the window.
+    /// Settings' header: the open section (the screen's name is in the breadcrumb above it), under
+    /// the toolbar, and the rear photo on the right, which fades into the same grey as the window.
     fn header(&self, p: &Palette) -> gpui::Div {
-        let title = self.header_title();
+        let height = HEADER_H;
+        let text = div()
+            .text_size(px(34.))
+            .font_weight(FontWeight::LIGHT)
+            .child(self.settings_tab.label());
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
-        let photo_h = HEADER_H * 1.6;
+        let photo_h = height * 1.6;
         let photo_w = photo_h * crate::art::REAR_ASPECT;
         div()
             .relative()
             .flex_none()
-            .h(px(HEADER_H))
+            .h(px(height))
             .w_full()
             .overflow_hidden()
             .bg(p.bg)
             .child(
                 img(crate::art::image(Photo::Rear))
                     .absolute()
-                    .top(px(-(photo_h - HEADER_H) * 0.55))
+                    .top(px(-(photo_h - height) * 0.55))
                     .right(px(-photo_w * 0.08))
                     .w(px(photo_w))
                     .h(px(photo_h))
@@ -902,12 +903,7 @@ impl Launcher {
                     .h_full()
                     .justify_end()
                     .pb(px(22.))
-                    .child(
-                        div()
-                            .text_size(px(34.))
-                            .font_weight(FontWeight::LIGHT)
-                            .child(title),
-                    ),
+                    .child(text),
             )
     }
 }
@@ -983,6 +979,21 @@ impl Render for Launcher {
                 .children(details)
                 .child(drag);
         }
+        // Over the drag strip, so its button takes clicks; the installation's details cover it.
+        let fullscreen = window.is_fullscreen();
+        if self.screen == Screen::Achievements {
+            let toolbar = if details.is_some() {
+                Vec::new()
+            } else {
+                screens::achievements::toolbar(&p, fullscreen, cx)
+            };
+            return root
+                .relative()
+                .child(screens::achievements::page(self, &p, banners, window, cx))
+                .children(details)
+                .child(drag)
+                .children(toolbar);
+        }
         if screens::settings::sidebar_moving(self) {
             window.request_animation_frame();
         }
@@ -994,7 +1005,8 @@ impl Render for Launcher {
             .enumerate()
             .map(|(i, panel)| ui::any(pad::reveal(format!("panel-{i}"), panel, cx)))
             .collect();
-        let scroll = self.screen_scroll.clone();
+        let screen_scroll = self.screen_scroll.clone();
+        let scroll = screen_scroll.clone();
         let follow = canvas(
             move |_, window, _| pad::follow(&scroll, window),
             |_, _, _, _| {},
@@ -1028,7 +1040,7 @@ impl Render for Launcher {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.screen_scroll)
+                    .track_scroll(&screen_scroll)
                     .child(
                         column()
                             .pt(px(14.))
@@ -1039,11 +1051,10 @@ impl Render for Launcher {
                             .child(follow),
                     ),
             );
-        // Over the drag strip, so its button takes clicks; the installation's details cover it.
-        let toolbar = if details.is_none() {
-            screens::settings::toolbar(self, &p, window.is_fullscreen(), cx)
-        } else {
+        let toolbar = if details.is_some() {
             Vec::new()
+        } else {
+            screens::settings::toolbar(self, &p, fullscreen, cx)
         };
         root.relative()
             .flex()
@@ -1056,9 +1067,9 @@ impl Render for Launcher {
     }
 }
 
-/// The secondary screens' centred column, shared by the header text and the panels, so they
-/// start at the same left edge.
-pub fn content_column() -> gpui::Div {
+/// Settings' centred column, shared by the header text and the panels, so they start at the same
+/// left edge.
+fn content_column() -> gpui::Div {
     div()
         .flex()
         .flex_col()

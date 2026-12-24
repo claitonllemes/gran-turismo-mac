@@ -4,6 +4,7 @@
 //! directory to a card (#179), and [`savefile`] reads saves exported by PS2
 //! save tools (`.psu`, `.max`, `.cbs`, `.xps`/`.sps`) or another card.
 
+pub mod edits;
 pub mod gt4;
 mod lzari;
 pub mod savefile;
@@ -421,6 +422,9 @@ pub fn write_gt4(
         .into());
     }
     let saved = backup(card, root, Some(Kind::Edit), keep)?.path;
+    // Before the card: a line about a result the card does not have counts for nothing in the game.
+    edits::record(root, &save.changes())
+        .map_err(|error| format!("{}: {error}", root.join(edits::FILE).display()))?;
     let partial = card.with_extension("ps2.partial");
     fs::write(&partial, &data)
         .and_then(|()| fs::rename(&partial, card))
@@ -715,6 +719,7 @@ mod tests {
         assert_eq!(again.credits(), 12_345_678);
         assert_eq!(again.days(), save.days());
         assert_eq!(again.medal(b1), gt4::Medal::Silver);
+        eprint!("{}", fs::read_to_string(root.join(edits::FILE)).unwrap());
         let (old, new) = (saves_in(&before).unwrap(), saves_in(&after).unwrap());
         assert_eq!(old.len(), new.len());
         for (o, n) in old.iter().zip(&new) {

@@ -3,6 +3,7 @@
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    relative,
 };
 use gpui_component::button::{Button, ButtonVariants};
 
@@ -64,6 +65,37 @@ pub fn row() -> Div {
         .items_center()
         .gap(px(10.))
         .mt(px(12.))
+}
+
+/// A thin progress bar across its parent, `progress` from 0 to 1.
+pub fn bar(track: Hsla, fill: Hsla, progress: f32) -> Div {
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded(px(2.))
+        .overflow_hidden()
+        .bg(track)
+        .child(
+            div()
+                .h_full()
+                .w(relative(progress.clamp(0., 1.)))
+                .rounded(px(2.))
+                .bg(fill),
+        )
+}
+
+/// `71.845` / `71,845`.
+pub fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mark = if prep::i18n::en() { ',' } else { '.' };
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(mark);
+        }
+        out.push(c);
+    }
+    out
 }
 
 pub const MONO: &str = "Menlo";

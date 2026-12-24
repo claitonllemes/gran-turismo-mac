@@ -4,6 +4,7 @@
 
 #include "window.hpp"
 
+#include "chime.hpp"
 #include "home_button.hpp"
 #include "menu.hpp"
 
@@ -710,7 +711,8 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
         smoothed_ms = -1.0;
         phase = 0.0;  // a jump of under one sample, once, when the lock lets go
     }
-    if (frames && phase == 0.0 && step == 1.0 && volume >= 100) {
+    const bool chime = runner::chiming();
+    if (frames && phase == 0.0 && step == 1.0 && volume >= 100 && !chime) {
         SDL_QueueAudio(g_audio, samples, static_cast<Uint32>(frames * 4));
         prev[0] = samples[(frames - 1) * 2], prev[1] = samples[(frames - 1) * 2 + 1];
         return;
@@ -726,6 +728,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
     }
     phase = pos - static_cast<double>(frames);
     if (frames) prev[0] = samples[(frames - 1) * 2], prev[1] = samples[(frames - 1) * 2 + 1];
+    if (chime) runner::mix_chime(mixed.data(), mixed.size() / 2, volume);
     if (!mixed.empty()) SDL_QueueAudio(g_audio, mixed.data(), static_cast<Uint32>(mixed.size() * 2));
 }
 
@@ -796,6 +799,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.contrast = grade.contrast;
     config.sharpen = grade.sharpen, config.vignette = grade.vignette, config.grain = grade.grain, config.crt = grade.crt, config.bloom = grade.bloom;
     config.hdr = grade.hdr;
+    config.achievement_notices = options.achievement_notices;
     menu::Actions actions;
     actions.toggle_fullscreen = toggle_fullscreen;
     actions.fullscreen = [] { return (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0; };
@@ -817,6 +821,11 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.steering = curve;
         keep_options();
     };
+    actions.set_notices = [](bool on) {
+        g_player_options.achievement_notices = on;
+        keep_options();
+    };
+    actions.chime = [] { runner::play_chime(); };
     actions.wind_changed = [] {
         g_player_options.wind = ps2::g_gameplay.wind_volume.load();
         keep_options();

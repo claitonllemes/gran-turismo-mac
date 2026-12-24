@@ -105,6 +105,19 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
   `right`, `cross` (about 4950). In its dialog the first horizontal press on the bottom row is ignored.
 - Saving: Options -> Home lands with the cursor on Options; `down down cross` is Save, then held `cross:10` presses. A
   save made from Home resumes at Home (cursor on Garage), which shifts every path above.
+- Saving from the boot, with a save that resumes on the map (#376): `300:start 600:cross` has the map up by 900, cursor
+  on Home; `1000:cross:6` is Home, then `1600:right:6 1660:down:6 1720:down:6 1780:down:6 1860:cross:10 2060:cross:10` and
+  `cross:10` every 200 frames from 2400 to 2800 save the card by 3000. Two such runs differ only in the card's directory
+  times and their ECC. After a loaded state the game refuses to save: "a different memory card has been inserted".
+- License B-1, bronze (#376): Cross held for 515 frames from 7 frames before the clock starts, then Square for 200 stops
+  in the box at 10.432 s (505 stops too early to count, 535 is 10.832). RETRY / EXIT: `down cross`; `triangle` on the
+  test's page leaves it, and only then the diary has the day.
+- Sunday Cup, first race (#390), from the map with the cursor on the License Center at 3580: `3620:right 3700:cross
+  4000:cross 4300:cross 4600:cross 4900:cross` is the race's page. `5200:cross` drives it; `5260:right 5320:cross
+  5700:cross 6000:cross` is B-spec, which finishes by itself at about 13,700.
+- Power & Speed (#379), from the map with the cursor on Home at 3500: `3510:right:6 3560:up:6 3610:up:6 3660:right:6
+  3720:cross:6` enters it, `4100:cross:6` is the Test Course (`right cross` Las Vegas), `4500:cross:6` 0-400 m (`right` 0-1,000
+  m, twice top speed), `4900:cross:6` Start. The light goes green at about 5357.
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 

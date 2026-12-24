@@ -71,6 +71,21 @@ pub fn licenses(iso: &Path) -> Result<Vec<License>, String> {
     Ok(licenses)
 }
 
+/// Every label of a table of the disc at `iso` (`RACE`, `GENERIC_CAR`).
+#[cfg(test)]
+pub fn labels(iso: &Path, table: &str) -> Result<Vec<String>, String> {
+    let image = Image::open(iso).map_err(|e| e.to_string())?;
+    let volume = Volume::open(&image).map_err(|e| e.to_string())?;
+    let name = format!("/{table}.idi");
+    let file = volume
+        .files()
+        .iter()
+        .find(|f| f.path.starts_with("specdb/") && f.path.ends_with(&name))
+        .ok_or("no such table")?;
+    let labels = parse_labels(&volume.read(file).map_err(|e| e.to_string())?)?;
+    Ok(labels.into_iter().map(|l| l.0).collect())
+}
+
 /// Fills each license's prize car ids from the car table's labels.
 fn prize_ids(licenses: &mut [License], cars: &[(String, u32)]) {
     for prize in super::PRIZES {

@@ -1,14 +1,16 @@
 //! The Home screen: the car, the game's state and the one action that matters now (Play,
-//! or what stands before it: the disc, the tools, the preparation). A gear leads to Settings.
+//! or what stands before it: the disc, the tools, the preparation). A trophy leads to the
+//! achievements and a gear to Settings.
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, ease_in_out,
-    img, prelude::FluentBuilder, px, relative,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, Image, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div,
+    ease_in_out, img, prelude::FluentBuilder, px,
 };
 use gpui_component::Disableable;
 use gpui_component::button::Button;
 use gpui_component::hover_card::HoverCard;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Anchor;
@@ -287,33 +289,32 @@ pub(crate) fn install_progress(this: &Launcher) -> (usize, f32) {
 /// The install's progress across the bottom of Home, and at the top of its details, in `fill`:
 /// ink while it runs, green once it is done.
 pub(crate) fn install_bar(p: &Palette, progress: f32, fill: gpui::Hsla) -> impl IntoElement {
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded(px(2.))
-        .overflow_hidden()
-        .bg(p.line)
-        .child(
-            div()
-                .h_full()
-                .w(relative(progress.clamp(0., 1.)))
-                .rounded(px(2.))
-                .bg(fill),
-        )
+    ui::bar(p.line, fill, progress)
 }
 
 /// The gear right of the primary button, the one way to Settings (and from there to the
-/// controls, the memory card, the disc and the logs): a round white button as tall as the
-/// primary one, with the gear alone, so it groups with the actions without competing with them.
+/// controls, the memory card, the disc and the logs).
 fn gear(cx: &mut Context<Launcher>) -> Button {
-    let label = t("Ajustes", "Settings");
-    Button::new("go-settings")
+    round("go-settings", t("Ajustes", "Settings"), crate::art::gear())
+        .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
+}
+
+/// The trophy beside the gear, the way to the achievements (#378).
+fn trophy(cx: &mut Context<Launcher>) -> Button {
+    let label = t("Conquistas", "Achievements");
+    round("go-achievements", label, crate::art::trophy())
+        .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Achievements, cx)))
+}
+
+/// A round white button as tall as the primary one, with an icon alone, so it groups with the
+/// actions without competing with them.
+fn round(id: &'static str, label: &'static str, icon: Arc<Image>) -> Button {
+    Button::new(id)
         .accessibility_label(label)
         .tooltip(label)
         .rounded(px(999.))
         .size(px(48.))
-        .child(img(crate::art::gear()).size(px(20.)))
-        .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Settings, cx)))
+        .child(img(icon).size(px(20.)))
 }
 
 /// Home: the car fills the window; the name and the links to the secondary screens sit in
@@ -510,6 +511,7 @@ pub fn render(
         })
         // Where the controller's focus starts on Home (#273).
         .child(primary.track_focus(&this.home_focus))
+        .child(trophy(cx))
         .child(gear(cx));
 
     let top = div()

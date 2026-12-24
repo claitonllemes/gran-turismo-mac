@@ -353,6 +353,12 @@ pub fn reveal(id: impl Into<SharedString>, child: impl IntoElement, cx: &mut App
         .child(child)
 }
 
+/// Whether the controller's focus is in the row [`reveal`] knows as `id`.
+pub fn is_on(id: &str, window: &Window, cx: &App) -> bool {
+    let handle = ROWS.with_borrow(|rows| rows.get(id).cloned());
+    visible() && handle.is_some_and(|handle| handle.contains_focused(window, cx))
+}
+
 /// Forgets the last frame's focused row: called as the window starts drawing.
 pub fn begin_frame() {
     FOCUSED.set(None);

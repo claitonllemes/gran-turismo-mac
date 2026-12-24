@@ -18,7 +18,7 @@ pub fn shader_cache() -> Option<PathBuf> {
 /// What an install writes and a reinstall builds again: the translated and built game, the
 /// engine, `core.elf`, the disc link, the last exploration, the sharp fonts (`fonts/`, #242), the
 /// stamp and the shader cache.
-/// The memory card, save states, captures, backups, settings, logs, what the game recorded
+/// The memory card, the achievements earned, save states, captures, backups, settings, logs, what the game recorded
 /// while playing (`entries.txt`, `misses.txt`, `vu1/`, which make the next install complete) and
 /// the GT Mode map tiles in `fonts/` (`prep map`, made from a picture no install makes) stay.
 pub fn installed(root: &Path) -> Vec<PathBuf> {
@@ -422,7 +422,12 @@ mod tests {
         fs::write(root.join("fonts/map.00.png"), b"map").unwrap();
         fs::write(root.join("fonts/manifest.map.tsv"), b"map").unwrap();
         std::os::unix::fs::symlink(&iso, root.join("disc.iso")).unwrap();
-        for keep in ["memcard.ps2", "launcher.json", "entries.txt"] {
+        for keep in [
+            "memcard.ps2",
+            "launcher.json",
+            "entries.txt",
+            "achievements.txt",
+        ] {
             fs::write(root.join(keep), b"keep").unwrap();
         }
         fs::create_dir_all(root.join("states")).unwrap();
@@ -443,7 +448,13 @@ mod tests {
         assert!(root.join("fonts/manifest.map.tsv").is_file());
         assert!(fs::symlink_metadata(root.join("disc.iso")).is_err());
         assert_eq!(fs::read(&iso).unwrap().len(), 4096);
-        for keep in ["memcard.ps2", "launcher.json", "entries.txt", "states"] {
+        for keep in [
+            "memcard.ps2",
+            "launcher.json",
+            "entries.txt",
+            "achievements.txt",
+            "states",
+        ] {
             assert!(root.join(keep).exists(), "{keep} was removed");
         }
         fs::remove_dir_all(&dir).unwrap();

@@ -138,14 +138,35 @@ FetchContent_MakeAvailable(sdl2 ninja)
 
 # Runner: SDL2 window with a CAMetalLayer, sound and controller. prep links
 # gt4-run with it, the runtime and the game's generated C++.
-add_library(gt4runner STATIC runner/main.cpp runner/window.cpp runner/menu.cpp runner/menu_draw.cpp runner/options.cpp runner/home_button.mm)
+# The achievements' badges (#377) are compiled in too: a table of their files, one #embed each.
+file(GLOB GT4_BADGES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/badges/earned/*.svg")
+set(badge_data "#include \"badges.hpp\"\n#pragma clang diagnostic ignored \"-Wc23-extensions\"\nnamespace menu::badges {\n")
+set(badge_rows "")
+set(badge_count 0)
+foreach(svg IN LISTS GT4_BADGES)
+    get_filename_component(id "${svg}" NAME_WE)
+    string(APPEND badge_data "static constexpr char k${badge_count}[] = {\n#embed \"${svg}\"\n};\n")
+    string(APPEND badge_rows "    {\"${id}\", {k${badge_count}, sizeof k${badge_count}}},\n")
+    math(EXPR badge_count "${badge_count} + 1")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/badge_files.cpp" CONTENT "${badge_data}const File kFiles[] = {\n${badge_rows}};\nconst unsigned kFileCount = ${badge_count};\n}\n" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/badge_files.cpp" PROPERTIES OBJECT_DEPENDS "${GT4_BADGES}")
+add_library(gt4runner STATIC runner/main.cpp runner/window.cpp runner/menu.cpp runner/menu_draw.cpp runner/options.cpp runner/home_button.mm
+    runner/achievements.cpp runner/badges.cpp runner/chime.cpp "${CMAKE_CURRENT_BINARY_DIR}/badge_files.cpp")
+# The achievements' list and notices come from the game's hooks (gt4/achievements/notices.hpp).
+target_include_directories(gt4runner PRIVATE . runner)
 set_source_files_properties(runner/home_button.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_compile_options(gt4runner PRIVATE -Wall -Wextra)
 target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static "-framework CoreText" "-framework CoreGraphics")
 
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)
-add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp)
+add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp
+    gt4/achievements/catalogue.cpp gt4/achievements/disc_tables.cpp gt4/achievements/edits.cpp gt4/achievements/evaluate.cpp
+    gt4/achievements/hooks.cpp gt4/achievements/kept.cpp gt4/achievements/notices.cpp)
+# The achievements' catalogue is compiled in (#390).
+set(GT4_CATALOGUE "${CMAKE_CURRENT_SOURCE_DIR}/gt4/achievements/catalogue.txt")
+set_source_files_properties(gt4/achievements/catalogue.cpp PROPERTIES COMPILE_DEFINITIONS "GT4_CATALOGUE=\"${GT4_CATALOGUE}\"" OBJECT_DEPENDS "${GT4_CATALOGUE}")
 target_include_directories(gt4hooks PUBLIC .)
 target_compile_options(gt4hooks PRIVATE -Wall -Wextra)
 target_link_libraries(gt4hooks PRIVATE ps2runtime)
@@ -176,6 +197,10 @@ target_include_directories(kick-check PRIVATE runtime/src)
 # lut-check: the window pass's colour LUT (#246), saturation (#253) and effects (#252) on dumped frames, and the generated test LUTs
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)
+
+# achievements-check: the achievements' conditions on a made-up career, or on the one in a save state (#390), and the file of what was earned (#376)
+add_executable(achievements-check gt4/achievements/check.cpp)
+target_link_libraries(achievements-check PRIVATE gt4hooks ps2runtime)
 
 # Engine kit: what prep uses to translate and build the game, without
 # CMake or Homebrew. `cmake --install <build> --component kit --prefix <kit>`

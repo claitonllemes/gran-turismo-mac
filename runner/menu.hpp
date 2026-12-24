@@ -26,6 +26,9 @@ struct Actions {
     std::function<void()> courses_changed;
     // Steering response curve (#165): 0 linear, 1 power 1.5, 2 quadratic.
     std::function<void(int curve)> set_steering;
+    // The achievements' notices (#377): keeps the on/off, and plays their sound.
+    std::function<void(bool on)> set_notices;
+    std::function<void()> chime;
     std::function<void()> quit;
     // The controller's Home button (#120): 0 nothing to set, 1 macOS keeps it, 2 the game has it. Read when the menu opens.
     std::function<int()> home_button;
@@ -53,6 +56,7 @@ struct Config {
     // The window pass's effects in percent, 0 off (#252).
     int sharpen = 0, vignette = 0, grain = 0, crt = 0, bloom = 0;
     int hdr = 0;  // HDR output strength in percent, 0 off (#330)
+    bool achievement_notices = true;  // #377
 };
 
 void init(const Config &config, Actions actions);
@@ -62,7 +66,7 @@ bool is_open();
 void toggle();
 void key(SDL_Scancode key);
 void pad(SDL_GameControllerButton button);
-// Shows what a finished save or load reports and takes it off the screen after a moment.
+// Shows what a finished save or load reports and the achievements' notices, and takes each off the screen after a moment.
 void tick();
 // The window changed size: the menu is drawn again at the new size.
 void resized();
