@@ -1,21 +1,20 @@
 //! The Achievements page (#378), reached from the trophy on Home: the total earned in the header, then the groups, each
-//! a white panel with one achievement below the other and its Legendary ones last, on black. A row is led by the name,
-//! beside the badge, with how to earn it under it and the date or the progress at the right end. The level is not
-//! written: the badge's finish tells it, and its tooltip names it.
+//! a white panel with one achievement below the other, all drawn alike. A row is led by the name, beside the badge, with
+//! how to earn it under it and the date or the progress at the right end. The level is not written: the badge's finish
+//! tells it, and its tooltip names it.
 //!
 //! It only shows the catalogue ([`crate::achievements`]) and the file the game writes ([`crate::earned`]), read when the
 //! page opens and when the window comes back to the front.
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, div, hsla, img, point,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, FontWeight, InteractiveElement, ParentElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, div, img, point, prelude::FluentBuilder, px,
 };
 use gpui_component::tooltip::Tooltip;
 use prep::i18n::t;
 use prep::tr;
 
-use crate::achievements::{Achievement, CATALOGUE, GROUPS, Level};
+use crate::achievements::{Achievement, CATALOGUE, GROUPS};
 use crate::app::{Launcher, Screen};
 use crate::art::{Icon, Shade};
 use crate::earned::{Date, List};
@@ -26,8 +25,6 @@ use crate::ui::{self, any, muted, small};
 pub const HEADER_H: f32 = 204.;
 /// A panel's corners. GPUI does not clip a child to them, so its first and last rows have them too.
 const RADIUS: f32 = 14.;
-/// Where a row's text starts, whatever the size of its badge.
-const TEXT_X: f32 = 86.;
 /// The right end of a row, the date's or the progress's.
 const END_W: f32 = 132.;
 
@@ -143,10 +140,6 @@ fn group(
 ) -> AnyElement {
     let earned = list.count(achievements.iter().copied());
     let total = achievements.len();
-    let (legendary, others): (Vec<_>, Vec<_>) = achievements
-        .iter()
-        .copied()
-        .partition(|a| a.level == Level::Legendary);
     let title = div()
         .flex()
         .flex_row()
@@ -160,15 +153,11 @@ fn group(
                 .child(group_name(id)),
         )
         .child(small(p, tr!("{earned} de {total}", "{earned} of {total}")));
-    let plain = others.len();
-    let rows = others
-        .into_iter()
-        .chain(legendary)
+    let rows = achievements
+        .iter()
         .enumerate()
         .map(|(i, a)| {
-            // Where white meets black needs no line.
-            let divider = i > 0 && i != plain;
-            let row = row(a, list, divider, p)
+            let row = row(a, list, i > 0, p)
                 .when(i == 0, |row| row.rounded_t(px(RADIUS)))
                 .when(i + 1 == total, |row| row.rounded_b(px(RADIUS)));
             // Where the scroll can follow the controller's focus to it.
@@ -193,31 +182,12 @@ fn row(
 ) -> gpui::Stateful<gpui::Div> {
     let earned = list.earned(a);
     let editor = earned.is_some_and(|e| e.editor);
-    let legendary = a.level == Level::Legendary;
-    // Legendary is on black, earned or not.
-    let white = |alpha| hsla(0., 0., 1., alpha);
-    let (bg, strong, weak, track, tint): (Hsla, Hsla, Hsla, Hsla, Hsla) = if legendary {
-        (gpui::black(), white(1.), white(0.62), white(0.2), p.ink)
-    } else {
-        (p.panel, p.text, p.muted, p.line, p.panel_2)
-    };
-    // The larger badge starts further left, so all of them share a centre line.
-    let (size, name_size, left, pad_y) = if legendary {
-        (64., 20., 12., 18.)
-    } else {
-        (52., 16., 18., 12.)
-    };
     let level = a.level.name();
     let badge = div()
         .id(SharedString::from(format!("badge-{}", a.id)))
         .flex_none()
         .tooltip(move |window, cx| Tooltip::new(level).build(window, cx))
-        .child(
-            img(crate::art::badge(a.id, earned.is_some()))
-                .size(px(size))
-                // The gray badge is light: on black it would outshine the name.
-                .when(legendary && earned.is_none(), |badge| badge.opacity(0.5)),
-        );
+        .child(img(crate::art::badge(a.id, earned.is_some())).size(px(52.)));
     let name = div()
         .flex()
         .flex_row()
@@ -225,9 +195,9 @@ fn row(
         .gap(px(8.))
         .child(
             div()
-                .text_size(px(name_size))
+                .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if earned.is_some() { strong } else { weak })
+                .text_color(if earned.is_some() { p.text } else { p.muted })
                 .child(a.name()),
         )
         .when(editor, |name| {
@@ -237,8 +207,8 @@ fn row(
                     .px(px(7.))
                     .py(px(1.))
                     .rounded(px(5.))
-                    .bg(track)
-                    .text_color(strong)
+                    .bg(p.line)
+                    .text_color(p.text)
                     .text_size(px(11.))
                     .child("Editor"),
             )
@@ -248,7 +218,7 @@ fn row(
             .mt(px(2.))
             .text_size(px(13.))
             .line_height(px(18.))
-            .text_color(weak)
+            .text_color(p.muted)
             .child(text)
     };
     let text = div()
@@ -272,13 +242,13 @@ fn row(
         .gap(px(7.))
         .w(px(END_W))
         .text_size(px(12.))
-        .text_color(weak)
+        .text_color(p.muted)
         .when_some(earned, |end, earned| end.child(date(earned.date)))
         .when_some(list.progress(a), |end, (count, target)| {
             end.child(progress(a, count, target))
                 // Not started has no bar: an empty one on most rows is only noise.
                 .when(count > 0, |end| {
-                    end.child(ui::bar(track, strong, count as f32 / target as f32))
+                    end.child(ui::bar(p.line, p.text, count as f32 / target as f32))
                 })
         });
     let row = div()
@@ -287,11 +257,11 @@ fn row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(TEXT_X - left - size))
-        .pl(px(left))
+        .gap(px(16.))
+        .pl(px(18.))
         .pr(px(22.))
-        .py(px(pad_y))
-        .bg(bg)
+        .py(px(12.))
+        .bg(p.panel)
         // Across the whole panel.
         .when(divider, |row| {
             row.child(
@@ -301,13 +271,13 @@ fn row(
                     .left_0()
                     .right_0()
                     .h(px(1.))
-                    .bg(track),
+                    .bg(p.line),
             )
         })
         .child(badge)
         .child(text)
         .child(end.ml(px(12.)));
-    ui::pad_focus(row, tint)
+    ui::pad_focus(row, p.panel_2)
 }
 
 /// `52 de 80`, with the unit where the count alone would not say it.
