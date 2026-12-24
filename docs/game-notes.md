@@ -106,6 +106,8 @@ Found in headless runs on copies of a new game's card, all 38 cars seen on the p
 | Yosemite I, `yosemite_dirt` | `land_range_stormer_04` | `impreza_wrc_99` | `escudo_pikespeak_98` |
 | Yosemite II, `yosemite_dirt_short` | `hcd6_concept_01` | `celica_st185_wrc_95` | `pajero_evo_sp_03` |
 
+- **The editor's Receive Missing** has a car that was sold come again: for a set it clears the bit; for an event it puts one race back to
+  0xF002, a win the page has not looked at.
 - A present takes about 500 frames with Cross every 110, and one game day.
 
 ## The career in memory and the diary (#374)

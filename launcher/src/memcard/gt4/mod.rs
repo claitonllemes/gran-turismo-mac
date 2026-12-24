@@ -1,5 +1,5 @@
-//! GT4's saved game on the card (#227): reads the credits, the game day, the license tests' medals, the license prize
-//! cars it misses and the missions and Special Condition events won (#380), of `BASCUS-97328GAMEDATA`, and changes
+//! GT4's saved game on the card (#227): reads the credits, the game day, the license tests' medals, the prize cars
+//! it misses and the missions and Special Condition events won (#380), of `BASCUS-97328GAMEDATA`, and changes
 //! them. Only the changed fields change: the game data's payload keeps every other byte, its two CRCs are made again and
 //! it is scrambled as the program does; the garage file changes only in its 64-byte header (the credits).
 //!
@@ -13,6 +13,7 @@ use prep::i18n::t;
 use prep::tr;
 
 use codec::Product;
+use disc::MISSION_SETS;
 pub use disc::{Disc, Event, License, LicenseTest};
 
 use super::SaveDir;
@@ -52,6 +53,9 @@ const PRESENTS: usize = 0x387F0;
 /// license got, of silver in all its tests, of gold in all its tests (#248, found by clearing
 /// bits on a copy of a card and watching the page).
 const LICENSE_PRESENTS: usize = 111;
+/// The mission sets' presents among them: a bit a set (#380). The Special Condition events have the bits between, which
+/// do not stop their cars.
+const MISSION_PRESENTS: usize = 164;
 /// The garage's list: 1,000 places of 0x20, the car's code first (-1 a place never used), then a
 /// word whose bit 0 says the place holds a car (a car sold keeps its place, the bit cleared).
 const GARAGE_LIST: usize = 0xB8E0;
@@ -206,6 +210,21 @@ pub const PRIZES: [Prize; 15] = [
 fn license_of(prize: Prize, licenses: &[License]) -> Option<&License> {
     let category = disc::CATEGORIES[prize.license].0;
     licenses.iter().find(|license| license.category == category)
+}
+
+/// The prize cars earned and already given that the garage does not hold.
+#[derive(Debug, Default, PartialEq)]
+pub struct Missing<'a> {
+    licenses: Vec<Prize>,
+    /// Places in [`MISSION_SETS`].
+    sets: Vec<usize>,
+    events: Vec<&'a Event>,
+}
+
+impl Missing<'_> {
+    pub fn len(&self) -> usize {
+        self.licenses.len() + self.sets.len() + self.events.len()
+    }
 }
 
 /// A GT4 save read from its folder's files.
@@ -534,8 +553,32 @@ impl Gt4Save {
     /// Whether the game already gave `prize`: its present page gives a car the medals earn once,
     /// when Gran Turismo mode opens.
     pub fn prize_given(&self, prize: Prize) -> bool {
-        let bit = prize.bit();
+        self.present_given(prize.bit())
+    }
+
+    fn present_given(&self, bit: usize) -> bool {
         self.payload[PRESENTS + bit / 8] & (1 << (bit % 8)) != 0
+    }
+
+    /// Clears a bit of the presents given: the game gives that present again. No bit is ever set, so no prize can be
+    /// kept from the player.
+    fn give_again(&mut self, bit: usize) {
+        self.payload[PRESENTS + bit / 8] &= !(1 << (bit % 8));
+    }
+
+    /// Whether every mission of a set is won.
+    fn set_won(&self, set: usize, disc: &Disc) -> bool {
+        let set = &MISSION_SETS[set];
+        disc.missions
+            .get(set.first - 1..set.last)
+            .is_some_and(|units| units.iter().all(|&unit| self.won(unit)))
+    }
+
+    /// Whether the present page already saw every race of a won event: it moves a win to the result shown on the map
+    /// (bits 12-15), and gives the car when it moves the last one.
+    fn event_given(&self, event: &Event) -> bool {
+        let shown = |unit: usize| get32(&self.payload, RACE_UNITS + 4 * unit) >> 12 & 15;
+        event.races.iter().all(|&unit| shown(unit) == 0)
     }
 
     /// Whether the medals of `licenses` earn `prize`.
@@ -558,9 +601,39 @@ impl Gt4Save {
         })
     }
 
-    /// The prize cars the medals earn and the game already gave that the garage does not hold
-    /// (sold). A prize whose car the disc's table does not name is never counted.
-    pub fn missing_prizes(&self, licenses: &[License]) -> Vec<Prize> {
+    /// The prize cars earned and already given that the garage does not hold (sold). A prize whose car the disc's table
+    /// does not name is never counted.
+    pub fn missing<'a>(&self, disc: &'a Disc) -> Missing<'a> {
+        let sold = |id: Option<u32>| id.is_some_and(|id| !self.in_garage(id));
+        Missing {
+            licenses: self.missing_prizes(&disc.licenses),
+            sets: (0..MISSION_SETS.len())
+                .filter(|&set| {
+                    self.set_won(set, disc)
+                        && self.present_given(MISSION_PRESENTS + set)
+                        && sold(disc.mission_prizes[set])
+                })
+                .collect(),
+            events: disc
+                .special
+                .iter()
+                .flatten()
+                .filter(|e| self.event_won(e) && self.event_given(e) && sold(e.prize))
+                .collect(),
+        }
+    }
+
+    /// The prize cars earned that the game gives when Gran Turismo mode next opens.
+    pub fn waiting(&self, disc: &Disc) -> usize {
+        let sets = (0..MISSION_SETS.len())
+            .filter(|&set| self.set_won(set, disc) && !self.present_given(MISSION_PRESENTS + set));
+        let events = disc.special.iter().flatten();
+        let events = events.filter(|e| self.event_won(e) && !self.event_given(e));
+        self.waiting_prizes(&disc.licenses) + sets.count() + events.count()
+    }
+
+    /// The license cars of [`Self::missing`].
+    fn missing_prizes(&self, licenses: &[License]) -> Vec<Prize> {
         PRIZES
             .into_iter()
             .filter(|&prize| self.prize_earned(prize, licenses) && self.prize_given(prize))
@@ -572,20 +645,28 @@ impl Gt4Save {
             .collect()
     }
 
-    /// The prize cars the medals earn that the game gives when Gran Turismo mode next opens.
-    pub fn waiting_prizes(&self, licenses: &[License]) -> usize {
+    /// The license cars of [`Self::waiting`].
+    fn waiting_prizes(&self, licenses: &[License]) -> usize {
         PRIZES
             .into_iter()
             .filter(|&prize| self.prize_earned(prize, licenses) && !self.prize_given(prize))
             .count()
     }
 
-    /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens:
-    /// clears their bits only. No bit is ever set, so no prize can be kept from the player.
-    pub fn receive_missing(&mut self, licenses: &[License]) {
-        for prize in self.missing_prizes(licenses) {
-            let bit = prize.bit();
-            self.payload[PRESENTS + bit / 8] &= !(1 << (bit % 8));
+    /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens: clears the licenses' and
+    /// missions' bits, and makes a race of each event a win the present page has yet to look at. The best results stay.
+    pub fn receive_missing(&mut self, disc: &Disc) {
+        let missing = self.missing(disc);
+        for prize in missing.licenses {
+            self.give_again(prize.bit());
+        }
+        for set in missing.sets {
+            self.give_again(MISSION_PRESENTS + set);
+        }
+        for event in missing.events {
+            let at = RACE_UNITS + 4 * event.races[0];
+            let rest = get32(&self.payload, at) & !0xFFFF;
+            put32(&mut self.payload, at, rest | 0xF000 | KIND_EVENT);
         }
     }
 
@@ -856,6 +937,64 @@ mod tests {
         }
     }
 
+    fn disc_of(licenses: &[License]) -> Disc {
+        Disc {
+            licenses: licenses.to_vec(),
+            missions: (675..709).collect(),
+            mission_prizes: [Some(20), Some(21), Some(22), Some(23), None],
+            special: Default::default(),
+        }
+    }
+
+    #[test]
+    fn mission_and_event_cars_sold_come_again() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let event = |races: &[usize], prize| Event {
+            label: String::new(),
+            races: races.to_vec(),
+            prize: Some(prize),
+        };
+        let mut disc = disc_of(&[]);
+        disc.special[0] = vec![
+            event(&[521, 524], 30),
+            event(&[527, 530], 31),
+            event(&[569], 32),
+        ];
+        // Sets 1, 2 and 5 and the first two events; set 3 is short of a mission.
+        save.complete_missions(&disc.missions[..23]);
+        save.complete_missions(&disc.missions[29..]);
+        for event in &disc.special[0][..2] {
+            save.complete_event(event);
+        }
+        assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (0, 5));
+
+        // As the game leaves them once given; the first set's and the second event's cars are kept.
+        for bit in [164, 165, 168] {
+            save.payload[PRESENTS + bit / 8] |= 1 << (bit % 8);
+        }
+        for unit in [521, 524, 527, 530] {
+            put32(&mut save.payload, RACE_UNITS + 4 * unit, 0x0010_0F02);
+        }
+        put_car(&mut save, 0, 20, true);
+        put_car(&mut save, 1, 31, true);
+        put_car(&mut save, 2, 21, false);
+        save.read_payload = save.payload.clone();
+        // The fifth set's car is not in the disc's table: never counted.
+        let missing = save.missing(&disc);
+        assert_eq!(missing.sets, [1]);
+        assert_eq!(missing.events, [&disc.special[0][0]]);
+        assert_eq!((missing.len(), save.waiting(&disc)), (2, 0));
+
+        save.receive_missing(&disc);
+        assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (0, 2));
+        let unit = |unit: usize| get32(&save.payload, RACE_UNITS + 4 * unit);
+        assert_eq!((unit(521), unit(524)), (0x0010_F002, 0x0010_0F02));
+        assert!(save.present_given(164) && !save.present_given(165) && save.present_given(168));
+        // Nothing for the Editor tag: the results are the same.
+        assert!(save.changes().results.is_empty());
+    }
+
     fn put_car(save: &mut Gt4Save, place: usize, id: u32, in_use: bool) {
         let at = GARAGE_LIST + GARAGE_PLACE * place;
         save.payload[at..at + 8]
@@ -884,7 +1023,7 @@ mod tests {
         put_car(&mut save, 1, 10, false);
         assert_eq!(save.missing_prizes(&licenses), vec![lupo, s500]);
         assert_eq!(save.waiting_prizes(&licenses), 0);
-        save.receive_missing(&licenses);
+        save.receive_missing(&disc_of(&licenses));
         assert!(save.missing_prizes(&licenses).is_empty());
         assert!(!save.prize_given(lupo) && save.prize_given(kusabi) && !save.prize_given(s500));
         assert_eq!(save.waiting_prizes(&licenses), 2);
@@ -911,7 +1050,7 @@ mod tests {
             save.payload[PRESENTS + bit / 8] |= 1 << (bit % 8);
         }
         assert_eq!(save.missing_prizes(&licenses), vec![PRIZES[0]]);
-        save.receive_missing(&licenses);
+        save.receive_missing(&disc_of(&licenses));
         assert!(!save.prize_given(PRIZES[0]));
         assert!(PRIZES[1..].iter().all(|&p| save.prize_given(p)));
         // One test without a medal: the license is not got, nothing is earned.
@@ -971,6 +1110,7 @@ mod tests {
         let event = Event {
             label: "rh_capri_e_0001".into(),
             races: vec![527, 530],
+            prize: None,
         };
         let at = |unit: usize| RACE_UNITS + 4 * unit;
         // Third in one mission, with points kept above the results; one race of the event won, and seen by the game.

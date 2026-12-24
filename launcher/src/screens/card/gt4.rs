@@ -1,6 +1,6 @@
 //! The GT4 save editor's panel on the Memory card screen (#227): the credits, the game day, the
-//! license tests' medals, the license prize cars missing from the garage (#248, #249) and the missions and Special
-//! Condition events to complete (#380), of the GT4 save on the card. Changes wait in the panel until Save to
+//! license tests' medals, the missions and Special Condition events to complete (#380) and the prize cars
+//! missing from the garage (#248, #249), of the GT4 save on the card. Changes wait in the panel until Save to
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
 use std::cell::Cell;
@@ -536,12 +536,10 @@ pub fn panel(
                 ));
             }
             licenses(state, save, locked, p, &launcher, &mut rows);
-            if let Some(row) = prizes(state, save, locked, p, cx) {
-                rows.push(row);
-            }
             if let Some(Ok(disc)) = &state.disc {
                 rows.push(missions(save, disc, locked, p, &launcher));
                 rows.push(special(save, disc, locked, p, &launcher));
+                rows.push(prizes(save, disc, locked, p, cx));
             }
             let changed = save.changed();
             rows.push(any(div()
@@ -719,24 +717,21 @@ fn license_row(
     )
 }
 
-/// The license prize cars the garage misses (sold), and a button to have the game give them
-/// again. Shown once the disc's licenses are read.
+/// The prize cars of the licenses, the missions and the Special Condition events that the garage misses (sold), and a
+/// button to have the game give them again.
 fn prizes(
-    state: &State,
     save: &Gt4Save,
+    disc: &Disc,
     locked: bool,
     p: &Palette,
     cx: &mut Context<Launcher>,
-) -> Option<AnyElement> {
-    let Some(Ok(Disc { licenses, .. })) = &state.disc else {
-        return None;
-    };
-    let missing = save.missing_prizes(licenses).len();
-    let waiting = save.waiting_prizes(licenses);
+) -> AnyElement {
+    let missing = save.missing(disc).len();
+    let waiting = save.waiting(disc);
     let hint = match (missing, waiting) {
         (0, 0) => t(
-            "Os carros que as medalhas dão estão na garagem",
-            "The cars the medals earn are in the garage",
+            "Os carros já ganhos estão na garagem",
+            "The cars already earned are in the garage",
         )
         .to_string(),
         (0, w) => tr!(
@@ -752,31 +747,30 @@ fn prizes(
             w
         ),
     };
-    Some(option_row(
+    option_row(
         p,
         "gt4-prizes",
-        t("Carros das licenças", "License prize cars"),
+        t("Carros de prêmio", "Prize cars"),
         hint,
         t(
-            "Ao abrir o GT Mode, o jogo entrega uma vez cada carro que as medalhas das licenças \
-             dão, um dia do jogo por carro. Um carro vendido não volta. O botão faz o jogo \
-             entregar de novo os carros ganhos que não estão mais na garagem; os outros ficam \
-             como estão.",
-            "When GT Mode opens, the game gives once each car the license medals earn, one game \
-             day a car. A car sold does not come back. The button has the game give again the \
-             cars earned that are no longer in the garage; the others stay as they are.",
+            "Os carros das licenças, das missões e dos eventos Special Condition. O jogo entrega cada um ao abrir o GT \
+             Mode, um dia do jogo por carro. Um carro vendido não volta. O botão faz o jogo entregar de novo os carros \
+             ganhos que não estão mais na garagem; os outros ficam como estão.",
+            "The cars of the licenses, the missions and the Special Condition events. The game gives each one when GT Mode \
+             opens, one game day a car. A car sold does not come back. The button has the game give again the cars \
+             earned that are no longer in the garage; the others stay as they are.",
         ),
         any(
             ui::button("gt4-prizes", t("Receber os que faltam", "Receive Missing"))
                 .disabled(missing == 0 || locked)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let Some(Ok(Disc { licenses, .. })) = this.card.disc.clone() else {
+                    let Some(Ok(disc)) = this.card.disc.clone() else {
                         return;
                     };
-                    edit(this, cx, |save| save.receive_missing(&licenses));
+                    edit(this, cx, |save| save.receive_missing(&disc));
                 })),
         ),
-    ))
+    )
 }
 
 /// What a menu completes: its label, whether the save has it already, and the change.
@@ -843,10 +837,16 @@ fn missions(
     launcher: &Entity<Launcher>,
 ) -> AnyElement {
     let won = disc.missions.iter().filter(|&&unit| save.won(unit)).count();
-    let sets = MISSION_SETS.map(|(first, last, car)| {
-        let units = disc.missions[first - 1..last].to_vec();
+    let sets = MISSION_SETS.map(|set| {
+        let units = disc.missions[set.first - 1..set.last].to_vec();
         Completion {
-            label: tr!("{} a {} · {}", "{} to {} · {}", first, last, car),
+            label: tr!(
+                "{} a {} · {}",
+                "{} to {} · {}",
+                set.first,
+                set.last,
+                set.car
+            ),
             done: units.iter().all(|&unit| save.won(unit)),
             complete: Rc::new(move |save| save.complete_missions(&units)),
         }

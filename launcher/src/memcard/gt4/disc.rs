@@ -1,6 +1,6 @@
 //! The license tests, the missions and the Special Condition events as the player's disc defines them (#227, #380):
 //! each one's place among the save's race record units and the tests' gold, silver and bronze times, read from the
-//! `RACE` table of the car database in `GT4.VOL`; and the ids of the license prize cars in its car table (#249).
+//! `RACE` table of the car database in `GT4.VOL`; and the ids of all their prize cars in its car table (#249).
 //! Nothing of the disc is kept in this repository: the launcher reads it from the player's ISO when the save editor
 //! opens.
 //!
@@ -29,29 +29,102 @@ pub const CATEGORIES: [(&str, usize); 6] = [
 /// The driving missions, `l0m0001` on.
 pub const MISSIONS: usize = 34;
 
-/// The five sets of missions, by the first and the last number, and the car the game gives for first place in all of a
-/// set's missions, as it names it.
-pub const MISSION_SETS: [(usize, usize, &str); 5] = [
-    (1, 10, "DMC DeLorean S2 '04"),
-    (11, 20, "Jay Leno Tank Car '03"),
-    (21, 24, "Pagani Zonda LM Race Car '01"),
-    (25, 29, "Toyota 7 Race Car '70"),
-    (30, 34, "Nissan R89C Race Car '89"),
+/// A set of missions, by the first and the last number, and the car the game gives for first place in all of them: its
+/// name in the game and its label in the car table.
+pub struct MissionSet {
+    pub first: usize,
+    pub last: usize,
+    pub car: &'static str,
+    label: &'static str,
+}
+
+impl MissionSet {
+    const fn new(first: usize, last: usize, car: &'static str, label: &'static str) -> Self {
+        Self {
+            first,
+            last,
+            car,
+            label,
+        }
+    }
+}
+
+/// The five sets, in the order of their presents.
+pub const MISSION_SETS: [MissionSet; 5] = [
+    MissionSet::new(1, 10, "DMC DeLorean S2 '04", "dmc12_stage2_04"),
+    MissionSet::new(11, 20, "Jay Leno Tank Car '03", "tank_car_03"),
+    MissionSet::new(21, 24, "Pagani Zonda LM Race Car '01", "zonda_race_00"),
+    MissionSet::new(25, 29, "Toyota 7 Race Car '70", "toyota7_70"),
+    MissionSet::new(30, 34, "Nissan R89C Race Car '89", "r89c_89"),
 ];
 
-/// The Special Condition events, in the order of the game's hall; each has a label a level: `rh_capri_e_0001`.
-const SPECIAL: [&str; 11] = [
-    "assisi",
-    "capri",
-    "grandcanyon",
-    "icerace",
-    "nursnow",
-    "paris_rally",
-    "smtsouth",
-    "tahiti_maze",
-    "tsukuba_wet",
-    "yosemite_dirt",
-    "yosemite_dirt_short",
+/// The Special Condition events, in the order of the game's hall, each with its prize car's label a level. An event has
+/// a label a level too: `rh_capri_e_0001`.
+const SPECIAL: [(&str, [&str; 3]); 11] = [
+    (
+        "assisi",
+        [
+            "cien_dmv_02",
+            "delta_hf_integrale_wrc_92",
+            "delta_s4_wrc_85",
+        ],
+    ),
+    (
+        "capri",
+        ["rsc_tmv_lm_01", "impreza_wrc_prot_01", "rs200_rally_85"],
+    ),
+    (
+        "grandcanyon",
+        ["rs200_84", "cz3_tar_wrc_01", "starion_4wd_gpb_84"],
+    ),
+    (
+        "icerace",
+        [
+            "rsc_tmv_01",
+            "lancer_evo4_wrc_97",
+            "bluebird_1600sss_rally_69",
+        ],
+    ),
+    (
+        "nursnow",
+        ["infiniti_fx45_dmv_02", "impreza_wrc_01", "stratos_wrc_77"],
+    ),
+    (
+        "paris_rally",
+        [
+            "a310_1600ve_73",
+            "_5_maxi_turbo_rally_85",
+            "_205_t16_wrc_ev2_86",
+        ],
+    ),
+    (
+        "smtsouth",
+        ["cz3_tar_tmv_01", "celica_wrc_95", "_240rs_gpb_rally_85"],
+    ),
+    (
+        "tahiti_maze",
+        ["_5_turbo_80", "escort_wrc_98", "pajero_parisdakar_rally_85"],
+    ),
+    (
+        "tsukuba_wet",
+        [
+            "rx8_concept_01",
+            "mazda6_tmv_n1_01",
+            "ford_gt_concept_dmv_02",
+        ],
+    ),
+    (
+        "yosemite_dirt",
+        [
+            "land_range_stormer_04",
+            "impreza_wrc_99",
+            "escudo_pikespeak_98",
+        ],
+    ),
+    (
+        "yosemite_dirt_short",
+        ["hcd6_concept_01", "celica_st185_wrc_95", "pajero_evo_sp_03"],
+    ),
 ];
 
 /// The levels of a Special Condition event, as its labels name them: Easy, Normal and Hard.
@@ -89,6 +162,8 @@ pub struct Event {
     /// `rh_capri_e_0001`, the label of its first race.
     pub label: String,
     pub races: Vec<usize>,
+    /// Its prize car's id in the disc's car table; `None` when the table does not name it.
+    pub prize: Option<u32>,
 }
 
 /// What the save editor needs of the player's disc.
@@ -98,6 +173,8 @@ pub struct Disc {
     pub licenses: Vec<License>,
     /// The missions' race record units, the first one's first.
     pub missions: Vec<usize>,
+    /// The prize cars' ids of [`MISSION_SETS`]; `None` when the car table does not name one.
+    pub mission_prizes: [Option<u32>; 5],
     /// The Special Condition events on Easy, Normal and Hard.
     pub special: [Vec<Event>; 3],
 }
@@ -119,7 +196,7 @@ pub fn read(iso: &Path) -> Result<Disc, String> {
     let labels = read(find("/RACE.idi")?)?;
     let mut disc = from_tables(&table, &labels, "us").map_err(fail)?;
     let cars = parse_labels(&read(find("/GENERIC_CAR.idi")?)?).map_err(fail)?;
-    prize_ids(&mut disc.licenses, &cars);
+    prize_ids(&mut disc, &cars);
     Ok(disc)
 }
 
@@ -138,17 +215,21 @@ pub fn labels(iso: &Path, table: &str) -> Result<Vec<String>, String> {
     Ok(labels.into_iter().map(|l| l.0).collect())
 }
 
-/// Fills each license's prize car ids from the car table's labels.
-fn prize_ids(licenses: &mut [License], cars: &[(String, u32)]) {
+/// Fills the prize cars' ids from the car table's labels.
+fn prize_ids(disc: &mut Disc, cars: &[(String, u32)]) {
+    let id = |label: &str| cars.iter().find(|car| car.0 == label).map(|car| car.1);
     for prize in super::PRIZES {
         let category = CATEGORIES[prize.license].0;
-        let Some(license) = licenses.iter_mut().find(|l| l.category == category) else {
+        let Some(license) = disc.licenses.iter_mut().find(|l| l.category == category) else {
             continue;
         };
-        license.prizes[prize.earned as usize] = cars
-            .iter()
-            .find(|(label, _)| label == prize.label)
-            .map(|&(_, id)| id);
+        license.prizes[prize.earned as usize] = id(prize.label);
+    }
+    disc.mission_prizes = MISSION_SETS.map(|set| id(set.label));
+    for (level, events) in disc.special.iter_mut().enumerate() {
+        for (event, (_, labels)) in events.iter_mut().zip(SPECIAL) {
+            event.prize = id(labels[level]);
+        }
     }
 }
 
@@ -181,7 +262,11 @@ impl Races<'_> {
         let races: Vec<usize> = (1..99)
             .map_while(|n| self.unit(&format!("{base}{n:02}")))
             .collect();
-        (!races.is_empty()).then_some(Event { label, races })
+        (!races.is_empty()).then_some(Event {
+            label,
+            races,
+            prize: None,
+        })
     }
 }
 
@@ -243,7 +328,7 @@ fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Disc, String
     let missions = (1..=MISSIONS).map(mission).collect::<Result<_, _>>()?;
     let mut special: [Vec<Event>; 3] = Default::default();
     for (events, level) in special.iter_mut().zip(LEVELS) {
-        for name in SPECIAL {
+        for (name, _) in SPECIAL {
             let label = format!("rh_{name}_{level}_0001");
             events.push(races.event(label.clone()).ok_or_else(|| missing(&label))?);
         }
@@ -251,6 +336,7 @@ fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Disc, String
     Ok(Disc {
         licenses,
         missions,
+        mission_prizes: [None; 5],
         special,
     })
 }
@@ -441,6 +527,7 @@ mod tests {
         let Disc {
             licenses,
             missions,
+            mission_prizes,
             special,
         } = read(Path::new(&iso)).unwrap();
         for license in &licenses {
@@ -465,6 +552,8 @@ mod tests {
         assert_eq!(units.len(), 3 * 21);
         assert_eq!(licenses.len(), 6);
         // Every prize car is in the car table.
+        assert!(mission_prizes.iter().all(Option::is_some));
+        assert!(special.iter().flatten().all(|event| event.prize.is_some()));
         assert!(
             licenses[..5]
                 .iter()

@@ -694,7 +694,8 @@ mod tests {
     }
 
     /// Makes a card to try in the game: copies `GT4_CARD` to `GT4_OUT` with the missions (`GT4_MISSIONS=1,2,30`) and
-    /// the Special Condition levels (`GT4_SPECIAL=0,1,2`) completed as the editor completes them.
+    /// the Special Condition levels (`GT4_SPECIAL=0,1,2`) completed as the editor completes them, and
+    /// with `GT4_RECEIVE` the missing prize cars to receive again.
     #[test]
     #[ignore]
     fn completes_missions_and_events_on_a_copy() {
@@ -715,6 +716,10 @@ mod tests {
         save.complete_missions(&missions);
         for event in list("GT4_SPECIAL").iter().flat_map(|&l| &disc.special[l]) {
             save.complete_event(event);
+        }
+        if std::env::var_os("GT4_RECEIVE").is_some() {
+            eprintln!("missing: {:?}", save.missing(&disc));
+            save.receive_missing(&disc);
         }
         write_gt4(&out, &root, Some(5), &dir, &save).unwrap();
         let edits = fs::read_to_string(root.join(edits::FILE)).unwrap_or_default();
