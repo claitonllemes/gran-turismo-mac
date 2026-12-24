@@ -72,6 +72,42 @@ that "work" with triggers on R2/L2 rely on the player remapping gas and brake in
   Concept (TokyoShow), S Solstice Coupe Concept; all gold B Honda S500 '63, A GT Skyline GT-R '01, IB Jensen
   Interceptor MkIII, IA DOME ZERO '78, S Ford Model T Tourer. Coffee breaks give nothing.
 
+## Missions, Special Condition events and their cars (#380)
+
+Found in headless runs on copies of a new game's card, all 38 cars seen on the present page. None of it asks for a license.
+
+- **Driving missions:** units 675-708. A set's car comes when every mission of it is in first place and its bit among the presents given is clear;
+  "this prize is available to win just once". The last result of a mission stays as it is (0xF003).
+
+| Bit | Missions | Car |
+|---|---|---|
+| 164 | 1-10 | DMC DeLorean S2 '04 |
+| 165 | 11-20 | Jay Leno Tank Car '03 |
+| 166 | 21-24 | Pagani Zonda LM Race Car '01 |
+| 167 | 25-29 | Toyota 7 Race Car '70 |
+| 168 | 30-34 | Nissan R89C Race Car '89 |
+
+- **Special Condition events:** `rh_<name>_<e, n or h>_0001`, and `_0002` except in Tsukuba Wet; units 521-583. The car comes when every race is won and
+  the page has yet to look at the last result (bits 8-11) of one of them; it then moves that result to bits 12-15 (0xF002 to 0x0F02). Bit
+  `131 + 3 * event + level` is set too, but it does not stop the car: with the bit set and a new last result the car came again. With
+  every race already looked at, it does not come, even with the bit clear.
+
+| Event (in order) | Easy | Normal | Hard |
+|---|---|---|---|
+| Umbria, `assisi` | `cien_dmv_02` | `delta_hf_integrale_wrc_92` | `delta_s4_wrc_85` |
+| Capri, `capri` | `rsc_tmv_lm_01` | `impreza_wrc_prot_01` | `rs200_rally_85` |
+| Grand Canyon, `grandcanyon` | `rs200_84` | `cz3_tar_wrc_01` | `starion_4wd_gpb_84` |
+| Whistler, `icerace` | `rsc_tmv_01` | `lancer_evo4_wrc_97` | `bluebird_1600sss_rally_69` |
+| Chamonix, `nursnow` | `infiniti_fx45_dmv_02` | `impreza_wrc_01` | `stratos_wrc_77` |
+| George V, `paris_rally` | `a310_1600ve_73` | `_5_maxi_turbo_rally_85` | `_205_t16_wrc_ev2_86` |
+| Swiss Alps, `smtsouth` | `cz3_tar_tmv_01` | `celica_wrc_95` | `_240rs_gpb_rally_85` |
+| Tahiti, `tahiti_maze` | `_5_turbo_80` | `escort_wrc_98` | `pajero_parisdakar_rally_85` |
+| Tsukuba Wet, `tsukuba_wet` | `rx8_concept_01` | `mazda6_tmv_n1_01` | `ford_gt_concept_dmv_02` |
+| Yosemite I, `yosemite_dirt` | `land_range_stormer_04` | `impreza_wrc_99` | `escudo_pikespeak_98` |
+| Yosemite II, `yosemite_dirt_short` | `hcd6_concept_01` | `celica_st185_wrc_95` | `pajero_evo_sp_03` |
+
+- A present takes about 500 frames with Cross every 110, and one game day.
+
 ## The career in memory and the diary (#374)
 
 The career is one `GranTurismo4::Status` object (vtable 0x687E50). **Always read its address from 0x00622F4C**: a boot

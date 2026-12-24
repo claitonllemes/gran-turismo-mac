@@ -1,11 +1,13 @@
-//! The license tests as the player's disc defines them (#227): each test's place among the save's
-//! race record units and its gold, silver and bronze times, read from the `RACE` table of the car
-//! database in `GT4.VOL`; and the ids of the license prize cars in its car table (#249). Nothing of the disc is kept in this repository: the launcher reads it
-//! from the player's ISO when the save editor opens.
+//! The license tests, the missions and the Special Condition events as the player's disc defines them (#227, #380):
+//! each one's place among the save's race record units and the tests' gold, silver and bronze times, read from the
+//! `RACE` table of the car database in `GT4.VOL`; and the ids of the license prize cars in its car table (#249).
+//! Nothing of the disc is kept in this repository: the launcher reads it from the player's ISO when the save editor
+//! opens.
 //!
 //! The volume is read by `prep::vol`; the `GTDB` / `GTID` layouts follow GT4 Revisited's
 //! `docs/FORMATS.md` and `docs/formats/database.md` (MIT, see `codec.rs`).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use prep::i18n::t;
@@ -23,6 +25,37 @@ pub const CATEGORIES: [(&str, usize); 6] = [
     ("l0s", 16),
     ("l0c", 5),
 ];
+
+/// The driving missions, `l0m0001` on.
+pub const MISSIONS: usize = 34;
+
+/// The five sets of missions, by the first and the last number, and the car the game gives for first place in all of a
+/// set's missions, as it names it.
+pub const MISSION_SETS: [(usize, usize, &str); 5] = [
+    (1, 10, "DMC DeLorean S2 '04"),
+    (11, 20, "Jay Leno Tank Car '03"),
+    (21, 24, "Pagani Zonda LM Race Car '01"),
+    (25, 29, "Toyota 7 Race Car '70"),
+    (30, 34, "Nissan R89C Race Car '89"),
+];
+
+/// The Special Condition events, in the order of the game's hall; each has a label a level: `rh_capri_e_0001`.
+const SPECIAL: [&str; 11] = [
+    "assisi",
+    "capri",
+    "grandcanyon",
+    "icerace",
+    "nursnow",
+    "paris_rally",
+    "smtsouth",
+    "tahiti_maze",
+    "tsukuba_wet",
+    "yosemite_dirt",
+    "yosemite_dirt_short",
+];
+
+/// The levels of a Special Condition event, as its labels name them: Easy, Normal and Hard.
+const LEVELS: [&str; 3] = ["e", "n", "h"];
 
 /// The save keeps 768 race record units; a unit is the race's place among the `RACE` table's ids.
 pub const RACE_UNITS: usize = 768;
@@ -50,8 +83,27 @@ pub struct License {
     pub prizes: [Option<u32>; 3],
 }
 
-/// The license tests of the disc at `iso`, by category.
-pub fn licenses(iso: &Path) -> Result<Vec<License>, String> {
+/// An event whose races are won one by one: their race record units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// `rh_capri_e_0001`, the label of its first race.
+    pub label: String,
+    pub races: Vec<usize>,
+}
+
+/// What the save editor needs of the player's disc.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disc {
+    /// The license tests, by category.
+    pub licenses: Vec<License>,
+    /// The missions' race record units, the first one's first.
+    pub missions: Vec<usize>,
+    /// The Special Condition events on Easy, Normal and Hard.
+    pub special: [Vec<Event>; 3],
+}
+
+/// The license tests, the missions and the Special Condition events of the disc at `iso`.
+pub fn read(iso: &Path) -> Result<Disc, String> {
     let fail = |error: String| tr!("disco: {}", "disc: {}", error);
     let image = Image::open(iso).map_err(|e| fail(e.to_string()))?;
     let volume = Volume::open(&image).map_err(|e| fail(e.to_string()))?;
@@ -65,10 +117,10 @@ pub fn licenses(iso: &Path) -> Result<Vec<License>, String> {
     let read = |file| volume.read(file).map_err(|e| fail(e.to_string()));
     let table = read(find("/RACE.dbt")?)?;
     let labels = read(find("/RACE.idi")?)?;
-    let mut licenses = from_tables(&table, &labels, "us").map_err(fail)?;
+    let mut disc = from_tables(&table, &labels, "us").map_err(fail)?;
     let cars = parse_labels(&read(find("/GENERIC_CAR.idi")?)?).map_err(fail)?;
-    prize_ids(&mut licenses, &cars);
-    Ok(licenses)
+    prize_ids(&mut disc.licenses, &cars);
+    Ok(disc)
 }
 
 /// Every label of a table of the disc at `iso` (`RACE`, `GENERIC_CAR`).
@@ -100,31 +152,55 @@ fn prize_ids(licenses: &mut [License], cars: &[(String, u32)]) {
     }
 }
 
-/// The license tests from the `RACE` table and its labels; `region` is the program's ("us").
-pub fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Vec<License>, String> {
-    let table = Table::parse(table)?;
-    let labels = parse_labels(labels)?;
-    let mut out = Vec::new();
+/// The `RACE` table with its labels.
+struct Races<'a> {
+    table: Table<'a>,
+    labels: HashMap<String, u32>,
+    region: &'a str,
+}
+
+impl Races<'_> {
+    /// The race record unit of `label`: its row's place in the table.
+    fn unit(&self, label: &str) -> Option<usize> {
+        let unit = self.table.ids.binary_search(self.labels.get(label)?).ok()?;
+        (unit < RACE_UNITS).then_some(unit)
+    }
+
+    /// A license test's or a mission's unit, by the program's lookup (0x430D20): the label as it is, under the
+    /// region, then under "jp".
+    fn unit_here(&self, label: &str) -> Option<usize> {
+        self.unit(label)
+            .or_else(|| self.unit(&format!("{}{label}", self.region)))
+            .or_else(|| self.unit(&format!("jp{label}")))
+    }
+
+    /// The event of `label`: its races are the label with its last two digits from 01 on, the rule of the game's
+    /// scripts.
+    fn event(&self, label: String) -> Option<Event> {
+        let base = &label[..label.len() - 2];
+        let races: Vec<usize> = (1..99)
+            .map_while(|n| self.unit(&format!("{base}{n:02}")))
+            .collect();
+        (!races.is_empty()).then_some(Event { label, races })
+    }
+}
+
+/// What the editor needs from the `RACE` table and its labels; `region` is the program's ("us").
+fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Disc, String> {
+    let races = Races {
+        table: Table::parse(table)?,
+        labels: parse_labels(labels)?.into_iter().collect(),
+        region,
+    };
+    let mut licenses = Vec::new();
     for (index, (category, count)) in CATEGORIES.iter().enumerate() {
         let mut tests = Vec::new();
         for n in 1..=*count {
             let label = format!("{category}{n:04}");
-            // The program's lookup (0x430D20): as it is, under the region, then under "jp".
-            let id = [
-                label.clone(),
-                format!("{region}{label}"),
-                format!("jp{label}"),
-            ]
-            .iter()
-            .find_map(|tried| labels.iter().find(|(name, _)| name == tried).map(|e| e.1));
-            let Some(id) = id else { continue };
-            let Ok(unit) = table.ids.binary_search(&id) else {
+            let Some(unit) = races.unit_here(&label) else {
                 continue;
             };
-            if unit >= RACE_UNITS {
-                continue;
-            }
-            let row = table.row(unit)?;
+            let row = races.table.row(unit)?;
             // +0x1A, +0x1C, +0x1E the milliseconds; +0x76 .. +0x7B the minutes and seconds.
             let limits = std::array::from_fn(|m| {
                 let ms = u16::from_le_bytes([row[0x1A + 2 * m], row[0x1B + 2 * m]]) as u32;
@@ -138,21 +214,45 @@ pub fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Vec<Lice
             });
         }
         if !tests.is_empty() {
-            out.push(License {
+            licenses.push(License {
                 category,
                 tests,
                 prizes: [None; 3],
             });
         }
     }
-    if out.is_empty() {
+    if licenses.is_empty() {
         return Err(t(
             "nenhum teste de licença na tabela RACE",
             "no license test in the RACE table",
         )
         .into());
     }
-    Ok(out)
+    // All or nothing: a set short of a mission, or a level short of an event, would show as completed when it is not.
+    let missing = |what: &str| {
+        tr!(
+            "{} não está na tabela RACE",
+            "{} is not in the RACE table",
+            what
+        )
+    };
+    let mission = |n| {
+        let label = format!("l0m{n:04}");
+        races.unit_here(&label).ok_or_else(|| missing(&label))
+    };
+    let missions = (1..=MISSIONS).map(mission).collect::<Result<_, _>>()?;
+    let mut special: [Vec<Event>; 3] = Default::default();
+    for (events, level) in special.iter_mut().zip(LEVELS) {
+        for name in SPECIAL {
+            let label = format!("rh_{name}_{level}_0001");
+            events.push(races.event(label.clone()).ok_or_else(|| missing(&label))?);
+        }
+    }
+    Ok(Disc {
+        licenses,
+        missions,
+        special,
+    })
 }
 
 /// A test's license ranking (0x4323D0): 16 a category for B, A, IB, IA and S, then the coffee
@@ -336,9 +436,13 @@ mod tests {
     /// Reads the player's disc when `GT4_ISO` names it (`cargo test -- --ignored`).
     #[test]
     #[ignore]
-    fn reads_the_license_tests_from_the_disc() {
+    fn reads_the_tests_missions_and_events_from_the_disc() {
         let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
-        let licenses = licenses(Path::new(&iso)).unwrap();
+        let Disc {
+            licenses,
+            missions,
+            special,
+        } = read(Path::new(&iso)).unwrap();
         for license in &licenses {
             for test in &license.tests {
                 eprintln!(
@@ -347,6 +451,18 @@ mod tests {
                 );
             }
         }
+        eprintln!("missions {missions:?}");
+        for event in special.iter().flatten() {
+            eprintln!("{} units {:?}", event.label, event.races);
+        }
+        assert_eq!(missions, (675..709).collect::<Vec<_>>());
+        // Two races an event, one in Tsukuba Wet; no race in two events.
+        assert!(special.iter().flatten().all(|event| {
+            event.races.len() == 2 - event.label.contains("tsukuba_wet") as usize
+        }));
+        let units: std::collections::BTreeSet<_> =
+            special.iter().flatten().flat_map(|e| &e.races).collect();
+        assert_eq!(units.len(), 3 * 21);
         assert_eq!(licenses.len(), 6);
         // Every prize car is in the car table.
         assert!(

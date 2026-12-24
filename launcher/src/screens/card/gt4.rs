@@ -1,6 +1,6 @@
 //! The GT4 save editor's panel on the Memory card screen (#227): the credits, the game day, the
-//! license tests' medals and the license prize cars missing from the garage (#248, #249) of the
-//! GT4 save on the card. Changes wait in the panel until Save to
+//! license tests' medals, the license prize cars missing from the garage (#248, #249) and the missions and Special
+//! Condition events to complete (#380), of the GT4 save on the card. Changes wait in the panel until Save to
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
 use std::cell::Cell;
@@ -23,8 +23,9 @@ use super::{State, run};
 use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::memcard::SaveDir;
+use crate::memcard::gt4::disc::MISSION_SETS;
 use crate::memcard::gt4::{
-    Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, clock_date, valid_name,
+    Disc, Event, Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, clock_date, valid_name,
 };
 use crate::settings::NEW_PROGRESS_EDITOR;
 use crate::theme::{Palette, Tone};
@@ -538,6 +539,10 @@ pub fn panel(
             if let Some(row) = prizes(state, save, locked, p, cx) {
                 rows.push(row);
             }
+            if let Some(Ok(disc)) = &state.disc {
+                rows.push(missions(save, disc, locked, p, &launcher));
+                rows.push(special(save, disc, locked, p, &launcher));
+            }
             let changed = save.changed();
             rows.push(any(div()
                 .flex()
@@ -596,7 +601,7 @@ fn licenses(
     launcher: &Entity<Launcher>,
     rows: &mut Vec<AnyElement>,
 ) {
-    let list = match &state.licenses {
+    let list = match &state.disc {
         None => {
             rows.push(any(muted(
                 p,
@@ -621,7 +626,7 @@ fn licenses(
             .my(px(8.))));
             return;
         }
-        Some(Ok(list)) => list,
+        Some(Ok(disc)) => &disc.licenses,
     };
     let all: Vec<LicenseTest> = list.iter().flat_map(|l| l.tests.clone()).collect();
     let all_medal = common(save, &all);
@@ -723,7 +728,7 @@ fn prizes(
     p: &Palette,
     cx: &mut Context<Launcher>,
 ) -> Option<AnyElement> {
-    let Some(Ok(licenses)) = &state.licenses else {
+    let Some(Ok(Disc { licenses, .. })) = &state.disc else {
         return None;
     };
     let missing = save.missing_prizes(licenses).len();
@@ -765,13 +770,149 @@ fn prizes(
             ui::button("gt4-prizes", t("Receber os que faltam", "Receive Missing"))
                 .disabled(missing == 0 || locked)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let Some(Ok(licenses)) = this.card.licenses.clone() else {
+                    let Some(Ok(Disc { licenses, .. })) = this.card.disc.clone() else {
                         return;
                     };
                     edit(this, cx, |save| save.receive_missing(&licenses));
                 })),
         ),
     ))
+}
+
+/// What a menu completes: its label, whether the save has it already, and the change.
+struct Completion {
+    label: String,
+    done: bool,
+    complete: Rc<dyn Fn(&mut Gt4Save)>,
+}
+
+/// A menu of what can be completed: everything at once, then each part. A part the save already has is checked and
+/// does nothing; with nothing left the button is off.
+fn completion_button(
+    id: &'static str,
+    parts: Vec<Completion>,
+    locked: bool,
+    launcher: &Entity<Launcher>,
+) -> AnyElement {
+    let done = parts.iter().all(|part| part.done);
+    let launcher = launcher.clone();
+    menu_button(
+        id,
+        if done {
+            t("Tudo concluído", "All completed")
+        } else {
+            t("Concluir", "Complete")
+        }
+        .to_string(),
+        locked || done,
+        move |menu, _, _| {
+            let all: Vec<_> = parts.iter().map(|part| part.complete.clone()).collect();
+            let mut menu = menu
+                .min_w(px(190.))
+                .item(choice(
+                    t("Todos", "All"),
+                    done,
+                    launcher.clone(),
+                    move |this, cx| {
+                        edit(this, cx, |save| {
+                            all.iter().for_each(|complete| complete(save))
+                        })
+                    },
+                ))
+                .separator();
+            for part in &parts {
+                let complete = part.complete.clone();
+                menu = menu.item(choice(
+                    part.label.clone(),
+                    part.done,
+                    launcher.clone(),
+                    move |this, cx| edit(this, cx, |save| complete(save)),
+                ));
+            }
+            menu
+        },
+    )
+}
+
+/// The driving missions, by the sets that give a car.
+fn missions(
+    save: &Gt4Save,
+    disc: &Disc,
+    locked: bool,
+    p: &Palette,
+    launcher: &Entity<Launcher>,
+) -> AnyElement {
+    let won = disc.missions.iter().filter(|&&unit| save.won(unit)).count();
+    let sets = MISSION_SETS.map(|(first, last, car)| {
+        let units = disc.missions[first - 1..last].to_vec();
+        Completion {
+            label: tr!("{} a {} · {}", "{} to {} · {}", first, last, car),
+            done: units.iter().all(|&unit| save.won(unit)),
+            complete: Rc::new(move |save| save.complete_missions(&units)),
+        }
+    });
+    option_row(
+        p,
+        "gt4-missions",
+        t("Missões", "Driving Missions"),
+        tr!(
+            "{} de {} concluídas",
+            "{} of {} completed",
+            won,
+            disc.missions.len()
+        ),
+        t(
+            "Conclui em primeiro lugar as missões que faltam. Ao abrir o GT Mode, o jogo entrega uma vez o carro de cada \
+             série completa, um dia do jogo por carro. As conquistas que dependem delas ficam com a etiqueta Editor até \
+             você vencer as missões no jogo.",
+            "Completes the missions left, in first place. When GT Mode opens, the game gives once the car of each \
+             complete set, one game day a car. Achievements that depend on them carry the Editor tag until you win the \
+             missions in the game.",
+        ),
+        completion_button("gt4-missions", sets.into(), locked, launcher),
+    )
+}
+
+/// The Special Condition events, by level.
+fn special(
+    save: &Gt4Save,
+    disc: &Disc,
+    locked: bool,
+    p: &Palette,
+    launcher: &Entity<Launcher>,
+) -> AnyElement {
+    let won = |events: &[Event]| events.iter().filter(|e| save.event_won(e)).count();
+    let levels = ["Easy", "Normal", "Hard"].into_iter().zip(&disc.special);
+    let parts = levels.map(|(level, events)| {
+        let (won, events) = (won(events), events.clone());
+        Completion {
+            label: tr!("{} · {} de {}", "{} · {} of {}", level, won, events.len()),
+            done: won == events.len(),
+            complete: Rc::new(move |save| {
+                events.iter().for_each(|event| save.complete_event(event))
+            }),
+        }
+    });
+    option_row(
+        p,
+        "gt4-special",
+        t("Eventos Special Condition", "Special Condition events"),
+        tr!(
+            "{} de {} vencidos",
+            "{} of {} won",
+            disc.special.iter().map(|events| won(events)).sum::<usize>(),
+            disc.special.iter().map(Vec::len).sum::<usize>()
+        ),
+        t(
+            "Vence as corridas que faltam dos eventos do nível. Ao abrir o GT Mode, o jogo entrega o carro de cada evento, \
+             um dia do jogo por carro. Um evento já vencido fica como está. As conquistas que dependem deles ficam com a \
+             etiqueta Editor até você vencer os eventos no jogo.",
+            "Wins the races left in the level's events. When GT Mode opens, the game gives each event's car, one game day \
+             a car. An event already won stays as it is. Achievements that depend on them carry the Editor tag until \
+             you win the events in the game.",
+        ),
+        completion_button("gt4-special", parts.collect(), locked, launcher),
+    )
 }
 
 #[cfg(test)]

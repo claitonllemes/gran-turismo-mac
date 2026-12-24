@@ -171,7 +171,7 @@ days e00451b0 10 400
 
 - **`result`**: the save's key (a new game draws one and keeps it), the race unit, its best result before the editor and
   the one the editor put there: a license's medal (9 gold, 10 silver, 11 bronze), or a place from 0 in an event or a
-  mission (#380 needs nothing new here). 15 is none. Lower is better, and only a better result has a line.
+  mission (#380). 15 is none. Lower is better, and only a better result has a line.
 - **`days`**: the days gone by, before and after. No condition depends on them today, so the game does not read it.
 - **The tag:** each condition is also counted without the editor's results. An achievement that needs one of them is
   earned with the tag. When the editor turns a silver into a gold, the silver still counts as the player's.

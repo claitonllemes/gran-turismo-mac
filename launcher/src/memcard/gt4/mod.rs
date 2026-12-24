@@ -1,7 +1,7 @@
-//! GT4's saved game on the card (#227): reads the credits, the game day and the license tests'
-//! medals and the license prize cars it misses, of `BASCUS-97328GAMEDATA`, and changes them. Only the changed fields change: the game
-//! data's payload keeps every other byte, its two CRCs are made again and it is scrambled as the
-//! program does; the garage file changes only in its 64-byte header (the credits).
+//! GT4's saved game on the card (#227): reads the credits, the game day, the license tests' medals, the license prize
+//! cars it misses and the missions and Special Condition events won (#380), of `BASCUS-97328GAMEDATA`, and changes
+//! them. Only the changed fields change: the game data's payload keeps every other byte, its two CRCs are made again and
+//! it is scrambled as the program does; the garage file changes only in its 64-byte header (the credits).
 //!
 //! The layout is GT4 Revisited's `docs/formats/save.md` and `docs/SAVE_EDITOR.md` (MIT, see
 //! `codec.rs`), for the US program (SCUS-97328; v2.00 has v1.01's program).
@@ -13,7 +13,7 @@ use prep::i18n::t;
 use prep::tr;
 
 use codec::Product;
-pub use disc::{License, LicenseTest};
+pub use disc::{Disc, Event, License, LicenseTest};
 
 use super::SaveDir;
 use super::edits::Changes;
@@ -42,6 +42,9 @@ const RANK_ENTRIES: usize = 10;
 const NO_TIME: u32 = 359_999_999;
 /// A race record unit never run: no kind, the three results "none", no points.
 const FRESH_UNIT: u32 = 0x0000_FFF0;
+/// The kinds of a unit that was run, in its low four bits (1 is a license test).
+const KIND_EVENT: u32 = 2;
+const KIND_MISSION: u32 = 3;
 /// The presents given: a bit a race (0 .. 867), then a bit a time present.
 const PRESENTS: usize = 0x387F0;
 /// The licenses' presents among them: 20 bits from 111, five a kind (B, A, IB, IA, S) in the
@@ -492,6 +495,42 @@ impl Gt4Save {
         self.payload[o + 9..o + 17].copy_from_slice(b"--------");
     }
 
+    /// Whether the race or mission of `unit` is won, in first place.
+    pub fn won(&self, unit: usize) -> bool {
+        let unit = get32(&self.payload, RACE_UNITS + 4 * unit);
+        unit & 15 != 0 && (unit >> 4) & 15 == 0
+    }
+
+    /// Completes a race or a mission as the game leaves it at the finish of a win: first place as the best and as the
+    /// last result. The present page gives an event's car when all its races are won and it has yet to look at one's
+    /// last result, so one already won stays as it is: its car would come again. A mission set's car comes once, by
+    /// its bit among the presents given.
+    fn win(&mut self, unit: usize, kind: u32) {
+        if !self.won(unit) {
+            let at = RACE_UNITS + 4 * unit;
+            let rest = get32(&self.payload, at) & !0xFFF;
+            put32(&mut self.payload, at, rest | kind);
+        }
+    }
+
+    /// Completes the missions of `units`; the game gives the cars of the sets, as with the licenses.
+    pub fn complete_missions(&mut self, units: &[usize]) {
+        for &unit in units {
+            self.win(unit, KIND_MISSION);
+        }
+    }
+
+    pub fn event_won(&self, event: &Event) -> bool {
+        event.races.iter().all(|&unit| self.won(unit))
+    }
+
+    /// Wins every race of `event`.
+    pub fn complete_event(&mut self, event: &Event) {
+        for &unit in &event.races {
+            self.win(unit, KIND_EVENT);
+        }
+    }
+
     /// Whether the game already gave `prize`: its present page gives a car the medals earn once,
     /// when Gran Turismo mode opens.
     pub fn prize_given(&self, prize: Prize) -> bool {
@@ -661,6 +700,7 @@ pub fn clock_date() -> (u16, u8, u8) {
 mod tests {
     use super::*;
     use crate::memcard::SaveFile;
+    use std::collections::BTreeSet;
 
     #[test]
     fn first_day_is_the_second_of_april_2005() {
@@ -925,6 +965,48 @@ mod tests {
     }
 
     #[test]
+    fn missions_and_events_change_only_their_units() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let event = Event {
+            label: "rh_capri_e_0001".into(),
+            races: vec![527, 530],
+        };
+        let at = |unit: usize| RACE_UNITS + 4 * unit;
+        // Third in one mission, with points kept above the results; one race of the event won, and seen by the game.
+        put32(&mut save.payload, at(676), 0x0025_F223);
+        put32(&mut save.payload, at(527), 0x0040_0F02);
+        save.read_payload = save.payload.clone();
+        assert!(!save.won(675) && !save.won(676) && save.won(527) && !save.event_won(&event));
+        assert!(!save.changed());
+
+        save.complete_missions(&[675, 676]);
+        save.complete_event(&event);
+        assert!(save.won(675) && save.won(676) && save.event_won(&event));
+        let unit = |unit: usize| get32(&save.payload, at(unit));
+        assert_eq!((unit(675), unit(676)), (0xF003, 0x0025_F003));
+        assert_eq!((unit(527), unit(530)), (0x0040_0F02, 0xF002));
+        let changed: BTreeSet<usize> = (0..PAYLOAD)
+            .filter(|&i| save.payload[i] != save.read_payload[i])
+            .map(|i| i & !3)
+            .collect();
+        assert_eq!(changed, [at(530), at(675), at(676)].into());
+        // The Editor tag's record, with the place each had before.
+        assert_eq!(
+            save.changes().results,
+            [(530, 15, 0), (675, 15, 0), (676, 2, 0)]
+        );
+
+        // Again changes nothing, and the written save reads back.
+        let (_, again) = reread(&dir, &save);
+        assert!(again.same_as(&save) && again.event_won(&event));
+        let mut twice = again.clone();
+        twice.complete_missions(&[675, 676]);
+        twice.complete_event(&event);
+        assert!(!twice.changed());
+    }
+
+    #[test]
     fn refuses_a_damaged_save_or_another_garage() {
         let mut dir = made_up();
         dir.files[1].data[0x2000] ^= 1;
@@ -971,7 +1053,7 @@ mod tests {
         codec::encode_header(&mut header, save.key, save.header_how);
         assert_eq!(&header[..], &file(dir, GARAGE).unwrap()[..0x40]);
         if let Ok(iso) = std::env::var("GT4_ISO") {
-            for license in disc::licenses(std::path::Path::new(&iso)).unwrap() {
+            for license in disc::read(std::path::Path::new(&iso)).unwrap().licenses {
                 let medals: Vec<String> = license
                     .tests
                     .iter()

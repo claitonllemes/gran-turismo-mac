@@ -118,6 +118,9 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Power & Speed (#379), from the map with the cursor on Home at 3500: `3510:right:6 3560:up:6 3610:up:6 3660:right:6
   3720:cross:6` enters it, `4100:cross:6` is the Test Course (`right cross` Las Vegas), `4500:cross:6` 0-400 m (`right` 0-1,000
   m, twice top speed), `4900:cross:6` Start. The light goes green at about 5357.
+- Driving Missions, from the map with the cursor on Home at 2600: `2620:down:6 2680:down:6 2760:cross:6`. Special Condition Events: `2620:down:6
+  2680:down:6 2740:left:6 2800:left:6 2880:cross:6`. A card to try with some of them completed: the ignored launcher test
+  `completes_missions_and_events_on_a_copy` (#380).
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 

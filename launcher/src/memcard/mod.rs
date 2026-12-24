@@ -693,6 +693,35 @@ mod tests {
         dir
     }
 
+    /// Makes a card to try in the game: copies `GT4_CARD` to `GT4_OUT` with the missions (`GT4_MISSIONS=1,2,30`) and
+    /// the Special Condition levels (`GT4_SPECIAL=0,1,2`) completed as the editor completes them.
+    #[test]
+    #[ignore]
+    fn completes_missions_and_events_on_a_copy() {
+        let env = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+        let list = |name: &str| -> Vec<usize> {
+            let value = std::env::var(name).unwrap_or_default();
+            value.split(',').filter_map(|n| n.parse().ok()).collect()
+        };
+        let out = PathBuf::from(env("GT4_OUT"));
+        let root = scratch("gt4-complete");
+        fs::copy(env("GT4_CARD"), &out).unwrap();
+        let disc = gt4::disc::read(Path::new(&env("GT4_ISO"))).unwrap();
+        let (dir, mut save) = read_gt4(&out).unwrap().unwrap();
+        let missions: Vec<usize> = list("GT4_MISSIONS")
+            .iter()
+            .map(|n| disc.missions[n - 1])
+            .collect();
+        save.complete_missions(&missions);
+        for event in list("GT4_SPECIAL").iter().flat_map(|&l| &disc.special[l]) {
+            save.complete_event(event);
+        }
+        write_gt4(&out, &root, Some(5), &dir, &save).unwrap();
+        let edits = fs::read_to_string(root.join(edits::FILE)).unwrap_or_default();
+        fs::write(out.with_extension("edits.txt"), edits).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Edits a copy of the player's card when `GT4_CARD` and `GT4_ISO` name them (`cargo test --
     /// --ignored`): the credits, the day and B-1's medal change, the other saves and every other
     /// file stay byte for byte, and only the two files' pages change.
@@ -703,7 +732,7 @@ mod tests {
         let card = root.join("memcard.ps2");
         fs::copy(std::env::var("GT4_CARD").expect("GT4_CARD"), &card).unwrap();
         let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
-        let licenses = gt4::disc::licenses(Path::new(&iso)).unwrap();
+        let licenses = gt4::disc::read(Path::new(&iso)).unwrap().licenses;
         let before = fs::read(&card).unwrap();
         let (dir, mut save) = read_gt4(&card).unwrap().unwrap();
         let b1 = &licenses[0].tests[0];

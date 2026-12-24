@@ -627,8 +627,8 @@ impl CardFiles {
         memcard::read_gt4(&self.card)
     }
 
-    /// The license tests of the player's disc.
-    pub fn licenses(&self) -> Result<Vec<memcard::gt4::License>, String> {
+    /// What the save editor needs of the player's disc.
+    pub fn disc(&self) -> Result<memcard::gt4::Disc, String> {
         let iso = self.iso.as_deref().ok_or_else(|| -> String {
             t(
                 "escolha o disco do jogo primeiro",
@@ -636,7 +636,7 @@ impl CardFiles {
             )
             .into()
         })?;
-        memcard::gt4::disc::licenses(iso)
+        memcard::gt4::disc::read(iso)
     }
 
     /// Writes the save editor's changes into the card; the card becomes a backup first. The

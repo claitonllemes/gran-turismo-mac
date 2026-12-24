@@ -51,8 +51,8 @@ pub struct State {
     /// The GT4 save on the card for the editor: `None` without one, `Err` when it cannot be
     /// edited.
     gt4: Option<Result<gt4::Editor, String>>,
-    /// The disc's license tests, read once.
-    licenses: Option<Result<Vec<memcard::gt4::License>, String>>,
+    /// The disc's license tests, missions and events, read once.
+    disc: Option<Result<memcard::gt4::Disc, String>>,
     /// The GT4 save's name and game day fields.
     name: Option<gt4::Field>,
     day: Option<gt4::Field>,
@@ -96,23 +96,23 @@ fn run(
 ) {
     this.card.working += 1;
     let files = this.backend.card_files();
-    let need_licenses = !matches!(this.card.licenses, Some(Ok(_)));
+    let need_disc = !matches!(this.card.disc, Some(Ok(_)));
     let task = cx.background_executor().spawn(async move {
         let result = job(&files);
         let save = files.read_gt4();
         // The disc is read only for a card with a GT4 save.
-        let licenses = (need_licenses && matches!(save, Ok(Some(_)))).then(|| files.licenses());
-        (result, files.status(), files.backups(), save, licenses)
+        let disc = (need_disc && matches!(save, Ok(Some(_)))).then(|| files.disc());
+        (result, files.status(), files.backups(), save, disc)
     });
     cx.spawn(async move |this, cx| {
-        let (result, card, backups, save, licenses) = task.await;
+        let (result, card, backups, save, disc) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.card.working -= 1;
             this.card.card = Some(card);
             this.card.backups = backups;
             gt4::update(&mut this.card, save);
-            if licenses.is_some() {
-                this.card.licenses = licenses;
+            if disc.is_some() {
+                this.card.disc = disc;
             }
             match result {
                 None => cx.notify(),
