@@ -4,6 +4,7 @@
 #include <string>
 #include "bronze.hpp"
 #include "gold.hpp"
+#include "legendary.hpp"
 #include "silver.hpp"
 using Scene = Hit (*)(V);
 // half: how much of the scene fits (larger is smaller on the badge). thr: how much light counts as lit. cx, cy: what the badge is centred on.
@@ -57,5 +58,9 @@ const std::map<std::string, Look> LOOKS = {
     {"made-in-japan", {kabuto, 1.86, .26, 0, .01, {-.28, .50, .82}, 0, 0, .3}},
     {"all-nighter", {alarm, 1.68, .30, 0, .02, {-.45, .50, .74}, 0, 0, .3}},
     {"insomnia", {owl, 1.60, .05, 0, -.04, {-.20, .40, .90}, 0, 0, .15}},
+    // Legendary
+    {"legendary", {trophy, 1.76, .18, 0, .0, {-.32, .50, .80}, 0, 0, .3}},
+    {"mission-accomplished", {summit, 1.70, .20, .20, .16, {-.40, .50, .76}, 0, 0, .3}},
+    {"around-the-world", {suitcase, 1.56, .15, .04, -.10, {-.20, .60, .78}, 0, .72, .2}},
 };
 // clang-format on

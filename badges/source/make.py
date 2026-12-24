@@ -9,6 +9,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE.parent
 CATALOGUE = OUT.parent / "gt4/achievements/catalogue.txt"
 METAL = {"bronze": ("#F6C39A", "#B87243"), "silver": ("#F2F4F7", "#A9B0BA"), "gold": ("#FBE9A8", "#D1A53A")}  # top and bottom of the drawing
+# Legendary: one sheet of holographic foil over the whole drawing, from the top left to the bottom right, creased by two white glints.
+FOIL = [(0, "#EBDDFF"), (.10, "#C4A8FF"), (.21, "#86B6FF"), (.30, "#7FEAF0"), (.30, "#FFFFFF"), (.345, "#FFFFFF"), (.345, "#94F2D2"), (.44, "#DDFDB6"),
+        (.53, "#FFEC9A"), (.62, "#FFBBA8"), (.62, "#FFFFFF"), (.645, "#FFFFFF"), (.645, "#FFA3D6"), (.76, "#CE9BFF"), (.88, "#86AEFF"), (1, "#82E8F0")]
 GRAY, GRAY_BACK = "#A9A9A9", "#EDEDED"  # not earned yet
 
 
@@ -30,16 +33,21 @@ def squircle(half, n=4.6, seg=64):
     return d + "z"
 
 
-def svg(path, metal):
-    """One badge; metal is None for the look of one not earned yet."""
+def svg(path, level):
+    """One badge; level is None for the look of one not earned yet."""
     shape = squircle(122)
     fill, defs = GRAY, ""
-    if metal:
+    if level:
         fill = "url(#m)"
-        defs = (f'<linearGradient id="m" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="226"><stop offset="0" stop-color="{metal[0]}"/>'
-                f'<stop offset="1" stop-color="{metal[1]}"/></linearGradient>')
+        line, stops = 'x1="0" y1="30" x2="0" y2="226"', FOIL
+        if level == "legendary":
+            line = 'x1="44" y1="22" x2="212" y2="234"'
+        else:
+            stops = zip((0, 1), METAL[level])
+        defs = (f'<linearGradient id="m" gradientUnits="userSpaceOnUse" {line}>'
+                + "".join(f'<stop offset="{at:g}" stop-color="{color}"/>' for at, color in stops) + "</linearGradient>")
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs>{defs}<clipPath id="c"><path d="{shape}"/></clipPath></defs>'
-            f'<path d="{shape}" fill="{"#000" if metal else GRAY_BACK}"/><path clip-path="url(#c)" fill="{fill}" fill-rule="evenodd" d="{path}"/></svg>\n')
+            f'<path d="{shape}" fill="{"#000" if level else GRAY_BACK}"/><path clip-path="url(#c)" fill="{fill}" fill-rule="evenodd" d="{path}"/></svg>\n')
 
 
 def main():
@@ -54,10 +62,10 @@ def main():
         with ThreadPoolExecutor(2) as pool:  # each stencil already uses eight threads
             paths = pool.map(lambda i: subprocess.run([stencil, i], check=True, capture_output=True, text=True).stdout.strip(), ids)
             for i, path in zip(ids, paths):
-                for folder, metal in (("earned", METAL[level[i]]), ("not-earned", None)):
+                for folder, finish in (("earned", level[i]), ("not-earned", None)):
                     file = OUT / folder / f"{i}.svg"
                     file.parent.mkdir(exist_ok=True)
-                    file.write_text(svg(path, metal))
+                    file.write_text(svg(path, finish))
     print(f"{len(ids)} badges")
 
 
