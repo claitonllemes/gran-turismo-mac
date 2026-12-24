@@ -286,11 +286,11 @@ void option(CGContextRef ctx, double u, const Row &row, bool selected, double x,
     }
 }
 
-// The notice of an achievement (#377): a white bar centred on `centre`, with the badge's curve at its ends.
-void earned_bar(CGContextRef ctx, double u, double centre, double y, const Earned &earned) {
+// The notice of an achievement (#377): a white bar that ends at `right`, with the badge's curve at its ends.
+void earned_bar(CGContextRef ctx, double u, double right, double y, const Earned &earned) {
     const double h = 66 * u, side = 48 * u, inset = (h - side) / 2, gap = 14 * u;
     const Text name(earned.name, kSemiBold, 20 * u, kInk), detail(earned.detail, kRegular, 13 * u, kMuted);
-    const double w = inset + side + gap + std::max(name.width(), detail.width()) + 26 * u, x = centre - w / 2;
+    const double w = inset + side + gap + std::max(name.width(), detail.width()) + 26 * u, x = right - w;
     CGPathRef shape = badges::bar(x, y, w, h);
     fill(ctx, kPanel);
     CGContextAddPath(ctx, shape);
@@ -447,7 +447,7 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     CGContextSetShouldSmoothFonts(ctx, false);
 
     const double u = height / 600.0;
-    int top = 0;  // the first row that may hold something: a message over the running game draws only the bottom of the picture
+    int top = 0, bottom = height;  // the rows that may hold something: a message over the running game draws only a strip of the picture
     if (view.notice) {
         // Opaque black behind the card, so the picture is the same wherever it is drawn.
         fill(ctx, hex(0x000000));
@@ -456,9 +456,10 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     } else if (view.panel) panel(ctx, view, width, height, u);
     else if (!view.toast.empty() || !view.earned.badge.empty()) {
         const double h = 40 * u;
-        top = std::max(0, static_cast<int>(height - 130 * u));
+        if (view.toast.empty()) bottom = std::min(height, static_cast<int>(160 * u));
+        else top = std::max(0, static_cast<int>(height - 130 * u));
         CGContextSaveGState(ctx);
-        CGContextClipToRect(ctx, CGRectMake(0, top, width, height - top));
+        CGContextClipToRect(ctx, CGRectMake(0, top, width, bottom - top));
         const CGFloat shadow[4] = {0, 0, 0, 0.3};
         CGColorSpaceRef shadow_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGColorRef shadow_color = CGColorCreate(shadow_space, shadow);
@@ -466,7 +467,7 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
         // One layer, so the shadow falls from the whole banner and not from each piece of it.
         CGContextBeginTransparencyLayer(ctx, nullptr);
         if (!view.toast.empty()) note(ctx, u, width / 2.0, height - 32 * u - h, h, view.toast, view.tone, 15 * u);
-        else earned_bar(ctx, u, width / 2.0, height - 98 * u, view.earned);
+        else earned_bar(ctx, u, width - 24 * u, 56 * u, view.earned);  // under the line where GT Mode has the car, the credits and the date
         CGContextEndTransparencyLayer(ctx);
         CGContextRestoreGState(ctx);
         CGColorRelease(shadow_color);
@@ -476,7 +477,7 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
 
     // CoreGraphics leaves premultiplied colour; the overlay mixes straight colour over the game.
     auto *bytes = reinterpret_cast<std::uint8_t *>(rgba) + static_cast<std::size_t>(width) * top * 4;
-    for (std::size_t i = 0, n = static_cast<std::size_t>(width) * (height - top); i < n; ++i, bytes += 4) {
+    for (std::size_t i = 0, n = static_cast<std::size_t>(width) * (bottom - top); i < n; ++i, bytes += 4) {
         const unsigned a = bytes[3];
         if (a == 0 || a == 255) continue;
         for (int c = 0; c < 3; ++c) bytes[c] = static_cast<std::uint8_t>(std::min(255u, (bytes[c] * 255u + a / 2) / a));

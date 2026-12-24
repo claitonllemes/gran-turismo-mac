@@ -62,7 +62,7 @@ struct View {
     std::vector<std::pair<std::string, std::string>> keys;
     std::string toast;
     Tone tone = Tone::info;
-    Earned earned;  // over the running game, where the toast shows; the toast goes first
+    Earned earned;  // over the running game, at the top right; the toast goes first
     // A card in the middle of the picture, over black, for a wait that has nothing to draw yet (#225): `title`, a paragraph, a muted line under it (the time
     // spent) and the toast as a banner at the bottom of the card. Takes the place of the panel.
     bool notice = false;
