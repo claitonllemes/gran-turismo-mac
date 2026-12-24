@@ -291,16 +291,7 @@ fn discard(this: &mut Launcher, cx: &mut Context<Launcher>) {
 
 /// `71.845 Cr` / `71,845 Cr`.
 fn credits(value: u64) -> String {
-    let digits = value.to_string();
-    let mark = if prep::i18n::en() { ',' } else { '.' };
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(mark);
-        }
-        out.push(c);
-    }
-    format!("{out} Cr")
+    format!("{} Cr", ui::thousands(value))
 }
 
 /// The game's calendar date (the day count is in the field).

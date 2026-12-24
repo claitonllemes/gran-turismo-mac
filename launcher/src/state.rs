@@ -390,7 +390,7 @@ impl Backend {
             .arg(self.root.join(crate::options::FILE))
             // The achievements earned, which the game writes, and what the save editor changed (#376).
             .arg("--achievements")
-            .arg(self.root.join(crate::achievements::EARNED))
+            .arg(self.root.join(crate::earned::FILE))
             .arg("--save-edits")
             .arg(self.root.join(memcard::edits::FILE))
             // What is missing when playing is recorded for the quick preparation.

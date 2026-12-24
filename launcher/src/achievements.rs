@@ -14,9 +14,6 @@ const FILE: &str = include_str!("../../gt4/achievements/catalogue.txt");
 pub static CATALOGUE: LazyLock<Catalogue> =
     LazyLock::new(|| parse(FILE).expect("gt4/achievements/catalogue.txt"));
 
-/// What was earned (#376), in the GT4 folder: the game writes it. Its format is in the README.md too.
-pub const EARNED: &str = "achievements.txt";
-
 /// The groups, in the order the list shows them.
 pub const GROUPS: [&str; 9] = [
     "career",
@@ -36,6 +33,20 @@ pub enum Level {
     Silver,
     Gold,
     Legendary,
+}
+
+impl Level {
+    pub const ALL: [Level; 4] = [Level::Bronze, Level::Silver, Level::Gold, Level::Legendary];
+
+    /// Legendary is a name, the same in both languages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Bronze => "Bronze",
+            Level::Silver => t("Prata", "Silver"),
+            Level::Gold => t("Ouro", "Gold"),
+            Level::Legendary => "Legendary",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -69,10 +80,24 @@ impl Achievement {
 #[derive(Debug)]
 pub struct Condition {
     pub kind: &'static Kind,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the game evaluates conditions; here only the tests look inside"
+        )
+    )]
     pub params: Vec<(&'static str, &'static str)>,
 }
 
 impl Condition {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the game evaluates conditions; here only the tests look inside"
+        )
+    )]
     pub fn param(&self, name: &str) -> Option<&'static str> {
         self.params.iter().find(|p| p.0 == name).map(|p| p.1)
     }
@@ -91,6 +116,13 @@ pub struct Set {
     pub id: &'static str,
     pub of: Of,
     /// Whether the members were compared with the player's disc.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the game evaluates conditions; here only the tests look inside"
+        )
+    )]
     pub checked: bool,
     /// Its own members, then those of the sets it includes.
     pub members: Vec<&'static str>,
@@ -104,7 +136,7 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// The list as the player sees it, without the second phase.
-    pub fn released(&self) -> impl Iterator<Item = &Achievement> {
+    pub fn released(&self) -> impl Iterator<Item = &Achievement> + Clone {
         self.achievements.iter().filter(|a| a.phase == 1)
     }
 

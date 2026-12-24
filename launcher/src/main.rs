@@ -1,11 +1,11 @@
 //! GPUI launcher for Gran Turismo 4: picks the ISO, prepares with the
 //! `prep` crate, adjusts the settings and opens `gt4-run`.
 
-#[allow(dead_code, reason = "the page that shows the list is #378")]
 mod achievements;
 mod app;
 mod art;
 mod data;
+mod earned;
 mod logs;
 mod looks;
 mod luts;

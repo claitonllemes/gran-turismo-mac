@@ -20,6 +20,7 @@
 //! The photos sit on a flat #f1f1f1 backdrop, which is the launcher's background colour, so
 //! they blend into the window without a frame.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{Image, ImageFormat};
@@ -225,6 +226,101 @@ pub fn gear() -> Arc<Image> {
     .clone()
 }
 
+/// The trophy that opens the achievements from Home (Lucide's "trophy", ISC licence).
+pub fn trophy() -> Arc<Image> {
+    static TROPHY: OnceLock<Arc<Image>> = OnceLock::new();
+    TROPHY
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../assets/trophy.svg").to_vec(),
+            ))
+        })
+        .clone()
+}
+
+/// Each achievement's id with its badge in its level's finish and in gray, from `badges/` (#381).
+macro_rules! badges {
+    ($($id:literal)*) => {
+        &[$((
+            $id,
+            [
+                include_str!(concat!("../../badges/earned/", $id, ".svg")),
+                include_str!(concat!("../../badges/not-earned/", $id, ".svg")),
+            ],
+        )),*]
+    };
+}
+
+const BADGES: &[(&str, [&str; 2])] = badges! {
+    "first-keys"
+    "bronze-license"
+    "silver-license"
+    "gold-license"
+    "strong-coffee"
+    "first-mission"
+    "mission-underway"
+    "mission-accomplished"
+    "world-champion"
+    "king-of-formula"
+    "the-long-road"
+    "legendary"
+    "first-steps"
+    "professional"
+    "no-limits"
+    "rising-sun"
+    "route-66"
+    "old-continent"
+    "mud-on-the-tires"
+    "off-the-road"
+    "rally-master"
+    "french-style"
+    "muscle-car"
+    "tea-time"
+    "autobahn"
+    "made-in-japan"
+    "around-the-world"
+    "all-nighter"
+    "insomnia"
+    "factory-fresh"
+    "featherweight"
+    "museum-piece"
+    "first-love"
+    "used-and-abused"
+    "sloppy-owner"
+    "spec-sheet"
+    "300-club"
+    "400-club"
+    "timeline"
+    "bloodline"
+    "raw-power"
+};
+
+/// The size a badge's file gives itself.
+const BADGE_FILE: &str = r#"width="256" height="256" viewBox="0 0 256 256">"#;
+/// The size it is drawn at here. GPUI decodes an SVG at twice its size: 1 MB each at 256, 41 on the page. 96 is still
+/// sharp at the 88 points of the largest one on a card.
+const BADGE_DRAWN: &str = r#"width="96" height="96" viewBox="0 0 256 256">"#;
+/// Behind a gray badge, white too faint to see (1/255): without it the clear pixels around the badge are black, and
+/// scaling mixes them into a dark fringe.
+const BADGE_CLEAR: &str = r##"<rect width="256" height="256" fill="#fff" fill-opacity="0.004"/>"##;
+
+/// An achievement's badge, earned or not.
+pub fn badge(id: &str, earned: bool) -> Arc<Image> {
+    static IMAGES: OnceLock<HashMap<&str, [Arc<Image>; 2]>> = OnceLock::new();
+    let images = IMAGES.get_or_init(|| {
+        let image = |svg: &str, behind: &str| {
+            let svg = svg.replacen(BADGE_FILE, &format!("{BADGE_DRAWN}{behind}"), 1);
+            Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        };
+        BADGES
+            .iter()
+            .map(|(id, [earned, gray])| (*id, [image(earned, ""), image(gray, BADGE_CLEAR)]))
+            .collect()
+    });
+    images[id][usize::from(!earned)].clone()
+}
+
 /// The memory card drawn for the Memory card section (`assets/memory-card.svg`, an original
 /// drawing). Its SVG is 240 x 320, so GPUI's 2x raster stays sharp at 120 x 160 points.
 pub fn memory_card() -> Arc<Image> {
@@ -236,4 +332,21 @@ pub fn memory_card() -> Arc<Image> {
         ))
     })
     .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_achievement_on_the_page_has_its_badge() {
+        for a in crate::achievements::CATALOGUE.released() {
+            assert_ne!(badge(a.id, true).id(), badge(a.id, false).id(), "{}", a.id);
+        }
+        for (id, files) in BADGES {
+            for svg in files {
+                assert!(svg.contains(BADGE_FILE), "{id}");
+            }
+        }
+    }
 }
