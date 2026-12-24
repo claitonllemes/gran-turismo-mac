@@ -662,3 +662,75 @@ Hit dna(V q) {
     }
     return h;
 }
+Hit tortoise(V q) {
+    Hit h{9, 0};
+    V p = ry(rx(q, -5), -24);  // walking to the right, its head a little nearer to us
+    // The shell: a tall dome cut flat below, its plates parted by grooves, and on its side a racing number.
+    V c = p - V{-.16, -.12, 0};
+    {
+        double dome = smax(ell(c, {.98, .86, .74}), -.02 - c.y, .06);
+        V n = c - V{-.02, .37, 0};
+        double r = len2(n.x, n.y), a = atan2(n.x, n.y);
+        bool side = c.z > 0, ln = side && abs(r - .335) < .020;
+        if (side && dig1((n.x + .01) / 1.02, n.y / 1.02) * 1.02 < .058) ln = true;
+        if (side && r > .335)
+            for (double t : {-2.02, -1.12, -.38, .38, 1.12, 2.02})
+                if (abs(sin(a - t)) * r < .018 && cos(a - t) > 0) ln = true;
+        add(h, dome * .8, ln ? -1 : 90);
+    }
+    {   // The rim, in plates of its own.
+        V r = c - V{0, -.05, 0};
+        double k = len({r.x / 1.06, 0, r.z / .82}), d = box2((k - 1) * .82 + .07, r.y, .10, .085, .06);
+        double a = atan2(r.z / .82, r.x / 1.06), s = M_PI / 8;
+        bool ln = abs(a - s * round(a / s)) < .022 && k > .97;
+        add(h, d * .7, ln ? -1 : 92);
+    }
+    // Neck and head, stretched forward and up: a beak of a mouth and one eye.
+    {
+        double d = smin(cap(p, {.62, -.28, .06}, {1.06, .10, .08}, .165), ell(p - V{1.20, .24, .08}, {.275, .205, .20}), .10);
+        V e = p - V{1.22, .30, .08};
+        bool ln = e.z > 0 && len2(e.x, e.y) < .050;
+        if (e.z > 0 && e.x > .02 && abs(e.y + .115 - .22 * e.x) < .013) ln = true;
+        if (e.z > 0 && p.x < 1.0 && p.x > .80)
+            for (double t : {.86, .97})
+                if (abs(p.x - t + (p.y - .02) * .55) < .012) ln = true;
+        add(h, d * .8, ln ? -1 : 20);
+    }
+    // Four stout legs in mid step, with nails, and a tail.
+    const double L[4][3] = {{.62, .20, .46}, {-.66, -.16, .46}, {.34, -.10, -.44}, {-.40, .16, -.44}};
+    for (int i = 0; i < 4; i++) {
+        double x = L[i][0], s = L[i][1], z = L[i][2];
+        double d = smin(cap(p, {x, -.30, z * .9}, {x + s, -.74, z}, .185), ell(p - V{x + s + .05, -.84, z}, {.235, .12, .20}), .08);
+        d = max(d, -.90 - p.y);
+        bool ln = false;
+        for (int k = 0; k < 3; k++)
+            if (p.y < -.79 && p.x > x + s + .02 && abs(p.x - x - s - .07 - k * .085) < .014) ln = true;
+        add(h, d * .8, ln ? -1 : 30 + 2 * i);
+    }
+    add(h, cap(p, {-1.02, -.24, 0}, {-1.30, -.36, .02}, .055) * .8, 40);
+    return h;
+}
+Hit startlights(V q) {
+    Hit h{9, 0};
+    V p = ry(rx(q, -5), 16);
+    // The starting lights of a drag strip: a post on a foot, three pairs of lamps dark and the last one, green, lit.
+    add(h, box3(p - V{0, .02, 0}, {.13, 1.38, .12}, .03), 2);
+    add(h, box3(p - V{0, -1.42, .02}, {.60, .10, .36}, .04), 4);
+    for (int i = 0; i < 4; i++)
+        for (int s = -1; s <= 1; s += 2) {
+            const double R = .27;
+            bool lit = i == 3;
+            V c = p - V{s * .46, 1.08 - i * .60, .08};
+            double r = len2(c.x, c.y);
+            // The lamp's can: a thick ring around the lens. Hoods were tried and looked like eyelids.
+            bool dark = c.z > .10 && (lit ? abs(r - .195) < .016 : r < .178);
+            add(h, cyl(c.x, c.y, c.z, R, .15, .03), dark ? -1 : 90 + 2 * i);
+            if (lit)  // the light, in rays off the outer side
+                for (int k = 0; k < 3; k++) {
+                    double t = (58 + k * 34) * M_PI / 180;
+                    V u{s * sin(t), cos(t), 0};
+                    add(h, cap(c, u * .42, u * .62, .042), 98);
+                }
+        }
+    return h;
+}
