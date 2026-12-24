@@ -8,7 +8,7 @@ launcher to show it (`launcher/src/achievements.rs`, whose tests check the whole
 - **Place:** in `gt4/`, which `prep.stamp` hashes: a new list prepares the game again, so the game and the launcher
   never hold two different ones. Each side compiles the file in; nothing is installed or looked up at run time.
 - **The game's side (#390):** `catalogue.cpp` reads the file, `disc_tables.cpp` finds the disc's tables in the PS2's
-  memory, `evaluate.cpp` has the conditions, `hooks.cpp` says when to look at them. `build/achievements-check` tests
+  memory, `evaluate.cpp` has the conditions, `sprint.hpp` times 0 to 100 km/h, `hooks.cpp` says when to look at them. `build/achievements-check` tests
   every kind on a made-up career; with a save state as its argument it prints the progress of the career in it.
 - **What was earned (#376)** is kept by `kept.cpp` in a file of its own, and `edits.cpp` reads what the launcher's save
   editor changed: see "The list of what was earned" below.
@@ -29,7 +29,6 @@ A line that starts with `#` is a comment. Text is UTF-8. Only the first `=` of a
 |---|---|
 | `group` | the group in the list |
 | `level` | `bronze`, `silver`, `gold` or `legendary` |
-| `phase` | `2` keeps it out of the list and its total until it works (#379); left out, it is 1 |
 | `en`, `pt` | the name |
 | `en.how`, `pt.how` | how to earn it, one sentence |
 | `when` | the condition: a kind, then its `name=value` parameters |
@@ -64,7 +63,7 @@ out; `from` includes it.
 | `win` | a race or a championship is won, and every parameter given holds | below |
 | `top-speed` | the top speed test passes that speed | `kmh-over` |
 | `car-power` | a car in the garage has more power than that | `ps-over` |
-| `acceleration` | the car goes from 0 `to-kmh` in less time than that | `to-kmh`, `seconds-below`, `driver` |
+| `acceleration` | in a Power & Speed test, any of them, the car goes from a standstill `to-kmh` in less time than that | `to-kmh`, `seconds-below`, `driver` |
 
 The parameters of `win`; all but `of` may be left out:
 
@@ -77,7 +76,8 @@ The parameters of `win`; all but `of` may be left out:
 | `parts=none` | the car has only the parts it left the factory with |
 | `ps-below`, `year-before`, `km-over` | the car's power, year and odometer |
 | `dirt-from`, `oil-km-over` | the car's dirt, and the distance since its last oil change |
-| `start=last` | the car started last |
+| `start=last` | the car started last, with at least one other on the grid |
+| `a-spec-points-from` | the win is worth at least that many A-spec points, by the game's own count (0 to 200; a B-spec win is worth 0) |
 
 A number written `?` is not known yet: its condition is never true, and it must be settled before a release.
 
@@ -106,7 +106,11 @@ checks every event of the file against the disc again.
 - **Odometer, 90,000 km:** used cars are sold with at most 100,000 km (60,000 to 100,000 for the ones up to 1990, less
   for newer ones). Read in the game's program.
 - **Dirt, 0.8:** the most the game lets a car get. Read in the game's program.
-- **Not tried in the game yet:** 5,000 km in total, 300 and 400 km/h, 100 and 1,000 PS, 0 to 100 km/h in 3 seconds.
+- **0 to 100 km/h in 3 seconds:** timed in the game at full throttle, cars as they are sold, no driver aid changed: Escudo Pikes Peak 2.43 s,
+  Minolta 2.70, Formula GT 2.82, R8 race just under 3.00, Toyota GT-ONE 3.08, ZZ2 3.52. A few race cars do it, a road car does not.
+- **100 A-spec points (Last to First):** the grid alone says nothing, because GT Mode puts the player last in every race without a qualifying
+  lap. The points are the game's measure of how much weaker the player's car is. The number is a choice of the player's (2026-12-24).
+- **Not tried in the game yet:** 5,000 km in total, 300 and 400 km/h, 100 and 1,000 PS.
 
 ## What a condition can and cannot see
 
@@ -120,8 +124,10 @@ checks every event of the file against the disc again.
 - **The Test Course** keeps only the ten best runs of each test, so a run that is not among them does not count.
 - **A championship driven by the player** is known only for the races seen since the game was opened: closing the game
   in the middle of one loses it.
+- **0 to 100 km/h** counts from the last time the car stood still, on the test's own clock, between two steps of 1/60 s. A run already under way
+  when a state is loaded does not count, nor does a replay.
 - **What was already earned** when a save is loaded: the kinds that count, and `used-car-bought`, `top-speed` and
-  `car-power`. A `win` needs the race itself.
+  `car-power`. A `win` needs the race itself, and `acceleration` the run: the career keeps no such time.
 
 ## The list of what was earned
 
@@ -185,7 +191,7 @@ days e00451b0 10 400
 - **`shown`** is written when the window takes the notice, not when it is earned, so a notice nobody saw is not lost. With the notices off the
   window takes them at once and shows none.
 - A cleared Editor tag gives no notice; an achievement with the tag has it in the notice.
-- A new kind of moment (#379) needs nothing here: what `update()` returns gets its notice, after the race.
+- A new kind of moment needs nothing here: what `update()` returns gets its notice, after the race or the test.
 
 ## Sources
 

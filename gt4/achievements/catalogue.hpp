@@ -46,9 +46,10 @@ struct Condition {
     std::uint32_t from = 0, to = 0;                                // decades
     bool championship = false;                                     // of=championship, else of=race
     bool player = false, first_car = false, stock = false;         // driver=player, car=first, parts=none
-    bool unknown = false;                                          // a number still written `?`, or a parameter this build cannot tell: never true
+    bool started_last = false;                                     // start=last
+    bool unknown = false;                                          // a number still written `?`: never true
     std::optional<float> ps_below, year_before, km_over;           // win
-    std::optional<float> dirt_from, oil_km_over;                   // win
+    std::optional<float> dirt_from, oil_km_over, points_from;      // win
     std::optional<float> kmh_over, ps_over, to_kmh, seconds_below; // top-speed, car-power, acceleration
 };
 
@@ -59,7 +60,6 @@ struct Achievement {
     std::string_view en_how, pt_how; // how to earn it
     Condition when;
     std::uint32_t target; // 1 for a fact
-    std::uint32_t phase;
 };
 
 struct Catalogue {

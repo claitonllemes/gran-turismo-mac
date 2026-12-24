@@ -288,9 +288,11 @@ const BADGES: &[(&str, [&str; 2])] = badges! {
     "first-love"
     "used-and-abused"
     "sloppy-owner"
+    "last-to-first"
     "spec-sheet"
     "300-club"
     "400-club"
+    "blink-of-an-eye"
     "timeline"
     "bloodline"
     "raw-power"
@@ -298,7 +300,7 @@ const BADGES: &[(&str, [&str; 2])] = badges! {
 
 /// The size a badge's file gives itself.
 const BADGE_FILE: &str = r#"width="256" height="256" viewBox="0 0 256 256">"#;
-/// The size it is drawn at here. GPUI decodes an SVG at twice its size: 1 MB each at 256, 41 on the page. 96 is still
+/// The size it is drawn at here. GPUI decodes an SVG at twice its size: 1 MB each at 256, 43 on the page. 96 is still
 /// sharp at the 88 points of the largest one on a card.
 const BADGE_DRAWN: &str = r#"width="96" height="96" viewBox="0 0 256 256">"#;
 /// Behind a gray badge, white too faint to see (1/255): without it the clear pixels around the badge are black, and
@@ -340,7 +342,7 @@ mod tests {
 
     #[test]
     fn every_achievement_on_the_page_has_its_badge() {
-        for a in crate::achievements::CATALOGUE.released() {
+        for a in &crate::achievements::CATALOGUE.achievements {
             assert_ne!(badge(a.id, true).id(), badge(a.id, false).id(), "{}", a.id);
         }
         for (id, files) in BADGES {

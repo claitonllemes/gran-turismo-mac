@@ -15,7 +15,7 @@ pub static CATALOGUE: LazyLock<Catalogue> =
     LazyLock::new(|| parse(FILE).expect("gt4/achievements/catalogue.txt"));
 
 /// The groups, in the order the list shows them.
-pub const GROUPS: [&str; 9] = [
+pub const GROUPS: [&str; 8] = [
     "career",
     "events",
     "special-condition",
@@ -24,7 +24,6 @@ pub const GROUPS: [&str; 9] = [
     "way-of-racing",
     "speed",
     "garage",
-    "second-phase",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +54,6 @@ pub struct Achievement {
     pub id: &'static str,
     pub group: &'static str,
     pub level: Level,
-    /// 2 for the ones that stay out of the list and its total until they work (#379).
-    pub phase: u32,
     en: &'static str,
     pt: &'static str,
     en_how: &'static str,
@@ -135,11 +132,6 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// The list as the player sees it, without the second phase.
-    pub fn released(&self) -> impl Iterator<Item = &Achievement> + Clone {
-        self.achievements.iter().filter(|a| a.phase == 1)
-    }
-
     pub fn set(&self, id: &str) -> Option<&Set> {
         self.sets.iter().find(|s| s.id == id)
     }
@@ -236,6 +228,7 @@ pub const KINDS: &[Kind] = &[
             may("dirt-from", Value::Number),
             may("oil-km-over", Value::Number),
             may("start", Value::Word(&["last"])),
+            may("a-spec-points-from", Value::Number),
         ],
     ),
     fact("top-speed", &[needs("kmh-over", Value::Number)]),
@@ -391,7 +384,7 @@ fn set(block: &Block, catalogue: &Catalogue) -> Result<Set, String> {
 
 fn achievement(block: &Block, catalogue: &Catalogue) -> Result<Achievement, String> {
     block.only(&[
-        "group", "level", "phase", "en", "pt", "en.how", "pt.how", "when", "target",
+        "group", "level", "en", "pt", "en.how", "pt.how", "when", "target",
     ])?;
     let group = block.get("group")?;
     if !GROUPS.contains(&group) {
@@ -416,7 +409,6 @@ fn achievement(block: &Block, catalogue: &Catalogue) -> Result<Achievement, Stri
         id: block.name,
         group,
         level,
-        phase: block.number("phase")?.unwrap_or(1),
         en: block.get("en")?,
         pt: block.get("pt")?,
         en_how: block.get("en.how")?,
@@ -506,14 +498,14 @@ mod tests {
         "first-love",
         "used-and-abused",
         "sloppy-owner",
+        "last-to-first",
         "spec-sheet",
         "300-club",
         "400-club",
+        "blink-of-an-eye",
         "timeline",
         "bloodline",
         "raw-power",
-        "last-to-first",
-        "blink-of-an-eye",
     ];
 
     fn get(id: &str) -> &'static Achievement {
@@ -537,23 +529,6 @@ mod tests {
         assert_eq!(of(Level::Silver), 20);
         assert_eq!(of(Level::Gold), 7);
         assert_eq!(of(Level::Legendary), 3);
-    }
-
-    #[test]
-    fn the_second_phase_stays_out_of_the_first_release() {
-        assert_eq!(CATALOGUE.released().count(), 41);
-        let later: Vec<_> = CATALOGUE
-            .achievements
-            .iter()
-            .filter(|a| a.phase != 1)
-            .map(|a| (a.id, a.phase, a.group))
-            .collect();
-        let second = "second-phase";
-        assert_eq!(
-            later,
-            [("last-to-first", 2, second), ("blink-of-an-eye", 2, second)]
-        );
-        assert!(CATALOGUE.released().all(|a| a.group != second));
     }
 
     /// The parser refuses an entry without one of the texts; here, what it cannot see: each is one sentence, and no
@@ -665,15 +640,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_win_at_the_wheel_counts_for_the_way_of_racing() {
+    fn the_way_of_racing_and_the_sprint_need_the_player_at_the_wheel() {
         for a in &CATALOGUE.achievements {
             let player = a.when.param("driver") == Some("player");
-            assert_eq!(
-                player,
-                ["way-of-racing", "second-phase"].contains(&a.group),
-                "{}",
-                a.id
-            );
+            let needs = a.group == "way-of-racing" || a.id == "blink-of-an-eye";
+            assert_eq!(player, needs, "{}", a.id);
         }
     }
 

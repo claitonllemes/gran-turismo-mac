@@ -225,6 +225,8 @@ bool Evaluator::win(const Condition &when, const Race &race) const {
     if (when.championship ? race.series != 0 : race.place != 0) return false;
     if (when.player && !(when.championship ? race.series_player : race.player)) return false;
     if (when.stock && !race.stock) return false;
+    if (when.started_last && !(race.cars > 1 && race.start + 1 == race.cars)) return false;
+    if (when.points_from && static_cast<float>(race.points) < *when.points_from) return false;
     if (when.set >= 0) {
         const auto unit = unit_of_.find(race.id);
         if (unit == unit_of_.end()) return false;
@@ -246,8 +248,9 @@ bool Evaluator::win(const Condition &when, const Race &race) const {
     return true;
 }
 
-std::uint32_t Evaluator::progress(const Achievement &a, const Race *race, Results results) const {
+std::uint32_t Evaluator::progress(const Achievement &a, const Moment &now, Results results) const {
     const Condition &when = a.when;
+    const Race *race = now.race;
     if (!resolved_ || when.unknown) return 0;
     const auto count = [&](const auto &list, auto &&good) { return static_cast<std::uint32_t>(std::ranges::count_if(list, good)); };
     std::uint32_t n = 0;
@@ -291,7 +294,7 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Race *race, Result
     case Kind::TopSpeed: n = top_kmh() > *when.kmh_over; break;
     // The garage's own numbers, and the car just raced: its place there is only refreshed when the player gets out of it.
     case Kind::CarPower: n = (race && race->ps > *when.ps_over) || std::ranges::any_of(garage(), [&](const Car &car) { return car.ps > *when.ps_over; }); break;
-    case Kind::Acceleration: break; // not read yet (#379)
+    case Kind::Acceleration: n = now.sprint && now.sprint->kmh >= *when.to_kmh && now.sprint->seconds < *when.seconds_below; break;
     }
     return std::min(n, a.target);
 }

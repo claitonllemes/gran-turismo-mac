@@ -41,6 +41,7 @@ bool skip_intro(ps2::Cpu &c);
 bool achievements_diary(ps2::Cpu &c);
 bool achievements_day(ps2::Cpu &c);
 bool achievements_race(ps2::Cpu &c);
+bool achievements_sprint(ps2::Cpu &c);
 bool achievements_distance(ps2::Cpu &c);
 bool achievements_loaded(ps2::Cpu &c);
 

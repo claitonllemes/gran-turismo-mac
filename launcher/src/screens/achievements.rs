@@ -70,7 +70,7 @@ pub fn toolbar(p: &Palette, fullscreen: bool, cx: &mut Context<Launcher>) -> Vec
 /// The header's text: the total, the largest thing on the page, its bar and how many of each level.
 pub fn summary(this: &Launcher, p: &Palette) -> gpui::Div {
     let list = &this.achievements.list;
-    let all: Vec<&Achievement> = CATALOGUE.released().collect();
+    let all: Vec<&Achievement> = CATALOGUE.achievements.iter().collect();
     let (earned, total) = (list.count(all.iter().copied()), all.len());
     let levels: Vec<String> = list
         .levels(all.iter().copied())
@@ -124,7 +124,11 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
     GROUPS
         .into_iter()
         .filter_map(|id| {
-            let of: Vec<_> = CATALOGUE.released().filter(|a| a.group == id).collect();
+            let of: Vec<_> = CATALOGUE
+                .achievements
+                .iter()
+                .filter(|a| a.group == id)
+                .collect();
             (!of.is_empty()).then(|| group(id, &of, list, p, cx))
         })
         .collect()
@@ -350,7 +354,7 @@ mod tests {
 
     #[test]
     fn every_group_on_the_page_has_a_name() {
-        for a in CATALOGUE.released() {
+        for a in &CATALOGUE.achievements {
             assert_ne!(group_name(a.group), a.group);
         }
     }

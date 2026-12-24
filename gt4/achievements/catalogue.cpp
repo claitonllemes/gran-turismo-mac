@@ -97,7 +97,7 @@ bool condition(Text text, const Catalogue &c, Condition &out, std::string &error
     out.kind = kind->second;
     const std::pair<Text, std::optional<float> *> numbers[] = {
         {"ps-below", &out.ps_below}, {"year-before", &out.year_before}, {"km-over", &out.km_over}, {"dirt-from", &out.dirt_from},         {"oil-km-over", &out.oil_km_over},
-        {"kmh-over", &out.kmh_over}, {"ps-over", &out.ps_over},         {"to-kmh", &out.to_kmh},   {"seconds-below", &out.seconds_below},
+        {"kmh-over", &out.kmh_over}, {"ps-over", &out.ps_over},         {"to-kmh", &out.to_kmh},   {"seconds-below", &out.seconds_below}, {"a-spec-points-from", &out.points_from},
     };
     while (!(text = trim(text)).empty()) {
         Text value = cut(text, ' ');
@@ -114,7 +114,7 @@ bool condition(Text text, const Catalogue &c, Condition &out, std::string &error
         if (key == "driver") good = out.player = value == "player";
         if (key == "car") good = out.first_car = value == "first";
         if (key == "parts") good = out.stock = value == "none";
-        if (key == "start") good = out.unknown = value == "last"; // the starting place is not read yet (#379)
+        if (key == "start") good = out.started_last = value == "last";
         if (!good) return error = word, false;
     }
     return true;
@@ -161,7 +161,7 @@ Catalogue parse(std::string_view text, std::string &error) {
     for (const Block &b : blocks) {
         if (b.name.starts_with(kSet)) continue;
         const Text level = b.get("level");
-        Achievement a{b.name, Level::Bronze, b.get("en"), b.get("pt"), b.get("en.how"), b.get("pt.how"), {}, 1, 1};
+        Achievement a{b.name, Level::Bronze, b.get("en"), b.get("pt"), b.get("en.how"), b.get("pt.how"), {}, 1};
         if (level == "silver") a.level = Level::Silver;
         else if (level == "gold") a.level = Level::Gold;
         else if (level == "legendary") a.level = Level::Legendary;
@@ -169,7 +169,6 @@ Catalogue parse(std::string_view text, std::string &error) {
         std::string what;
         if (!condition(b.get("when"), c, a.when, what)) return fail(b, "when: " + what);
         if (const Text target = b.get("target"); !target.empty() && !whole(target, a.target)) return fail(b, "target");
-        if (const Text phase = b.get("phase"); !phase.empty() && !whole(phase, a.phase)) return fail(b, "phase");
         c.achievements.push_back(a);
     }
     return c;

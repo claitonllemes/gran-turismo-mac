@@ -175,21 +175,20 @@ void Kept::save() {
     else std::fprintf(stderr, "[achievements] cannot write %s: %s\n", path_.c_str(), std::strerror(errno));
 }
 
-std::vector<News> update(Kept &kept, Evaluator &evaluator, const Race *race, std::string_view date) {
+std::vector<News> update(Kept &kept, Evaluator &evaluator, const Moment &now, std::string_view date) {
     std::vector<News> news;
     std::vector<std::pair<std::string_view, std::uint32_t>> progress;
     bool any = false;
     evaluator.read_edits();
     for (const Achievement &a : evaluator.catalogue().achievements) {
-        if (a.phase != 1) continue;
         const Earned *before = kept.find(a.id);
-        const std::uint32_t n = evaluator.progress(a, race);
+        const std::uint32_t n = evaluator.progress(a, now);
         if (a.target > 1) {
             any |= n > 0;
             progress.emplace_back(a.id, before || n >= a.target ? 0 : n);
         }
         if (n < a.target || (before && !before->editor)) continue;
-        const bool editor = evaluator.progress(a, race, Results::Played) < a.target;
+        const bool editor = evaluator.progress(a, now, Results::Played) < a.target;
         if (!before) kept.earn(a.id, date, editor);
         else if (!editor) kept.clear_editor(a.id);
         else continue;

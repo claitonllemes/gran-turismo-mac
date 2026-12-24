@@ -183,7 +183,35 @@ At 0x0010FBB8 every unit is in place.
 
 Live detection works, off the frame's hot path: note the day at 0x0042F0E0; evaluate a race at 0x0010FBB8, the other
 kinds at the diary itself, the distance at 0x001103E0, a loaded save at 0x0043AC14. The memory card write is not needed.
-The career has no ranking for 0 to 100 km/h: the machine tests are the four above.
+The career has no ranking for 0 to 100 km/h: the machine tests are the four above. It is timed in the test itself, below.
+
+### The grid, the A-spec points and the Power & Speed test (#379)
+
+**The race's object** is a0 at 0x0010FA58 and s1 at 0x0010FBB8:
+
+| At | Holds |
+|---|---|
+| +0x00 | in a machine test, which: 1 400 m (Las Vegas too), 2 1,000 m, 3 top speed |
+| +0x60 | the cars: their count at + 0, at + 8 a pointer to their pointers, the player's first, at + 0x14 the same by position |
+| +0x84 | the information object of the kind of race; its + 0xCC8 is who drives, and in a machine test 0 the player, 2 a replay, 4 the page before and after |
+| +0x96C | u8, the A-spec points of the win, 0 to 200 |
+
+- **A car there**: + 0x3444 is its **place on the grid, from 0**, written while the race is set up and still there at the finish; + 0x18 points
+  to the car as it is driven: position from 1 at + 0x5B3, finished at + 0x5B6, highest speed at + 0x6CC, **speed in m/s at + 0x6D0** (what the
+  speedometer shows: 27.07 is 61 mph), meters driven at + 0x6D4, of them in B-spec at + 0x7B0.
+- **The player starts last in every single race and in a championship's first one**: 0x003C0608 makes the default grid, 0x003C0650 moves the player to its
+  end. Only a qualifying lap changes it (0x003EE808 sorts by lap time). So "started last" alone is no feat.
+- **A-spec points** are counted when the player's car is first at the end and drove no meter in B-spec (0x003C0FF8, 0x003C1220):
+  (the rivals' mean rating + 0.03 - the player's) x 2,000, from 0 to 200. A B-spec win has 0.
+- **A step of a machine test** is **0x003F6A20** (a0 the test's conductor, a1 the car): once a frame while it runs, for no other kind of race, and
+  in a replay too. `[a0]` is the race's object; + 0xF898 of the conductor is the **clock, 3,000 a second**: 50 a step, 0 until the green light.
+- **0 to 100 km/h** (27.78 m/s), full throttle, cars as sold: Escudo Pikes Peak 2.433 s, Minolta 2.70, Formula GT 2.82, R8 race 3.000 on whole
+  steps, GT-ONE 3.08, ZZ2 3.52, a Civic Type R about 10.
+- **Checked** in headless runs with the hooks of the repo, the cars put in by the game's own 0x00440EC8. The Escudo earned Blink of an Eye on
+  the Test Course and in Las Vegas (2.467 s); the ZZ2, a replay and a state loaded in the middle of a run did not. Last to First: a Sunday Cup race
+  driven from 6th on the grid to a real finish in 1st by the game's own B-spec driver. As it was, it earned nothing. With its B-spec meters set to 0
+  and the car's rating changed to be worth 120 points it earned it, at 90 points not. Not seen: a win worth 100 points driven by a person, and a
+  championship's qualifying lap (read in the code).
 
 ### How it was checked
 

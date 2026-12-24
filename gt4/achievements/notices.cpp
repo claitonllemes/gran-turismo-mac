@@ -21,7 +21,7 @@ void Notices::add(const Catalogue &catalogue, const Kept &kept, const std::vecto
     if (played_before || first_) {
         Notice summary{.of = {}, .career = true};
         for (const Achievement &a : catalogue.achievements) {
-            const Earned *e = a.phase == 1 ? kept.find(a.id) : nullptr;
+            const Earned *e = kept.find(a.id);
             if (e && !e->shown && !waits(a) && (played_before || !new_now(a))) summary.of.push_back(&a);
         }
         if (!summary.of.empty()) {

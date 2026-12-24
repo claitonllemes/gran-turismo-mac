@@ -361,7 +361,17 @@ en.how = Win a race with the car as dirty as it gets and the oil change long ove
 pt.how = Vença uma corrida com o carro no máximo da sujeira e a troca de óleo muito atrasada.
 when = win of=race driver=player dirt-from=0.8 oil-km-over=5000
 
-# ---- Speed: the Power & Speed tests on the Test Course, not the Las Vegas drag strip ----
+# The game always starts the player last, except in a championship with a qualifying lap: the points make it a comeback. 200 is the most a win gives.
+[last-to-first]
+group = way-of-racing
+level = silver
+en = Last to First
+pt = De último a primeiro
+en.how = Start last and win a race worth 100 A-spec points or more.
+pt.how = Largue em último e vença uma corrida que valha 100 pontos A-spec ou mais.
+when = win of=race driver=player start=last a-spec-points-from=100
+
+# ---- Speed: the Power & Speed tests ----
 
 [spec-sheet]
 group = speed
@@ -390,6 +400,16 @@ pt = Clube dos 400
 en.how = Pass 400 km/h in the top speed test.
 pt.how = Passe de 400 km/h no teste de velocidade máxima.
 when = top-speed kmh-over=400
+
+# From the last moment the car stood still, in any of the tests, Las Vegas too.
+[blink-of-an-eye]
+group = speed
+level = silver
+en = Blink of an Eye
+pt = Num piscar de olhos
+en.how = Go from 0 to 100 km/h in less than 3 seconds in a Power & Speed test.
+pt.how = Vá de 0 a 100 km/h em menos de 3 segundos num teste do Power & Speed.
+when = acceleration driver=player to-kmh=100 seconds-below=3
 
 # ---- Garage ----
 
@@ -421,28 +441,6 @@ pt = Potência bruta
 en.how = Own a car with more than 1,000 PS.
 pt.how = Tenha um carro com mais de 1.000 PS.
 when = car-power ps-over=1000
-
-# ---- Second phase (#379): out of the list and its total until they work ----
-
-[last-to-first]
-group = second-phase
-level = silver
-phase = 2
-en = Last to First
-pt = De último a primeiro
-en.how = Start a race last and win it.
-pt.how = Largue em último e vença a corrida.
-when = win of=race driver=player start=last
-
-[blink-of-an-eye]
-group = second-phase
-level = silver
-phase = 2
-en = Blink of an Eye
-pt = Num piscar de olhos
-en.how = Go from 0 to 100 km/h in less than 3 seconds.
-pt.how = Vá de 0 a 100 km/h em menos de 3 segundos.
-when = acceleration driver=player to-kmh=100 seconds-below=3
 
 # ---- Sets: what the conditions above count ----
 #

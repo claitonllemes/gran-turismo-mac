@@ -35,6 +35,20 @@ struct Race {
     bool series_player = false;       // and so was every race of the championship
     float ps = 0;                     // the car's power as it started, 0 when not known
     bool stock = false;               // the car has only the parts it came with
+    std::uint32_t start = 0;          // the player's place on the grid, from 0
+    std::uint32_t cars = 0;           // on the grid
+    std::uint32_t points = 0;         // the A-spec points the game gives the win, 0 to 200
+};
+
+// A speed just reached from a standstill, with the player at the wheel, in a Power & Speed test (sprint.hpp).
+struct Sprint {
+    float kmh = 0, seconds = 0;
+};
+
+// What just happened, for the conditions that only that moment tells.
+struct Moment {
+    const Race *race = nullptr;
+    const Sprint *sprint = nullptr;
 };
 
 // Which of the career's results count: all, or without what the launcher's save editor gave and the player did not do in the game since (#376).
@@ -49,9 +63,9 @@ public:
     // Turns the catalogue's labels into places in the save, the first time the disc's tables are in memory. False while they are not.
     bool resolve();
 
-    // How far an achievement is, up to its target; a fact is 0 or 1. `race` is null when no race just ended. Needs resolve().
-    std::uint32_t progress(const Achievement &a, const Race *race, Results results = Results::All) const;
-    bool earned(const Achievement &a, const Race *race) const { return progress(a, race) >= a.target; }
+    // How far an achievement is, up to its target; a fact is 0 or 1. Needs resolve().
+    std::uint32_t progress(const Achievement &a, const Moment &now = {}, Results results = Results::All) const;
+    bool earned(const Achievement &a, const Moment &now = {}) const { return progress(a, now) >= a.target; }
 
     // What the save editor changed, in any career; read_edits() then finds what still comes from it in the career in memory. The diary says what the player
     // did in the game: a day of the same race, license test or mission, with a result as good.

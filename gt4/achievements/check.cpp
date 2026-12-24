@@ -10,6 +10,7 @@
 #include "gt4/achievements/disc_tables.hpp"
 #include "gt4/achievements/evaluate.hpp"
 #include "gt4/achievements/notices.hpp"
+#include "gt4/achievements/sprint.hpp"
 
 #include "ps2/memory.hpp"
 
@@ -159,7 +160,7 @@ struct Checker {
         std::abort();
     }
     void is(const std::string &id, std::uint32_t count, const char *when, const Race *race = nullptr) const {
-        const std::uint32_t got = evaluator.progress(get(id), race);
+        const std::uint32_t got = evaluator.progress(get(id), {.race = race});
         check(got == count, id + ", " + when + ": " + std::to_string(got) + " instead of " + std::to_string(count));
     }
     // Not met one step before, met at it, and still met when asked again.
@@ -168,7 +169,7 @@ struct Checker {
         last_step();
         is(id, target, "at the last step");
         is(id, target, "asked again");
-        check(evaluator.earned(get(id), nullptr), id + " is earned");
+        check(evaluator.earned(get(id)), id + " is earned");
     }
 };
 
@@ -185,9 +186,8 @@ int on_a_state(const char *path, const char *edits, Evaluator evaluator) {
     evaluator.read_edits();
     std::uint32_t earned = 0, all = 0;
     for (const Achievement &a : evaluator.catalogue().achievements) {
-        if (a.phase != 1) continue;
-        const std::uint32_t n = evaluator.progress(a, nullptr);
-        const std::uint32_t played = evaluator.progress(a, nullptr, Results::Played);
+        const std::uint32_t n = evaluator.progress(a);
+        const std::uint32_t played = evaluator.progress(a, {}, Results::Played);
         std::printf("%s %-22.*s %u / %u%s\n", n >= a.target ? "*" : " ", static_cast<int>(a.id.size()), a.id.data(), n, a.target,
                     played == n ? "" : (", " + std::to_string(played) + " without the save editor").c_str());
         earned += n >= a.target;
@@ -221,7 +221,7 @@ void write(const std::string &path, const std::string &text) { std::ofstream(pat
 // Which notices wait (#377), from an empty folder and back to one.
 void check_notices(Evaluator &evaluator, const std::vector<std::string> &tests, const std::string &path) {
     const Catalogue &c = evaluator.catalogue();
-    const auto happens = [&](Kept &kept, Notices &notices, bool career) { notices.add(c, kept, update(kept, evaluator, nullptr, "2026-12-23"), career); };
+    const auto happens = [&](Kept &kept, Notices &notices, bool career) { notices.add(c, kept, update(kept, evaluator, {}, "2026-12-23"), career); };
     const auto text = [](const std::optional<Notice> &n) {
         std::string out = !n ? "none" : n->career ? "career:" : "";
         if (n)
@@ -320,7 +320,7 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     fs::create_directories(dir);
     const std::string path = dir / "achievements.txt";
     const auto start = [&] { fs::remove_all(dir), fs::create_directories(dir); };
-    const auto look = [&](Kept &kept, const char *date) { return update(kept, evaluator, nullptr, date); };
+    const auto look = [&](Kept &kept, const char *date) { return update(kept, evaluator, {}, date); };
     const auto file = [](const std::string &lines) {
         return "gt4-achievements 1\n# Written by the game; what each line holds is in gt4/achievements/README.md\n" + lines + "end\n";
     };
@@ -420,10 +420,10 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         add_day(3, 2, 0, 1000 + unit.at("pr_gtworld_1010"));
         check(look(kept, "2026-12-23").size() == 1 && !kept.find("world-champion")->editor, "the championship won in the game");
         const Achievement &missions = *std::ranges::find(evaluator.catalogue().achievements, "mission-accomplished", &Achievement::id);
-        check(evaluator.progress(missions, nullptr) == 1 && evaluator.progress(missions, nullptr, Results::Played) == 0, "a mission from the editor");
+        check(evaluator.progress(missions) == 1 && evaluator.progress(missions, {}, Results::Played) == 0, "a mission from the editor");
         add_day(5, 0, 15, 1000 + unit.at("usl0m0001"));
         evaluator.read_edits();
-        check(evaluator.progress(missions, nullptr, Results::Played) == 1, "won in the game");
+        check(evaluator.progress(missions, {}, Results::Played) == 1, "won in the game");
     }
     evaluator.set_edits({});
     check(parse_edits("# note\nresult e00451b0 590 15 9\nresult e00451b0 591 9 11\nresult zz 1 2 3\ndays e00451b0 10 400\n").size() == 1, "the editor's lines");
@@ -470,6 +470,44 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     fs::remove_all(dir);
 }
 
+}
+
+// From 0 to 100 km/h: the time from the speeds a test goes through, then the limit.
+void check_sprint(const Checker &c) {
+    constexpr float kTo = 100 / 3.6f;
+    // Still for `wait` seconds after the start, then a constant pull that takes `pull` to 100 km/h; the time it gives, 0 for none.
+    const auto run = [](SprintTimer &timer, float wait, float pull, float from = 0) {
+        float time = 0;
+        for (int i = 0; i <= 600; ++i) {
+            const float clock = static_cast<float>(i) / 60;
+            if (const auto t = timer.step(clock, from + std::max(0.0f, clock - wait) * kTo / pull, kTo)) {
+                check(time == 0, "one time for each standstill");
+                time = *t;
+            }
+        }
+        return time;
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.02f; };
+    SprintTimer timer;
+    check(near(run(timer, 0, 2.5f), 2.5f), "0 to 100 km/h from the start");
+    check(near(run(timer, 4, 2.99f), 2.99f), "the wait on the line does not count");
+    check(near(run(timer, 0, 9.5f), 9.5f), "a slow car");
+    check(run(timer, 0, 20) == 0, "a car that never gets there");
+    check(run(timer, 0, 2, 5) == 0, "a rolling start");
+    // A state loaded in the middle of a run: what the car did before is not known.
+    timer.step(0, 0, kTo), timer.step(1, 20, kTo), timer.forget();
+    check(!timer.step(1.1f, 30, kTo), "no time after a state is loaded in the middle");
+    timer.step(5, 0, kTo);
+    check(timer.step(6, kTo, kTo).has_value(), "and one again once the car stood still");
+
+    const auto earned = [&](float kmh, float seconds) {
+        const Sprint sprint{.kmh = kmh, .seconds = seconds};
+        return c.evaluator.earned(c.get("blink-of-an-eye"), {.sprint = &sprint});
+    };
+    check(earned(100, 2.99f), "blink-of-an-eye in 2.99 s");
+    check(!earned(100, 3) && !earned(100, 3.5f), "blink-of-an-eye needs less than 3 s");
+    check(!earned(80, 2), "blink-of-an-eye needs 100 km/h");
+    c.is("blink-of-an-eye", 0, "no test");
 }
 
 int main(int argc, char **argv) {
@@ -681,6 +719,21 @@ int main(int argc, char **argv) {
     c.is("first-love", 0, "a full diary has lost its first days", &race);
     race.ps = 1001;
     c.is("raw-power", 1, "the car just raced", &race);
+
+    // A comeback: last on the grid of any size, for enough points.
+    race = won;
+    race.start = 5, race.cars = 6, race.points = 100;
+    needs_the_player("last-to-first");
+    race.points = 99;
+    c.is("last-to-first", 0, "99 points", &race);
+    race.points = 200, race.start = 4;
+    c.is("last-to-first", 0, "started fifth of six", &race);
+    race.start = 0, race.cars = 1;
+    c.is("last-to-first", 0, "alone on the track", &race);
+    race.start = 1, race.cars = 2;
+    c.is("last-to-first", 1, "second of two", &race);
+
+    check_sprint(c);
 
     check(c.evaluator.series_race(id("pr_gtworld_1001")) == 1 && c.evaluator.series_race(id("pr_gtworld_1010")) == 10, "a race's place in its championship");
     check(c.evaluator.series_race(id("am_sunday_0002")) == 0 && c.evaluator.series_race(5) == 0, "a single race is in no championship");

@@ -115,6 +115,9 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Sunday Cup, first race (#390), from the map with the cursor on the License Center at 3580: `3620:right 3700:cross
   4000:cross 4300:cross 4600:cross 4900:cross` is the race's page. `5200:cross` drives it; `5260:right 5320:cross
   5700:cross 6000:cross` is B-spec, which finishes by itself at about 13,700.
+- Power & Speed (#379), from the map with the cursor on Home at 3500: `3510:right:6 3560:up:6 3610:up:6 3660:right:6
+  3720:cross:6` enters it, `4100:cross:6` is the Test Course (`right cross` Las Vegas), `4500:cross:6` 0-400 m (`right` 0-1,000
+  m, twice top speed), `4900:cross:6` Start. The light goes green at about 5357.
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 

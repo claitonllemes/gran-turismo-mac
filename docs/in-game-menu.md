@@ -17,7 +17,7 @@ A new option is one entry in the option table of `runner/menu.cpp` (its section,
 
 A white bar at the bottom of the picture, where the other messages show: the badge, the name and, small, the level (#377). It stays 5 s, nothing moves, and several come one after another. Which notices wait and which go together is decided in `gt4/achievements/notices.cpp` ([its README](../gt4/achievements/README.md)); `runner/achievements.cpp` shows them.
 
-- It never covers a race: it waits until no race shows (`ps2::race_shows`), the menu is closed and no other message is on, all for 1 s. A state loaded inside a race earns what it proves some frames before the race's HUD draws, which is why it waits that second. One that the menu or a race cuts comes back whole, without its sound.
+- It never covers a race: it waits until no race shows (`ps2::race_shows`), the menu is closed and no other message is on, all for 1 s. A state loaded inside a race earns what it proves some frames before the race's HUD draws, which is why it waits that second. One that the menu or a race cuts comes back whole, without its sound. In a Power & Speed test the page after the run still counts as a race, because the game drives the car behind it: the notice comes when the player leaves the test (#379).
 - The sound is two soft bell notes made by `runner/chime.cpp`, no recording. It is mixed into the game's own stream, so it follows the Volume row.
 - With the switch off, what is earned counts as shown: turning it on again brings no old notices.
 - The badges are `badges/earned/*.svg`, compiled into `gt4-run` and drawn by `runner/badges.cpp`; the grey ones are the same paths in two flat greys.

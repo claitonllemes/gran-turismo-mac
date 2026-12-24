@@ -177,16 +177,13 @@ end
         }
     }
 
-    /// An id of a newer build and the second phase never count.
+    /// An id of a newer build never counts.
     #[test]
     fn counts_only_the_list_the_player_sees() {
-        let list = List::parse(&format!("{PART}earned last-to-first 2027-01-02 shown\n"));
-        assert_eq!(list.count(CATALOGUE.released()), 3);
+        let list = List::parse(&format!("{PART}earned of-a-newer-build 2027-01-02 shown\n"));
+        assert_eq!(list.count(&CATALOGUE.achievements), 3);
         let levels = [(Level::Bronze, 1), (Level::Gold, 1), (Level::Legendary, 1)];
-        assert_eq!(
-            list.levels(CATALOGUE.released().collect::<Vec<_>>()),
-            levels
-        );
+        assert_eq!(list.levels(&CATALOGUE.achievements), levels);
     }
 
     #[test]
@@ -206,7 +203,7 @@ end
         let root = std::env::temp_dir().join(format!("gt4-earned-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let _ = std::fs::remove_file(root.join(FILE));
-        assert_eq!(List::read(&root).count(CATALOGUE.released()), 0);
+        assert_eq!(List::read(&root).count(&CATALOGUE.achievements), 0);
         let write = |text: &str| std::fs::write(root.join(FILE), text).unwrap();
         write("gt4-achievements 1\nearned gold-license 2026-12-23 new editor\nend\n");
         assert!(

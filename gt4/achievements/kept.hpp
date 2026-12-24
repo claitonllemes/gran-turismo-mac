@@ -58,8 +58,8 @@ struct News {
 };
 
 // Compares the career in memory with the list: adds what is earned, clears the tags of what was done in the game, keeps the progress, and writes the file if
-// any of it changed. Needs a resolved evaluator. `race` as in Evaluator::progress.
-std::vector<News> update(Kept &kept, Evaluator &evaluator, const Race *race, std::string_view date);
+// any of it changed. Needs a resolved evaluator.
+std::vector<News> update(Kept &kept, Evaluator &evaluator, const Moment &now, std::string_view date);
 
 std::string today();
 

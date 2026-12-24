@@ -1,13 +1,14 @@
 // Achievements (#390): when the game writes something into the career, the catalogue's conditions are read again, and what is earned goes to the list in the
-// GT4 folder (#376, kept.hpp). Nothing runs per frame, and nothing is written into the career or the save.
+// GT4 folder (#376, kept.hpp). Nothing is written into the career or the save, and only 0x003F6A20 runs per frame, inside a test.
 //
 //   0x0042F0E0  the diary's append, entry        a won race: the car's power and the parts it came with (below)
 //   0x0042F17C  the diary's append, all written  every event of GT Mode: evaluate; a race waits for the next one
 //   0x0010FBB8  after a race, the car's condition is copied: s2 and s3 point to the meters driven in A-spec and in B-spec. Evaluate with the race
 //   0x001103E0  the player leaves an event, the distance is in the totals: evaluate
+//   0x003F6A20  a step of a Power & Speed test, for its car: the time from a standstill to 100 km/h (sprint.hpp)
 //   0x0043AC14  a save is loaded (s0 = the career it went into): evaluate, what is earned comes from the career already played
 //
-// Arcade reaches only the last but one, where it adds nothing. A save state goes through none of them: the runtime says when one was loaded, and its career is
+// Arcade reaches only 0x001103E0, where it adds nothing. A save state goes through none of them: the runtime says when one was loaded, and its career is
 // one already played, looked at before the next event so that the two are told apart.
 //
 // The power and the parts. The garage keeps a car's power, but refreshes it only when the player gets in or out of it, and the parts of a car count those it
@@ -22,6 +23,7 @@
 
 #include "gt4/achievements/evaluate.hpp"
 #include "gt4/achievements/notices.hpp"
+#include "gt4/achievements/sprint.hpp"
 #include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
@@ -29,6 +31,7 @@
 #include "ps2/system.hpp"
 
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <mutex>
 #include <string>
@@ -41,6 +44,13 @@ using namespace achievements;
 
 constexpr std::uint32_t kAppend = 0x0042F0E0, kEmptyRecord = 0x0043DC20, kFactoryCar = 0x00440EC8, kPower = 0x00434FD0;
 constexpr std::uint8_t kRaceDay = 3;
+
+// A race's object: its cars (count, then at + 8 their pointers, the player's first), what the game's own kind of race knows, the A-spec points of the win.
+constexpr std::uint32_t kCars = 0x60, kKind = 0x84, kPoints = 0x96C;
+constexpr std::uint32_t kGrid = 0x3444;   // of a car: its place on the grid, from 0
+constexpr std::uint32_t kMode = 0xCC8;    // of the kind of race: 0 the player drives, 2 a replay of a test, 4 the page before it
+constexpr std::uint32_t kClock = 0xF898;  // of a test's conductor: since the start, 3,000 a second
+constexpr std::uint32_t kSpeed = 0x6D0;   // of a car being driven: meters per second, what the speedometer shows
 
 // The frame on the PS2 stack: what the append was called with, the garage place, the record.
 constexpr std::uint32_t kMagic = 0x43484341; // "ACHC"
@@ -57,6 +67,8 @@ struct State {
     bool series_driven = true;     // every race of the championship so far was in A-spec
     float ps = 0;                  // asked for the race whose day is about to be written
     bool stock = false;
+    SprintTimer sprint;
+    const Achievement *acceleration = nullptr; // the one with that condition
 
     State() : evaluator({}), kept(ps2::g_options.achievements_path) {
         std::string error;
@@ -64,6 +76,8 @@ struct State {
         ready = error.empty();
         if (!ready) std::fprintf(stderr, "[achievements] the catalogue: %s\n", error.c_str());
         evaluator = Evaluator(std::move(c));
+        for (const Achievement &a : evaluator.catalogue().achievements)
+            if (a.when.kind == Kind::Acceleration) acceleration = &a;
     }
 };
 
@@ -85,12 +99,12 @@ bool resolved(State &s) {
 }
 
 // `played_before`: the career was already played when it came into memory, so what it earns gets one summary notice, not one each (#377).
-void evaluate(const Race *race, bool played_before) {
+void evaluate(const Moment &now, bool played_before) {
     State &s = state();
     if (!career_in_memory() || !resolved(s)) return;
     if (played_before) s.evaluator.set_edits(load_edits(ps2::g_options.save_edits_path));
     const std::lock_guard lock(s.list);
-    const std::vector<News> news = update(s.kept, s.evaluator, race, today());
+    const std::vector<News> news = update(s.kept, s.evaluator, now, today());
     s.notices.add(s.evaluator.catalogue(), s.kept, news, played_before);
     g_waiting.store(s.notices.waiting());
     for (const News &n : news)
@@ -100,7 +114,8 @@ void evaluate(const Race *race, bool played_before) {
 
 void state_loaded() {
     state().race_waits = false;
-    evaluate(nullptr, true);
+    state().sprint.forget();
+    evaluate({}, true);
 }
 
 [[maybe_unused]] const bool g_registered = (ps2::set_state_loaded(&state_loaded), true);
@@ -133,7 +148,6 @@ std::vector<Entry> achievements::list() {
     const std::lock_guard lock(s.list);
     std::vector<Entry> out;
     for (const Achievement &a : s.evaluator.catalogue().achievements) {
-        if (a.phase != 1) continue;
         const Earned *e = s.kept.find(a.id);
         out.push_back({.achievement = &a, .earned = e != nullptr, .editor = e && e->editor, .date = e ? e->date : "", .progress = e ? 0 : s.kept.progress(a.id)});
     }
@@ -191,7 +205,7 @@ bool achievements_day(ps2::Cpu &c) {
         s.race_waits = true;
         return false;
     }
-    evaluate(nullptr, false);
+    evaluate({}, false);
     return false;
 }
 
@@ -204,12 +218,29 @@ bool achievements_race(ps2::Cpu &c) {
     if (resolved(s) && s.evaluator.series_race(s.race.id) <= 1) s.series_driven = true;
     s.series_driven &= s.race.player;
     s.race.series_player = s.series_driven;
-    evaluate(&s.race, false);
+    const std::uint32_t race = c.r[17].w[0], cars = ps2::ld32(race + kCars);
+    s.race.cars = ps2::ld32(cars);
+    s.race.start = ps2::ld32(ps2::ld32(ps2::ld32(cars + 8)) + kGrid);
+    s.race.points = ps2::ld8(race + kPoints);
+    evaluate({.race = &s.race}, false);
+    return false;
+}
+
+bool achievements_sprint(ps2::Cpu &c) {
+    State &s = state();
+    if (!s.acceleration) return false;
+    const std::uint32_t conductor = c.r[4].w[0], car = c.r[5].w[0];
+    const float to_kmh = *s.acceleration->when.to_kmh;
+    const auto seconds = s.sprint.step(static_cast<float>(ps2::ld32(conductor + kClock)) / 3000.0f, std::bit_cast<float>(ps2::ld32(car + kSpeed)), to_kmh / 3.6f);
+    if (!seconds || ps2::ld32(ps2::ld32(ps2::ld32(conductor) + kKind) + kMode) != 0) return false;
+    const Sprint sprint{.kmh = to_kmh, .seconds = *seconds};
+    // Only one fast enough is worth a look at the whole list, in the middle of a run.
+    if (resolved(s) && s.evaluator.earned(*s.acceleration, {.sprint = &sprint})) evaluate({.sprint = &sprint}, false);
     return false;
 }
 
 bool achievements_distance(ps2::Cpu &) {
-    evaluate(nullptr, false);
+    evaluate({}, false);
     return false;
 }
 
@@ -217,7 +248,7 @@ bool achievements_loaded(ps2::Cpu &c) {
     // A trade loads the other card's career into a temporary object.
     if (c.r[16].w[0] != ps2::ld32(kCareer)) return false;
     state().race_waits = false;
-    evaluate(nullptr, true);
+    evaluate({}, true);
     return false;
 }
 

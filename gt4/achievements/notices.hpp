@@ -44,8 +44,8 @@ struct Entry {
     std::uint32_t progress = 0; // towards the target, in the career last played, while it is not earned
 };
 
-// For the window, from any thread (hooks.cpp). A notice counts as shown as soon as it is taken: take it only when there is room for it. The list is the first
-// phase's, in the catalogue's order.
+// For the window, from any thread (hooks.cpp). A notice counts as shown as soon as it is taken: take it only when there is room for it. The list is in the
+// catalogue's order.
 bool notice_waits(); // one atomic read
 std::optional<Notice> next_notice();
 std::vector<Entry> list();
