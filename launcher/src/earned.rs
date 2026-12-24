@@ -13,7 +13,7 @@ use crate::achievements::Achievement;
 /// The file's name.
 pub const FILE: &str = "achievements.txt";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
     pub year: u32,
     pub month: u32,

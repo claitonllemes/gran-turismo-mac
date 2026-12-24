@@ -1,6 +1,6 @@
 //! The studio photographs behind the screens, embedded in the binary: Home cross-fades between
 //! the front and the rear three-quarter views, Settings shows the rear in its header, whatever
-//! the section.
+//! the section. Achievements shows it larger.
 //!
 //! The Gran Turismo series logo (`gt-logo.svg`, from Wikimedia Commons: public domain as a
 //! text logo, trademark of Polyphony Digital and Sony Interactive Entertainment) heads Home and
@@ -29,7 +29,7 @@ use gpui::{Image, ImageFormat};
 pub enum Photo {
     /// Front three-quarter view, for Home.
     Front,
-    /// Rear three-quarter view, for Home and the Settings header.
+    /// Rear three-quarter view, for Home, the Settings header and Achievements.
     Rear,
 }
 
@@ -300,27 +300,32 @@ const BADGES: &[(&str, [&str; 2])] = badges! {
 
 /// The size a badge's file gives itself.
 const BADGE_FILE: &str = r#"width="256" height="256" viewBox="0 0 256 256">"#;
-/// The size it is drawn at here. GPUI decodes an SVG at twice its size: 1 MB each at 256, 43 on the page. 96 is still
-/// sharp at the 88 points of the largest one on a card.
-const BADGE_DRAWN: &str = r#"width="96" height="96" viewBox="0 0 256 256">"#;
+/// The sizes it is drawn at here, in the list and on the stage. GPUI decodes an SVG at twice its size, so the 43 of the
+/// list stay small (50 KB each at 56), and a stage one (1.3 MB at 288) is decoded only when it is chosen.
+const BADGE_DRAWN: [u32; 2] = [56, 288];
 /// Behind a gray badge, white too faint to see (1/255): without it the clear pixels around the badge are black, and
 /// scaling mixes them into a dark fringe.
 const BADGE_CLEAR: &str = r##"<rect width="256" height="256" fill="#fff" fill-opacity="0.004"/>"##;
 
-/// An achievement's badge, earned or not.
-pub fn badge(id: &str, earned: bool) -> Arc<Image> {
-    static IMAGES: OnceLock<HashMap<&str, [Arc<Image>; 2]>> = OnceLock::new();
+/// An achievement's badge, earned or not, for a row of the list or `large`, for the stage.
+pub fn badge(id: &str, earned: bool, large: bool) -> Arc<Image> {
+    static IMAGES: OnceLock<HashMap<&str, [[Arc<Image>; 2]; 2]>> = OnceLock::new();
     let images = IMAGES.get_or_init(|| {
-        let image = |svg: &str, behind: &str| {
-            let svg = svg.replacen(BADGE_FILE, &format!("{BADGE_DRAWN}{behind}"), 1);
+        let image = |svg: &str, behind: &str, size: u32| {
+            let head = format!(r#"width="{size}" height="{size}" viewBox="0 0 256 256">{behind}"#);
+            let svg = svg.replacen(BADGE_FILE, &head, 1);
             Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
         };
         BADGES
             .iter()
-            .map(|(id, [earned, gray])| (*id, [image(earned, ""), image(gray, BADGE_CLEAR)]))
+            .map(|(id, [earned, gray])| {
+                let sizes = BADGE_DRAWN
+                    .map(|size| [image(earned, "", size), image(gray, BADGE_CLEAR, size)]);
+                (*id, sizes)
+            })
             .collect()
     });
-    images[id][usize::from(!earned)].clone()
+    images[id][usize::from(large)][usize::from(!earned)].clone()
 }
 
 /// The memory card drawn for the Memory card section (`assets/memory-card.svg`, an original
@@ -343,7 +348,10 @@ mod tests {
     #[test]
     fn every_achievement_on_the_page_has_its_badge() {
         for a in &crate::achievements::CATALOGUE.achievements {
-            assert_ne!(badge(a.id, true).id(), badge(a.id, false).id(), "{}", a.id);
+            for large in [false, true] {
+                let [earned, gray] = [true, false].map(|earned| badge(a.id, earned, large).id());
+                assert_ne!(earned, gray, "{}", a.id);
+            }
         }
         for (id, files) in BADGES {
             for svg in files {

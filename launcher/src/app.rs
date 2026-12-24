@@ -846,28 +846,19 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match self.screen {
-            Screen::Home => Vec::new(),
-            Screen::Achievements => screens::achievements::render(self, p, cx),
+            Screen::Home | Screen::Achievements => Vec::new(),
             Screen::Settings => screens::settings::render(self, p, window, cx),
         }
     }
 
-    /// The secondary screens' header: the achievements' total, or the open section of Settings
-    /// (the screen's name is in the breadcrumb above it), under the toolbar, and the rear photo on
-    /// the right, which fades into the same grey as the window.
+    /// Settings' header: the open section (the screen's name is in the breadcrumb above it), under
+    /// the toolbar, and the rear photo on the right, which fades into the same grey as the window.
     fn header(&self, p: &Palette) -> gpui::Div {
-        let (height, text) = if self.screen == Screen::Achievements {
-            (
-                screens::achievements::HEADER_H,
-                screens::achievements::summary(self, p),
-            )
-        } else {
-            let title = div()
-                .text_size(px(34.))
-                .font_weight(FontWeight::LIGHT)
-                .child(self.settings_tab.label());
-            (HEADER_H, title)
-        };
+        let height = HEADER_H;
+        let text = div()
+            .text_size(px(34.))
+            .font_weight(FontWeight::LIGHT)
+            .child(self.settings_tab.label());
         // The photo is drawn taller than the header and cropped, so the car fills it: the
         // studio floor above and below the car is empty.
         let photo_h = height * 1.6;
@@ -981,8 +972,22 @@ impl Render for Launcher {
                 .children(details)
                 .child(drag);
         }
-        let settings = self.screen == Screen::Settings;
-        if settings && screens::settings::sidebar_moving(self) {
+        // Over the drag strip, so its button takes clicks; the installation's details cover it.
+        let fullscreen = window.is_fullscreen();
+        if self.screen == Screen::Achievements {
+            let toolbar = if details.is_some() {
+                Vec::new()
+            } else {
+                screens::achievements::toolbar(&p, fullscreen, cx)
+            };
+            return root
+                .relative()
+                .child(screens::achievements::page(self, &p, banners, window, cx))
+                .children(details)
+                .child(drag)
+                .children(toolbar);
+        }
+        if screens::settings::sidebar_moving(self) {
             window.request_animation_frame();
         }
         let any_banner = !banners.is_empty();
@@ -993,11 +998,7 @@ impl Render for Launcher {
             .enumerate()
             .map(|(i, panel)| ui::any(pad::reveal(format!("panel-{i}"), panel, cx)))
             .collect();
-        let screen_scroll = if settings {
-            self.screen_scroll.clone()
-        } else {
-            self.achievements.scroll.clone()
-        };
+        let screen_scroll = self.screen_scroll.clone();
         let scroll = screen_scroll.clone();
         let follow = canvas(
             move |_, window, _| pad::follow(&scroll, window),
@@ -1043,21 +1044,15 @@ impl Render for Launcher {
                             .child(follow),
                     ),
             );
-        // Over the drag strip, so its button takes clicks; the installation's details cover it.
-        let fullscreen = window.is_fullscreen();
         let toolbar = if details.is_some() {
             Vec::new()
-        } else if settings {
-            screens::settings::toolbar(self, &p, fullscreen, cx)
         } else {
-            screens::achievements::toolbar(&p, fullscreen, cx)
+            screens::settings::toolbar(self, &p, fullscreen, cx)
         };
         root.relative()
             .flex()
             .flex_row()
-            .when(settings, |root| {
-                root.child(screens::settings::sidebar(self, &p, cx))
-            })
+            .child(screens::settings::sidebar(self, &p, cx))
             .child(main)
             .children(details)
             .child(drag)
@@ -1065,9 +1060,9 @@ impl Render for Launcher {
     }
 }
 
-/// The secondary screens' centred column, shared by the header text and the panels, so they
-/// start at the same left edge.
-pub fn content_column() -> gpui::Div {
+/// Settings' centred column, shared by the header text and the panels, so they start at the same
+/// left edge.
+fn content_column() -> gpui::Div {
     div()
         .flex()
         .flex_col()
