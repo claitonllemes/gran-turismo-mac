@@ -3,10 +3,13 @@
 
 #include "menu_draw.hpp"
 
+#include "badges.hpp"
+
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -283,6 +286,39 @@ void option(CGContextRef ctx, double u, const Row &row, bool selected, double x,
     }
 }
 
+// The notice of an achievement (#377): a white bar centred on `centre`, with the badge's curve at its ends.
+void earned_bar(CGContextRef ctx, double u, double centre, double y, const Earned &earned) {
+    const double h = 66 * u, side = 48 * u, inset = (h - side) / 2, gap = 14 * u;
+    const Text name(earned.name, kSemiBold, 20 * u, kInk), detail(earned.detail, kRegular, 13 * u, kMuted);
+    const double w = inset + side + gap + std::max(name.width(), detail.width()) + 26 * u, x = centre - w / 2;
+    CGPathRef shape = badges::bar(x, y, w, h);
+    fill(ctx, kPanel);
+    CGContextAddPath(ctx, shape);
+    CGContextFillPath(ctx);
+    CGPathRelease(shape);
+    badges::draw(ctx, earned.badge, true, x + inset, y + inset, side, false);
+    name.draw(ctx, x + inset + side + gap, y + h * 0.37);
+    detail.draw(ctx, x + inset + side + gap, y + h * 0.70);
+}
+
+// The badges' grid, inside the given space; the chosen one has a ring.
+void badge_grid(CGContextRef ctx, double u, const View &view, double x, double y, double w, double h) {
+    const int count = static_cast<int>(view.badges.size()), columns = badge_columns(count), rows = (count + columns - 1) / columns;
+    const double across = w / columns, down = h / rows, size = std::floor(std::min(across, down) - 9 * u), ring = 3.5 * u;
+    for (int i = 0; i < count; ++i) {
+        const double bx = std::round(x + (i % columns + 0.5) * across - size / 2), by = std::round(y + (i / columns + 0.5) * down - size / 2);
+        if (i == view.badge) {
+            CGPathRef around = badges::bar(bx - ring, by - ring, size + 2 * ring, size + 2 * ring);
+            CGContextSetRGBStrokeColor(ctx, kAccent.r, kAccent.g, kAccent.b, 1);
+            CGContextSetLineWidth(ctx, 2 * u);
+            CGContextAddPath(ctx, around);
+            CGContextStrokePath(ctx);
+            CGPathRelease(around);
+        }
+        badges::draw(ctx, view.badges[static_cast<std::size_t>(i)].id, view.badges[static_cast<std::size_t>(i)].earned, bx, by, size, true);
+    }
+}
+
 // The panel's measures, in units of a 600-line picture. The size is fixed, so switching sections does not move anything.
 constexpr double kPanelW = 820, kPanelH = 500, kPad = 14, kInset = 10, kSidebarW = 204, kFooterH = 46, kItemH = 38, kItemGap = 4, kRowH = 34, kCardHeader = 62, kHintH = 66;
 
@@ -320,10 +356,21 @@ void panel(CGContextRef ctx, const View &view, double width, double height, doub
     // The chosen section's options, straight on the grey backdrop like the launcher's screens.
     const double cx = sx + sw + 14 * u, cy = py + kPad * u, cw = px + pw - kPad * u - cx, ch = ph - kPad * u - kFooterH * u;
     if (view.section >= 0 && view.section < static_cast<int>(view.sections.size())) Text(view.sections[view.section], kSemiBold, 20 * u, kInk).draw(ctx, cx + 12 * u, cy + 26 * u);
+    if (!view.count.empty()) {
+        const Text count_text(view.count, kMedium, 15 * u, kMuted);
+        count_text.draw(ctx, cx + cw - 12 * u - count_text.width(), cy + 26 * u);
+    }
 
     // The rows, scrolled so the chosen one stays in view when a section holds more than the space.
     const double rows_top = cy + kCardHeader * u - 8 * u, rows_h = ch - (kCardHeader - 8) * u - kHintH * u - 6 * u;
     const int count = static_cast<int>(view.rows.size()), visible = std::max(1, static_cast<int>(rows_h / (kRowH * u)));
+    if (!view.badges.empty()) {
+        // On a white card: the badges not earned are nearly the backdrop's grey.
+        const double top = rows_top + count * kRowH * u + 6 * u, space = rows_top + rows_h - top;
+        round_rect(ctx, cx, top, cw, space, 14 * u, kPanel);
+        round_frame(ctx, cx, top, cw, space, 14 * u, std::max(1.0, u), kLine);
+        badge_grid(ctx, u, view, cx + 10 * u, top + 5 * u, cw - 20 * u, space - 10 * u);
+    }
     const int first = std::clamp(view.selected - visible + 1, 0, std::max(0, count - visible));
     for (int i = first; i < count && i < first + visible; ++i) option(ctx, u, view.rows[i], i == view.selected, cx, rows_top + (i - first) * kRowH * u, cw, kRowH * u - 2 * u);
     if (first > 0) chevron_up(ctx, cx + cw - 20 * u, cy + 26 * u, 9 * u, true, 1.6 * u, kMuted);
@@ -333,9 +380,18 @@ void panel(CGContextRef ctx, const View &view, double width, double height, doub
     const double hint_y = cy + ch - kHintH * u;
     fill(ctx, kLine);
     CGContextFillRect(ctx, CGRectMake(cx + 12 * u, hint_y, cw - 24 * u, std::max(1.0, u)));
+    double hint_line = hint_y + 26 * u;
+    if (!view.hint_title.empty()) {
+        const Text name(view.hint_title, kSemiBold, 15 * u, kInk), level(view.hint_level, kRegular, 13 * u, kMuted), side(view.hint_side, kRegular, 13 * u, kMuted);
+        const double middle = hint_y + 17 * u;
+        name.draw(ctx, cx + 12 * u, middle);
+        level.draw(ctx, cx + 12 * u + name.width() + 10 * u, middle);
+        side.draw(ctx, cx + cw - 12 * u - side.width(), middle);
+        hint_line = hint_y + 42 * u;
+    }
     const std::vector<CTLineRef> lines = wrap(view.hint, kRegular, 13 * u, kMuted, cw - 24 * u, 2);
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        CGContextSetTextPosition(ctx, cx + 12 * u, hint_y + 26 * u + static_cast<double>(i) * 19 * u);
+        CGContextSetTextPosition(ctx, cx + 12 * u, hint_line + static_cast<double>(i) * 19 * u);
         CTLineDraw(lines[i], ctx);
         CFRelease(lines[i]);
     }
@@ -370,6 +426,12 @@ void notice_card(CGContextRef ctx, const View &view, double width, double height
 
 }
 
+int badge_columns(int count) {
+    int columns = 9;
+    while (columns * 5 < count) ++columns;
+    return columns;
+}
+
 void render(const View &view, int width, int height, std::uint32_t *rgba) {
     std::memset(rgba, 0, static_cast<std::size_t>(width) * height * 4);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -385,22 +447,26 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     CGContextSetShouldSmoothFonts(ctx, false);
 
     const double u = height / 600.0;
+    int top = 0;  // the first row that may hold something: a message over the running game draws only the bottom of the picture
     if (view.notice) {
         // Opaque black behind the card, so the picture is the same wherever it is drawn.
         fill(ctx, hex(0x000000));
         CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
         notice_card(ctx, view, width, height, u);
     } else if (view.panel) panel(ctx, view, width, height, u);
-    else if (!view.toast.empty()) {
+    else if (!view.toast.empty() || !view.earned.badge.empty()) {
         const double h = 40 * u;
+        top = std::max(0, static_cast<int>(height - 130 * u));
         CGContextSaveGState(ctx);
+        CGContextClipToRect(ctx, CGRectMake(0, top, width, height - top));
         const CGFloat shadow[4] = {0, 0, 0, 0.3};
         CGColorSpaceRef shadow_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGColorRef shadow_color = CGColorCreate(shadow_space, shadow);
         CGContextSetShadowWithColor(ctx, CGSizeMake(0, -4 * u), 18 * u, shadow_color);
         // One layer, so the shadow falls from the whole banner and not from each piece of it.
         CGContextBeginTransparencyLayer(ctx, nullptr);
-        note(ctx, u, width / 2.0, height - 32 * u - h, h, view.toast, view.tone, 15 * u);
+        if (!view.toast.empty()) note(ctx, u, width / 2.0, height - 32 * u - h, h, view.toast, view.tone, 15 * u);
+        else earned_bar(ctx, u, width / 2.0, height - 98 * u, view.earned);
         CGContextEndTransparencyLayer(ctx);
         CGContextRestoreGState(ctx);
         CGColorRelease(shadow_color);
@@ -409,8 +475,8 @@ void render(const View &view, int width, int height, std::uint32_t *rgba) {
     CGContextRelease(ctx);
 
     // CoreGraphics leaves premultiplied colour; the overlay mixes straight colour over the game.
-    auto *bytes = reinterpret_cast<std::uint8_t *>(rgba);
-    for (std::size_t i = 0, n = static_cast<std::size_t>(width) * height; i < n; ++i, bytes += 4) {
+    auto *bytes = reinterpret_cast<std::uint8_t *>(rgba) + static_cast<std::size_t>(width) * top * 4;
+    for (std::size_t i = 0, n = static_cast<std::size_t>(width) * (height - top); i < n; ++i, bytes += 4) {
         const unsigned a = bytes[3];
         if (a == 0 || a == 255) continue;
         for (int c = 0; c < 3; ++c) bytes[c] = static_cast<std::uint8_t>(std::min(255u, (bytes[c] * 255u + a / 2) / a));

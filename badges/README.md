@@ -12,7 +12,8 @@ Drawn: the 41 of the first release (13 bronze, 18 silver, 7 gold, 3 Legendary). 
 
 SVG is the only format, on purpose: it is sharp at any size. The launcher reads SVG as it is, like its icons and the logo. The game's
 menu draws with CoreGraphics, which has no SVG reader, but these files are only paths (`M`, `L`, `C`, `z`), one clip and one linear
-gradient: a few lines turn them into a `CGPath`. The gradient has two stops and runs down, except on the Legendary ones: 16 stops, some
+gradient: `runner/badges.cpp` turns them into a `CGPath` and reads nothing else, so keep the files to that. Only `earned/` is compiled into
+the game; it draws a badge not earned as the same paths in `make.py`'s two greys. The gradient has two stops and runs down, except on the Legendary ones: 16 stops, some
 at the same offset (a hard edge), from the top left to the bottom right.
 
 ## Style
@@ -38,4 +39,5 @@ The cars are invented.
 
 1. Model the object as a function in the header of its level, with the helpers of `shapes.hpp`.
 2. Add its row to `looks.hpp`: framing and light.
+   The game picks a new file in `earned/` up by itself; the launcher has a list of its own, `BADGES` in `launcher/src/art.rs`.
 3. A new level also needs its two colors in `METAL`, in `make.py`.

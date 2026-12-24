@@ -161,7 +161,7 @@ Catalogue parse(std::string_view text, std::string &error) {
     for (const Block &b : blocks) {
         if (b.name.starts_with(kSet)) continue;
         const Text level = b.get("level");
-        Achievement a{b.name, Level::Bronze, b.get("en"), b.get("pt"), {}, 1, 1};
+        Achievement a{b.name, Level::Bronze, b.get("en"), b.get("pt"), b.get("en.how"), b.get("pt.how"), {}, 1, 1};
         if (level == "silver") a.level = Level::Silver;
         else if (level == "gold") a.level = Level::Gold;
         else if (level == "legendary") a.level = Level::Legendary;

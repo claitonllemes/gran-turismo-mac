@@ -21,14 +21,16 @@
 // its own a0, a1, ra and sp. What it has to remember is in the frame, not here: a thread switch or a save state in between is as harmless as in any other call.
 
 #include "gt4/achievements/evaluate.hpp"
-#include "gt4/achievements/kept.hpp"
+#include "gt4/achievements/notices.hpp"
 #include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
 
+#include <atomic>
 #include <cstdio>
+#include <mutex>
 #include <string>
 
 namespace gt4 {
@@ -46,7 +48,9 @@ constexpr std::uint32_t kStep = 4, kSelf = 8, kA0 = 12, kA1 = 16, kRa = 20, kPla
 
 struct State {
     Evaluator evaluator;
+    std::mutex list; // held for `kept` and `notices`, which the window reads too (#377); the rest is the emulation thread's
     Kept kept;
+    Notices notices;
     bool ready = false; // the catalogue was read
     Race race;
     bool race_waits = false;       // its day is in the diary, its end is not reached yet
@@ -68,6 +72,8 @@ State &state() {
     return s;
 }
 
+std::atomic<std::size_t> g_waiting{0}; // notices, so that the window asks for none without the lock
+
 bool resolved(State &s) {
     if (!s.ready) return false;
     if (!s.evaluator.resolve()) return false;
@@ -83,7 +89,11 @@ void evaluate(const Race *race, bool played_before) {
     State &s = state();
     if (!career_in_memory() || !resolved(s)) return;
     if (played_before) s.evaluator.set_edits(load_edits(ps2::g_options.save_edits_path));
-    for (const News &n : update(s.kept, s.evaluator, race, today()))
+    const std::lock_guard lock(s.list);
+    const std::vector<News> news = update(s.kept, s.evaluator, race, today());
+    s.notices.add(s.evaluator.catalogue(), s.kept, news, played_before);
+    g_waiting.store(s.notices.waiting());
+    for (const News &n : news)
         std::fprintf(stderr, "[achievements] %s %.*s%s%s\n", n.cleared ? "done in the game" : "earned", static_cast<int>(n.id.size()), n.id.data(), n.editor ? " (editor)" : "",
                      played_before ? " (career)" : "");
 }
@@ -105,6 +115,29 @@ bool ask(ps2::Cpu &c, std::uint32_t frame, std::uint32_t step, std::uint32_t fun
     return true;
 }
 
+}
+
+bool achievements::notice_waits() { return g_waiting.load() != 0; }
+
+std::optional<Notice> achievements::next_notice() {
+    if (!notice_waits()) return std::nullopt;
+    State &s = state();
+    const std::lock_guard lock(s.list);
+    std::optional<Notice> n = s.notices.next(s.kept);
+    g_waiting.store(s.notices.waiting());
+    return n;
+}
+
+std::vector<Entry> achievements::list() {
+    State &s = state();
+    const std::lock_guard lock(s.list);
+    std::vector<Entry> out;
+    for (const Achievement &a : s.evaluator.catalogue().achievements) {
+        if (a.phase != 1) continue;
+        const Earned *e = s.kept.find(a.id);
+        out.push_back({.achievement = &a, .earned = e != nullptr, .editor = e && e->editor, .date = e ? e->date : "", .progress = e ? 0 : s.kept.progress(a.id)});
+    }
+    return out;
 }
 
 bool achievements_diary(ps2::Cpu &c) {

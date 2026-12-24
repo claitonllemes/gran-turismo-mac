@@ -49,7 +49,7 @@ cargo test --manifest-path prep/Cargo.toml
 cargo test --manifest-path launcher/Cargo.toml
 ```
 
-`build/achievements-check` tests the achievements' conditions (#390) and the file of what was earned (#376).
+`build/achievements-check` tests the achievements' conditions (#390), the file of what was earned (#376) and which notices wait (#377).
 
 `tools/build test` runs both and prints only the totals and any failure; `tools/build cpp` does the same for the CMake
 build (see [`tools/README.md`](../tools/README.md)).

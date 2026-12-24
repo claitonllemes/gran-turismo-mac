@@ -55,7 +55,8 @@ struct Condition {
 struct Achievement {
     std::string_view id;
     Level level;
-    std::string_view en, pt;
+    std::string_view en, pt;         // the name
+    std::string_view en_how, pt_how; // how to earn it
     Condition when;
     std::uint32_t target; // 1 for a fact
     std::uint32_t phase;

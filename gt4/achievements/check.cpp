@@ -1,4 +1,4 @@
-// achievements-check: the achievements' conditions on a made-up career, or on a real one (#390), and the file of what was earned (#376).
+// achievements-check: the achievements' conditions on a made-up career, or on a real one (#390), the file of what was earned (#376) and its notices (#377).
 //
 //   achievements-check                 every kind of condition: not met, just met, already met; exit 1 at the first failure
 //   achievements-check <save state> [save-edits.txt]
@@ -9,7 +9,7 @@
 
 #include "gt4/achievements/disc_tables.hpp"
 #include "gt4/achievements/evaluate.hpp"
-#include "gt4/achievements/kept.hpp"
+#include "gt4/achievements/notices.hpp"
 
 #include "ps2/memory.hpp"
 
@@ -218,6 +218,101 @@ std::string text_of(const std::string &path) {
 
 void write(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary) << text; }
 
+// Which notices wait (#377), from an empty folder and back to one.
+void check_notices(Evaluator &evaluator, const std::vector<std::string> &tests, const std::string &path) {
+    const Catalogue &c = evaluator.catalogue();
+    const auto happens = [&](Kept &kept, Notices &notices, bool career) { notices.add(c, kept, update(kept, evaluator, nullptr, "2026-12-23"), career); };
+    const auto text = [](const std::optional<Notice> &n) {
+        std::string out = !n ? "none" : n->career ? "career:" : "";
+        if (n)
+            for (const Achievement *a : n->of) out += (a == n->of.front() ? "" : "+") + std::string(a->id);
+        return out + (n && n->editor ? " editor" : "");
+    };
+    const auto next = [&](Kept &kept, Notices &notices, const std::string &expected, const char *when) {
+        const std::string got = text(notices.next(kept));
+        check(got == expected, std::string("notice ") + when + ": " + got + " instead of " + expected);
+    };
+    const auto again = [&] { std::filesystem::remove(path), fresh(); };
+
+    // One, and the medals' ladder beside something else: the ladder is one notice, the last.
+    again();
+    {
+        Kept kept(path);
+        Notices notices;
+        happens(kept, notices, false);
+        next(kept, notices, "none", "with nothing earned");
+        add_day(1, 0, 2, car_id["civic_97"]);
+        happens(kept, notices, false);
+        check(!kept.find("first-keys")->shown, "waiting is not shown yet");
+        next(kept, notices, "first-keys", "for one");
+        check(kept.find("first-keys")->shown && text_of(path).find("first-keys 2026-12-23 shown") != std::string::npos, "taken is shown, in the file");
+        next(kept, notices, "none", "twice");
+        for (const std::string &test : tests) set_unit(test, 1, 9);
+        set_unit("pr_gtworld_1000", 2, 0);
+        happens(kept, notices, false);
+        check(notices.waiting() == 2, "several wait");
+        next(kept, notices, "world-champion", "for the first of several");
+        next(kept, notices, "gold-license+silver-license+bronze-license", "for the three licenses");
+        happens(kept, notices, false), happens(kept, notices, true);
+        next(kept, notices, "none", "for a state or another card with the same");
+    }
+    // A step of the ladder at a time.
+    again();
+    for (const std::string &test : tests) set_unit(test, 1, 11);
+    {
+        Kept kept(path);
+        Notices notices;
+        happens(kept, notices, false);
+        next(kept, notices, "bronze-license", "for bronze alone");
+        for (const std::string &test : tests) set_unit(test, 1, 9);
+        happens(kept, notices, false);
+        next(kept, notices, "gold-license+silver-license", "for the rest of the ladder");
+    }
+    // A career already played: one summary, that a second load before it shows makes longer. The game closes before the notice of what comes next.
+    again();
+    add_day(1, 0, 2, car_id["civic_97"]);
+    {
+        Kept kept(path);
+        Notices notices;
+        happens(kept, notices, true);
+        for (const std::string &test : tests) set_unit(test, 1, 10);
+        happens(kept, notices, true);
+        check(notices.waiting() == 1, "one summary for two loads");
+        next(kept, notices, "career:silver-license+first-keys+bronze-license", "for a career, the highest level first");
+        set_unit("pr_gtworld_1000", 2, 0);
+        happens(kept, notices, false);
+        check(notices.waiting() == 1, "an event after it has its own");
+    }
+    // The next session finds it with no notice shown: a summary, before what the first event earns.
+    for (const std::string &test : tests) set_unit(test, 1, 9);
+    {
+        Kept kept(path);
+        Notices notices;
+        happens(kept, notices, false);
+        next(kept, notices, "career:world-champion", "left from another session");
+        next(kept, notices, "gold-license", "for the event itself");
+        next(kept, notices, "none", "after both");
+    }
+    // The editor's tag is in the notice; losing it gives none.
+    again();
+    ps2::st32(kObject + 0x13DFC, 0xE00451B0);
+    set_unit("pr_gtworld_1000", 2, 0);
+    evaluator.set_edits({{0xE00451B0, unit.at("pr_gtworld_1000"), 15, 0}});
+    {
+        Kept kept(path);
+        Notices notices;
+        happens(kept, notices, true);
+        next(kept, notices, "career:world-champion editor", "from the save editor");
+        add_day(3, 2, 0, 1000 + unit.at("pr_gtworld_1010"));
+        happens(kept, notices, false);
+        check(!kept.find("world-champion")->editor, "the tag is gone");
+        next(kept, notices, "none", "for a tag that goes");
+    }
+    evaluator.set_edits({});
+    again();
+    for (const std::string &test : tests) set_unit(test, 1, 9);
+}
+
 // The file of what was earned (#376), in a folder of its own.
 void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     namespace fs = std::filesystem;
@@ -276,6 +371,8 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         check(look(kept, "2026-12-23").size() == 3, "all gold earns the three licenses at once");
         check(text_of(path) == file("earned bronze-license 2026-12-23 new\nearned silver-license 2026-12-23 new\nearned gold-license 2026-12-23 new\n"), "in the file");
     }
+
+    check_notices(evaluator, tests, path);
 
     // The Editor tag: B-1 to B-3 had silver, nothing and nothing before the editor made them gold.
     start();

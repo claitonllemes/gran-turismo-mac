@@ -24,6 +24,8 @@ struct Options {
     bool arcade_courses = false;
     // Skip the intro (#277): kept as "skipintro 1" when on. Only the launcher sets it; the game reads it at start.
     bool skip_intro = false;
+    // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.
+    bool achievement_notices = true;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.

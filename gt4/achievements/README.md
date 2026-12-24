@@ -12,6 +12,8 @@ launcher to show it (`launcher/src/achievements.rs`, whose tests check the whole
   every kind on a made-up career; with a save state as its argument it prints the progress of the career in it.
 - **What was earned (#376)** is kept by `kept.cpp` in a file of its own, and `edits.cpp` reads what the launcher's save
   editor changed: see "The list of what was earned" below.
+- **The notices (#377):** `notices.cpp` says which ones wait and which go together, and gives the runner's window the next one and the list
+  (`next_notice()`, `list()`). The window draws them: `runner/achievements.cpp`, `docs/in-game-menu.md`.
 
 ## Rules
 
@@ -173,6 +175,17 @@ days e00451b0 10 400
   player's decisions). What was edited before this record existed, or by another program, is not known either.
 - **Limits:** the diary keeps 2,922 days, and the editor's own Days takes the latest ones out when it goes back. A test
   redone on a day that is gone counts as the editor's again, until it is done once more.
+
+## The notices
+
+- **One moment, one notice for each** achievement it earned, in the catalogue's order. The license medals are a ladder: what they earn at once is one
+  notice, the last, with the highest one's badge and name and the others' levels beside its own.
+- **A career already played** gives one summary, with the badge of the highest level. A second load before it shows makes it longer. What an earlier
+  session left `new` (the game closed first, or ran without a window) goes into a summary at the first evaluation.
+- **`shown`** is written when the window takes the notice, not when it is earned, so a notice nobody saw is not lost. With the notices off the
+  window takes them at once and shows none.
+- A cleared Editor tag gives no notice; an achievement with the tag has it in the notice.
+- A new kind of moment (#379) needs nothing here: what `update()` returns gets its notice, after the race.
 
 ## Sources
 

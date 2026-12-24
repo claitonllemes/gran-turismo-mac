@@ -4,6 +4,8 @@
 
 #include "menu.hpp"
 
+#include "achievements.hpp"
+
 #include "menu_draw.hpp"
 
 #include "ps2/color_lut.hpp"
@@ -35,7 +37,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // The sidebar's sections, in order (#207). A new option goes into the table below, under one of them.
-enum Section { kHome, kDisplay, kSound, kDriving, kController, kSections };
+enum Section { kHome, kDisplay, kSound, kDriving, kController, kAchievements, kSections };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -44,6 +46,7 @@ Config g_config;
 Actions g_actions;
 std::atomic<bool> g_open{false};
 int g_section = kHome, g_row = 0;  // g_row counts within the section
+int g_badge = -1;                 // the chosen badge of the achievements' grid, -1 while a row is chosen
 int g_slot = 0, g_volume = 100, g_steering = 0;
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
@@ -196,9 +199,11 @@ void close() {
 void open() {
     g_section = kHome;
     g_row = 0;  // Resume
+    g_badge = -1;
     g_toast.clear();
     g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
     list_luts();
+    achievements::read_list();
     g_open.store(true);
     render();
 }
@@ -496,6 +501,17 @@ const Option kOptions[] = {
                                                  : t("Nenhum controle com botão central conectado.", "No controller with a Home button connected."));
      },
      .control_now = [] { return g_home_button == 1 ? draw::Control::accent : draw::Control::text; }},
+
+    // Achievements (#377): this row, then the grid of badges, which is not made of options (render, move_badge).
+    {.section = kAchievements, .label_pt = "Avisos e som", .label_en = "Notices and sound",
+     .hint_pt = "Mostra um aviso, com um som curto, quando você ganha uma conquista. O som segue o volume do jogo.",
+     .hint_en = "Shows a notice, with a short sound, when you earn an achievement. The sound follows the game's volume.",
+     .control = draw::Control::toggle,
+     .on = [] { return achievements::notices(); },
+     .change = [](int) {
+         achievements::set_notices(!achievements::notices());
+         if (g_actions.set_notices) g_actions.set_notices(achievements::notices());
+     }},
 };
 // clang-format on
 
@@ -505,7 +521,8 @@ const char *section_name(int section) {
     case kDisplay: return t("Tela", "Display");
     case kSound: return t("Som", "Sound");
     case kDriving: return t("Corrida", "Driving");
-    default: return t("Controle", "Controller");
+    case kController: return t("Controle", "Controller");
+    default: return t("Conquistas", "Achievements");
     }
 }
 
@@ -517,7 +534,28 @@ std::vector<const Option *> section_options() {
     return list;
 }
 
+// Up, down, left and right in the achievements' section: its row is above the grid, and the grid's ends lead back to it. False when the key is the row's.
+bool move_badge(SDL_Scancode key) {
+    const int count = achievements::listed(), columns = draw::badge_columns(count);
+    if (g_section != kAchievements || count == 0) return false;
+    const bool up = key == SDL_SCANCODE_UP, down = key == SDL_SCANCODE_DOWN;
+    if (g_badge < 0) {
+        if (!up && !down) return false;
+        g_badge = down ? 0 : (count - 1) / columns * columns;
+    } else if (up || down) {
+        const int next = g_badge + (up ? -columns : columns), last_row = (count - 1) / columns;
+        // Down from above a short last row goes to its end.
+        g_badge = next < 0 ? -1 : next < count ? next : g_badge / columns < last_row ? count - 1 : -1;
+    } else if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT) {
+        g_badge = (g_badge + (key == SDL_SCANCODE_LEFT ? count - 1 : 1)) % count;
+    } else {
+        return key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER;
+    }
+    return true;
+}
+
 const Option *chosen() {
+    if (g_badge >= 0) return nullptr;
     const std::vector<const Option *> list = section_options();
     return g_row >= 0 && g_row < static_cast<int>(list.size()) ? list[g_row] : nullptr;
 }
@@ -541,11 +579,16 @@ bool activate() {
 void switch_section(int step) {
     g_section = (g_section + step + kSections) % kSections;
     g_row = 0;
+    g_badge = -1;
 }
 
+bool toast_on() { return !g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) < 0; }
+
 void render() {
-    const bool toast = !g_toast.empty() && static_cast<Sint32>(SDL_GetTicks() - g_toast_until) < 0;
-    if (!g_open.load() && !toast) {
+    const bool toast = toast_on();
+    draw::View view;
+    if (!g_open.load() && !toast) achievements::show(view);
+    if (!g_open.load() && !toast && view.earned.badge.empty()) {
         ps2::set_overlay(nullptr, 0, 0);
         return;
     }
@@ -558,7 +601,6 @@ void render() {
     const int width = std::max(1, static_cast<int>(std::min(static_cast<float>(window_w), static_cast<float>(window_h) * aspect)));
     const int height = std::max(1, static_cast<int>(static_cast<float>(width) / aspect));
 
-    draw::View view;
     view.panel = g_open.load();
     if (toast) view.toast = g_toast, view.tone = g_tone;
     if (view.panel) {
@@ -576,11 +618,13 @@ void render() {
             row.disabled = option->disabled && option->disabled();
             view.rows.push_back(row);
         }
-        view.selected = g_row;
+        view.selected = g_badge >= 0 ? -1 : g_row;
+        if (g_section == kAchievements) achievements::show_list(view, g_badge);
         if (const Option *option = chosen()) view.hint = option->hint ? option->hint() : t(option->hint_pt, option->hint_en);
         // The keys of what the player holds: the controller's when one is connected.
-        if (g_actions.pad_connected && g_actions.pad_connected())
-            view.keys = {{"LB RB", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"A", "OK"}, {"B", t("Fechar", "Close")}};
+        const bool pad = g_actions.pad_connected && g_actions.pad_connected();
+        if (g_badge >= 0) view.keys = {{pad ? "LB RB" : "Q E", t("Seção", "Section")}, {"↑ ↓ ← →", t("Mover", "Move")}, {pad ? "B" : "Esc", t("Fechar", "Close")}};
+        else if (pad) view.keys = {{"LB RB", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"A", "OK"}, {"B", t("Fechar", "Close")}};
         else view.keys = {{"Q E", t("Seção", "Section")}, {"↑ ↓", t("Mover", "Move")}, {"← →", t("Mudar", "Change")}, {"Enter", "OK"}, {"Esc", t("Fechar", "Close")}};
     }
     g_pixels.resize(static_cast<std::size_t>(width) * height);
@@ -606,6 +650,7 @@ void init(const Config &config, Actions actions) {
     g_bloom = std::clamp(config.bloom, 0, 100);
     g_hdr = std::clamp(config.hdr, 0, 100);
     g_pt = detect_portuguese();
+    achievements::init(config.achievement_notices, g_pt, g_actions.chime);
 }
 
 bool is_open() { return g_open.load(); }
@@ -639,9 +684,7 @@ void show_wait_notice(int elapsed_seconds) {
 
 void hide_wait_notice() { ps2::set_overlay(nullptr, 0, 0); }
 
-void resized() {
-    if (g_open.load() || !g_toast.empty()) render();
-}
+void resized() { render(); }
 
 void toggle() {
     if (g_open.load()) close();
@@ -650,6 +693,10 @@ void toggle() {
 
 void key(SDL_Scancode scancode) {
     if (!g_open.load()) return;
+    if (move_badge(scancode)) {
+        render();
+        return;
+    }
     const int rows = static_cast<int>(section_options().size());
     switch (scancode) {
     case SDL_SCANCODE_UP: g_row = (g_row + rows - 1) % std::max(1, rows); break;
@@ -696,6 +743,8 @@ void tick() {
         g_toast.clear();
         render();
     }
+    // An achievement's notice waits for the menu, for what a save or load says and for the end of a race.
+    if (achievements::tick(g_open.load() || toast_on() || ps2::race_shows())) render();
 }
 
 }

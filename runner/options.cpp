@@ -26,6 +26,7 @@ Options load_options(const std::string &path) {
         else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
         else if (name == "arcadecourses") options.arcade_courses = std::atoi(value.c_str()) != 0;
         else if (name == "skipintro") options.skip_intro = std::atoi(value.c_str()) != 0;
+        else if (name == "achievementnotices") options.achievement_notices = std::atoi(value.c_str()) != 0;
         else if (name == "steering") options.steering = value == "1.5" ? 1 : value == "2" ? 2 : 0;
         else std::fprintf(stderr, "[options] %s: unknown option \"%s\" left out\n", path.c_str(), name.c_str());
     }
@@ -48,6 +49,7 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.steering != 0) out << "steering " << (options.steering == 1 ? "1.5" : "2") << "\n";
         if (options.arcade_courses) out << "arcadecourses 1\n";
         if (options.skip_intro) out << "skipintro 1\n";
+        if (!options.achievement_notices) out << "achievementnotices 0\n";
         if (!out) {
             std::fprintf(stderr, "[options] cannot write %s\n", partial.c_str());
             return false;
