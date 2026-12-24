@@ -70,7 +70,25 @@ std::string count_levels(const std::vector<const game::Achievement *> &of) {
     return join(words);
 }
 
-std::string date(const std::string &iso) { return g_pt && iso.size() == 10 ? iso.substr(8, 2) + "/" + iso.substr(5, 2) + "/" + iso.substr(0, 4) : iso; }
+// The numbers, the progress and the dates read as on the launcher's page (launcher/src/screens/achievements.rs): "1.234 de 5.000 km", "37%", "23 dez 2026".
+std::string thousands(std::uint32_t value) {
+    std::string out = std::to_string(value);
+    for (int at = static_cast<int>(out.size()) - 3; at > 0; at -= 3) out.insert(static_cast<std::size_t>(at), g_pt ? "." : ",");
+    return out;
+}
+
+std::string progress(const game::Achievement &a, std::uint32_t count) {
+    if (a.when.kind == game::Kind::GamePercent) return thousands(count) + "%";
+    return thousands(count) + t(" de ", " of ") + thousands(a.target) + (a.when.kind == game::Kind::ASpecKm ? " km" : "");
+}
+
+std::string date(const std::string &iso) {
+    static const char *const kPt[] = {"jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"};
+    static const char *const kEn[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    int year = 0, month = 0, day = 0;
+    if (std::sscanf(iso.c_str(), "%d-%d-%d", &year, &month, &day) != 3 || month < 1 || month > 12) return iso;
+    return g_pt ? std::to_string(day) + " " + kPt[month - 1] + " " + std::to_string(year) : std::string(kEn[month - 1]) + " " + std::to_string(day) + ", " + std::to_string(year);
+}
 
 }
 
@@ -158,8 +176,9 @@ void show_list(draw::View &view, int chosen) {
     view.hint_title = name(a);
     view.hint_level = level(a.level);
     view.hint = std::string(g_pt ? a.pt_how : a.en_how);
+    if (e.editor) view.hint += t(" Faça no jogo para tirar a etiqueta.", " Do it in the game to remove the tag.");
     if (e.earned) view.hint_side = t("Ganha em ", "Earned on ") + date(e.date) + (e.editor ? " · Editor" : "");
-    else if (a.target > 1) view.hint_side = std::to_string(e.progress) + t(" de ", " of ") + std::to_string(a.target);
+    else if (a.target > 1) view.hint_side = progress(a, e.progress);
 }
 
 }
