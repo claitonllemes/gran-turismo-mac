@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""make.py [id...]: draws the badges (all of them when no id is given) into ../earned and ../not-earned, as SVG and PNG.
+"""make.py [id...]: draws the badges (all of them when no id is given) into ../earned and ../not-earned, as SVG.
 
-Needs only what comes with Xcode's command line tools. The level of each badge is read from the achievements' catalogue."""
+Needs only clang++. The level of each badge is read from the achievements' catalogue."""
 import math, pathlib, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE.parent
 CATALOGUE = OUT.parent / "gt4/achievements/catalogue.txt"
-PNG_WIDTH = 256
 METAL = {"bronze": ("#F6C39A", "#B87243"), "silver": ("#F2F4F7", "#A9B0BA")}  # top and bottom of the drawing
 GRAY, GRAY_BACK = "#A9A9A9", "#EDEDED"  # not earned yet
 
@@ -50,19 +49,15 @@ def main():
     if wrong := [i for i in ids if i not in drawn or i not in level]:
         sys.exit(f"not in looks.hpp or not in the catalogue: {', '.join(wrong)}")
     with tempfile.TemporaryDirectory() as tmp:
-        stencil, render = f"{tmp}/stencil", f"{tmp}/render"
+        stencil = f"{tmp}/stencil"
         subprocess.run(["clang++", "-std=c++20", "-O2", str(HERE / "stencil.cpp"), "-o", stencil], check=True)
-        subprocess.run(["swiftc", "-O", str(HERE / "render.swift"), "-o", render], check=True)
         with ThreadPoolExecutor(2) as pool:  # each stencil already uses eight threads
             paths = pool.map(lambda i: subprocess.run([stencil, i], check=True, capture_output=True, text=True).stdout.strip(), ids)
-            jobs = []
             for i, path in zip(ids, paths):
                 for folder, metal in (("earned", METAL[level[i]]), ("not-earned", None)):
                     file = OUT / folder / f"{i}.svg"
                     file.parent.mkdir(exist_ok=True)
                     file.write_text(svg(path, metal))
-                    jobs += [str(file), str(file.with_suffix(".png"))]
-        subprocess.run([render, str(PNG_WIDTH), *jobs], check=True)
     print(f"{len(ids)} badges")
 
 

@@ -3,12 +3,16 @@
 One badge for each achievement, named by its id in [the catalogue](../gt4/achievements/catalogue.txt) (#381). The folder is at the
 root because both the launcher (#378) and the game (#377) show them.
 
-- `earned/<id>.svg` and `.png` (256 px): the badge in its level's metal.
-- `not-earned/<id>.svg` and `.png`: the same drawing in gray.
+- `earned/<id>.svg`: the badge in its level's metal.
+- `not-earned/<id>.svg`: the same drawing in gray.
 - `source/`: what draws them. `python3 badges/source/make.py [id...]` rebuilds all, or only the ids given.
 
 Drawn so far: the 13 bronze ones and 18 silver ones. Missing: 7 gold, 3 Legendary, and the two silver ones of the second phase
 (`last-to-first`, `blink-of-an-eye`).
+
+SVG is the only format, on purpose: it is sharp at any size. The launcher reads SVG as it is, like its icons and the logo. The game's
+menu draws with CoreGraphics, which has no SVG reader, but these files are only paths (`M`, `L`, `C`, `z`), one clip and one vertical
+gradient: a few lines turn them into a `CGPath`.
 
 ## Style
 
