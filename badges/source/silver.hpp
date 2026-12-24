@@ -4,11 +4,11 @@
 Hit keyseal(V q) {
     Hit h{9, 0};
     V p = ry(rx(q, -8), 14);
-    // The split ring both hang from.
+    // The ring both hang from. It goes into the key's hole from behind and comes out in front, on the right.
     {
-        V c = p - V{-.02, 1.02, 0};
-        double r = len2(c.x, c.y);
-        add(h, len2(r - .235, c.z) - .042, 1);
+        V c = p - V{-.06, 1.03, .06};
+        double r = len2(c.x, c.y), z = .20 * std::tanh((c.x + .10) / .07);
+        add(h, len2(r - .275, c.z - (c.y < 0 ? z : .20 * std::tanh(c.x / .16))) * .5 - .024, 1);
     }
     // A remote key: moulded case with two buttons and a trim line, a steel collar, a blade cut on both sides.
     {
@@ -16,7 +16,7 @@ Hit keyseal(V q) {
         double y = k.y, x = k.x, z = k.z;
         double w = .245 + .075 * std::clamp((-y - .05) / .45, 0.0, 1.0) - .05 * std::clamp((-y - .62) / .25, 0.0, 1.0);
         double d = smax(smax(abs(x) - w, max(y - .02, -.86 - y), .10), abs(z) - .110, .05);
-        d = max(d, .062 - len2(x, y + .085));
+        d = max(d, .085 - len2(x, y + .125));
         bool ln = false;
         if (z > .02) {
             ln = abs(smax(abs(x) - w, max(y - .02, -.86 - y), .10) + .058) < .011 && y < -.17;
@@ -42,23 +42,25 @@ Hit keyseal(V q) {
         double bl = max(max(abs(x) - .118 + cut + .10 * tip, abs(z) - .035), max(y + .92, -1.76 - y));
         add(h, bl * .8, abs(x + .0) < .018 && y > -1.56 && z > 0 ? -1 : 4);
     }
-    // The seal: a scalloped rosette with a tick, hung by a short chain, two ribbon tails under it.
-    for (int t = -1; t <= 1; t += 2) add(h, cap(p, {.10 + t * .035, .82, .05 * t}, {.50 + t * .040, .34, .16}, .034), 40 + t);
+    // Two links of chain, one seen flat and one on its edge.
     {
-        V c = p - V{.52, .33, .20};
-        add(h, len2(len2(c.x, c.y) - .075, c.z) - .030, 43);
+        V c = rz(p - V{.255, .755, .26}, -38);
+        add(h, len2(cap({c.x, c.y, 0}, {0, .065, 0}, {0, -.065, 0}, .085), c.z) - .032, 40);
+        add(h, cap(c, {0, -.16, .06}, {0, -.30, .06}, .042), 41);
     }
+    // The seal: a scalloped rosette with a tick, over two ribbon tails that spread, each with its end cut in a V. It swings the other way from the key.
     {
-        V c = p - V{.56, -.17, .20};
+        V c = rz(p - V{.62, -.12, .20}, -12);
         double r = len2(c.x, c.y), an = atan2(c.x, c.y);
-        double rim = .455 + .032 * cos(an * 16);
-        bool ln = abs(r - .335) < .014;
+        add(h, len2(len2(c.x, c.y - .51) - .085, c.z) - .034, 43);
+        double rim = .435 + .030 * cos(an * 14);
+        bool ln = abs(r - .325) < .014;
         if (min(cap({c.x, c.y, 0}, {-.150, .000, 0}, {-.045, -.115, 0}, .040), cap({c.x, c.y, 0}, {-.045, -.115, 0}, {.175, .135, 0}, .040)) < 0) ln = true;
         add(h, max(r - rim, abs(c.z) - .055) * .8, ln ? -1 : 97);
         for (int s = -1; s <= 1; s += 2) {
-            V t = rz(c - V{s * .17, -.58, -.06}, s * 16);
-            double nt = .13 * (1 - abs(t.x) / .13);
-            add(h, max(max(abs(t.x) - .130, abs(t.z) - .02), max(t.y - .30, -.34 + nt - t.y)) * .8, s > 0 ? 95 : 94);
+            V t = rz(c - V{s * .19, -.55, s > 0 ? -.08 : -.16}, s * -17);
+            double notch = .13 * (1 - abs(t.x) / .15);
+            add(h, max(max(abs(t.x) - .150, abs(t.z) - .02), max(t.y - .30, -.32 + notch - t.y)) * .8, s > 0 ? 95 : 94);
         }
     }
     return h;

@@ -32,7 +32,7 @@ const std::map<std::string, Look> LOOKS = {
     {"raw-power", {turbo, 1.42, .33, .16, -.04, {-.50, .60, .62}, 0, .72, .4}},
     {"first-keys", {key, 1.20, .42, .12, .16, {-.45, .55, .75}, 0, .80}},
     // Silver
-    {"silver-license", {keyseal, 1.48, .30, .05, .07, {-.45, .50, .74}, 0, 0, .3}},
+    {"silver-license", {keyseal, 1.46, .30, .08, .17, {-.45, .50, .74}, 0, 0, .3}},
     {"mission-underway", {compass, 1.76, .33, 0, .10, {-.45, .50, .75}, 0, 0, .3}},
     {"world-champion", {worldcup, 1.66, .30, 0, -.02, {-.40, .50, .76}, 0, .72, .5}},
     {"the-long-road", {signpost, 1.40, .33, .02, .10, {-.42, .48, .77}, 0, .72, .3}},
