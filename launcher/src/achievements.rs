@@ -35,8 +35,6 @@ pub enum Level {
 }
 
 impl Level {
-    pub const ALL: [Level; 4] = [Level::Bronze, Level::Silver, Level::Gold, Level::Legendary];
-
     /// Legendary is a name, the same in both languages.
     pub fn name(self) -> &'static str {
         match self {

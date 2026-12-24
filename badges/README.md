@@ -18,7 +18,8 @@ at the same offset (a hard edge), from the top left to the bottom right.
 ## Style
 
 - The shape is a squircle (a superellipse, n = 4.6), black at every level, with no border. The level is in the drawing's color, and
-  whoever shows a badge writes the level's name beside it: color alone must not carry it.
+  whoever shows a badge gives the level's name too, beside it (the game) or in its tooltip (the launcher): color alone must not
+  carry it.
 - The drawing is one real object, whole, modeled with volume, seen in perspective and cut into light and dark. Large solid areas, a
   few true details, no scene and no loose thin parts. It keeps about 30 of the 256 units free at the sides, unless it crosses the
   edge on purpose.

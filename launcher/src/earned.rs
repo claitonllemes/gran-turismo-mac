@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::achievements::{Achievement, Level};
+use crate::achievements::Achievement;
 
 /// The file's name.
 pub const FILE: &str = "achievements.txt";
@@ -93,24 +93,6 @@ impl List {
             .filter(|a| self.earned.contains_key(a.id))
             .count()
     }
-
-    /// How many of `achievements` are earned at each level that has any, from bronze up.
-    pub fn levels<'a>(
-        &self,
-        achievements: impl IntoIterator<Item = &'a Achievement> + Clone,
-    ) -> Vec<(Level, usize)> {
-        Level::ALL
-            .into_iter()
-            .map(|level| {
-                let of = achievements
-                    .clone()
-                    .into_iter()
-                    .filter(|a| a.level == level);
-                (level, self.count(of))
-            })
-            .filter(|(_, count)| *count > 0)
-            .collect()
-    }
 }
 
 /// `2026-12-23`.
@@ -182,8 +164,6 @@ end
     fn counts_only_the_list_the_player_sees() {
         let list = List::parse(&format!("{PART}earned of-a-newer-build 2027-01-02 shown\n"));
         assert_eq!(list.count(&CATALOGUE.achievements), 3);
-        let levels = [(Level::Bronze, 1), (Level::Gold, 1), (Level::Legendary, 1)];
-        assert_eq!(list.levels(&CATALOGUE.achievements), levels);
     }
 
     #[test]
