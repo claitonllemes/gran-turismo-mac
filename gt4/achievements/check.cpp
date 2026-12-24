@@ -1,0 +1,422 @@
+// achievements-check: the achievements' conditions on a made-up career, or on a real one (#390).
+//
+//   achievements-check                 every kind of condition: not met, just met, already met; exit 1 at the first failure
+//   achievements-check <save state>    the career in a state's memory (docs/testing.md): how far each achievement is
+//
+// The made-up career lives in the runtime's PS2 memory at the game's own addresses, with a RACE and a GENERIC_CAR table that hold the catalogue's labels, so the
+// whole path is covered: the catalogue's text, the tables' format, the labels turned into places in the save, the conditions.
+
+#include "gt4/achievements/disc_tables.hpp"
+#include "gt4/achievements/evaluate.hpp"
+
+#include "ps2/memory.hpp"
+
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <map>
+
+using namespace gt4::achievements;
+
+namespace {
+
+constexpr std::uint32_t kObject = 0x00A0CC10, kRamInState = 0x5B4;
+int checks = 0;
+
+void check(bool good, const std::string &what) {
+    ++checks;
+    if (good) return;
+    std::fprintf(stderr, "achievements-check: FAILED: %s\n", what.c_str());
+    std::exit(1);
+}
+
+std::map<std::string, std::uint32_t> unit;     // race label to unit; its id is the unit + 1000
+std::map<std::string, std::uint32_t> car_id;   // car label to id
+std::uint32_t heap = 0x00B00000;
+
+std::uint32_t take(std::uint32_t size) {
+    const std::uint32_t at = heap;
+    heap = (heap + size + 63) & ~63u;
+    return at;
+}
+
+void put(std::uint32_t at, const std::vector<std::uint8_t> &bytes) {
+    for (std::size_t i = 0; i < bytes.size(); ++i) ps2::st8(at + static_cast<std::uint32_t>(i), bytes[i]);
+}
+
+void append32(std::vector<std::uint8_t> &out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+// A table's two files as the disc has them, hung from the database object. The dictionary gives every byte its own value as an 8-bit code, so the rows' three
+// ways of packing can be written by hand: row 0 is plain, row 1 a plain row with changed bytes, the others are packed whole.
+void make_table(std::uint32_t table, const std::vector<std::pair<std::string, std::uint32_t>> &labels, const std::vector<std::vector<std::uint8_t>> &rows) {
+    std::vector<std::uint8_t> names{'G', 'T', 'I', 'D'}, text;
+    append32(names, static_cast<std::uint32_t>(labels.size()));
+    append32(names, 0);
+    append32(names, table);
+    for (const auto &[label, id] : labels) {
+        append32(names, static_cast<std::uint32_t>(text.size()));
+        append32(names, id);
+        text.push_back(static_cast<std::uint8_t>(label.size() + 1));
+        text.push_back(0);
+        text.insert(text.end(), label.begin(), label.end());
+        text.push_back(0);
+    }
+    names.insert(names.end(), text.begin(), text.end());
+
+    const std::uint32_t size = static_cast<std::uint32_t>(rows[0].size());
+    std::vector<std::uint8_t> file{'G', 'T', 'D', 'B', 1, 0, 8, 0}, stream;
+    append32(file, static_cast<std::uint32_t>(rows.size()));
+    append32(file, size);
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        append32(file, labels[r].second);
+        append32(file, static_cast<std::uint32_t>(stream.size()));
+        stream.push_back(0xEE);
+        if (r == 0) {
+            stream.push_back(0);
+        } else if (r == 1) {
+            stream.push_back(2 << 6);
+            for (std::uint32_t i = 0; i < (size + 7) / 8; ++i) stream.push_back(0xFF);
+            stream.insert(stream.end(), rows[r].begin(), rows[r].end());
+        } else {
+            stream.push_back(1 << 6);
+            stream.insert(stream.end(), rows[r].begin(), rows[r].end());
+        }
+    }
+    append32(file, 8 + 512);
+    append32(file, 0);
+    for (int b = 0; b < 256; ++b) file.insert(file.end(), {static_cast<std::uint8_t>(b), 8});
+    append32(file, 8 + size);
+    append32(file, 1);
+    file.insert(file.end(), rows[0].begin(), rows[0].end());
+    file.insert(file.end(), stream.begin(), stream.end());
+    append32(file, 0);
+
+    for (const auto &[list, bytes] : {std::pair{0x88u, &names}, std::pair{0x134u, &file}}) {
+        const std::uint32_t at = take(static_cast<std::uint32_t>(bytes->size())), object = take(16);
+        put(at, *bytes);
+        ps2::st32(object, at);
+        ps2::st32(kDatabase + list + 4 * table, object);
+    }
+}
+
+void set_unit(const std::string &label, std::uint32_t kind, std::uint32_t result) { ps2::st32(kObject + 0x13E2C + 4 * unit.at(label), kind | result << 4 | result << 8); }
+
+// A career just started, where nothing is earned.
+void fresh() {
+    for (std::uint32_t i = 0; i < 0x40000; i += 4) ps2::st32(kObject + i, 0);
+    for (std::uint32_t u = 0; u < 768; ++u) ps2::st32(kObject + 0x13E2C + 4 * u, 0xFFF0);
+    for (std::uint32_t i = 0; i < 1000; ++i) ps2::st64(kObject + kGarage + 32 * i, ~0ull);
+    for (std::uint32_t t = 0; t < 4; ++t)
+        for (std::uint32_t e = 0; e < 10; ++e) {
+            const std::uint32_t at = kObject + 0x26650 + 0x238 * t + 8 + 48 * e;
+            ps2::st32(at, t == 2 ? 0 : 359999999);
+            ps2::st64(at + 8, ~0ull);
+        }
+}
+
+void own(std::uint32_t place, const std::string &car, float ps) {
+    const std::uint32_t at = kObject + kGarage + 32 * place;
+    ps2::st64(at, car_id.at(car));
+    ps2::st64(at + 8, 1u | static_cast<std::uint64_t>(ps * 100.0f) << 9);
+}
+
+void add_day(std::uint8_t kind, std::uint8_t a, std::uint8_t b, std::uint32_t id) {
+    const std::uint32_t n = ps2::ld32(kObject + kDiary + 8), at = kObject + kDiary + 0x18 + 16 * n;
+    ps2::st32(at, kind | a << 8 | b << 16);
+    ps2::st32(at + 8, id);
+    ps2::st32(kObject + kDiary + 8, n + 1);
+}
+
+void drive(const std::string &car, float km, float oil_km, float dirt) {
+    const std::uint32_t record = kObject + kDriven;
+    ps2::st64(record + 8, car_id.at(car));
+    ps2::st32(record + 0x4A0, static_cast<std::uint32_t>(km * 1000.0f));
+    ps2::st32(record + 0x4A8, std::bit_cast<std::uint32_t>(oil_km * 1000.0f));
+    ps2::st32(record + 0x4AC, std::bit_cast<std::uint32_t>(dirt));
+}
+
+void machine_test(std::uint32_t test, std::uint32_t entry, std::uint32_t value, const std::string &car) {
+    const std::uint32_t at = kObject + 0x26650 + 0x238 * test + 8 + 48 * entry;
+    ps2::st32(at, value);
+    ps2::st64(at + 8, car_id.at(car));
+}
+
+struct Checker {
+    Evaluator evaluator;
+
+    const Achievement &get(const std::string &id) const {
+        for (const Achievement &a : evaluator.catalogue().achievements)
+            if (a.id == id) return a;
+        check(false, "no achievement " + id);
+        std::abort();
+    }
+    void is(const std::string &id, std::uint32_t count, const char *when, const Race *race = nullptr) const {
+        const std::uint32_t got = evaluator.progress(get(id), race);
+        check(got == count, id + ", " + when + ": " + std::to_string(got) + " instead of " + std::to_string(count));
+    }
+    // Not met one step before, met at it, and still met when asked again.
+    void turns(const std::string &id, std::uint32_t target, auto &&last_step) const {
+        is(id, target - 1, "one step before");
+        last_step();
+        is(id, target, "at the last step");
+        is(id, target, "asked again");
+        check(evaluator.earned(get(id), nullptr), id + " is earned");
+    }
+};
+
+int on_a_state(const char *path, Evaluator evaluator) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<char> state((std::istreambuf_iterator<char>(in)), {});
+    if (state.size() < kRamInState + ps2::kRamSize) return std::fprintf(stderr, "achievements-check: %s is not a state\n", path), 1;
+    std::memcpy(ps2::g_ram, state.data() + kRamInState, ps2::kRamSize);
+    const std::uint32_t career = ps2::ld32(kCareer);
+    if (career >= ps2::kRamSize || ps2::ld32(career) != 0x00687E50) return std::fprintf(stderr, "achievements-check: no career in %s\n", path), 1;
+    if (!evaluator.resolve()) return std::fprintf(stderr, "achievements-check: no disc tables in memory\n"), 1;
+    for (const std::string &label : evaluator.missing()) std::printf("not on this disc: %s\n", label.c_str());
+    std::uint32_t earned = 0, all = 0;
+    for (const Achievement &a : evaluator.catalogue().achievements) {
+        if (a.phase != 1) continue;
+        const std::uint32_t n = evaluator.progress(a, nullptr);
+        std::printf("%s %-22.*s %u / %u\n", n >= a.target ? "*" : " ", static_cast<int>(a.id.size()), a.id.data(), n, a.target);
+        earned += n >= a.target;
+        ++all;
+    }
+    std::printf("%u of %u earned; the game's completion counts %u results\n", earned, all, evaluator.completion_total());
+    return evaluator.missing().empty() ? 0 : 1;
+}
+
+// What a set's event needs to be won: its own unit for a championship, else every race.
+std::vector<std::string> to_win(const std::string &event) {
+    const std::string base = event.substr(0, event.size() - 2);
+    if (!base.ends_with("00") && event.ends_with("00")) return {event};
+    std::vector<std::string> out;
+    for (int n = 1; n < 99; ++n) {
+        const std::string label = base + (n < 10 ? "0" : "") + std::to_string(n);
+        if (!unit.contains(label)) break;
+        out.push_back(label);
+    }
+    if (out.empty()) out.push_back(event);
+    return out;
+}
+
+}
+
+int main(int argc, char **argv) {
+    std::string error;
+    Catalogue catalogue = parse(catalogue_text(), error);
+    if (!error.empty()) return std::fprintf(stderr, "achievements-check: the catalogue: %s\n", error.c_str()), 1;
+    if (argc > 1) return on_a_state(argv[1], Evaluator(std::move(catalogue)));
+
+    check(catalogue.achievements.size() == 43, "43 achievements");
+    for (const char *wrong : {"en = no block", "[a]\nlevel = tin", "[a]\nlevel = gold\nwhen = nothing", "[a]\nlevel = gold\nwhen = win of=race ps-below=x",
+                              "[a]\nlevel = gold\nwhen = events-won set=none", "[set a]\nof = horses"}) {
+        error.clear();
+        check(parse(wrong, error).achievements.empty() && !error.empty(), std::string("a mistake is refused: ") + wrong);
+    }
+
+    // The tables. Championships get as many races as their label says, single events three or, when the label is a race's own, that one.
+    std::vector<std::pair<std::string, std::uint32_t>> races, cars;
+    std::vector<std::vector<std::uint8_t>> race_rows, car_rows;
+    const auto add_race = [&](const std::string &label) {
+        if (!unit.emplace(label, static_cast<std::uint32_t>(races.size())).second) return;
+        races.emplace_back(label, 1000 + static_cast<std::uint32_t>(races.size()));
+        race_rows.push_back({0, 0});
+    };
+    for (const Set &set : catalogue.sets)
+        if (set.of == Of::Events)
+            for (const std::string_view member : set.members) {
+                const std::string event(member), base = event.substr(0, event.size() - 2);
+                const int of_series = std::atoi(event.substr(event.size() - 4, 2).c_str()), count = event.ends_with("01") ? 1 : of_series ? of_series : 3;
+                if (event.ends_with("00") && of_series) add_race(event);
+                for (int n = 1; n <= count; ++n) add_race(base + (n < 10 ? "0" : "") + std::to_string(n));
+            }
+    const auto add_series = [&](const std::string &name, int count) {
+        for (int n = 1; n <= count; ++n) add_race(name + "00" + (n < 10 ? "0" : "") + std::to_string(n));
+    };
+    for (const char *license : {"usl0b", "usl0a", "uslib", "uslia", "usl0s"}) add_series(license, 16);
+    add_series("usl0c", 5);
+    add_series("usl0m", 34);
+    check(races.size() <= 768, "the races fit the save");
+    const std::pair<const char *, std::uint16_t> models[] = {
+        {"kpgc10_skyline_gtr_70", 1970},
+        {"kpgc110_skyline_gtr_73", 1973},
+        {"r32_skyline_gtr_89", 1989},
+        {"r33_gtr_97", 1997},
+        {"r34_gtr_02", 2002},
+        {"r32_skyline_gts_89", 1989},
+        {"s500_63", 1963},
+        {"model_t_15", 1915},
+        {"civic_97", 1997},
+    };
+    for (const auto &[label, year] : models) {
+        const std::uint32_t id = 50 + static_cast<std::uint32_t>(cars.size());
+        car_id[label] = id;
+        cars.emplace_back(label, id);
+        std::vector<std::uint8_t> row(24, 7);
+        row[12] = static_cast<std::uint8_t>(year);
+        row[13] = static_cast<std::uint8_t>(year >> 8);
+        car_rows.push_back(row);
+    }
+
+    Checker c{Evaluator(std::move(catalogue))};
+    check(!c.evaluator.resolve(), "no tables in memory yet");
+    make_table(kRace, races, race_rows);
+    make_table(kGenericCar, cars, car_rows);
+    ps2::st32(kCareer, kObject);
+    check(c.evaluator.resolve(), "the tables are read");
+    check(c.evaluator.missing().empty(), c.evaluator.missing().empty() ? "" : "missing " + c.evaluator.missing().front());
+
+    fresh();
+    for (const Achievement &a : c.evaluator.catalogue().achievements) c.is(std::string(a.id), 0, "a new career");
+
+    // Licenses: a better medal counts for the ones below; passing without a medal counts for none.
+    std::vector<std::string> tests;
+    for (const char *license : {"usl0b", "usl0a", "uslib", "uslia", "usl0s"})
+        for (int n = 1; n <= 16; ++n) tests.push_back(std::string(license) + "00" + (n < 10 ? "0" : "") + std::to_string(n));
+    for (std::size_t i = 1; i < tests.size(); ++i) set_unit(tests[i], 1, 11);
+    set_unit(tests[0], 1, 12);
+    c.turns("bronze-license", 80, [&] { set_unit(tests[0], 1, 9); });
+    c.is("silver-license", 1, "one gold");
+    for (const std::string &test : tests) set_unit(test, 1, 9);
+    set_unit(tests[7], 1, 10);
+    c.is("silver-license", 80, "all but one gold");
+    c.turns("gold-license", 80, [&] { set_unit(tests[7], 1, 9); });
+    c.is("strong-coffee", 0, "the licenses are not the Coffee Breaks");
+    for (int n = 1; n <= 4; ++n) set_unit("usl0c000" + std::to_string(n), 1, n == 1 ? 12 : 9);
+    c.turns("strong-coffee", 5, [&] { set_unit("usl0c0005", 1, 12); });
+
+    // Missions: only first place; a set is complete with all of its missions.
+    const auto mission = [&](int n, std::uint32_t place) { set_unit(std::string("usl0m00") + (n < 10 ? "0" : "") + std::to_string(n), 3, place); };
+    for (int n = 1; n <= 9; ++n) mission(n, 0);
+    mission(10, 1);
+    c.turns("first-mission", 1, [&] { mission(10, 0); });
+    for (int n = 11; n <= 23; ++n) mission(n, 0);
+    c.turns("mission-underway", 3, [&] { mission(24, 0); });
+    for (int n = 25; n <= 33; ++n) mission(n, 0);
+    c.turns("mission-accomplished", 34, [&] { mission(34, 0); });
+
+    // Events, every set: the last race, or a championship's own result.
+    for (const Achievement &a : c.evaluator.catalogue().achievements) {
+        if (a.when.kind != Kind::EventsWon || a.target == 1) continue;
+        const Set &set = c.evaluator.catalogue().sets[static_cast<std::size_t>(a.when.set)];
+        check(set.members.size() == a.target, std::string(a.id) + " counts its whole set");
+        fresh();
+        std::string last;
+        for (const std::string_view event : set.members)
+            for (const std::string &race : to_win(std::string(event))) set_unit(last = race, 2, 0);
+        set_unit(last, 2, 1);
+        c.turns(std::string(a.id), a.target, [&] { set_unit(last, 2, 0); });
+    }
+    fresh();
+    for (int n = 1; n <= 10; ++n) set_unit(std::string("pr_gtworld_10") + (n < 10 ? "0" : "") + std::to_string(n), 2, 0);
+    c.is("world-champion", 0, "every race won, but not the championship");
+    c.turns("world-champion", 1, [&] { set_unit("pr_gtworld_1000", 2, 0); });
+    c.turns("king-of-formula", 1, [&] { set_unit("ex_formula_1500", 2, 0); });
+    c.turns("all-nighter", 1, [&] { set_unit("en_sarthe24h_0001", 2, 0); });
+
+    // The whole game: licenses do not count, and one result missing is not 100%.
+    fresh();
+    std::uint32_t total = 0;
+    std::string some;
+    for (const auto &[label, u] : unit)
+        if (!label.starts_with("usl") || label.starts_with("usl0m")) set_unit(some = label, label.starts_with("usl") ? 3 : 2, 0), ++total;
+    check(c.evaluator.completion_total() == total, "the completion counts " + std::to_string(total));
+    set_unit("am_sunday_0002", 2, 2);
+    c.turns("legendary", 100, [&] { set_unit("am_sunday_0002", 2, 0); });
+
+    fresh();
+    ps2::st64(kObject + 0x3B8, 4'999'999);
+    c.turns("the-long-road", 5000, [&] { ps2::st64(kObject + 0x3B8, 5'000'000); });
+
+    // The garage.
+    fresh();
+    own(0, "s500_63", 44), own(1, "kpgc10_skyline_gtr_70", 160), own(2, "r32_skyline_gts_89", 215), own(3, "civic_97", 162.2f), own(4, "model_t_15", 20);
+    c.turns("timeline", 5, [&] { own(999, "r34_gtr_02", 280); });
+    c.is("bloodline", 2, "a GTS is not a GT-R");
+    own(5, "kpgc110_skyline_gtr_73", 160), own(6, "r33_gtr_97", 280);
+    c.turns("bloodline", 5, [&] { own(7, "r32_skyline_gtr_89", 280); });
+    ps2::st32(kObject + kGarage + 32 * 7 + 8, 0);
+    c.is("bloodline", 4, "a sold car keeps its place, not in use");
+    own(8, "civic_97", 1000);
+    c.turns("raw-power", 1, [&] { own(8, "civic_97", 1000.5f); });
+    add_day(1, 0, 1, car_id["civic_97"]), add_day(3, 0, 2, 1000), add_day(1, 0, 4, car_id["s500_63"]);
+    c.turns("first-keys", 1, [&] { add_day(1, 0, 2, car_id["s500_63"]); });
+
+    // The machine tests.
+    fresh();
+    machine_test(0, 0, 13'000, "civic_97"), machine_test(1, 3, 25'000, "civic_97"), machine_test(2, 0, std::bit_cast<std::uint32_t>(300.0f / 3.6f), "s500_63");
+    machine_test(3, 0, 13'000, "civic_97");
+    c.is("300-club", 0, "300 km/h is not past 300");
+    c.turns("spec-sheet", 3, [&] { machine_test(2, 1, std::bit_cast<std::uint32_t>(50.0f), "civic_97"); });
+    c.turns("300-club", 1, [&] { machine_test(2, 0, std::bit_cast<std::uint32_t>(83.5f), "s500_63"); });
+    c.turns("400-club", 1, [&] { machine_test(2, 0, std::bit_cast<std::uint32_t>(111.2f), "s500_63"); });
+
+    // The way of racing: each fact alone, then B-spec, a lost race, and no race at all.
+    fresh();
+    const auto id = [&](const char *label) { return 1000 + unit.at(label); };
+    const Race won{.id = id("am_sunday_0001"), .place = 0, .player = true, .series_player = true, .ps = 150};
+    Race race = won;
+    const auto needs_the_player = [&](const char *a) {
+        c.is(a, 1, "met", &race);
+        c.is(a, 0, "no race");
+        Race other = race;
+        other.player = other.series_player = false;
+        c.is(a, 0, "in B-spec", &other);
+        other = race;
+        other.place = 1, other.series = other.series == 0 ? 1 : other.series;
+        c.is(a, 0, "second place", &other);
+    };
+    drive("civic_97", 90'000, 0, 0);
+    for (const char *a : {"factory-fresh", "featherweight", "museum-piece", "first-love", "used-and-abused", "sloppy-owner"}) c.is(a, 0, "an ordinary win", &race);
+    race.ps = 100;
+    c.is("featherweight", 0, "100 PS", &race);
+    race.ps = 0;
+    c.is("featherweight", 0, "a car that hides its power", &race);
+    race.ps = 99.9f;
+    needs_the_player("featherweight");
+    race = won;
+    drive("kpgc10_skyline_gtr_70", 0, 0, 0);
+    c.is("museum-piece", 0, "a car of 1970", &race);
+    drive("s500_63", 0, 0, 0);
+    needs_the_player("museum-piece");
+    drive("civic_97", 90'001, 0, 0);
+    needs_the_player("used-and-abused");
+    drive("civic_97", 0, 5'001, 0.79f);
+    c.is("sloppy-owner", 0, "not dirty enough", &race);
+    drive("civic_97", 0, 5'000, 0.8f);
+    c.is("sloppy-owner", 0, "the oil not old enough", &race);
+    drive("civic_97", 0, 5'001, 0.8f);
+    needs_the_player("sloppy-owner");
+    race.stock = true;
+    c.is("factory-fresh", 0, "a race is not a championship", &race);
+    race.series = 0, race.id = id("jprjapan_0505");
+    needs_the_player("factory-fresh");
+    race.place = 3;
+    c.is("factory-fresh", 1, "the championship won without the last race", &race);
+    race.series_player = false;
+    c.is("factory-fresh", 0, "an earlier race of it was in B-spec", &race);
+    race = won;
+    race.series = 0, race.id = id("pr_gtworld_1010");
+    c.is("first-love", 0, "no first car in the diary", &race);
+    add_day(4, 9, 14, 1), add_day(1, 0, 2, car_id["civic_97"]), add_day(1, 0, 1, car_id["s500_63"]);
+    needs_the_player("first-love");
+    race.id = id("jprjapan_0505");
+    c.is("first-love", 0, "a championship of another hall", &race);
+    race.id = id("pr_gtworld_1010");
+    drive("s500_63", 0, 0, 0);
+    c.is("first-love", 0, "the second car", &race);
+    drive("civic_97", 0, 0, 0);
+    ps2::st32(kObject + kDiary + 8, 2922);
+    c.is("first-love", 0, "a full diary has lost its first days", &race);
+    race.ps = 1001;
+    c.is("raw-power", 1, "the car just raced", &race);
+
+    check(c.evaluator.series_race(id("pr_gtworld_1001")) == 1 && c.evaluator.series_race(id("pr_gtworld_1010")) == 10, "a race's place in its championship");
+    check(c.evaluator.series_race(id("am_sunday_0002")) == 0 && c.evaluator.series_race(5) == 0, "a single race is in no championship");
+    std::printf("achievements-check: %d checks passed\n", checks);
+    return 0;
+}

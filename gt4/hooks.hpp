@@ -38,5 +38,10 @@ bool aspect_text_end(ps2::Cpu &c);
 bool wind_volume(ps2::Cpu &c);
 bool arcade_courses(ps2::Cpu &c);
 bool skip_intro(ps2::Cpu &c);
+bool achievements_diary(ps2::Cpu &c);
+bool achievements_day(ps2::Cpu &c);
+bool achievements_race(ps2::Cpu &c);
+bool achievements_distance(ps2::Cpu &c);
+bool achievements_loaded(ps2::Cpu &c);
 
 }

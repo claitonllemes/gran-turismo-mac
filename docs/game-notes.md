@@ -96,7 +96,8 @@ all of the ones below were compared byte by byte with the save on the card, afte
 
 - **Player block**, object offsets: A-spec points 0x388 (u64), prize money 0x390 (u64), prize cars 0x398, finishes by
   place 0x39C (7 x u32), **A-spec distance 0x3B8 and B-spec 0x3C0 (u64, meters)**.
-- **Car being driven**, object offsets: parts owned (96 bits) 0x13DCC, then the condition at 0x13DD8: odometer (u32,
+- **Car being driven**, object offsets: parts (96 bits, record + 0x494; the ones it was built with are set too, so a
+  stock car is not zero) 0x13DCC, then the condition at 0x13DD8: odometer (u32,
   meters), engine, oil, dirt and body (f32; oil is meters since the change).
 - **Units**: events and championships first (a championship's own unit, then its races: Japan Championship 256 and
   257-261), licenses 590-674, missions from 675. Bits 0-3 are the kind (0 never run, 1 license, 2 event, 3 mission),
@@ -135,6 +136,25 @@ GT Mode reaches it, through one small function per kind. A day is `u8 kind, u8 a
 For a race, b is 14 except on the last day of a championship, where it is 0 (won; the only end seen). For races,
 licenses and missions c was 0 or 1 and its meaning was not found. A license's day comes when the player
 leaves the test's page, not at the run; its unit is written at the run. **Arcade never reaches the diary.**
+
+### The disc's tables in memory
+
+The database is in memory all the time, races included. Its object is at 0x006235A8; for table t, + 0x88 + 4t points to
+the object of its labels (`GTID`) and + 0x134 + 4t to the one of its rows (`GTDB`). `GENERIC_CAR` is table 0x00 (year:
+u16 at + 0x0C of a row), `RACE` is 0x23. **A race's unit in the career is its row in `RACE`.** `gt4/achievements/disc_tables.cpp`
+reads them.
+
+### Completion
+
+Home's "Complete" is `won * 1000 / 589`, cut to one decimal (script `projects/gtmode/gtmode.adc`). It counts first places
+in: every race of the 143 events, each championship's own unit, the 34 missions. Licenses are out. A script keeps the
+number: after a change to the units in memory, Home shows the old one until an event is entered and left.
+
+### A car's power and factory parts, by the game's own functions
+
+- 0x00434FD0 (a0 a garage place, a1 a record) writes the power of the record's car, with wear and parts, into the place.
+- 0x0043DC20 (a0 a record) empties a record; 0x00440EC8 (a0 the record, a1 the car's code) makes it that car as it leaves
+  the factory, parts' bits included. Comparing those bits with the car's says whether a part was added.
 
 ### The order at the end of a race
 

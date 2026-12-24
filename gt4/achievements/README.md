@@ -6,8 +6,10 @@ launcher to show it (`launcher/src/achievements.rs`, whose tests check the whole
 - **Format:** `[id]` blocks of `key = value` lines, because the C++ side has no JSON or TOML reader and a few lines of
   code read this one on both sides. The other text files between the two sides (hooks, `prep.stamp`) are lines too.
 - **Place:** in `gt4/`, which `prep.stamp` hashes: a new list prepares the game again, so the game and the launcher
-  never hold two different ones. Each side compiles the file in; nothing is installed or looked up at run time. The
-  C++ half is not written yet.
+  never hold two different ones. Each side compiles the file in; nothing is installed or looked up at run time.
+- **The game's side (#390):** `catalogue.cpp` reads the file, `disc_tables.cpp` finds the disc's tables in the PS2's
+  memory, `evaluate.cpp` has the conditions, `hooks.cpp` says when to look at them. `build/achievements-check` tests
+  every kind on a made-up career; with a save state as its argument it prints the progress of the career in it.
 
 ## Rules
 
@@ -66,9 +68,9 @@ The parameters of `win`; all but `of` may be left out:
 |---|---|
 | `of` | `race`: any race won; `championship`: a series decided on points, first overall |
 | `set` | the event is in the set |
-| `driver=player` | the player is at the wheel, not B-spec; left out, both count |
-| `car=first` | the car is the career's first |
-| `parts=none` | no part was ever bought for the car |
+| `driver=player` | the player is at the wheel from start to end, not B-spec, in every race of a championship; left out, both count |
+| `car=first` | the car is the model of the career's first |
+| `parts=none` | the car has only the parts it left the factory with |
 | `ps-below`, `year-before`, `km-over` | the car's power, year and odometer |
 | `dirt-from`, `oil-km-over` | the car's dirt, and the distance since its last oil change |
 | `start=last` | the car started last |
@@ -102,11 +104,20 @@ checks every event of the file against the disc again.
 - **Dirt, 0.8:** the most the game lets a car get. Read in the game's program.
 - **Not tried in the game yet:** 5,000 km in total, 300 and 400 km/h, 100 and 1,000 PS, 0 to 100 km/h in 3 seconds.
 
-## Not checked yet
+## What a condition can and cannot see
 
-- Whether the game's completion counts as `game-percent` expects: the notes say races of every event and missions,
-  without the licenses.
-- Whether a car's PS is the car as it is now (with parts and old oil) or as sold.
+- **Completion:** 589 results, without the licenses: every race of every event, each championship's own result and the
+  34 missions. Checked against the game: a career edited to 100 of them reads 16.9 % on Home.
+- **PS** is the car as it is now, with its parts and its wear. On a won race the game is asked for it; in the garage it
+  is the number the game last wrote there, when the player got in or out of the car. A car whose power the game hides
+  has no number, so it earns nothing by its power.
+- **The first car** is the oldest one the diary says was got. The diary keeps 2,922 days: once it is full the first
+  one is gone, and `car=first` is never true.
+- **The Test Course** keeps only the ten best runs of each test, so a run that is not among them does not count.
+- **A championship driven by the player** is known only for the races seen since the game was opened: closing the game
+  in the middle of one loses it.
+- **What was already earned** when a save is loaded: the kinds that count, and `used-car-bought`, `top-speed` and
+  `car-power`. A `win` needs the race itself.
 
 ## Sources
 

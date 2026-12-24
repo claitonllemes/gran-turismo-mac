@@ -105,6 +105,9 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
   `right`, `cross` (about 4950). In its dialog the first horizontal press on the bottom row is ignored.
 - Saving: Options -> Home lands with the cursor on Options; `down down cross` is Save, then held `cross:10` presses. A
   save made from Home resumes at Home (cursor on Garage), which shifts every path above.
+- Sunday Cup, first race (#390), from the map with the cursor on the License Center at 3580: `3620:right 3700:cross
+  4000:cross 4300:cross 4600:cross 4900:cross` is the race's page. `5200:cross` drives it; `5260:right 5320:cross
+  5700:cross 6000:cross` is B-spec, which finishes by itself at about 13,700.
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 

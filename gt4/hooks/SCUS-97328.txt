@@ -57,3 +57,11 @@
 # opening_after_autoload option as off and goes from the save's loading screen to
 # where the save resumes, without the Polyphony Digital logo, the opening movie and the title screen; the save is not touched (#277).
 002FE278 27BDFFD0 skip_intro   # addiu sp, sp, -48: entry of the script integer constructor, for ra 0x00186B88 (the option's read)
+
+# Achievements (achievements/hooks.cpp): the career is read when the game writes an event into it, at the end of a race, when the player leaves an event
+# and after a save is loaded; nothing is written into it (#390).
+0042F0E0 27BDFFD0 achievements_diary      # addiu sp, sp, -48: entry of the diary's append, a0 = the diary, a1 = the day
+0042F17C DFB00000 achievements_day        # ld s0, 0(sp): the day and today are written, s2 = the diary, s3 = the day
+0010FBB8 DFB00000 achievements_race       # ld s0, 0(sp): the car's condition is copied, s2 and s3 = the meters in A-spec and in B-spec
+001103E0 27BDFFE0 achievements_distance   # addiu sp, sp, -32: the distance driven is in the totals
+0043AC14 DFB00000 achievements_loaded     # ld s0, 0(sp): every block of the save is in place, s0 = the career

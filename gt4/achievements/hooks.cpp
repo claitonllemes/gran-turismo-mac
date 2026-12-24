@@ -1,0 +1,182 @@
+// Achievements (#390): when the game writes something into the career, the catalogue's conditions are read again. Nothing runs per frame, and nothing is
+// written into the career or the save.
+//
+//   0x0042F0E0  the diary's append, entry        a won race: the car's power and the parts it came with (below)
+//   0x0042F17C  the diary's append, all written  every event of GT Mode: evaluate; a race waits for the next one
+//   0x0010FBB8  after a race, the car's condition is copied: s2 and s3 point to the meters driven in A-spec and in B-spec. Evaluate with the race
+//   0x001103E0  the player leaves an event, the distance is in the totals: evaluate
+//   0x0043AC14  a save is loaded (s0 = the career it went into): evaluate, what is earned comes from the career already played
+//
+// Arcade reaches only the last but one, where it adds nothing.
+//
+// The power and the parts. The garage keeps a car's power, but refreshes it only when the player gets in or out of it, and the parts of a car count those it
+// was built with. So for a won race the game itself is asked, by three of its functions, on a frame of our own on the thread's stack:
+//
+//     0x0043DC20(record)              an empty car record
+//     0x00440EC8(record, car)         made into the car as it leaves the factory, with its parts' bits
+//     0x00434FD0(place, record)       writes a garage place's power from a record: here the one being driven, and a copy of its place
+//
+// The hook puts the function in pc with ra at the append's entry, so each one returns to the hook, which starts the next and at last lets the append run with
+// its own a0, a1, ra and sp. What it has to remember is in the frame, not here: a thread switch or a save state in between is as harmless as in any other call.
+
+#include "gt4/achievements/evaluate.hpp"
+#include "gt4/hooks.hpp"
+
+#include "ps2/memory.hpp"
+
+#include <cstdio>
+#include <string>
+
+namespace gt4 {
+
+namespace {
+
+using namespace achievements;
+
+constexpr std::uint32_t kAppend = 0x0042F0E0, kEmptyRecord = 0x0043DC20, kFactoryCar = 0x00440EC8, kPower = 0x00434FD0;
+constexpr std::uint8_t kRaceDay = 3;
+
+// The frame on the PS2 stack: what the append was called with, the garage place, the record.
+constexpr std::uint32_t kMagic = 0x43484341; // "ACHC"
+constexpr std::uint32_t kStep = 4, kSelf = 8, kA0 = 12, kA1 = 16, kRa = 20, kPlace = 32, kRecord = 64, kFrame = 64 + 0x4D0;
+
+struct State {
+    Evaluator evaluator;
+    std::vector<bool> earned;
+    bool ready = false; // the catalogue was read
+    Race race;
+    bool race_waits = false;       // its day is in the diary, its end is not reached yet
+    bool series_driven = true;     // every race of the championship so far was in A-spec
+    float ps = 0;                  // asked for the race whose day is about to be written
+    bool stock = false;
+
+    State() : evaluator({}) {
+        std::string error;
+        Catalogue c = parse(catalogue_text(), error);
+        ready = error.empty();
+        if (!ready) std::fprintf(stderr, "[achievements] the catalogue: %s\n", error.c_str());
+        earned.resize(c.achievements.size());
+        evaluator = Evaluator(std::move(c));
+    }
+};
+
+State &state() {
+    static State s;
+    return s;
+}
+
+bool resolved(State &s) {
+    if (!s.ready) return false;
+    if (!s.evaluator.resolve()) return false;
+    if (!s.evaluator.missing().empty()) {
+        std::fprintf(stderr, "[achievements] off: the disc has no %s\n", s.evaluator.missing().front().c_str());
+        s.ready = false;
+    }
+    return s.ready;
+}
+
+void evaluate(const Race *race, bool played_before) {
+    State &s = state();
+    if (!resolved(s)) return;
+    const auto &list = s.evaluator.catalogue().achievements;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (s.earned[i] || list[i].phase != 1 || !s.evaluator.earned(list[i], race)) continue;
+        s.earned[i] = true;
+        std::fprintf(stderr, "[achievements] earned %.*s%s\n", static_cast<int>(list[i].id.size()), list[i].id.data(), played_before ? " (career)" : "");
+    }
+}
+
+// Calls a function of the game that returns to the append's entry, with the frame still in place.
+bool ask(ps2::Cpu &c, std::uint32_t frame, std::uint32_t step, std::uint32_t function, std::uint32_t a0, std::uint32_t a1) {
+    ps2::st32(frame + kStep, step);
+    ps2::set32(c.r[4], a0);
+    ps2::set32(c.r[5], a1);
+    ps2::set32(c.r[31], kAppend);
+    c.pc = function;
+    return true;
+}
+
+}
+
+bool achievements_diary(ps2::Cpu &c) {
+    const std::uint32_t sp = c.r[29].w[0], career = ps2::ld32(kCareer);
+    if (ps2::ld32(sp) == kMagic && ps2::ld32(sp + kSelf) == sp) {
+        State &s = state();
+        const std::uint32_t record = sp + kRecord, car = ps2::ld32(sp + kPlace), driven = career + kDriven;
+        switch (ps2::ld32(sp + kStep)) {
+        case 1:
+            ask(c, sp, 2, kFactoryCar, record, car);
+            c.r[5].d[0] = ps2::ld64(sp + kPlace); // the car's code is 64 bits
+            return true;
+        case 2:
+            s.stock = true;
+            for (std::uint32_t i = 0; i < 12; i += 4) s.stock &= ps2::ld32(record + kPartsInRecord + i) == ps2::ld32(driven + kPartsInRecord + i);
+            return ask(c, sp, 3, kPower, sp + kPlace, driven);
+        default: break;
+        }
+        s.ps = garage_ps(sp + kPlace);
+        ps2::st32(sp, 0);
+        ps2::set32(c.r[4], ps2::ld32(sp + kA0));
+        ps2::set32(c.r[5], ps2::ld32(sp + kA1));
+        ps2::set32(c.r[31], ps2::ld32(sp + kRa));
+        ps2::set32(c.r[29], sp + kFrame);
+        return false;
+    }
+    const std::uint32_t day = c.r[5].w[0];
+    if (c.r[4].w[0] != career + kDiary || ps2::ld8(day) != kRaceDay) return false;
+    State &s = state();
+    s.ps = 0;
+    s.stock = false;
+    const std::uint32_t place = ps2::ld32(career + kDrivenPlace);
+    if (ps2::ld8(day + 1) != 0 || place >= 1000 || !resolved(s)) return false; // only a win asks for them
+    const std::uint32_t frame = sp - kFrame;
+    ps2::st32(frame, kMagic);
+    ps2::st32(frame + kSelf, frame);
+    ps2::st32(frame + kA0, c.r[4].w[0]);
+    ps2::st32(frame + kA1, day);
+    ps2::st32(frame + kRa, c.r[31].w[0]);
+    for (std::uint32_t i = 0; i < 32; i += 8) ps2::st64(frame + kPlace + i, ps2::ld64(career + kGarage + 32 * place + i));
+    ps2::set32(c.r[29], frame);
+    return ask(c, frame, 1, kEmptyRecord, frame + kRecord, 0);
+}
+
+bool achievements_day(ps2::Cpu &c) {
+    if (c.r[18].w[0] != ps2::ld32(kCareer) + kDiary) return false;
+    const std::uint32_t day = c.r[19].w[0];
+    State &s = state();
+    if (ps2::ld8(day) == kRaceDay) {
+        s.race = {.id = ps2::ld32(day + 8), .place = ps2::ld8(day + 1), .series = ps2::ld8(day + 2), .ps = s.ps, .stock = s.stock};
+        s.race_waits = true;
+        return false;
+    }
+    evaluate(nullptr, false);
+    return false;
+}
+
+bool achievements_race(ps2::Cpu &c) {
+    State &s = state();
+    if (!s.race_waits) return false;
+    s.race_waits = false;
+    const std::uint32_t a_spec = ps2::ld32(c.r[18].w[0]), b_spec = ps2::ld32(c.r[19].w[0]);
+    s.race.player = a_spec > 0 && b_spec == 0;
+    if (resolved(s) && s.evaluator.series_race(s.race.id) <= 1) s.series_driven = true;
+    s.series_driven &= s.race.player;
+    s.race.series_player = s.series_driven;
+    evaluate(&s.race, false);
+    return false;
+}
+
+bool achievements_distance(ps2::Cpu &) {
+    evaluate(nullptr, false);
+    return false;
+}
+
+bool achievements_loaded(ps2::Cpu &c) {
+    // A trade loads the other card's career into a temporary object.
+    if (c.r[16].w[0] != ps2::ld32(kCareer)) return false;
+    state().race_waits = false;
+    evaluate(nullptr, true);
+    return false;
+}
+
+}

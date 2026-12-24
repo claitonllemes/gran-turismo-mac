@@ -351,7 +351,7 @@ en.how = Win a race in a car with more than 90,000 km.
 pt.how = Vença uma corrida com um carro de mais de 90.000 km.
 when = win of=race driver=player km-over=90000
 
-# 0.8 is the dirtiest a car gets in GT4 Revisited's notes, not checked here. Nobody has a number for the oil yet.
+# 0.8 is the dirtiest the game lets a car get; the oil limit is where it starts to take power (see README.md).
 [sloppy-owner]
 group = way-of-racing
 level = silver
