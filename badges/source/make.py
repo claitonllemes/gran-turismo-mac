@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE.parent
 CATALOGUE = OUT.parent / "gt4/achievements/catalogue.txt"
-METAL = {"bronze": ("#F6C39A", "#B87243"), "silver": ("#F2F4F7", "#A9B0BA")}  # top and bottom of the drawing
+METAL = {"bronze": ("#F6C39A", "#B87243"), "silver": ("#F2F4F7", "#A9B0BA"), "gold": ("#FBE9A8", "#D1A53A")}  # top and bottom of the drawing
 GRAY, GRAY_BACK = "#A9A9A9", "#EDEDED"  # not earned yet
 
 

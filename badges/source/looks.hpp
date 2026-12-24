@@ -3,6 +3,7 @@
 #include <map>
 #include <string>
 #include "bronze.hpp"
+#include "gold.hpp"
 #include "silver.hpp"
 using Scene = Hit (*)(V);
 // half: how much of the scene fits (larger is smaller on the badge). thr: how much light counts as lit. cx, cy: what the badge is centred on.
@@ -48,5 +49,13 @@ const std::map<std::string, Look> LOOKS = {
     {"sloppy-owner", {oiljug, 1.46, .28, 0, -.10, {.10, .50, .86}, 0, 0, .3}},
     {"400-club", {limit, 1.36, .28, .08, .02, {-.40, .50, .77}, 0, 0, .3}},
     {"bloodline", {dna, 1.40, .33, .02, 0, {-.45, .45, .77}, 0, 0, .3}},
+    // Gold
+    {"gold-license", {helmet, 1.38, .15, .02, .0, {-.24, .46, .85}, 0, 0, .3}},
+    {"king-of-formula", {crowned, 1.82, .28, 0, .0, {-.34, .50, .80}, 0, .72, .3}},
+    {"no-limits", {nitrous, 1.98, .24, .04, .10, {-.45, .50, .74}, 0, .72, .3}},
+    {"rally-master", {rallylamps, 1.80, .22, .12, .11, {-.40, .55, .74}, 0, 0, .3}},
+    {"made-in-japan", {kabuto, 1.86, .26, 0, .01, {-.28, .50, .82}, 0, 0, .3}},
+    {"all-nighter", {alarm, 1.68, .30, 0, .02, {-.45, .50, .74}, 0, 0, .3}},
+    {"insomnia", {owl, 1.60, .05, 0, -.04, {-.20, .40, .90}, 0, 0, .15}},
 };
 // clang-format on
