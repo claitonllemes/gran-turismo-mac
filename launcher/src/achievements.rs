@@ -525,8 +525,8 @@ mod tests {
         };
         assert_eq!(of(Level::Bronze), 13);
         assert_eq!(of(Level::Silver), 20);
-        assert_eq!(of(Level::Gold), 7);
-        assert_eq!(of(Level::Legendary), 3);
+        assert_eq!(of(Level::Gold), 6);
+        assert_eq!(of(Level::Legendary), 4);
     }
 
     /// The parser refuses an entry without one of the texts; here, what it cannot see: each is one sentence, and no
