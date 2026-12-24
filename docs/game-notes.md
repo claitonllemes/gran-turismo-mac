@@ -116,6 +116,8 @@ all of the ones below were compared byte by byte with the save on the card, afte
 - **Loading**: 0x0043ABA0 (a0 the object, a1 the payload) reads a save; at its last block, **0x0043AC14**, all of it is
   in place (s0 = the object). It must be `[0x622F4C]`: a trade loads the other card's game into a temporary one
   (0x00175920). A save state does not go through it. The write is 0x0043AAF0.
+- **Key**: the u32 at 0x13DFC (payload 0x135E4) is drawn when a game starts and stays the same through days and saves, so
+  it tells one career from another (#376).
 
 ### The diary
 
@@ -128,8 +130,8 @@ GT Mode reaches it, through one small function per kind. A day is `u8 kind, u8 a
 | 1 car got (0x42F1B8) | paint; how: 1 new, 2 used, 3 trade, 4 present; code: the car | 2 bought, 4 prize car |
 | 2 car sold (0x42F218) | 0; b and c: the price, u16, stops at 65,535; code: the car | yes |
 | 3 race (0x42F270) | place from 0 (15 unfinished); 14; best lap, ms (359999999 none); the race | A-spec, B-spec, series |
-| 4 license (0x42F2E0) | result (11 bronze); 14; time in ms | bronze on B-1 |
-| 5 mission (0x42F350) | place from 0 (15 unfinished); 15 | mission 1 |
+| 4 license (0x42F2E0) | result (11 bronze); 14; time in ms; the test's race | bronze on B-1 |
+| 5 mission (0x42F350) | place from 0 (15 unfinished); 15; time; the mission's race | mission 1 |
 | 6 wheels, 7 wing (0x42F3C0, 0x42F408) | | no |
 | 8 course run (0x42F448) | 15; 14; what: 1 practice, 5 Photo Travel, 6 machine test | those three |
 

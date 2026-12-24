@@ -16,6 +16,7 @@ use codec::Product;
 pub use disc::{License, LicenseTest};
 
 use super::SaveDir;
+use super::edits::Changes;
 
 /// The game's folder on the card and its two files that hold the game.
 pub const FOLDER: &str = "BASCUS-97328GAMEDATA";
@@ -32,6 +33,7 @@ const TODAY: usize = 0xB8D4;
 const GARAGE_KEY: usize = 0x135E4;
 const GARAGE_SERIAL: usize = 0x135F8;
 const RACE_UNITS: usize = 0x13AC0;
+const RACE_UNIT_COUNT: usize = 768;
 const LICENSE_RECORDS: usize = 0x26BA0;
 const LICENSE_RECORD: usize = 0x1F8;
 const RANK_ENTRY: usize = 0x2C;
@@ -548,6 +550,23 @@ impl Gt4Save {
         }
     }
 
+    /// What changed since the save was read, of what an achievement can depend on (#376).
+    pub fn changes(&self) -> Changes {
+        let best = |payload: &[u8], unit: usize| match get32(payload, RACE_UNITS + 4 * unit) {
+            v if v & 15 == 0 => 15,
+            v => (v >> 4) & 15,
+        };
+        let days = get32(&self.read_payload, TODAY).saturating_sub(FIRST_DAY);
+        Changes {
+            career: get32(&self.payload, GARAGE_KEY),
+            results: (0..RACE_UNIT_COUNT)
+                .map(|u| (u, best(&self.read_payload, u), best(&self.payload, u)))
+                .filter(|(_, old, new)| old != new)
+                .collect(),
+            days: (days != self.days()).then_some((days, self.days())),
+        }
+    }
+
     pub fn changed(&self) -> bool {
         self.payload != self.read_payload || self.header != self.read_header
     }
@@ -763,6 +782,7 @@ mod tests {
         let dir = made_up();
         let mut save = Gt4Save::read(&dir).unwrap();
         save.set_days(400);
+        assert_eq!(save.changes().days, Some((10, 400)));
         assert_eq!((save.days(), get32(&save.payload, DIARY_COUNT)), (400, 400));
         save.set_days(3);
         assert_eq!((save.days(), get32(&save.payload, DIARY_COUNT)), (3, 3));
@@ -882,7 +902,16 @@ mod tests {
             (save.medal(&b1), save.best_time(&b1)),
             (Medal::Bronze, Some(65_000))
         );
+        assert_eq!(
+            save.changes(),
+            Changes {
+                career: 0x5EED_1234,
+                results: vec![(5, 15, 11)],
+                days: None
+            }
+        );
         let (dir, again) = reread(&dir, &save);
+        assert_eq!(again.changes().results, []);
         assert_eq!(again.medal(&b1), Medal::Bronze);
         let mut save = again;
         save.set_medal(&b1, Medal::None, (2026, 12, 2));

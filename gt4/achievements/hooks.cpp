@@ -1,5 +1,5 @@
-// Achievements (#390): when the game writes something into the career, the catalogue's conditions are read again. Nothing runs per frame, and nothing is
-// written into the career or the save.
+// Achievements (#390): when the game writes something into the career, the catalogue's conditions are read again, and what is earned goes to the list in the
+// GT4 folder (#376, kept.hpp). Nothing runs per frame, and nothing is written into the career or the save.
 //
 //   0x0042F0E0  the diary's append, entry        a won race: the car's power and the parts it came with (below)
 //   0x0042F17C  the diary's append, all written  every event of GT Mode: evaluate; a race waits for the next one
@@ -7,7 +7,8 @@
 //   0x001103E0  the player leaves an event, the distance is in the totals: evaluate
 //   0x0043AC14  a save is loaded (s0 = the career it went into): evaluate, what is earned comes from the career already played
 //
-// Arcade reaches only the last but one, where it adds nothing.
+// Arcade reaches only the last but one, where it adds nothing. A save state goes through none of them: the runtime says when one was loaded, and its career is
+// one already played, looked at before the next event so that the two are told apart.
 //
 // The power and the parts. The garage keeps a car's power, but refreshes it only when the player gets in or out of it, and the parts of a car count those it
 // was built with. So for a won race the game itself is asked, by three of its functions, on a frame of our own on the thread's stack:
@@ -20,9 +21,12 @@
 // its own a0, a1, ra and sp. What it has to remember is in the frame, not here: a thread switch or a save state in between is as harmless as in any other call.
 
 #include "gt4/achievements/evaluate.hpp"
+#include "gt4/achievements/kept.hpp"
 #include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
+#include "ps2/state_request.hpp"
+#include "ps2/system.hpp"
 
 #include <cstdio>
 #include <string>
@@ -42,7 +46,7 @@ constexpr std::uint32_t kStep = 4, kSelf = 8, kA0 = 12, kA1 = 16, kRa = 20, kPla
 
 struct State {
     Evaluator evaluator;
-    std::vector<bool> earned;
+    Kept kept;
     bool ready = false; // the catalogue was read
     Race race;
     bool race_waits = false;       // its day is in the diary, its end is not reached yet
@@ -50,12 +54,11 @@ struct State {
     float ps = 0;                  // asked for the race whose day is about to be written
     bool stock = false;
 
-    State() : evaluator({}) {
+    State() : evaluator({}), kept(ps2::g_options.achievements_path) {
         std::string error;
         Catalogue c = parse(catalogue_text(), error);
         ready = error.empty();
         if (!ready) std::fprintf(stderr, "[achievements] the catalogue: %s\n", error.c_str());
-        earned.resize(c.achievements.size());
         evaluator = Evaluator(std::move(c));
     }
 };
@@ -75,16 +78,22 @@ bool resolved(State &s) {
     return s.ready;
 }
 
+// `played_before`: the career was already played when it came into memory, so what it earns gets one summary notice, not one each (#377).
 void evaluate(const Race *race, bool played_before) {
     State &s = state();
-    if (!resolved(s)) return;
-    const auto &list = s.evaluator.catalogue().achievements;
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (s.earned[i] || list[i].phase != 1 || !s.evaluator.earned(list[i], race)) continue;
-        s.earned[i] = true;
-        std::fprintf(stderr, "[achievements] earned %.*s%s\n", static_cast<int>(list[i].id.size()), list[i].id.data(), played_before ? " (career)" : "");
-    }
+    if (!career_in_memory() || !resolved(s)) return;
+    if (played_before) s.evaluator.set_edits(load_edits(ps2::g_options.save_edits_path));
+    for (const News &n : update(s.kept, s.evaluator, race, today()))
+        std::fprintf(stderr, "[achievements] %s %.*s%s%s\n", n.cleared ? "done in the game" : "earned", static_cast<int>(n.id.size()), n.id.data(), n.editor ? " (editor)" : "",
+                     played_before ? " (career)" : "");
 }
+
+void state_loaded() {
+    state().race_waits = false;
+    evaluate(nullptr, true);
+}
+
+[[maybe_unused]] const bool g_registered = (ps2::set_state_loaded(&state_loaded), true);
 
 // Calls a function of the game that returns to the append's entry, with the frame still in place.
 bool ask(ps2::Cpu &c, std::uint32_t frame, std::uint32_t step, std::uint32_t function, std::uint32_t a0, std::uint32_t a1) {

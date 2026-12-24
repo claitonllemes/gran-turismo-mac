@@ -15,6 +15,8 @@ namespace {
 
 constexpr std::uint32_t kUnits = 0x13E2C, kUnitCount = 768;
 constexpr std::uint32_t kASpecMeters = 0x3B8;
+constexpr std::uint32_t kKey = 0x13DFC;        // the save's key
+constexpr std::uint32_t kVtable = 0x00687E50;  // the career's class
 constexpr std::uint32_t kDays = 2922;                            // the diary's size: past it, the oldest days are lost
 constexpr std::uint32_t kPlaces = 1000;                          // the garage's
 constexpr std::uint32_t kMachineTests = 0x26650, kTable = 0x238; // 400 m, 1,000 m, top speed, Las Vegas 400 m
@@ -25,13 +27,9 @@ constexpr std::uint32_t kPassed = 12; // a license result: 9 gold, 10 silver, 11
 std::uint32_t career() { return ps2::ld32(kCareer); }
 
 // A race unit's best result, 15 when it was never run: a place from 0, or a license's medal.
-std::uint32_t result(std::uint16_t unit) {
+std::uint32_t best_result(std::uint32_t unit) {
     const std::uint32_t v = ps2::ld32(career() + kUnits + 4 * unit);
     return (v & 15) ? (v >> 4) & 15 : 15;
-}
-
-std::uint32_t count_first(const std::vector<std::uint16_t> &units) {
-    return static_cast<std::uint32_t>(std::ranges::count_if(units, [](std::uint16_t u) { return result(u) == 0; }));
 }
 
 struct Car {
@@ -61,6 +59,7 @@ Day day(std::uint32_t i) {
 }
 
 constexpr std::uint8_t kCarGot = 1, kUsed = 2; // a day's kind, and how the car was got
+constexpr std::uint8_t kRaceRun = 3, kMissionRun = 5; // and 4, a license test: days with a result
 
 // The car of the oldest "car got" day; 0 when there is none or the diary may have lost it.
 std::uint32_t first_car() {
@@ -97,6 +96,8 @@ std::string two_digits(std::uint32_t n) { return {static_cast<char>('0' + n / 10
 std::string four_digits(std::uint32_t n) { return two_digits(n / 100) + two_digits(n % 100); }
 
 }
+
+bool career_in_memory() { return career() != 0 && career() < ps2::kRamSize && ps2::ld32(career()) == kVtable; }
 
 float garage_ps(std::uint32_t at) { return static_cast<float>((ps2::ld32(at + 8) >> 9) & 0x3FFFF) / 100.0f; }
 
@@ -172,9 +173,42 @@ bool Evaluator::resolve() {
     return true;
 }
 
-bool Evaluator::won(const Event &e) const {
-    if (e.championship >= 0) return result(static_cast<std::uint16_t>(e.championship)) == 0;
-    return !e.races.empty() && count_first(e.races) == e.races.size();
+void Evaluator::read_edits() {
+    played_.clear();
+    const std::uint32_t key = ps2::ld32(career() + kKey);
+    for (const Edit &e : edits_)
+        if (e.career == key && e.unit < kUnitCount && best_result(e.unit) == e.now) played_[static_cast<std::uint16_t>(e.unit)] = e.was;
+    if (played_.empty()) return;
+    const auto done = [&](std::uint32_t unit, std::uint32_t result) {
+        if (const auto at = played_.find(static_cast<std::uint16_t>(unit)); at != played_.end()) at->second = std::min(at->second, result);
+    };
+    for (std::uint32_t i = 0, days = day_count(); i < days; ++i) {
+        const Day d = day(i);
+        if (d.kind < kRaceRun || d.kind > kMissionRun) continue;
+        const auto unit = unit_of_.find(d.id);
+        if (unit == unit_of_.end()) continue;
+        done(unit->second, d.a);
+        if (d.kind != kRaceRun || d.b >= kNoSeries) continue;
+        for (const auto &events : events_) // the race that ended a championship: its own result is the day's b
+            for (const Event &e : events)
+                if (e.championship >= 0 && std::ranges::find(e.races, unit->second) != e.races.end()) done(static_cast<std::uint32_t>(e.championship), d.b);
+    }
+}
+
+std::uint32_t Evaluator::result(std::uint16_t unit, Results results) const {
+    const std::uint32_t best = best_result(unit);
+    if (results == Results::All) return best;
+    const auto at = played_.find(unit);
+    return at == played_.end() ? best : std::max(best, at->second);
+}
+
+std::uint32_t Evaluator::count_first(const std::vector<std::uint16_t> &units, Results results) const {
+    return static_cast<std::uint32_t>(std::ranges::count_if(units, [&](std::uint16_t u) { return result(u, results) == 0; }));
+}
+
+bool Evaluator::won(const Event &e, Results results) const {
+    if (e.championship >= 0) return result(static_cast<std::uint16_t>(e.championship), results) == 0;
+    return !e.races.empty() && count_first(e.races, results) == e.races.size();
 }
 
 std::uint32_t Evaluator::series_race(std::uint32_t race_id) const {
@@ -212,16 +246,16 @@ bool Evaluator::win(const Condition &when, const Race &race) const {
     return true;
 }
 
-std::uint32_t Evaluator::progress(const Achievement &a, const Race *race) const {
+std::uint32_t Evaluator::progress(const Achievement &a, const Race *race, Results results) const {
     const Condition &when = a.when;
     if (!resolved_ || when.unknown) return 0;
     const auto count = [&](const auto &list, auto &&good) { return static_cast<std::uint32_t>(std::ranges::count_if(list, good)); };
     std::uint32_t n = 0;
     switch (when.kind) {
-    case Kind::EventsWon: n = count(events_[static_cast<std::size_t>(when.set)], [&](const Event &e) { return won(e); }); break;
-    case Kind::LicenseMedals: n = count(licenses_, [&](std::uint16_t u) { return result(u) >= 9 && result(u) <= when.medal; }); break;
-    case Kind::CoffeeBreaks: n = count(coffee_, [](std::uint16_t u) { return result(u) <= kPassed; }); break;
-    case Kind::MissionsCompleted: n = count_first(missions_); break;
+    case Kind::EventsWon: n = count(events_[static_cast<std::size_t>(when.set)], [&](const Event &e) { return won(e, results); }); break;
+    case Kind::LicenseMedals: n = count(licenses_, [&](std::uint16_t u) { return result(u, results) >= 9 && result(u, results) <= when.medal; }); break;
+    case Kind::CoffeeBreaks: n = count(coffee_, [&](std::uint16_t u) { return result(u, results) <= kPassed; }); break;
+    case Kind::MissionsCompleted: n = count_first(missions_, results); break;
     case Kind::MissionSets:
         for (std::string_view range : catalogue_.sets[static_cast<std::size_t>(when.set)].members) {
             const std::size_t dash = range.find('-');
@@ -229,12 +263,12 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Race *race) const 
             std::from_chars(range.data(), range.data() + dash, from);
             std::from_chars(range.data() + dash + 1, range.data() + range.size(), to);
             bool all = dash != range.npos && from >= 1 && from <= to && to <= missions_.size();
-            for (std::uint32_t m = from; all && m <= to; ++m) all = result(missions_[m - 1]) == 0;
+            for (std::uint32_t m = from; all && m <= to; ++m) all = result(missions_[m - 1], results) == 0;
             n += all;
         }
         break;
     case Kind::ASpecKm: n = static_cast<std::uint32_t>(std::min<std::uint64_t>(ps2::ld64(career() + kASpecMeters) / 1000, a.target)); break;
-    case Kind::GamePercent: n = completion_.empty() ? 0 : count_first(completion_) * 100 / completion_total(); break;
+    case Kind::GamePercent: n = completion_.empty() ? 0 : count_first(completion_, results) * 100 / completion_total(); break;
     case Kind::CourseTestsOneCar: n = tests_of_one_car(); break;
     case Kind::CarDecades: {
         std::set<std::uint32_t> decades;

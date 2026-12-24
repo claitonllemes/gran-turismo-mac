@@ -1,22 +1,26 @@
-// achievements-check: the achievements' conditions on a made-up career, or on a real one (#390).
+// achievements-check: the achievements' conditions on a made-up career, or on a real one (#390), and the file of what was earned (#376).
 //
 //   achievements-check                 every kind of condition: not met, just met, already met; exit 1 at the first failure
-//   achievements-check <save state>    the career in a state's memory (docs/testing.md): how far each achievement is
+//   achievements-check <save state> [save-edits.txt]
+//                                      the career in a state's memory (docs/testing.md): how far each achievement is, and what comes from the save editor
 //
 // The made-up career lives in the runtime's PS2 memory at the game's own addresses, with a RACE and a GENERIC_CAR table that hold the catalogue's labels, so the
 // whole path is covered: the catalogue's text, the tables' format, the labels turned into places in the save, the conditions.
 
 #include "gt4/achievements/disc_tables.hpp"
 #include "gt4/achievements/evaluate.hpp"
+#include "gt4/achievements/kept.hpp"
 
 #include "ps2/memory.hpp"
 
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <unistd.h>
 
 using namespace gt4::achievements;
 
@@ -168,7 +172,7 @@ struct Checker {
     }
 };
 
-int on_a_state(const char *path, Evaluator evaluator) {
+int on_a_state(const char *path, const char *edits, Evaluator evaluator) {
     std::ifstream in(path, std::ios::binary);
     const std::vector<char> state((std::istreambuf_iterator<char>(in)), {});
     if (state.size() < kRamInState + ps2::kRamSize) return std::fprintf(stderr, "achievements-check: %s is not a state\n", path), 1;
@@ -177,11 +181,15 @@ int on_a_state(const char *path, Evaluator evaluator) {
     if (career >= ps2::kRamSize || ps2::ld32(career) != 0x00687E50) return std::fprintf(stderr, "achievements-check: no career in %s\n", path), 1;
     if (!evaluator.resolve()) return std::fprintf(stderr, "achievements-check: no disc tables in memory\n"), 1;
     for (const std::string &label : evaluator.missing()) std::printf("not on this disc: %s\n", label.c_str());
+    if (edits) evaluator.set_edits(load_edits(edits));
+    evaluator.read_edits();
     std::uint32_t earned = 0, all = 0;
     for (const Achievement &a : evaluator.catalogue().achievements) {
         if (a.phase != 1) continue;
         const std::uint32_t n = evaluator.progress(a, nullptr);
-        std::printf("%s %-22.*s %u / %u\n", n >= a.target ? "*" : " ", static_cast<int>(a.id.size()), a.id.data(), n, a.target);
+        const std::uint32_t played = evaluator.progress(a, nullptr, Results::Played);
+        std::printf("%s %-22.*s %u / %u%s\n", n >= a.target ? "*" : " ", static_cast<int>(a.id.size()), a.id.data(), n, a.target,
+                    played == n ? "" : (", " + std::to_string(played) + " without the save editor").c_str());
         earned += n >= a.target;
         ++all;
     }
@@ -203,13 +211,175 @@ std::vector<std::string> to_win(const std::string &event) {
     return out;
 }
 
+std::string text_of(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+void write(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary) << text; }
+
+// The file of what was earned (#376), in a folder of its own.
+void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("achievements-check-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    const std::string path = dir / "achievements.txt";
+    const auto start = [&] { fs::remove_all(dir), fs::create_directories(dir); };
+    const auto look = [&](Kept &kept, const char *date) { return update(kept, evaluator, nullptr, date); };
+    const auto file = [](const std::string &lines) {
+        return "gt4-achievements 1\n# Written by the game; what each line holds is in gt4/achievements/README.md\n" + lines + "end\n";
+    };
+    ps2::st32(kCareer, 0);
+    check(!career_in_memory(), "no career before the game builds it");
+    ps2::st32(kCareer, kObject);
+    ps2::st32(kObject, 0x00687E50);
+    check(career_in_memory(), "a career in memory");
+
+    // A first run: nothing earned, no file; then the first achievement, once.
+    start();
+    fresh();
+    {
+        Kept kept(path);
+        check(look(kept, "2026-12-23").empty() && !fs::exists(path), "a new career writes nothing");
+        add_day(1, 0, 2, car_id["civic_97"]);
+        own(0, "civic_97", 160);
+        const auto news = look(kept, "2026-12-23");
+        check(news.size() == 1 && news[0].id == "first-keys" && !news[0].editor && !news[0].cleared, "the first used car");
+        check(text_of(path) == file("earned first-keys 2026-12-23 new\nprogress timeline 1\n"), "the file after it:\n" + text_of(path));
+        const auto written = fs::last_write_time(path);
+        check(look(kept, "2026-12-24").empty() && fs::last_write_time(path) == written, "nothing new: nothing is written");
+        kept.mark_shown("first-keys");
+        kept.save();
+    }
+    check(text_of(path) == file("earned first-keys 2026-12-23 shown\nprogress timeline 1\n"), "its notice was shown");
+
+    // A state from before it, then a new career: the list stays, no news again.
+    fresh();
+    {
+        Kept kept(path);
+        check(look(kept, "2026-12-25").empty() && kept.find("first-keys"), "a state from before an achievement does not take it away");
+        check(kept.progress("timeline") == 1, "a career with nothing in it leaves the progress");
+        add_day(1, 0, 2, car_id["civic_97"]);
+        check(look(kept, "2026-12-25").empty() && kept.find("first-keys")->date == "2026-12-23", "earned again: the first date stays, no news");
+        own(0, "s500_63", 44), own(1, "civic_97", 160);
+        look(kept, "2026-12-25");
+        check(kept.progress("timeline") == 2, "the progress follows the career, with nothing earned");
+    }
+    check(Kept(path).progress("timeline") == 2, "and is in the file");
+
+    // A career already played: everything at once.
+    start();
+    fresh();
+    for (const std::string &test : tests) set_unit(test, 1, 9);
+    {
+        Kept kept(path);
+        check(look(kept, "2026-12-23").size() == 3, "all gold earns the three licenses at once");
+        check(text_of(path) == file("earned bronze-license 2026-12-23 new\nearned silver-license 2026-12-23 new\nearned gold-license 2026-12-23 new\n"), "in the file");
+    }
+
+    // The Editor tag: B-1 to B-3 had silver, nothing and nothing before the editor made them gold.
+    start();
+    const std::uint32_t key = 0xE00451B0;
+    ps2::st32(kObject + 0x13DFC, key);
+    const auto edit = [&](std::uint32_t career, const std::string &label, std::uint32_t was, std::uint32_t now) { return Edit{career, unit.at(label), was, now}; };
+    evaluator.set_edits({edit(key, tests[0], 10, 9), edit(key, tests[1], 15, 9), edit(key, tests[2], 15, 9)});
+    const auto test_day = [&](const std::string &label, std::uint8_t result) { add_day(4, result, 14, 1000 + unit.at(label)); };
+    {
+        Kept kept(path);
+        const auto news = look(kept, "2026-12-23");
+        check(news.size() == 3 && news[0].editor && news[1].editor && news[2].editor, "what needs the editor's medals has the tag");
+        check(text_of(path).find("earned bronze-license 2026-12-23 new editor\n") != std::string::npos, "in the file, too");
+        test_day(tests[1], 11);
+        check(look(kept, "2026-12-24").empty(), "one of two tests done in the game");
+        test_day(tests[2], 9);
+        const auto bronze = look(kept, "2026-12-25");
+        check(bronze.size() == 1 && bronze[0].id == "bronze-license" && bronze[0].cleared && !bronze[0].editor, "bronze or better in both: the bronze tag goes");
+        check(kept.find("bronze-license")->date == "2026-12-23" && kept.find("silver-license")->editor, "its date stays; silver keeps the tag");
+        test_day(tests[1], 9);
+        check(look(kept, "2026-12-26").size() == 1 && !kept.find("silver-license")->editor && kept.find("gold-license")->editor, "B-1 was silver before the editor");
+        test_day(tests[0], 9);
+        check(look(kept, "2026-12-27").size() == 1 && !kept.find("gold-license")->editor, "all three gold in the game");
+        ps2::st32(kObject + kDiary + 8, 0);
+        check(look(kept, "2026-12-28").empty() && !kept.find("gold-license")->editor, "a tag that is gone does not come back");
+    }
+    // The same results in another career, or changed by the game after the editor, are the player's.
+    start();
+    evaluator.set_edits({edit(key + 1, tests[0], 15, 9), edit(key, tests[1], 15, 11)});
+    {
+        Kept kept(path);
+        for (const News &n : look(kept, "2026-12-23")) check(!n.editor, std::string(n.id) + " has no tag");
+    }
+    // Events and missions (#380) by the same lines: a championship's own result comes from the day of its last race.
+    start();
+    fresh();
+    ps2::st32(kObject + 0x13DFC, key);
+    set_unit("pr_gtworld_1000", 2, 0), set_unit("usl0m0001", 3, 0);
+    evaluator.set_edits({edit(key, "pr_gtworld_1000", 15, 0), edit(key, "usl0m0001", 2, 0)});
+    {
+        Kept kept(path);
+        check(look(kept, "2026-12-23").size() == 1 && kept.find("world-champion")->editor, "a championship from the editor");
+        add_day(3, 0, 14, 1000 + unit.at("pr_gtworld_1010"));
+        check(look(kept, "2026-12-23").empty(), "its last race won, but not the championship");
+        add_day(3, 2, 0, 1000 + unit.at("pr_gtworld_1010"));
+        check(look(kept, "2026-12-23").size() == 1 && !kept.find("world-champion")->editor, "the championship won in the game");
+        const Achievement &missions = *std::ranges::find(evaluator.catalogue().achievements, "mission-accomplished", &Achievement::id);
+        check(evaluator.progress(missions, nullptr) == 1 && evaluator.progress(missions, nullptr, Results::Played) == 0, "a mission from the editor");
+        add_day(5, 0, 15, 1000 + unit.at("usl0m0001"));
+        evaluator.read_edits();
+        check(evaluator.progress(missions, nullptr, Results::Played) == 1, "won in the game");
+    }
+    evaluator.set_edits({});
+    check(parse_edits("# note\nresult e00451b0 590 15 9\nresult e00451b0 591 9 11\nresult zz 1 2 3\ndays e00451b0 10 400\n").size() == 1, "the editor's lines");
+    check(load_edits(dir / "none.txt").empty(), "no file of the editor");
+
+    // What this build does not know is kept, whatever changes.
+    start();
+    const std::string newer = "earned from-the-future 2027-01-01 shown editor star\nprogress another-one 12\nseason 3 winter\n";
+    write(path, file(newer));
+    fresh();
+    add_day(1, 0, 2, car_id["civic_97"]);
+    {
+        Kept kept(path);
+        look(kept, "2026-12-23");
+    }
+    check(text_of(path) == file("earned from-the-future 2027-01-01 shown editor star\nearned first-keys 2026-12-23 new\nprogress another-one 12\nseason 3 winter\n"),
+          "an unknown id, word and line:\n" + text_of(path));
+
+    // Damaged files: set aside whole, never over an earlier one, and what still reads is kept.
+    const std::string good = file("earned first-keys 2026-12-23 shown\n");
+    int n = 0;
+    for (const std::string &bad :
+         {std::string(), std::string("\x00\xff\x07", 3), good.substr(0, good.size() - 4), good.substr(0, good.size() - 12),
+          file("earned first-keys 2026-12-23 shown\nearned gold-license yesterday new\n"), file("earned first-keys 2026-12-23 shown\nprogress timeline -1\n")}) {
+        write(path, bad);
+        Kept kept(path);
+        ++n;
+        const std::string aside = path + ".damaged" + (n == 1 ? "" : "-" + std::to_string(n));
+        check(text_of(aside) == bad && fs::exists(aside), "damaged file " + std::to_string(n) + " is set aside");
+        const bool reads = bad.find("first-keys 2026-12-23 shown\n") != std::string::npos;
+        check(kept.earned().size() == reads, "what reads in damaged file " + std::to_string(n));
+        check(text_of(path) == (reads ? good : file("")), "a good file takes its place");
+    }
+
+    // A file that cannot be read or written never stops the game, and is not replaced.
+    start();
+    fs::create_directories(path);
+    {
+        Kept kept(path);
+        kept.earn("first-keys", "2026-12-23", false);
+        kept.save();
+        check(kept.find("first-keys") && fs::is_directory(path), "in memory only");
+    }
+    fs::remove_all(dir);
+}
+
 }
 
 int main(int argc, char **argv) {
     std::string error;
     Catalogue catalogue = parse(catalogue_text(), error);
     if (!error.empty()) return std::fprintf(stderr, "achievements-check: the catalogue: %s\n", error.c_str()), 1;
-    if (argc > 1) return on_a_state(argv[1], Evaluator(std::move(catalogue)));
+    if (argc > 1) return on_a_state(argv[1], argc > 2 ? argv[2] : nullptr, Evaluator(std::move(catalogue)));
 
     check(catalogue.achievements.size() == 43, "43 achievements");
     for (const char *wrong : {"en = no block", "[a]\nlevel = tin", "[a]\nlevel = gold\nwhen = nothing", "[a]\nlevel = gold\nwhen = win of=race ps-below=x",
@@ -417,6 +587,7 @@ int main(int argc, char **argv) {
 
     check(c.evaluator.series_race(id("pr_gtworld_1001")) == 1 && c.evaluator.series_race(id("pr_gtworld_1010")) == 10, "a race's place in its championship");
     check(c.evaluator.series_race(id("am_sunday_0002")) == 0 && c.evaluator.series_race(5) == 0, "a single race is in no championship");
+    check_kept(c.evaluator, tests);
     std::printf("achievements-check: %d checks passed\n", checks);
     return 0;
 }

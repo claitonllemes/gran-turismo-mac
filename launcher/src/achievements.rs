@@ -14,6 +14,9 @@ const FILE: &str = include_str!("../../gt4/achievements/catalogue.txt");
 pub static CATALOGUE: LazyLock<Catalogue> =
     LazyLock::new(|| parse(FILE).expect("gt4/achievements/catalogue.txt"));
 
+/// What was earned (#376), in the GT4 folder: the game writes it. Its format is in the README.md too.
+pub const EARNED: &str = "achievements.txt";
+
 /// The groups, in the order the list shows them.
 pub const GROUPS: [&str; 9] = [
     "career",

@@ -146,7 +146,8 @@ target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static "-framework
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)
 add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp
-    gt4/achievements/catalogue.cpp gt4/achievements/disc_tables.cpp gt4/achievements/evaluate.cpp gt4/achievements/hooks.cpp)
+    gt4/achievements/catalogue.cpp gt4/achievements/disc_tables.cpp gt4/achievements/edits.cpp gt4/achievements/evaluate.cpp
+    gt4/achievements/hooks.cpp gt4/achievements/kept.cpp)
 # The achievements' catalogue is compiled in (#390).
 set(GT4_CATALOGUE "${CMAKE_CURRENT_SOURCE_DIR}/gt4/achievements/catalogue.txt")
 set_source_files_properties(gt4/achievements/catalogue.cpp PROPERTIES COMPILE_DEFINITIONS "GT4_CATALOGUE=\"${GT4_CATALOGUE}\"" OBJECT_DEPENDS "${GT4_CATALOGUE}")
@@ -181,7 +182,7 @@ target_include_directories(kick-check PRIVATE runtime/src)
 add_executable(lut-check runtime/tools/lut_check.cpp)
 target_link_libraries(lut-check PRIVATE ps2runtime)
 
-# achievements-check: the achievements' conditions on a made-up career, or on the one in a save state (#390)
+# achievements-check: the achievements' conditions on a made-up career, or on the one in a save state (#390), and the file of what was earned (#376)
 add_executable(achievements-check gt4/achievements/check.cpp)
 target_link_libraries(achievements-check PRIVATE gt4hooks ps2runtime)
 

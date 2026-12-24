@@ -4,6 +4,7 @@
 // writes to the game's memory. Addresses and offsets are in docs/game-notes.md, "The career in memory and the diary".
 
 #include "gt4/achievements/catalogue.hpp"
+#include "gt4/achievements/edits.hpp"
 
 #include <cstdint>
 #include <unordered_map>
@@ -19,6 +20,9 @@ inline constexpr std::uint32_t kDrivenPlace = 0x13DF8;
 inline constexpr std::uint32_t kPartsInRecord = 0x494; // 96 bits: the parts the car has, those it came with included
 inline constexpr std::uint32_t kNoSeries = 14;         // the diary's place in a championship, for a race that ends none
 
+// Whether a career is in memory: before the game builds it, or in a state from then, there is none to read.
+bool career_in_memory();
+
 // The power in a garage place, in PS; 0 for a car that hides it.
 float garage_ps(std::uint32_t place_address);
 
@@ -33,6 +37,9 @@ struct Race {
     bool stock = false;               // the car has only the parts it came with
 };
 
+// Which of the career's results count: all, or without what the launcher's save editor gave and the player did not do in the game since (#376).
+enum class Results { All, Played };
+
 class Evaluator {
 public:
     explicit Evaluator(Catalogue catalogue) : catalogue_(std::move(catalogue)) {}
@@ -43,8 +50,13 @@ public:
     bool resolve();
 
     // How far an achievement is, up to its target; a fact is 0 or 1. `race` is null when no race just ended. Needs resolve().
-    std::uint32_t progress(const Achievement &a, const Race *race) const;
+    std::uint32_t progress(const Achievement &a, const Race *race, Results results = Results::All) const;
     bool earned(const Achievement &a, const Race *race) const { return progress(a, race) >= a.target; }
+
+    // What the save editor changed, in any career; read_edits() then finds what still comes from it in the career in memory. The diary says what the player
+    // did in the game: a day of the same race, license test or mission, with a result as good.
+    void set_edits(std::vector<Edit> edits) { edits_ = std::move(edits); }
+    void read_edits();
 
     // The place of a race in its championship, from 1; 0 when it is in none.
     std::uint32_t series_race(std::uint32_t race_id) const;
@@ -60,7 +72,9 @@ private:
         std::vector<std::uint16_t> races; // units
         int championship = -1;            // its own unit
     };
-    bool won(const Event &e) const;
+    std::uint32_t result(std::uint16_t unit, Results results) const;
+    std::uint32_t count_first(const std::vector<std::uint16_t> &units, Results results) const;
+    bool won(const Event &e, Results results) const;
     bool win(const Condition &when, const Race &race) const;
 
     Catalogue catalogue_;
@@ -71,6 +85,8 @@ private:
     std::vector<std::uint16_t> licenses_, coffee_, missions_, completion_;
     std::unordered_map<std::uint32_t, std::uint16_t> unit_of_; // race id to unit
     std::unordered_map<std::uint32_t, std::uint16_t> year_of_; // car id to year
+    std::vector<Edit> edits_;
+    std::unordered_map<std::uint16_t, std::uint32_t> played_; // the units the editor changed: the best result the player has without it
 };
 
 }

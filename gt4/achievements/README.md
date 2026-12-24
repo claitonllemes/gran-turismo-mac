@@ -10,10 +10,12 @@ launcher to show it (`launcher/src/achievements.rs`, whose tests check the whole
 - **The game's side (#390):** `catalogue.cpp` reads the file, `disc_tables.cpp` finds the disc's tables in the PS2's
   memory, `evaluate.cpp` has the conditions, `hooks.cpp` says when to look at them. `build/achievements-check` tests
   every kind on a made-up career; with a save state as its argument it prints the progress of the career in it.
+- **What was earned (#376)** is kept by `kept.cpp` in a file of its own, and `edits.cpp` reads what the launcher's save
+  editor changed: see "The list of what was earned" below.
 
 ## Rules
 
-- An id never changes and never leaves the file once released: the file of what was earned (#376) names it.
+- An id never changes and never leaves the file once released: the file of what was earned names it.
 - A new achievement is a new block, plus its id in the test's list. The ones already earned are not touched.
 - The names in Portuguese, the levels and the rules are the player's. A change goes back to the player.
 
@@ -118,6 +120,59 @@ checks every event of the file against the disc again.
   in the middle of one loses it.
 - **What was already earned** when a save is loaded: the kinds that count, and `used-car-bought`, `top-speed` and
   `car-power`. A `win` needs the race itself.
+
+## The list of what was earned
+
+`achievements.txt` in the GT4 folder (`gt4-run --achievements <file>`; without it the list lives in memory only). One
+per player folder, whatever the career, and never written into the save. **The game is its only writer.**
+
+```
+gt4-achievements 1
+# a comment
+earned first-keys 2026-12-23 shown
+earned gold-license 2026-12-23 new editor
+progress timeline 3
+end
+```
+
+- **`earned`**: the id, the date by the Mac's clock, `new` until its notice was shown and `shown` after (#377), and
+  `editor` while it has the Editor tag. A line is never taken out: loading a state, an older save or another card only
+  adds.
+- **`progress`**: how far a counting achievement not earned yet is, in the career last played; no line is 0. The target
+  is in the catalogue.
+- **When it is written:** after an event of GT Mode or a load, only if something in it changed; that includes the
+  progress, so the launcher never shows an old one. A career with no progress at all (Arcade before a save is loaded, a
+  new game) leaves the progress lines of the one before. It is written to `.partial` and renamed.
+- **What a build does not know** is kept: ids, words at the end of an `earned` line, and lines of another kind.
+- **A damaged file** (no first line or no `end`, or a line that does not read) is renamed to `.damaged` (`-2`, `-3`) and
+  a new one starts with every line that did read. One that cannot be read or renamed is left alone, and the session's
+  list stays in memory. Nothing here stops the game.
+- **A career already played**, from the card or from a save state, is looked at as soon as it is in memory: what it
+  proves is earned at once, marked `(career)` in the log, and gets one summary notice (#377). Notices still `new` when
+  the game opens belong in a summary too.
+
+### The Editor tag
+
+`save-edits.txt` in the GT4 folder (`--save-edits <file>`) holds what the save editor changed. **The launcher is its
+only writer** (`launcher/src/memcard/edits.rs`), at Save to Card, with the game closed; the game reads it at each load.
+
+```
+result e00451b0 590 15 9
+days e00451b0 10 400
+```
+
+- **`result`**: the save's key (a new game draws one and keeps it), the race unit, its best result before the editor and
+  the one the editor put there: a license's medal (9 gold, 10 silver, 11 bronze), or a place from 0 in an event or a
+  mission (#380 needs nothing new here). 15 is none. Lower is better, and only a better result has a line.
+- **`days`**: the days gone by, before and after. No condition depends on them today, so the game does not read it.
+- **The tag:** each condition is also counted without the editor's results. An achievement that needs one of them is
+  earned with the tag. When the editor turns a silver into a gold, the silver still counts as the player's.
+- **Clearing it:** the save's own diary says what was done in the game: a day of the same test, mission or race with a
+  result as good. When the condition holds without the editor, the tag goes, and does not come back.
+- **No tag:** cars, whether bought with edited credits or given for edited medals, and the game's hidden codes (the
+  player's decisions). What was edited before this record existed, or by another program, is not known either.
+- **Limits:** the diary keeps 2,922 days, and the editor's own Days takes the latest ones out when it goes back. A test
+  redone on a day that is gone counts as the editor's again, until it is done once more.
 
 ## Sources
 

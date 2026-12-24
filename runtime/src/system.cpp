@@ -69,6 +69,7 @@ std::atomic<std::uint32_t> g_video_options{0};
 // Constant-initialised: game hooks register it from static initialisers.
 std::atomic<WideQuery> g_wide_query{nullptr};
 std::atomic<FillQuery> g_fill_query{nullptr};
+std::atomic<void (*)()> g_state_loaded{nullptr};
 std::atomic<float> g_window_aspect{0.0f};
 
 void note_window_size(std::uint32_t width, std::uint32_t height) {
@@ -380,6 +381,7 @@ bool picture_wide() {
 }
 
 void set_fill_query(FillQuery query) { g_fill_query.store(query, std::memory_order_relaxed); }
+void set_state_loaded(void (*loaded)()) { g_state_loaded.store(loaded); }
 
 float picture_aspect() {
     const FillQuery query = g_fill_query.load(std::memory_order_relaxed);
@@ -471,6 +473,7 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
         machine_state(r);
         g_resumed = true;
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));
+        if (const auto loaded = g_state_loaded.load()) loaded();
         return true;
     } catch (const std::exception &e) {
         std::fprintf(stderr, "[state] cannot load: %s\n", e.what());
