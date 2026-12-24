@@ -1,0 +1,32 @@
+# Achievement badges
+
+One badge for each achievement, named by its id in [the catalogue](../gt4/achievements/catalogue.txt) (#381). The folder is at the
+root because both the launcher (#378) and the game (#377) show them.
+
+- `earned/<id>.svg` and `.png` (256 px): the badge in its level's metal.
+- `not-earned/<id>.svg` and `.png`: the same drawing in gray.
+- `source/`: what draws them. `python3 badges/source/make.py [id...]` rebuilds all, or only the ids given.
+
+Drawn so far: the 13 bronze ones and 18 silver ones. Missing: 7 gold, 3 Legendary, and the two silver ones of the second phase
+(`last-to-first`, `blink-of-an-eye`).
+
+## Style
+
+- The shape is a squircle (a superellipse, n = 4.6), black at every level, with no border. The level is in the drawing's color, and
+  whoever shows a badge writes the level's name beside it: color alone must not carry it.
+- The drawing is one real object, whole, modeled with volume, seen in perspective and cut into light and dark. Large solid areas, a
+  few true details, no scene and no loose thin parts. It keeps about 30 of the 256 units free at the sides, unless it crosses the
+  edge on purpose.
+- It has to be recognized at 24 px, earned and not earned. Look at a new one beside the others before keeping it.
+- A bar that holds a badge, such as the notice of a new achievement, ends in the same squircle and not in a round pill.
+
+## Origin
+
+Every drawing is our own: the objects are modeled in code (`bronze.hpp`, `silver.hpp`) and turned into flat paths by `stencil.cpp`.
+Nothing comes from the game, from an icon set or from a font, and no maker, event or game logo appears. The cars are invented.
+
+## Adding one
+
+1. Model the object as a function in the header of its level, with the helpers of `shapes.hpp`.
+2. Add its row to `looks.hpp`: framing and light.
+3. A new level also needs its two colors in `METAL`, in `make.py`.
