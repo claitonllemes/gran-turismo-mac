@@ -27,12 +27,12 @@ Look at the open [issues](https://github.com/claitonllemes/gran-turismo-mac/issu
 
 ## Reporting a bug
 
-Open an issue with the **Bug report** form. It asks for what you need to include:
+In the launcher, press **Report a Problem**: it is in Settings, Support, in the app's menu, and on the message that shows when the installation fails or the game stops. It opens the **Bug report** form with your Mac, macOS, compiler, app version, disc, settings and the error already filled in, and shows the logs' `.zip` in Finder. What is left for you:
 
-- Your Mac (chip, macOS version) and the app version from the launcher
-- What you did, what you expected and what happened
-- The launcher's log bundle (Settings, Support, **Export Logs**), a `.zip`. It has your home folder and user name taken out of every file; read it before attaching
-- Whether the problem also happens with `PS2_GS=cpu` (the CPU reference renderer) when it is about the picture
+- Say what you did, what you expected and what happened. Name the car, track and screen if it is in the game
+- Drag the `.zip` to the form. Your home folder and user name are taken out of every file; read it before attaching
+
+If the launcher does not open, fill in the [form](https://github.com/claitonllemes/gran-turismo-mac/issues/new?template=bug_report.yml) by hand. For a wrong picture, saying whether it also happens with `PS2_GS=cpu` (the CPU reference renderer) helps, but is not needed.
 
 A crash, a hang, a wrong picture and a sound problem are each worth their own issue.
 

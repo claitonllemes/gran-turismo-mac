@@ -1,73 +1,37 @@
+# The launcher's Report a Problem fills this form in through the address, by field `id` (launcher/src/report.rs).
+# GitHub documents that for text fields only: no dropdowns here.
 name: Bug report
-description: Something in the launcher, the preparation or the game does not work as it should
+description: Something in the launcher, the installation or the game does not work as it should
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. **Do not attach game data**: no ISO, memory card, save state, generated C++ or capture of the game. See [CONTRIBUTING](https://github.com/claitonllemes/gran-turismo-mac/blob/main/CONTRIBUTING.md).
-  - type: dropdown
-    id: area
-    attributes:
-      label: Where does it happen?
-      options:
-        - Launcher (screens, settings, memory card)
-        - Preparation (translating or compiling the game)
-        - Picture (graphics, resolution, MetalFX)
-        - Sound
-        - Controller or keyboard
-        - Gameplay option (widescreen, FoV, 360 camera, wind, steering)
-        - In-game menu or save states
-        - App, DMG or first launch
-        - Other
-    validations:
-      required: true
+        **The easy way: press Report a Problem in the launcher** (Settings, Support). It fills in the details below and makes the logs' .zip for you.
   - type: textarea
     id: what-happened
     attributes:
       label: What happened
-      description: What you did, what you expected and what you saw instead. Name the car, track and screen if it is in the game.
+      description: What you did, what you expected and what you saw instead. If it is in the game, name the screen, car and track.
     validations:
       required: true
   - type: textarea
-    id: steps
+    id: details
     attributes:
-      label: Steps to reproduce
+      label: Mac, app and error
+      description: The launcher fills this in. By hand, the lines below are enough, plus the error if you have it.
       placeholder: |
-        1. ...
-        2. ...
+        app: 0.6.0
+        Mac: M3 Pro
+        macOS: 27.2
+      render: text
     validations:
       required: true
-  - type: input
-    id: mac
-    attributes:
-      label: Mac and macOS
-      placeholder: "M3 Pro, macOS 27.2"
-    validations:
-      required: true
-  - type: input
-    id: version
-    attributes:
-      label: App version
-      description: From the launcher, or the commit if you built it yourself.
-    validations:
-      required: true
-  - type: textarea
-    id: settings
-    attributes:
-      label: Settings
-      description: Resolution, MetalFX, widescreen, controller or keyboard, and anything else you changed.
-  - type: dropdown
-    id: cpu-renderer
-    attributes:
-      label: Does it also happen with the CPU renderer (`PS2_GS=cpu`)?
-      description: Only for picture problems. Skip it if you are not sure how.
-      options:
-        - Not tried
-        - Yes, the same
-        - No, only with the Metal renderer
-  - type: textarea
+  - type: upload
     id: logs
     attributes:
       label: Logs
-      description: "Settings, Support, Export Logs gives a .zip you can drag here. Read it first: your home folder and user name are removed, but check."
+      description: Drag here the .zip that Finder is showing (or the one from Settings, Support, Export Logs). Your user name is already taken out. Do not attach game data (ISO, memory card, save state).
+    validations:
+      required: false
+      accept: ".zip,.log,.txt,.png,.jpg,.jpeg,.mov,.mp4"

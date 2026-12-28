@@ -119,6 +119,22 @@ impl Prep {
         &self.steps[step.number() - 1]
     }
 
+    /// The step that failed.
+    pub fn failed_step(&self) -> Option<Step> {
+        Step::ALL
+            .into_iter()
+            .find(|&step| self.step(step).state == StepState::Error)
+    }
+
+    /// What the preparation said when it failed, with the end of the tool's output.
+    pub fn failure(&self) -> Option<&str> {
+        self.log
+            .iter()
+            .rev()
+            .find(|line| line.kind == LogKind::Error)
+            .map(|line| line.text.as_str())
+    }
+
     fn running(&mut self) -> Option<&mut StepView> {
         self.steps
             .iter_mut()
@@ -283,6 +299,8 @@ mod tests {
             message: "ninja falhou".into(),
         });
         assert_eq!(prep.step(Step::Build).state, StepState::Error);
+        assert_eq!(prep.failed_step(), Some(Step::Build));
+        assert_eq!(prep.failure(), Some("ninja falhou"));
         assert_eq!(prep.log.back().unwrap().kind, LogKind::Error);
     }
 

@@ -275,12 +275,16 @@ pub fn render(
                     .flex_row()
                     .items_center()
                     .gap(px(12.))
-                    .child(crate::app::export_logs_button("prep-export-logs", cx))
+                    .child(crate::app::report_button(
+                        "prep-report",
+                        crate::report::About::Installation,
+                        cx,
+                    ))
                     .child(small(
                         p,
                         t(
-                            "Mande o .zip junto com o relato do problema.",
-                            "Attach the .zip to your problem report.",
+                            "Abre o formulário no GitHub, já preenchido.",
+                            "Opens the form on GitHub, already filled in.",
                         ),
                     )),
             )

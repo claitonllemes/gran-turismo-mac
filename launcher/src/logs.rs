@@ -206,6 +206,25 @@ pub fn export(root: &Path, summary: &str, dest: &Path) -> Result<(), String> {
     result
 }
 
+/// The bundle's name for a report, in a folder of its own that macOS clears: Downloads and Desktop
+/// would ask for permission, and the player only drags the file from Finder to the form.
+pub fn report_file() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("gt4-report");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(file_name()))
+}
+
+/// `system.txt` with the player taken out, for the report's form.
+pub fn details(summary: &str) -> String {
+    redact(&system(summary, recent_crashes().len()))
+}
+
+/// `text` with the home folder and the user name taken out.
+pub fn redact(text: &str) -> String {
+    String::from_utf8_lossy(&Redact::current().apply(text.as_bytes())).into_owned()
+}
+
 fn fill(root: &Path, summary: &str, bundle: &Path) -> Result<(), String> {
     let redact = Redact::current();
     let copy = |file: &Path, dir: &Path| copy(&redact, file, dir);
@@ -409,6 +428,7 @@ fn system(summary: &str, crashes: usize) -> String {
          Mac: {}\n\
          chip: {}\n\
          memory: {}\n\
+         compiler: {}\n\
          crash reports (7 days): {crashes}\n\
          \n{summary}\n",
         now(),
@@ -418,6 +438,7 @@ fn system(summary: &str, crashes: usize) -> String {
         model(),
         command("sysctl", &["-n", "machdep.cpu.brand_string"]),
         memory(),
+        crate::tools::compiler(),
     )
 }
 
@@ -615,6 +636,18 @@ mod tests {
         }
         eprintln!("{checked} files checked");
         fs::remove_dir_all(&bundle).unwrap();
+    }
+
+    /// What the report's form gets on this Mac, printed: `cargo test -- --ignored --nocapture real_details`.
+    #[test]
+    #[ignore]
+    fn real_details_have_no_user_name() {
+        let home = std::env::var("HOME").unwrap();
+        let details = details(&format!("data in {home}/GT4"));
+        eprintln!("{details}");
+        let user = std::env::var("USER").unwrap().to_ascii_lowercase();
+        assert!(!details.to_ascii_lowercase().contains(&user));
+        assert!(details.contains("macOS SDK "), "{details}");
     }
 
     #[test]

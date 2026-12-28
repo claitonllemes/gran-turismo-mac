@@ -668,12 +668,16 @@ fn exit_note(
     .child(
         row()
             .mt(px(8.))
-            .child(crate::app::export_logs_button("exit-export-logs", cx))
+            .child(crate::app::report_button(
+                "exit-report",
+                crate::report::About::Game,
+                cx,
+            ))
             .child(small(
                 p,
                 t(
-                    "Mande o .zip junto com o relato do problema.",
-                    "Attach the .zip to your problem report.",
+                    "Abre o formulário no GitHub, já preenchido.",
+                    "Opens the form on GitHub, already filled in.",
                 ),
             )),
     )

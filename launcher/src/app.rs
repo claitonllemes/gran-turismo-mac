@@ -19,6 +19,7 @@ use prep::tr;
 use crate::art::Photo;
 use crate::pad::{self, Nav};
 use crate::prepare::Prep;
+use crate::report::{About, Report};
 use crate::screens;
 use crate::state::{Backend, Busy, GameExit, Status};
 use crate::theme::{self, Palette, Tone};
@@ -49,6 +50,8 @@ pub struct Launcher {
     /// tooltip.
     notice_hovered: bool,
     pub last_exit: Option<GameExit>,
+    /// The report's .zip is being written: a second click waits for it.
+    reporting: bool,
     /// Shows the end of the game's log.
     pub show_tail: bool,
     /// The preparation in progress, or the last one.
@@ -191,6 +194,7 @@ impl Launcher {
             notice_seq: 0,
             notice_hovered: false,
             last_exit: None,
+            reporting: false,
             show_tail: false,
             prep: Prep::default(),
             prepare_screen: Default::default(),
@@ -467,7 +471,94 @@ impl Launcher {
         .detach();
     }
 
-    /// What the launcher knows now, for the log bundle's `system.txt`.
+    /// Report a Problem: writes the logs' .zip, opens the bug form on GitHub with everything the launcher knows
+    /// typed in and shows the .zip in Finder, to be dragged to the form. The player reads and submits it.
+    pub fn report(&mut self, about: About, cx: &mut Context<Self>) {
+        if self.reporting {
+            return;
+        }
+        self.reporting = true;
+        let root = self.backend.root.clone();
+        let summary = self.summary();
+        let mut report = self.report_about(about);
+        cx.spawn(async move |this, cx| {
+            let (report, zip) = cx
+                .background_executor()
+                .spawn(async move {
+                    report.title = crate::logs::redact(&report.title);
+                    report.happened = crate::logs::redact(&report.happened);
+                    report.error = crate::logs::redact(&report.error);
+                    report.details = crate::logs::details(&summary);
+                    let zip = crate::logs::report_file()
+                        .and_then(|dest| crate::logs::export(&root, &summary, &dest).map(|()| dest));
+                    (report, zip)
+                })
+                .await;
+            let opened = this.update(cx, |this, cx| {
+                this.reporting = false;
+                cx.open_url(&report.url());
+                if zip.is_ok() {
+                    this.show_notice(
+                        t(
+                            "O formulário abriu no navegador, já preenchido. Arraste para ele o .zip que o Finder mostra e envie.",
+                            "The form opened in your browser, already filled in. Drag the .zip shown in Finder to it and submit.",
+                        ),
+                        cx,
+                    );
+                }
+                let zip = zip.map_err(|error| {
+                    tr!("o .zip dos logs não foi criado: {error}", "the logs' .zip was not created: {error}")
+                });
+                let file = zip.as_ref().ok().cloned();
+                this.attempt(zip.map(|_| ()), cx);
+                file
+            });
+            if let Ok(Some(file)) = opened {
+                // After the browser, so Finder's window ends up over it and the file can be dragged.
+                cx.background_executor().timer(FINDER_AFTER_BROWSER).await;
+                let _ = std::process::Command::new("open").arg("-R").arg(file).spawn();
+            }
+        })
+        .detach();
+    }
+
+    /// The parts of the report that depend on what went wrong, in English like the repository.
+    fn report_about(&self, about: About) -> Report {
+        match about {
+            About::Installation => {
+                let step = self.prep.failed_step().map_or(String::new(), |step| {
+                    format!(" at step {} ({})", step.number(), step.id())
+                });
+                Report {
+                    title: format!("Installation fails{step}"),
+                    happened: format!("The installation stopped{step}. The error is below.\n\n"),
+                    error: self.prep.failure().unwrap_or_default().into(),
+                    ..Report::default()
+                }
+            }
+            About::Game => {
+                let Some(exit) = &self.last_exit else {
+                    return Report::default();
+                };
+                let why = exit.reason.clone().unwrap_or_else(|| {
+                    exit.code
+                        .map_or("no reason in the log".into(), |code| format!("code {code}"))
+                });
+                Report {
+                    title: format!("Game stops: {why}"),
+                    happened: format!(
+                        "The game stopped after {}: {why}.\n\nWhat I was doing (screen, car, track): ",
+                        crate::state::duration(exit.seconds)
+                    ),
+                    error: exit.tail.clone(),
+                    ..Report::default()
+                }
+            }
+            About::Other => Report::default(),
+        }
+    }
+
+    /// What the launcher knows now, for the log bundle's `system.txt` and the report's form.
     fn summary(&self) -> String {
         let s = &self.status;
         let disc = match (&s.disc, &s.disc_error) {
@@ -1081,6 +1172,9 @@ fn content_column() -> gpui::Div {
 
 /// How long a notice stays, and how often its timer looks again while the pointer is over it.
 const NOTICE_TIME: Duration = Duration::from_secs(6);
+
+/// How long the report waits for the browser to come forward before it opens Finder over it.
+const FINDER_AFTER_BROWSER: Duration = Duration::from_millis(1500);
 const NOTICE_HOVER_RECHECK: Duration = Duration::from_secs(1);
 
 /// A one-line banner with a × that closes it. A text longer than the line is cut in the
@@ -1330,7 +1424,13 @@ pub fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut Context<La
     }
 }
 
-/// The "Export logs…" button of the error banners and of Settings.
+/// The "Report a Problem" button of the error banners and of Settings.
+pub fn report_button(id: &'static str, about: About, cx: &mut Context<Launcher>) -> Button {
+    ui::button(id, t("Relatar um problema", "Report a Problem"))
+        .on_click(cx.listener(move |this, _, _, cx| this.report(about, cx)))
+}
+
+/// The "Export Logs" button of Settings.
 pub fn export_logs_button(id: &'static str, cx: &mut Context<Launcher>) -> Button {
     ui::button(id, t("Exportar logs", "Export Logs"))
         .on_click(cx.listener(|this, _, _, cx| this.export_logs(cx)))

@@ -14,6 +14,7 @@ mod options;
 mod overlay;
 mod pad;
 mod prepare;
+mod report;
 mod screens;
 mod settings;
 mod state;
@@ -29,7 +30,7 @@ use gpui::{
 use gpui_component::Root;
 use prep::i18n::t;
 
-actions!(launcher, [Quit, OpenLogs, ExportLogs]);
+actions!(launcher, [Quit, OpenLogs, ExportLogs, ReportProblem]);
 
 /// Portuguese or English, from the languages in macOS System Settings, in
 /// order of preference; the bundle declares the same two, so the system
@@ -56,10 +57,14 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &OpenLogs, cx| app::with_launcher(cx, |this, cx| this.open_logs(cx)));
         cx.on_action(|_: &ExportLogs, cx| app::with_launcher(cx, |this, cx| this.export_logs(cx)));
+        cx.on_action(|_: &ReportProblem, cx| {
+            app::with_launcher(cx, |this, cx| this.report(report::About::Other, cx))
+        });
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus(vec![Menu {
             name: "Gran Turismo 4".into(),
             items: vec![
+                MenuItem::action(t("Relatar um problema", "Report a Problem"), ReportProblem),
                 MenuItem::action(t("Abrir a pasta de logs", "Open Logs Folder"), OpenLogs),
                 MenuItem::action(t("Exportar logs", "Export Logs"), ExportLogs),
                 MenuItem::separator(),

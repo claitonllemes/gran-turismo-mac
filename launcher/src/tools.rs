@@ -70,21 +70,47 @@ pub fn install_clt() -> std::io::Result<()> {
 /// Without calling `xcrun` or `clang` from `/usr/bin`: without the tools, they
 /// open the installer by themselves.
 fn has_clang() -> bool {
-    let Ok(output) = Command::new("xcode-select")
-        .arg("-p")
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return false;
+    clang().is_some()
+}
+
+/// The selected developer folder and its clang.
+fn clang() -> Option<(PathBuf, PathBuf)> {
+    let developer = PathBuf::from(output(Command::new("xcode-select").arg("-p"))?);
+    let clang = [
+        "usr/bin/clang",
+        "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+    ]
+    .iter()
+    .map(|clang| developer.join(clang))
+    .find(|clang| clang.is_file())?;
+    Some((developer, clang))
+}
+
+/// What builds the game, for a problem report: clang's version, the macOS SDK's, which can be older than the
+/// system (#399), and the folder, which tells Xcode from the Command Line Tools.
+pub fn compiler() -> String {
+    let Some((developer, clang)) = clang() else {
+        return "missing".into();
     };
-    let developer = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    output.status.success()
-        && [
-            "usr/bin/clang",
-            "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
-        ]
-        .iter()
-        .any(|clang| developer.join(clang).is_file())
+    let version = output(Command::new(clang).arg("--version"));
+    // With the tools installed `xcrun` does not open the installer.
+    let sdk = output(Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-version"]));
+    format!(
+        "{}, macOS SDK {}, {}",
+        version
+            .as_deref()
+            .and_then(|text| text.lines().next())
+            .unwrap_or("clang ?"),
+        sdk.as_deref().unwrap_or("?"),
+        developer.display()
+    )
+}
+
+/// A command's output, when it worked and said something.
+fn output(command: &mut Command) -> Option<String> {
+    let output = command.stderr(Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !text.is_empty()).then_some(text)
 }
 
 fn which(name: &str) -> Option<PathBuf> {

@@ -1,5 +1,5 @@
-//! The Support section of Settings: only foldable panels, like Video's. Logs (export them for a
-//! problem report) come first; then the launcher's updates (`screens/updates.rs`); then the tools the installation needs, folded while they are all
+//! The Support section of Settings: only foldable panels, like Video's. Logs (report a problem,
+//! export them) come first; then the launcher's updates (`screens/updates.rs`); then the tools the installation needs, folded while they are all
 //! there and open on their own when one is missing; then clearing the logs or every file the
 //! launcher keeps in Advanced; last, Credits: who develops the app and its repository.
 
@@ -51,17 +51,38 @@ fn panels(this: &mut Launcher) -> Vec<&mut Fold> {
     ]
 }
 
-/// What to do when something goes wrong: Export Logs, whose .zip goes with the problem report
-/// (what it holds is in the (i)'s tooltip), and the logs' folder.
+/// What to do when something goes wrong: Report a Problem, which fills in the form and writes the .zip (what it
+/// holds is in the (i)'s tooltip); Export Logs, for sending the .zip some other way; and the logs' folder.
 fn logs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let rows = vec![
+        option_row(
+            p,
+            "support-report",
+            t("Relatar um problema", "Report a problem"),
+            t(
+                "Algo deu errado? Abre o formulário no GitHub, já preenchido.",
+                "Something wrong? Opens the form on GitHub, already filled in.",
+            ),
+            t(
+                "Preenche o Mac, o macOS, a versão do app, o disco, os ajustes e o erro, e mostra no \
+                 Finder o .zip dos logs para você arrastar. O seu nome de usuário é retirado, e o \
+                 relato só é publicado quando você o envia.",
+                "Fills in the Mac, macOS, the app version, the disc, the settings and the error, and \
+                 shows the logs' .zip in Finder for you to drag. Your user name is taken out, and the \
+                 report is only posted when you submit it.",
+            ),
+            any(
+                crate::app::report_button("support-report", crate::report::About::Other, cx)
+                    .primary(),
+            ),
+        ),
         option_row(
             p,
             "support-zip",
             t("Exportar os logs", "Export the logs"),
             t(
-                "Algo deu errado? Anexe o .zip ao relato do problema.",
-                "Something wrong? Attach the .zip to your problem report.",
+                "Salva só o .zip, para enviar de outro jeito.",
+                "Saves only the .zip, to send some other way.",
             ),
             t(
                 "O .zip leva os logs do launcher, da instalação e do jogo (desta sessão e da \
@@ -71,7 +92,7 @@ fn logs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
                  previous one), the settings, a summary of the Mac and the macOS crash reports \
                  from the last week.",
             ),
-            any(crate::app::export_logs_button("support-export-logs", cx).primary()),
+            any(crate::app::export_logs_button("support-export-logs", cx)),
         ),
         option_row(
             p,
@@ -94,7 +115,7 @@ fn logs(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement 
         "support-logs",
         Icon::Logs,
         "Logs",
-        t("Exportar, abrir a pasta", "Export, open the folder").to_string(),
+        t("Relatar um problema, exportar", "Report a problem, export").to_string(),
         &this.support_logs,
         panels,
         0,
