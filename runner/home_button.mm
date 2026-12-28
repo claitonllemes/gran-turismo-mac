@@ -8,6 +8,10 @@
 // default it keeps the button and ignores the request. The setting is stored per bundle identifier, which is why
 // prep builds gt4-run inside an app bundle that shares the launcher's identifier: a bare executable has no setting at
 // all. home_button() reads the setting and open_home_button_settings() opens Settings on it for the player.
+//
+// The class that does it, GCControllerHomeButtonSettingsManager, is new in macOS 27 and is only ever named in a string:
+// the player's Mac links this file with its own SDK, and one older than 27 does not have the symbol, not even as a weak
+// one, so @available alone still fails the installation at the link (#399).
 
 #include "home_button.hpp"
 
@@ -17,9 +21,26 @@
 
 #include <cstdio>
 
+// What is used of GCControllerHomeButtonSettingsManager, with its enums as the NSInteger they are.
+@protocol HomeButtonSettings <NSObject>
+- (NSInteger)readControllerHomeButtonInAppActionWithError:(NSError **)error;
+- (BOOL)openControllerHomeButtonSettingsForActivity:(NSInteger)activity error:(NSError **)error;
+@end
+
 namespace runner {
 
 namespace {
+
+constexpr NSInteger kInAppActionDefault = 0;            // GCControllerHomeButtonSettingInAppActionDefault
+constexpr NSInteger kInAppActionDefer = 1;              // ...Defer
+constexpr NSInteger kInAppActionDisabled = NSIntegerMax;  // ...Disabled
+constexpr NSInteger kCustomizeInAppAction = 2;          // GCControllerHomeButtonSettingsCustomizeInAppActionActivity
+
+// nil before macOS 27.
+id<HomeButtonSettings> home_button_settings() {
+    if (@available(macOS 27.0, *)) return [[NSClassFromString(@"GCControllerHomeButtonSettingsManager") alloc] init];
+    return nil;
+}
 
 void claim(GCController *controller, const char *when) {
     int bound = 0, disabled = 0;
@@ -51,30 +72,26 @@ void claim_home_button() {
 }
 
 HomeButton home_button() {
-    if (@available(macOS 27.0, *)) {
-        // Reading is only permitted while a controller is connected, and fails without a bundle identifier.
-        if (GCController.controllers.count == 0) return HomeButton::unknown;
-        GCControllerHomeButtonSettingsManager *settings = [[GCControllerHomeButtonSettingsManager alloc] init];
-        NSError *error = nil;
-        switch ([settings readControllerHomeButtonInAppActionWithError:&error]) {
-        case GCControllerHomeButtonSettingInAppActionDefer:
-        case GCControllerHomeButtonSettingInAppActionDisabled: return HomeButton::game;
-        case GCControllerHomeButtonSettingInAppActionDefault: return HomeButton::system;
-        default: return HomeButton::unknown;
-        }
+    // Reading is only permitted while a controller is connected, and fails without a bundle identifier.
+    if (GCController.controllers.count == 0) return HomeButton::unknown;
+    id<HomeButtonSettings> settings = home_button_settings();
+    if (!settings) return HomeButton::unknown;
+    NSError *error = nil;
+    switch ([settings readControllerHomeButtonInAppActionWithError:&error]) {
+    case kInAppActionDefer:
+    case kInAppActionDisabled: return HomeButton::game;
+    case kInAppActionDefault: return HomeButton::system;
+    default: return HomeButton::unknown;
     }
-    return HomeButton::unknown;
 }
 
 bool open_home_button_settings() {
-    if (@available(macOS 27.0, *)) {
-        GCControllerHomeButtonSettingsManager *settings = [[GCControllerHomeButtonSettingsManager alloc] init];
-        NSError *error = nil;
-        const BOOL opened = [settings openControllerHomeButtonSettingsForActivity:GCControllerHomeButtonSettingsCustomizeInAppActionActivity error:&error];
-        if (!opened) std::fprintf(stderr, "[home] could not open the Home button settings: %s\n", error ? error.localizedDescription.UTF8String : "?");
-        return opened;
-    }
-    return false;
+    id<HomeButtonSettings> settings = home_button_settings();
+    if (!settings) return false;
+    NSError *error = nil;
+    const BOOL opened = [settings openControllerHomeButtonSettingsForActivity:kCustomizeInAppAction error:&error];
+    if (!opened) std::fprintf(stderr, "[home] could not open the Home button settings: %s\n", error ? error.localizedDescription.UTF8String : "?");
+    return opened;
 }
 
 std::string frontmost_app() {
