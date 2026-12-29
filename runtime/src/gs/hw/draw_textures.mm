@@ -482,9 +482,13 @@ bool sprite_point(const Cfg &c) {
 // target pixel X in GS pixel p = floor((X + 0.5) / s): u = (X + 0.5 + snap(p)) / s + d, with d the texture's offset from the pixel's own coordinate (a 1:1 sprite drawn
 // as GS draws it, u = x + 0.5 at the pixel centre, has d = 0), and the texel is target pixel floor(u * s + s / 256) = floor(X + 0.5 + snap + d * s + s / 256). It is X
 // when 0 <= 0.5 + snap + d * s + s / 256 < 1, which depends on the scale: the 12.4 offsets are coarse, and above 1x half a GS texel off is a neighbouring target pixel,
-// so the test runs on the scaled grid, GS pixel by GS pixel. The texel the GS reads, p, must also be one the wrap mode leaves where it is.
-bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx,
-              std::uint32_t limit) {
+// so the test runs on the scaled grid, GS pixel by GS pixel. The texel the GS reads, p, must also be one the wrap mode leaves where it is. Only the GS pixels inside the
+// scissor, `sc0` to `sc1`, count: the menus' fade draws a 448-row sprite into a 224-row field.
+// A bilinear read (#405) is the pixel itself when d is 0: the GS samples every texel at its centre, where the neighbours weigh nothing, so what it reads is what is there. The
+// sample at the scale is off that centre by snap(p), which at a scale that is not whole changes from one GS pixel to the next: GT4's fade between menus blends each field with
+// itself that way in every frame (nothing at 1x), and at 3.25x the picture came apart in 16 frames.
+bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t t1, double s, int wrap, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, std::uint32_t limit,
+              int sc0, int sc1, bool bilinear) {
     if (static_cast<std::int64_t>(t0) - a0 != static_cast<std::int64_t>(t1) - a1 || a0 == a1 || wrap == 3) return false;
     const double d = (static_cast<double>(static_cast<std::int64_t>(t0) - a0) - 8.0) / 16.0;
     // Target pixels whose centre lies in the sprite, ties on both edges included: a superset of what the rasteriser covers. The vertex shader puts the edges where it does:
@@ -493,9 +497,12 @@ bool own_axis(std::int32_t a0, std::int32_t a1, std::uint32_t t0, std::uint32_t 
     const double hi = s > 1.0 ? std::ceil(std::max(a0, a1) / 16.0) : std::max(a0, a1) / 16.0 + 0.5;
     const long X0 = static_cast<long>(std::ceil(lo * s - 0.5)), X1 = static_cast<long>(std::floor(hi * s - 0.5));
     if (X1 < X0) return false;
-    const long p0 = static_cast<long>(std::floor((X0 + 0.5) / s)), p1 = static_cast<long>(std::floor((X1 + 0.5) / s));
+    const long p0 = std::max(static_cast<long>(std::floor((X0 + 0.5) / s)), static_cast<long>(sc0)),
+               p1 = std::min(static_cast<long>(std::floor((X1 + 0.5) / s)), static_cast<long>(sc1));
+    if (p1 < p0) return false;
     const long tlo = wrap == 2 ? static_cast<long>(mn) : 0, thi = wrap == 2 ? static_cast<long>(mx) : static_cast<long>(size) - 1;
     if (p0 < std::max(tlo, 0l) || p1 > std::min(thi, static_cast<long>(limit) - 1)) return false;
+    if (bilinear) return d == 0.0;
     const float sf = static_cast<float>(s);
     for (long p = p0; p <= p1; ++p) {
         const float f = (static_cast<float>(p) + 0.5f) * sf;
@@ -841,13 +848,14 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         }
         if (!direct) w.dx = w.dy = 0;
     }
-    // A 1:1 point-sampled sprite over the target it draws into reads every pixel at the pixel itself: the framebuffer fetch is the texel (kTsrc 4, #129), no region copy.
-    // GT4's depth pass over the scene (FBMSK all ones, the alpha test of the frame's own alpha decides the Z write: 20 strips of 32 x 448 per frame) is one.
-    if (direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.bilinear &&
-        own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu,
-                 s0->w1) &&
-        own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv,
-                 s0->h1)) {
+    // A 1:1 sprite over the target it draws into reads every pixel at the pixel itself: the framebuffer fetch is the texel (kTsrc 4, #129), no region copy.
+    // GT4's depth pass over the scene (FBMSK all ones, the alpha test of the frame's own alpha decides the Z write: 20 strips of 32 x 448 per frame) is one;
+    // the fade between menus is a bilinear one (#405).
+    if (direct && !s1 && s0 == &color && !D.to_atlas && w.dx == 0 && w.dy == 0 && c.prim == 6 && nverts == 2 && c.fst && !c.mxl &&
+        own_axis(static_cast<std::int32_t>(v[0].x) - c.ofx, static_cast<std::int32_t>(v[1].x) - c.ofx, v[0].u, v[1].u, D.options.scale_x, c.wms, 1u << c.tw, c.minu, c.maxu, s0->w1,
+                 c.scax0, c.scax1, c.bilinear) &&
+        own_axis(static_cast<std::int32_t>(v[0].y) - c.ofy, static_cast<std::int32_t>(v[1].y) - c.ofy, v[0].v, v[1].v, D.options.scale_y, c.wmt, 1u << c.th, c.minv, c.maxv, s0->h1,
+                 c.scay0, c.scay1, c.bilinear)) {
         w.src[0] = src_of(*s0);
         pl.srcs[0] = nil;   // an attachment of the pass: never bound as a texture
         pl.tsrc = 4u;

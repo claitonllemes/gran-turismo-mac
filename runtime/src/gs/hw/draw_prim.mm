@@ -257,8 +257,14 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             std::fprintf(stderr, "[hw] trace draw %llu: prim %u fba %d pabe %d colclamp %d fix %02X fogcol %06X fge %d fbmsk %08X fpsm %02X aref %02X atst %d afail %d\n",
                          static_cast<unsigned long long>(T.draws - 1), c.prim, c.fba, c.pabe, c.colclamp, c.fix, c.fogcol, c.fge, c.fbmsk, c.fpsm, c.aref, c.atst, c.afail);
             for (int i = 0; i < nverts; ++i)
-                std::fprintf(stderr, "[hw]   v%d x %.4f y %.4f z %08X rgba %02X%02X%02X%02X f %02X\n", i, (v[i].x - c.ofx) / 16.0, (v[i].y - c.ofy) / 16.0, v[i].z, v[i].r, v[i].g,
-                             v[i].b, v[i].a, v[i].f);
+                std::fprintf(stderr, "[hw]   v%d x %.4f y %.4f z %08X rgba %02X%02X%02X%02X f %02X uv %.4f %.4f stq %g %g %g\n", i,
+                             (static_cast<std::int32_t>(v[i].x) - c.ofx) / 16.0, (static_cast<std::int32_t>(v[i].y) - c.ofy) / 16.0, v[i].z, v[i].r, v[i].g, v[i].b, v[i].a, v[i].f,
+                             v[i].u / 16.0, v[i].v / 16.0, v[i].s, v[i].t, v[i].q);
+            std::fprintf(stderr, "[hw]   abe %d abcd %d%d%d%d fbp %03X ate %d", c.abe, c.a, c.b, c.c, c.d, c.fbp, c.ate);
+            if (c.tme)
+                std::fprintf(stderr, " tbp %04X tbw %u tpsm %02X %ux%u fst %d bilinear %d tfx %d tcc %d wrap %d %d min %u %u max %u %u", c.tbp, c.tbw, c.tpsm, 1u << c.tw,
+                             1u << c.th, c.fst, c.bilinear, c.tfx, c.tcc, c.wms, c.wmt, c.minu, c.minv, c.maxu, c.maxv);
+            std::fprintf(stderr, "\n");
         }
         Rect r = draw_rect(c, v, nverts);
         if (r.empty()) return false;

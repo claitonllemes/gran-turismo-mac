@@ -104,6 +104,8 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
   `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
   answers one frame late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
+- `PS2_HW_TRACE=<draw>` prints one draw's vertices (with UVs), blend and texture state; with a `gs-replay --hw-game`
+  capture, count the draws from its first frame (#405).
 - `PS2_HW_DEBUG_VIEW=untextured|texel|wire` (#308): what is geometry and what is texture. Only draws textured from the
   game's own pictures change (texel sources 0, 1 and 5), never a draw that reads a target. `untextured`: every texel
   is 0x80, so the vertex colour shows and no texture alpha cuts anything out. `texel`: the picture's brightness in the
@@ -473,6 +475,9 @@ Measuring traps:
 - Reductions (#156, `reduction`, `kFlagGsTexels`): a bilinear FST sprite reading its own
   target in place, with more than one texel per GS pixel on both axes, reads GS texels at their centres (GT4's flare
   table halving chain).
+- Self-copies (#129, #405, `own_axis`): a 1:1 sprite that reads the target it draws into takes each pixel from itself
+  (tsrc 4), bilinear ones too when the GS samples at texel centres. The menus' fade blends each field with itself this
+  way every frame, nothing at 1x; sampled on the grid it moved by the snap and the picture came apart at 3.25x.
 - Field scale (#126, `field_scale`, `rescale`; `PS2_NO_FIELD_SCALE=1` off, kept to trade the menus' extra rows for GPU
   time on a slower Mac): in field mode targets are drawn at up to
   twice the vertical scale, within 12.5 target pixels per GS pixel and 8 rows per GS row (the car select's GPU time
