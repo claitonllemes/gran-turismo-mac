@@ -148,6 +148,10 @@ fn icon(file: &str, colour: &str, s: f32) -> AnyElement {
 const GAUGE: &str = include_str!("../assets/icons/gauge.svg");
 const CHECK: &str = include_str!("../assets/icons/check.svg");
 const BUG: &str = include_str!("../assets/icons/bug.svg");
+const SAVE: &str = include_str!("../assets/icons/save.svg");
+const DOWN: &str = include_str!("../assets/icons/arrow-down.svg");
+/// The picture of the launcher's Home.
+const HOME: &[u8] = include_bytes!("../assets/home.webp");
 
 /// HDR: brightness across a scene, as bars. What sits under paper white stays grey; what rises
 /// above it takes the gradient, up to five times as bright.
@@ -414,7 +418,8 @@ fn downscale_art(h: f32) -> AnyElement {
 
 /// The items, each after a check mark; no dividers.
 fn list(items: &[&str]) -> Div {
-    let mut d = div().flex().flex_col().gap(px(14.));
+    let gap = if items.len() > 3 { 11. } else { 14. };
+    let mut d = div().flex().flex_col().gap(px(gap));
     for item in items {
         d = d.child(
             div()
@@ -439,7 +444,7 @@ fn notes(
     items: &[&str],
 ) -> Div {
     card(col, row, 3., rs)
-        .gap(px(28.))
+        .gap(px(if items.len() > 3 { 22. } else { 28. }))
         .child(
             div()
                 .flex()
@@ -620,6 +625,367 @@ fn page(cards: Vec<Div>) -> Div {
         .bg(c(PAGE))
         .font_family("Outfit")
         .children(cards)
+}
+
+/// 0.6.0: the achievements lead; next to them the installation, the second biggest news, over the
+/// launcher's own update and the frame's smaller load, then the save editor and the fixes.
+fn poster_0_6_0() -> Div {
+    let achievements = hero(
+        Hero {
+            at: (0., 0., 6., 4.),
+            chart_w: 372.,
+            big_px: 160.,
+            lead: true,
+            unit: "",
+            kicker: "New in the game",
+            title: "Achievements",
+            caption: "Earned in GT Mode, with a notice on the track and a page in the launcher.",
+            over: "badges to earn",
+            big: "43",
+            value: "",
+            what: "",
+        },
+        badges_art(372., hero_chart_h(4., true)),
+    );
+    let update = card(6., 3., 4., 3.)
+        .justify_between()
+        .child(copy(
+            "Launcher",
+            "Automatic updates",
+            "Looks for a new version each time it opens.",
+        ))
+        .child(update_art(cols(4.) - 2. * PAD, 194.))
+        .child(foot("In place", "it installs and reopens by itself"));
+    let frame = card(10., 3., 2., 3.)
+        .justify_between()
+        .child(copy(
+            "Performance",
+            "More room per frame",
+            "Less CPU work to draw a race.",
+        ))
+        .child(budget_art(cols(2.) - 2. * PAD, 128.))
+        .child(foot("-28 %", "in New York"));
+    let editor = notes(
+        0.,
+        4.,
+        2.,
+        SAVE,
+        "Save editor",
+        "Missions and events",
+        &[
+            "Driving missions, set by set",
+            "Special Condition, by level",
+            "All 38 of their prize cars",
+            "Prize cars you sold, once more",
+        ],
+    );
+    let fixes = notes(
+        3.,
+        4.,
+        2.,
+        BUG,
+        "Reliability",
+        "Fixes",
+        &[
+            "Tokyo holds 60 fps at Ultra",
+            "No more magenta first frame",
+            "The first arrow key no longer stalls",
+            "The window shows the newest frame",
+        ],
+    );
+    page(vec![
+        achievements,
+        install_card(),
+        update,
+        frame,
+        editor,
+        fixes,
+    ])
+}
+
+/// The installation (#401, #402): the reinstall's time leads, and four bars on one time scale show
+/// both jumps. Times of an M3 Pro.
+fn install_card() -> Div {
+    card(6., 0., 6., 3.)
+        .flex_row()
+        .justify_between()
+        .child(
+            div()
+                .w(px(264.))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(copy(
+                    "Installation",
+                    "Much faster installs",
+                    "Half the time from scratch. A reinstall only redoes what changed.",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap(px(6.))
+                                .child(text("2.5", 136., 109., FontWeight::SEMIBOLD, c(INK)))
+                                .child(text("s", 44., 44., FontWeight::MEDIUM, c(0x8e8e93))),
+                        )
+                        .child(text(
+                            "to reinstall when nothing changed",
+                            16.,
+                            20.,
+                            FontWeight::NORMAL,
+                            c(GREY),
+                        )),
+                ),
+        )
+        .child(install_art(388.))
+}
+
+/// Every achievement's badge (`badges/earned/`, our own vectors), all one size, in rows that make
+/// the round shape of a medal.
+fn badges_art(w: f32, h: f32) -> AnyElement {
+    const ROWS: [usize; 7] = [5, 6, 7, 7, 7, 6, 5];
+    const GAP: f32 = 7.;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../badges/earned");
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("badges/earned")
+        .filter_map(|file| {
+            let file = file.ok()?.file_name().into_string().ok()?;
+            Some(file.strip_suffix(".svg")?.to_string())
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names.len(),
+        ROWS.iter().sum::<usize>(),
+        "a badge has no place"
+    );
+    let step = (w + GAP) / 7.;
+    let top = (h - (ROWS.len() as f32 * step - GAP)) / 2.;
+    let places = ROWS.iter().enumerate().flat_map(|(row, &count)| {
+        let left = (w - (count as f32 * step - GAP)) / 2.;
+        (0..count).map(move |n| (left + n as f32 * step, top + row as f32 * step))
+    });
+    let mut art = div().relative().w(px(w)).h(px(h));
+    for (name, (x, y)) in names.iter().zip(places) {
+        let bytes = std::fs::read(format!("{folder}/{name}.svg")).expect("badge");
+        art = art.child(
+            div().absolute().left(px(x)).top(px(y)).child(
+                img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
+                    .size(px(step - GAP))
+                    .flex_none(),
+            ),
+        );
+    }
+    art.into_any_element()
+}
+
+/// The launcher's Home (its own picture, framed on the car) with the notice of a new version over
+/// its lower edge: what is ready and the button that installs it.
+fn update_art(w: f32, h: f32) -> AnyElement {
+    let banner = 68.;
+    let window = h - banner / 2. - 6.;
+    let photo = w * 1.12;
+    // The clip of a parent is square, so the card's colour rounds the picture's corners.
+    let (r, b) = (w - 0.5, window - 0.5);
+    let frame = format!(
+        "<path fill='#ffffff' fill-rule='evenodd' d='M0 0H{w}V{window}H0Z M16.5 .5H{x}A16 16 0 0 1 {r} 16.5V{y}\
+         A16 16 0 0 1 {x} {b}H16.5A16 16 0 0 1 .5 {y}V16.5A16 16 0 0 1 16.5 .5Z'/>\
+         <rect x='.5' y='.5' width='{}' height='{}' rx='16' fill='none' stroke='#dcdce1'/>",
+        w - 1.,
+        window - 1.,
+        x = r - 16.,
+        y = b - 16.,
+    );
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(px(w))
+                .h(px(window))
+                .overflow_hidden()
+                .child(
+                    img(Arc::new(Image::from_bytes(
+                        ImageFormat::Webp,
+                        HOME.to_vec(),
+                    )))
+                    .absolute()
+                    .left(px((w - photo) / 2.))
+                    .top(px(-64.))
+                    .w(px(photo))
+                    .h(px(photo * 1717. / 3200.)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .child(svg(w, window, &frame)),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(24.))
+                .bottom_0()
+                .w(px(w - 48.))
+                .h(px(banner))
+                .rounded(px(22.))
+                .bg(c(CARD))
+                .shadow_lg()
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .size(px(48.))
+                        .flex_none()
+                        .rounded(px(13.))
+                        .bg(c(NIGHT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(DOWN, "#ffffff", 26.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(text("New version", 19., 24., FontWeight::SEMIBOLD, c(INK)))
+                        .child(text(
+                            "Ready to install",
+                            15.,
+                            19.,
+                            FontWeight::NORMAL,
+                            c(GREY),
+                        )),
+                )
+                .child(
+                    div()
+                        .px(px(20.))
+                        .py(px(10.))
+                        .rounded(px(20.))
+                        .bg(c(INK))
+                        .child(text("Update", 16., 20., FontWeight::SEMIBOLD, c(0xffffff))),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Both installations on an M3 Pro, before and after, on one time scale: from scratch (295 and
+/// 135 s) and again with nothing changed (118 and 2.5 s). What it takes now is in the accent.
+fn install_art(w: f32) -> AnyElement {
+    const LONGEST: f32 = 295.;
+    const BAR: f32 = 42.;
+    let scale = (w - 98.) / LONGEST;
+    let bar = |seconds: f32, time: &str, now: bool| {
+        let width = (seconds * scale).max(10.);
+        let fill = if now { "url(#n)" } else { "#d1d1d6" };
+        let body = format!(
+            "<defs><linearGradient id='n' x1='0' y1='0' x2='1' y2='0'><stop offset='0' \
+             stop-color='#{HOT:06x}'/><stop offset='1' stop-color='#{WARM:06x}'/></linearGradient></defs>\
+             <rect x='0' y='0' width='{width}' height='{BAR}' rx='8' fill='{fill}'/>"
+        );
+        let (weight, colour) = if now {
+            (FontWeight::SEMIBOLD, c(INK))
+        } else {
+            (FontWeight::NORMAL, c(0x8e8e93))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(svg(width, BAR, &body))
+            .child(text(time, 17., 22., weight, colour))
+    };
+    let pair = |name: &str, gain: &str, before: Div, now: Div| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .pb(px(4.))
+                    .flex()
+                    .justify_between()
+                    .child(text(name, 16., 20., FontWeight::SEMIBOLD, c(INK)))
+                    .child(text(gain, 14., 20., FontWeight::NORMAL, c(GREY))),
+            )
+            .child(before)
+            .child(now)
+    };
+    div()
+        .w(px(w))
+        .h_full()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(pair(
+            "First install",
+            "2x faster",
+            bar(295., "4 min 55 s", false),
+            bar(135., "2 min 15 s", true),
+        ))
+        .child(pair(
+            "Reinstall",
+            "47x faster",
+            bar(118., "1 min 58 s", false),
+            bar(2.5, "2.5 s", true),
+        ))
+        .child(legend(vec![
+            (bar_swatch("#d1d1d6"), "Before"),
+            (glow_swatch(), "Now, on an M3 Pro"),
+        ]))
+        .into_any_element()
+}
+
+/// The 16.7 ms of a frame as a ring: what the render thread takes of it now, in ink, over what
+/// it took before (New York at 2.5x, 6.9 and 5.0 ms, #354).
+fn budget_art(w: f32, h: f32) -> AnyElement {
+    const FRAME: f32 = 16.7;
+    let (cx, cy, r) = (w / 2., h / 2., h / 2. - 8.);
+    let round = std::f32::consts::TAU * r;
+    let arc = |ms: f32, colour: &str| {
+        format!(
+            "<circle cx='{cx}' cy='{cy}' r='{r}' stroke='{colour}' stroke-width='14' stroke-linecap='round' \
+             stroke-dasharray='{} {round}' transform='rotate(-90 {cx} {cy})'/>",
+            ms / FRAME * round
+        )
+    };
+    let body = format!(
+        "<circle cx='{cx}' cy='{cy}' r='{r}' stroke='#f0f0f3' stroke-width='14'/>{}{}",
+        arc(6.9, "#c7c7cc"),
+        arc(5.0, "#1d1d1f")
+    );
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(div().absolute().left_0().top_0().child(svg(w, h, &body)))
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(text("5.0 ms", 26., 30., FontWeight::SEMIBOLD, c(INK)))
+                .child(text("was 6.9", 13., 16., FontWeight::MEDIUM, c(0x8e8e93))),
+        )
+        .into_any_element()
 }
 
 /// 0.5.0: HDR, bloom, contrast, texture filtering, the area downscale.
@@ -1177,6 +1543,7 @@ impl Render for Poster {
         match self.version.as_str() {
             "0.4.0" => poster_0_4_0(),
             "0.5.0" => poster_0_5_0(),
+            "0.6.0" => poster_0_6_0(),
             other => page(vec![]).child(text(
                 &format!("No poster for {other}"),
                 30.,
@@ -1190,7 +1557,7 @@ impl Render for Poster {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let version = args.next().unwrap_or_else(|| "0.5.0".to_string());
+    let version = args.next().unwrap_or_else(|| "0.6.0".to_string());
     let seconds: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(15);
     gpui_platform::application().run(move |cx: &mut App| {
         let fonts = [
