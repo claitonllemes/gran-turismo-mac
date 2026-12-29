@@ -6,6 +6,8 @@
 
 #include "gs.hpp"
 
+#include "ps2/flares.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +40,7 @@ struct DownloadTag {
     std::uint64_t frame;
     std::uint32_t slot;    // the table's place among those its frame reads
     std::uint32_t lights;  // how many lights it holds, ~0 when the game's hook does not say
+    std::uint32_t light[ps2::kMaxFlareLights];  // which ones: the light of each texel
 };
 
 struct CachedDownload {

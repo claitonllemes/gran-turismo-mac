@@ -754,6 +754,12 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             const DownloadKey &key = tag.key;
             std::vector<std::uint8_t> fresh(static_cast<std::size_t>(h.arg0) * 16);
             const bool keep = key.buf == g_state.bitbltbuf && key.pos == g_state.trxpos && key.reg == g_state.trxreg;
+            if (keep && !record::g_out && !hwdraw::download_ready()) {
+                // The GPU is late with the refresh before this one: that one goes on, and this one is left out rather than waited for (#409).
+                hwdraw::download_skip();
+                read_from_memory(fresh.data(), h.arg0);
+                break;
+            }
             finish_deferred_download();
             // The EE has its answer from the cache already: the refresh is for its next download, so a game run reads the targets' pages at the next vblank instead of
             // waiting for the GPU here (#105).

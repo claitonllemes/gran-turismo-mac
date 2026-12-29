@@ -26,7 +26,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `meters.hpp`: the speed line's GPU union and wait totals (#355); every wait on the GPU goes through `block_on` or
   `meters::note_wait`, which read no clock when there is nothing to wait for.
   `draw_pipelines.mm`: specialised pipelines, recorded keys, prebuild, the archive. `draw_tone.mm`: the colour-tile
-  loop pass. `draw_accum.mm`: GT4's jittered supersampling drawn once (#347). `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
+  loop pass. `draw_flares.mm`: GT4's light visibility loop as one pass (#409). `draw_accum.mm`: GT4's jittered supersampling drawn once (#347). `draw_shaders.mm`: the MSL. `metal.mm` presents; `replace.mm` loads replacements; `proto*.mm` are the
   `gs-replay --metal` prototype (#56) and colour LUT loop check: `proto_record.mm` records on the GS thread,
   `proto_shader.mm`, `proto_pipelines.mm`, `proto_schedule.mm`, `proto_encode.mm` draw the recorded frames, `proto.mm`
   times and checks them; what they share is in `proto_state.hpp` (#293).
@@ -223,8 +223,8 @@ Measuring traps:
   write (`cover`, one mask per 32-bit word). Later transfers add their bits (`owed_write`). A CT32 / CT24 owner loads such a
   page back keeping its own pixels where bits are owed (`fs_load_keep`, framebuffer fetch); a draw on the page ends
   the debt (`owed_drawn`); every other reader settles it first (`settle_owed`: wait for the copy, merge it into GS
-  memory): write-backs, transfer sources, the read-out, other targets' loads, CLUT entries only where an entry's
-  bits are owed (`settle_owed_entries`), textures only where the draw's UVs, or every texel of its levels, reach owed bits (`settle_owed_rect`),
+  memory): write-backs, transfer sources, the read-out, other targets' loads that `from_owner` cannot do, CLUT entries only where an entry's
+  bits are owed (`settle_owed_entries`), textures only where the draw's UVs go to owed bits (`uv_reached`), or every texel of its levels does (`settle_owed_rect`),
   the colour-tile proof only for an index it reads. Vblank settles debts whose copy is done, a state load forgets
   them; up to 8 at once, then it writes back.
   GT4's prize-car screens upload a 640x446 PSMT4
@@ -236,6 +236,12 @@ Measuring traps:
   debt, since the byte above must be current in GS memory). A CLUT entry whose bits are all owed points into the owner's
   texture (`owed_entry`), as on a page the target still owns: the races load a few 16-entry palettes at a time as 256
   entries, and the rest of the load, which no draw reads, runs into owed bits.
+- More of them (#409; the George V demo race the main menu starts, whose 640 x 224 display buffer at 0x2FC0 shares its
+  pages with the lights' 128 x 64 colour and Z targets and with small textures: one 12 ms wait a frame, 52-55 fps). Another
+  target's load converts the owner's texture on the GPU, then puts the uploads' bits over it (`from_owner`: `fs_load_keep`
+  in a CT32 / CT24 target, the rectangles the uploads wrote whole in a Z24 one). A Z24 clear of whole pages also ends a CT24
+  owner's debt. A texture asks for the texels its UVs go to, not for those only the bilinear filter takes from past its
+  edge (`uv_reached`), where GT4 leaves other data: at such a corner the filter may blend an older value than the console.
 - Tall views (#318; `Target::tall`, taller than GS memory: GT4's three 640x2048 views, whose first 64x32 is the
   colour-tile loop's palette scratch, and where the host uploads its textures and palettes) do take uploads, with a
   pass over the rectangles' area only. What reads such a view goes through GS memory, never the view's texture (read
@@ -261,10 +267,17 @@ Measuring traps:
   staged when planned (`ConvPer::hb`, #101).
 - The flare table's cached answer (windowed runs, `transfer.cpp`): the copy made at the download is put into the cache at
   a vblank only when the GPU is done with it (`download_ready`), else before the next download. Waiting at the vblank ran
-  the CPU's and the GPU's work of every night frame one after the other. An answer is used only when it is at most
-  `kMaxAnswerAge` frames old and holds as many lights as this frame's table (`gt4/flares.cpp`): the table's address
-  moves, so keyed by it the game got tables 30-120 frames old, and lights went out for a frame or two. Compare the
-  lights with a headless run's `PS2_TRACE_DOWNLOADS=bytes`: only row 0's first `lights` texels mean anything.
+  the CPU's and the GPU's work of every night frame one after the other; a copy still not done at the next download is
+  skipped (`download_skip`). An answer at most `kMaxAnswerAge` frames old is given light by light, by the identity of each
+  (`gt4/flares.cpp`, #409): a light that comes into view moves every one after it to another texel, and a wait for each was
+  a repeated picture. A new light is dark until the next table. Only a camera cut (most lights new, most earlier ones gone)
+  waits. Compare the lights with a headless run's `PS2_TRACE_DOWNLOADS=bytes`: only row 0's first `lights` texels mean
+  anything; the window's are the exact ones a frame late.
+- The table itself (#409, `draw_flares.mm`): GT4 measures each lamp with eight small sprites, each reading what the one
+  before wrote, some 13 encoders a lamp and up to 30 lamps. `fs_flare` computes all their texels from the depth buffer in one
+  pass (288 -> 118 passes a frame at the Arc de Triomphe). Anything but the loop's next sprite ends it (`loops_end`). A
+  lamp's value may be one step of 255 off the sprites' (a rounding tie, 17 readings in 658 tables). Its shader is a
+  library of its own: a change to `kSource` recompiles every pipeline, minutes on the first run.
 - A Z format as the frame buffer (`z_format_fill`): GT4 clears its display buffer through PSMZ24. An untextured sprite over
   whole pages is drawn as the colour format, the same memory; any other such draw still goes to the CPU renderer, and
   `PS2_HW_STALE=1` prints it as `unsupported`.
@@ -278,7 +291,8 @@ Measuring traps:
 - Textures over target pages and pages nobody covers (#256): with no target page in the UV box the texture is decoded
   from GS memory; otherwise its target pages are written back and the whole texture decoded. The draw stays on the
   GPU. Draws left to the CPU for "pages no target covers" should be 0. A page of which the texture reads only blocks
-  an upload just filled is not written back (#370, `not_uploaded_pages_of`): GS memory has them. `Draws::up_have`
+  an upload just filled is not written back (#370, `not_uploaded_pages_of`; #409: only the blocks its UVs go to count, and
+  a draw takes only the blocks of its own box from `up_have`): GS memory has them. `Draws::up_have`
   holds the blocks of the uploads owners took, and counts for a page only while `up_serial` is its serial, so every
   other write ends it without clearing anything.
 

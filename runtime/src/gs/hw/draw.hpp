@@ -156,6 +156,8 @@ void download_now();
 bool download_defer();
 // False while the GPU has not finished the copy: resolving it now would wait for the whole frame.
 bool download_ready();
+// The download noted at TRXDIR is not wanted: nothing is copied or written back.
+void download_skip();
 void download_resolve_begin();
 void download_resolve_end();
 // The synchronous readbacks so far (downloads and state saves), for the speed line.

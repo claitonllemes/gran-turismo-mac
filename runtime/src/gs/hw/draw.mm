@@ -152,6 +152,7 @@ bool start(const Options &o) {
                     std::fprintf(stderr, "[hw] colour-tile pass pipeline: %s (the loop is drawn tile by tile)\n", error ? error.localizedDescription.UTF8String : "no function");
                 d->tone.on = d->tone.pso && !std::getenv("PS2_HW_NO_TONE");
             }
+            flares_start(*d, opts);
             {
                 MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
                 pd.vertexFunction = vs;
@@ -369,6 +370,9 @@ bool before(const State &st, const Vertex *v, int count) {
     Accum &A = g->accum;
     if (!A.quiet || A.quiet_setup != g_setup_generation || A.quiet_frame != g->frame_no) {
         if (accum_take(st) == Accum::Take::Skip) return true;
+    }
+    if (Draws::Flares &F = g->flares; F.on && (F.pos || F.last_held || !F.quiet || F.quiet_setup != g_setup_generation)) {
+        if (flares_take(st, v, count)) return true;
     }
     Draws::Tone &K = g->tone;
     if (!K.quiet || K.quiet_setup != g_setup_generation) {
@@ -834,7 +838,7 @@ void after() {
 void flush() {
     if (!g) return;
     uploads_now();
-    tone_end();
+    loops_end();
     ++g->epoch;
     settle("present");
     submit(false);
@@ -858,7 +862,7 @@ double field_scale(bool field) {
 // GS memory, as after a state load. Costs one GPU wait; the game changes mode between scenes (menus to race and back), not within one.
 void rescale(double sy, bool field) {
     Draws &D = *g;
-    tone_end();
+    loops_end();
     ++D.epoch;
     settle("rescale");
     if (D.options.cpu_off) {
@@ -899,7 +903,7 @@ void vblank(std::uint64_t frame, const DisplayRegs &regs) {
     if (TexDump *td = texdump()) texdump_vblank(*td);
     if (color32()) note_shown(regs);
     display_mode((regs.smode2 & 3u) == 3u);
-    tone_end();
+    loops_end();
     ++g->epoch;
     Totals &T = g->totals;
     settle("vblank");
@@ -948,7 +952,7 @@ bool field_rows() { return g && g->field_rows; }
 
 bool page_target(std::uint32_t page, PageTarget &out) {
     if (!g) return false;
-    tone_end();
+    loops_end();
     ++g->epoch;
     settle("present");
     if (g->owed_all.test(page)) {
@@ -991,7 +995,7 @@ std::uint64_t read_waits() { return g ? g->read_waits : 0; }
 void transfer(const State &s, std::uint64_t dir) {
     if (!g) return;
     uploads_now();
-    tone_end();
+    loops_end();
     ++g->epoch;
     Draws &D = *g;
     Totals &T = D.totals;
@@ -1080,18 +1084,19 @@ void transfer(const State &s, std::uint64_t dir) {
 bool clut_load(std::uint64_t tex0, std::uint64_t texclut) {
     if (!g) return false;
     uploads_now();
+    flares_end();
     if (!tone_take(nullptr, nullptr, 0, tex0, texclut)) ++g->epoch, clut_load_impl(tex0, texclut);
     return g->clut_kept_here;
 }
 
-// (A tile run keeps its loads until it ends: the callers are past tone_end().)
+// (A tile run keeps its loads until it ends: the callers are past loops_end().)
 void clut_copy() {
     if (g && g->clut_kept_here) std::memcpy(g_state.clut, g->clut_values, sizeof g_state.clut);
 }
 
 void memory_loaded() {
     if (!g) return;
-    tone_end(true);  // GS memory was replaced: the tiles taken belong to the frame that was
+    flares_end(true), tone_end(true);  // GS memory was replaced: the tiles taken belong to the frame that was
     ++g->epoch;
     Draws &D = *g;
     settle("memory");
@@ -1115,7 +1120,7 @@ void download_now() {
     if (!g) return;
     uploads_now();
     if (!g->dl_src.any()) return;
-    tone_end();
+    loops_end();
     const PageSet src = g->dl_src;
     g->dl_src = PageSet{};
     ++g->epoch;
@@ -1127,7 +1132,7 @@ bool download_defer() {
     uploads_now();
     if (!g->dl_src.any()) return false;
     Draws &D = *g;
-    tone_end();
+    loops_end();
     const PageSet want = D.dl_src;
     D.dl_src = PageSet{};
     ++D.epoch;
@@ -1185,10 +1190,14 @@ bool download_ready() {
     return true;  // (a buffer no longer in `recent` is complete)
 }
 
+void download_skip() {
+    if (g) g->dl_src = PageSet{};
+}
+
 void download_resolve_begin() {
     if (!g || g->dl_pieces.empty()) return;
     Draws &D = *g;
-    tone_end();
+    loops_end();
     const auto w0 = std::chrono::steady_clock::now();
     for (const auto &r : D.recent)
         if (r.first >= D.dl_seq) {
@@ -1230,7 +1239,7 @@ void download_resolve_end() {
 void save_memory() {
     if (!g) return;
     uploads_now();
-    tone_end();
+    loops_end();
     ++g->epoch;
     PageSet all;
     for (std::uint32_t p = 0; p < kPages; ++p) all.set(p);
@@ -1250,7 +1259,7 @@ std::uint64_t readbacks() { return g_readbacks.load(std::memory_order_relaxed); 
 
 int finish() {
     if (!g) return 1;
-    tone_end();
+    loops_end();
     Totals &T = g->totals;
     if (g->tsv) std::fclose(g->tsv);
     // The pipelines still building: the replay is over, so this is no frame's wait.
@@ -1526,6 +1535,13 @@ int finish() {
                 K.on ? "" : " OFF", static_cast<unsigned long long>(K.runs), static_cast<unsigned long long>(K.done), static_cast<unsigned long long>(K.passes),
                 static_cast<unsigned long long>(K.events), static_cast<unsigned long long>(K.breaks), static_cast<unsigned long long>(K.replayed),
                 static_cast<unsigned long long>(K.lost), static_cast<unsigned long long>(K.rejects), why.c_str());
+        }
+        {
+            const Draws::Flares &F = g->flares;
+            std::fprintf(stderr,
+                         "[hw] light visibility loop as one pass (#409)%s: %llu lamps in %llu passes, %llu sprites drawn (%llu lost), %llu loops ended half way through a lamp\n",
+                         F.on ? "" : " OFF", static_cast<unsigned long long>(F.done), static_cast<unsigned long long>(F.passes), static_cast<unsigned long long>(F.drawn),
+                         static_cast<unsigned long long>(F.lost), static_cast<unsigned long long>(F.breaks));
         }
         std::fprintf(stderr, "[hw] %llu pipelines, %.1f ms GPU in command buffers that were waited for (checks, readbacks)%s\n", static_cast<unsigned long long>(T.pipelines),
                      T.gpu_ms, g->failed || g->async_failed ? ", WITH ERRORS" : "");

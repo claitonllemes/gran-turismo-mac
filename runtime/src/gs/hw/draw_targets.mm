@@ -119,6 +119,25 @@ void bump(const PageSet &pages) {
     pages.each([&](std::uint32_t p) { D.serial[p] = ++D.clock; });
 }
 
+// bump() for a draw that wrote `box` (null: anywhere in `pages`): the other blocks an upload filled in those pages are still as GS memory has them (Draws::up_have). GT4 keeps
+// its flare table in a page that ends a texture it uploads: known by the page alone, each draw into the table left the texture to a write-back, a wait for the GPU (#409).
+void bump_drawn(const PageSet &pages, const DrawnRect *box) {
+    Draws &D = *g;
+    PageSet kept;
+    if (box)
+        pages.each([&](std::uint32_t p) {
+            if (D.up_serial[p] == D.serial[p] && D.up_have.any_run(p * 32u, 32)) kept.set(p);
+        });
+    bump(pages);
+    if (!kept.any()) return;
+    BlockSet wrote;
+    rect_mark(wrote, box->psm, box->bp, box->bw, box->x0, box->y0, box->x1, box->y1);
+    kept.each([&](std::uint32_t p) {
+        D.up_have.w[p >> 1] &= ~(wrote.w[p >> 1] & (0xFFFFFFFFull << ((p & 1u) * 32u)));
+        D.up_serial[p] = D.serial[p];
+    });
+}
+
 // GS memory and the shadow copy compared page by page (--hw-check-targets): every page that changed since the last check must have been marked by the event in between (one per
 // interval: a primitive, a transfer, a vblank), and its owner must be what that event made it.
 void checkpoint() {
@@ -207,6 +226,21 @@ PageSet not_uploaded_pages_of(const PageSet &pages, std::uint32_t psm, std::uint
     return pages_where(pages, psm, w, h, mxl, lvtbp, lvtbw, [&](std::uint32_t block) { return D.up_serial[block >> 5] != D.serial[block >> 5] || !D.up_have.test(block); });
 }
 
+PageSet not_uploaded_pages_in(const PageSet &pages, std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1) {
+    const Draws &D = *g;
+    PageSet out;
+    std::uint32_t bkw, bkh;
+    hwpages::block_dims(psm, bkw, bkh);
+    for (std::uint32_t by = y0 / bkh; by <= y1 / bkh; ++by)
+        for (std::uint32_t bx = x0 / bkw; bx <= x1 / bkw; ++bx) {
+            std::uint32_t a, bytes, bits;
+            pixel_bits(psm, bp, bw, bx * bkw, by * bkh, a, bytes, bits);
+            const std::uint32_t block = (a >> 8) & 0x3FFFu, p = block >> 5;
+            if (pages.test(p) && (D.up_serial[p] != D.serial[p] || !D.up_have.test(block))) out.set(p);
+        }
+    return out;
+}
+
 // A draw on the GPU wrote `pages` in `t`: they are its now, and every other target loses them. A tall view marks the blocks it wrote stale (#318): `box` if given, else the whole of
 // `pages`; `no_stale`: it wrote nothing GS memory lacks (an upload loaded into it). A page that came to it from another target, which may have been newer than GS memory in any
 // block, is stale whole; one nobody owned is GS memory's.
@@ -235,7 +269,7 @@ void drawn(Target &t, const PageSet &pages, const DrawnRect *box, bool no_stale)
         D.owner[p] = &t;
     });
     D.synced.remove(pages);
-    bump(pages);
+    bump_drawn(pages, box);
     if (t.tall && !no_stale) tall_drawn(pages, box);
     D.totals.t_draw_pages += pages.count();
     if (D.options.check_targets) {
@@ -590,11 +624,11 @@ void settle_owed_done() {
         if (o.live) settle_one(o, "vblank", true);
 }
 
-// The debts on `pages` end without their bits; with `z24`, only those of a Z24 owner.
+// The debts on `pages` end without their bits; with `z24`, only those of an owner of 24-bit pixels.
 static void drop_owed(const PageSet &pages, bool z24) {
     Draws &D = *g;
     for (Draws::Owed &o : D.owed) {
-        if (!o.live || !o.pages.intersects(pages) || (z24 && !o.depth)) continue;
+        if (!o.live || !o.pages.intersects(pages) || (z24 && !o.depth && o.psm != PSMCT24)) continue;
         const PageSet x = o.pages & pages;
         x.each([&](std::uint32_t p) { o.slot[p] = -1; });
         o.pages.remove(x);
@@ -608,7 +642,8 @@ static void drop_owed(const PageSet &pages, bool z24) {
 void owed_drawn(const PageSet &pages) { drop_owed(pages, false); }
 
 // A draw about to be recorded writes every pixel of `pages` in its target, so their owed bits are not needed (#358). `z24`: it writes 24 bits of each word, and GS memory keeps
-// the byte above them; only a Z24 owner's debt leaves that byte current there, any other is settled by the load that follows.
+// the byte above them. A Z24 owner's debt leaves that byte current there; a CT24 one's draws never wrote it, and it goes the way convert_pages has it go when a Z24 target takes a
+// page a colour target owns (#409). Any other is settled by the load that follows.
 void owed_overwritten(const PageSet &pages, bool z24) {
     if (g->owed_all.intersects(pages)) drop_owed(pages, z24);
 }
@@ -618,6 +653,63 @@ void owed_forget() {
     Draws &D = *g;
     for (Draws::Owed &o : D.owed)
         if (o.live) release(o);
+}
+
+// Pages owed by `o` that another target `t` is about to load: the owner's texture still has the bits GS memory lacks, so the pages are converted from it on the GPU as if it owned
+// them, and the uploads' bits then go over them: in a colour target by load_rects's `keep`; in a Z24 one, which has no framebuffer fetch, as the rectangles of the pixels the
+// uploads wrote whole (`over`). False when that cannot be done (a depth owner, 16-bit or Z32 pixels in `t`, a pixel written in part, work deferred for the colour-tile loop): the
+// debt is settled. (#409) The demo race the menu starts shows a 640 x 224 buffer at 0x2FC0 and keeps its lights' 128 x 64 colour and Z targets in the same pages, after uploads
+// into them: a wait of 12 ms a frame.
+static bool from_owner(Target &t, const Draws::Owed &o, const PageSet &pages, std::vector<PixRect> &over) {
+    Draws &D = *g;
+    const bool z24 = t.depth && t.psm == PSMZ24;
+    if (o.depth || !(z24 || (!t.depth && (t.psm == PSMCT32 || t.psm == PSMCT24))) || t.tall || D.defer_ctx || D.hint_atlas) return false;
+    Target *owner = nullptr;
+    each_target([&](Target &x) {
+        if (x.id == o.tid && x.tex == o.tex) owner = &x;
+    });
+    if (!owner || owner == &t) return false;
+    if (z24) {
+        std::uint32_t pw, ph;
+        page_dims(t.psm, pw, ph);
+        const std::uint32_t pr = hwpages::per_row(t.bw, pw);
+        const std::size_t had = over.size();
+        bool whole = true;
+        hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
+            if (!pages.test(p) || !whole) return;
+            const std::uint32_t *cv = o.cover.data() + static_cast<std::size_t>(o.slot[p]) * 2048u;
+            const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph, x1 = std::min(x0 + pw, t.w1), y1 = std::min(y0 + ph, t.h1);
+            const std::size_t first = over.size();
+            for (std::uint32_t y = y0; y < y1; ++y)
+                for (std::uint32_t x = x0; x < x1;) {
+                    const auto written = [&](std::uint32_t at) { return cv[(pixel_address(t.psm, t.bp, t.bw, at, y) >> 2) & 2047u] & 0xFFFFFFu; };
+                    const std::uint32_t w = written(x), from = x;
+                    if (w != 0 && w != 0xFFFFFFu) {
+                        whole = false;
+                        return;
+                    }
+                    while (x < x1 && written(x) == w) ++x;
+                    if (!w) continue;
+                    // The row's run extends the rectangle above it with the same columns.
+                    const auto up = std::find_if(over.begin() + static_cast<std::ptrdiff_t>(first), over.end(),
+                                                 [&](const PixRect &k) { return k.x0 == from && k.x1 == x - 1 && k.y1 + 1 == y; });
+                    if (up != over.end()) up->y1 = y;
+                    else over.push_back({from, y, x - 1, y});
+                }
+        });
+        if (!whole) {
+            over.resize(had);
+            return false;
+        }
+    }
+    pages.each([&](std::uint32_t p) { D.owner[p] = owner; });
+    // Recorded now, in a pass of its own: a conversion held for the draw being prepared would come after the load.
+    const id<MTLTexture> color = D.hint_color, depth = D.hint_depth;
+    D.hint_color = nil, D.hint_depth = nil;
+    convert_pages(t, pages);
+    D.hint_color = color, D.hint_depth = depth;
+    pages.each([&](std::uint32_t p) { D.owner[p] = nullptr; });
+    return true;
 }
 
 // Loads `want` (pages of `t` it does not hold) from GS memory into its texture at the scale: their pixels are decoded at 1x the way a checked draw stages them (frame_rgba, Z as
@@ -635,13 +727,15 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     });
     if (other.any()) convert_pages(t, other);
     if (!want.any()) return;
-    // (#346) Pages GS memory owes bits to: the target that owned them (the same texture) loads them keeping its own pixels for those bits; any other needs them settled, and
-    // so does a CT16 or Z24 owner (#358): a depth attachment has no framebuffer fetch, and the bits of a CT16 pixel are not those of its RGBA8 texel.
-    PageSet keep;
+    // (#346) Pages GS memory owes bits to: the target that owned them (the same texture) loads them keeping its own pixels for those bits; another one takes the owner's
+    // pixels first (from_owner); any other needs them settled, and so does a CT16 or Z24 owner's own load (#358): a depth attachment has no framebuffer fetch, and the bits of a CT16 pixel are not those of its RGBA8 texel.
+    PageSet keep, converted;  // converted: `rects` has what is left of them to load
+    std::vector<PixRect> rects, kept;
     if (D.owed_all.intersects(want))
         for (Draws::Owed &o : D.owed) {
             if (!o.live || !o.pages.intersects(want)) continue;
             if (!t.depth && t.psm != PSMCT16 && o.tid == t.id && o.tex == t.tex) keep |= want & o.pages;
+            else if (const PageSet from = want & o.pages; from_owner(t, o, from, rects)) (t.depth ? converted : keep) |= from;
             else settle_one(o, "load into another target");
         }
     {
@@ -662,9 +756,8 @@ void load_pages(Target &t, const PageSet &all, bool count) {
     std::uint32_t pw, ph;
     page_dims(t.psm, pw, ph);
     const std::uint32_t pr = hwpages::per_row(t.bw, pw);
-    std::vector<PixRect> rects, kept;
     hwpages::each_logical(t.psm, t.bw, t.bp, 0, 0, t.w1 - 1, t.h1 - 1, [&](std::uint32_t logical, std::uint32_t p) {
-        if (!want.test(p)) return;
+        if (!want.test(p) || converted.test(p)) return;
         const std::uint32_t x0 = (logical % pr) * pw, y0 = (logical / pr) * ph;
         const PixRect r{x0, y0, std::min(x0 + pw, t.w1) - 1, std::min(y0 + ph, t.h1) - 1};
         (keep.test(p) ? kept : rects).push_back(r);

@@ -44,6 +44,28 @@ std::uint32_t alpha_bound(const Cfg &c, std::uint32_t vertex_max, std::uint32_t 
     }
 }
 
+// What the alpha test does to every pixel of a primitive (#409). A test that keeps or drops them all needs no discard in the shader, and one whose fail branch is all that
+// writes needs no pass variant: GT4 tests the alpha of nearly all its scenery, opaque textures too, and a discard turns off hidden-surface removal for the draws behind it.
+enum class AlphaTest { Varies, Passes, Fails };
+
+AlphaTest alpha_test(const Cfg &c, const Vertex *v, int nverts, std::uint32_t texel_min, std::uint32_t texel_max) {
+    if (!c.ate || c.atst == 1) return AlphaTest::Passes;
+    if (c.atst == 0) return AlphaTest::Fails;
+    // (An interpolated alpha is moved to the GS pixel's centre, which can lie outside the triangle: only an alpha that is the same at every vertex has known bounds.)
+    for (int i = 1; i < nverts; ++i)
+        if (v[i].a != v[0].a) return AlphaTest::Varies;
+    const std::uint32_t lo = alpha_bound(c, v[0].a, texel_min), hi = alpha_bound(c, v[0].a, texel_max);  // (the texture function grows with the texel's alpha)
+    const auto decided = [](bool all, bool none) { return all ? AlphaTest::Passes : none ? AlphaTest::Fails : AlphaTest::Varies; };
+    switch (c.atst) {
+    case 2: return decided(hi < c.aref, lo >= c.aref);
+    case 3: return decided(hi <= c.aref, lo > c.aref);
+    case 4: return decided(lo == c.aref && hi == c.aref, lo > c.aref || hi < c.aref);
+    case 5: return decided(lo >= c.aref, hi < c.aref);
+    case 6: return decided(lo > c.aref, hi <= c.aref);
+    default: return decided(lo > c.aref || hi < c.aref, lo == c.aref && hi == c.aref);
+    }
+}
+
 void px_note(const Cfg &c, const Rect &r, int fetch_why) {
     if (!g->et.on) return;
     const std::uint64_t px = static_cast<std::uint64_t>(r.w()) * static_cast<std::uint64_t>(r.h());
@@ -120,8 +142,8 @@ static Rect sprite_cells(const Cfg &c, const Vertex *v, const Rect &r) {
 }
 
 // (#358) A sprite about to write every bit of whole pages, whatever they hold (GT4 clears its 64 x 64 light targets that way each frame, after textures took their pages): the
-// bits GS memory owes there are never read, so those debts end before the pages are loaded, with no wait. Z24 leaves the byte above its 24 bits to GS memory, which a debt of
-// another format still owes (owed_overwritten).
+// bits GS memory owes there are never read, so those debts end before the pages are loaded, with no wait. Z24 leaves the byte above its 24 bits to GS memory, which a CT32 or CT16
+// debt still owes (owed_overwritten).
 static void overwrites_owed(const Cfg &c, const Rect &cells) {
     if (c.prim != 6 || c.tme || c.abe || c.date || (c.ate && c.atst != 1) || c.scanmsk >= 2 || (c.zte && c.ztst != 1) || !c.fbw || cells.empty()) return;
     const auto whole = [&](std::uint32_t psm, std::uint32_t bp) {
@@ -539,12 +561,18 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         Variant variants[2];
         std::size_t nvar = 0;
         const bool zwrite_ok = c.zte && !c.zmsk;
-        variants[nvar++] = {false, true, zwrite_ok, false};
-        if (c.ate && c.afail != 0) {
+        // The texels' alphas are known when the draw reads a texture decoded from GS memory; what it reads from a target can hold any.
+        const bool texels_known = tex && plan.tsrc == 0u;
+        const std::uint32_t texel_min = texels_known ? tex->min_alpha : 0u, texel_max = texels_known ? tex->max_alpha : 255u;
+        const AlphaTest test = alpha_test(c, v, nverts, texel_min, texel_max);
+        const bool only_fail = test == AlphaTest::Fails && c.afail != 0;  // (with AFAIL KEEP nothing is written: the discard does that)
+        const bool ate = test != AlphaTest::Passes && !only_fail;  // the shader tests
+        if (!only_fail) variants[nvar++] = {false, true, zwrite_ok, false};
+        if (c.afail != 0 && test != AlphaTest::Passes) {
             switch (c.afail) {
-            case 1: variants[nvar++] = {true, true, false, false}; break;  // FB_ONLY
-            case 2: variants[nvar++] = {true, false, zwrite_ok, false}; break;  // ZB_ONLY
-            default: variants[nvar++] = {true, true, false, true}; break;  // RGB_ONLY
+            case 1: variants[nvar++] = {ate, true, false, false}; break;  // FB_ONLY
+            case 2: variants[nvar++] = {ate, false, zwrite_ok, false}; break;  // ZB_ONLY
+            default: variants[nvar++] = {ate, true, false, true}; break;  // RGB_ONLY
             }
         }
 
@@ -607,7 +635,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
             k.prim = c.prim == 0 ? 0 : c.prim == 1 || c.prim == 2 ? 1 : c.prim == 6 ? 3 : 2;
             k.fpsm = static_cast<std::uint32_t>(fclass);
             k.iip = c.iip, k.fge = c.fge, k.abe = c.abe, k.pabe = c.pabe, k.colclamp = c.colclamp;
-            k.ate = c.ate, k.atst = static_cast<std::uint32_t>(c.atst), k.fail_draw = var.fail_draw;
+            k.ate = ate, k.atst = static_cast<std::uint32_t>(c.atst), k.fail_draw = var.fail_draw;
             k.date = c.date, k.datm = c.datm, k.fba = c.fba;
             k.abcd = static_cast<std::uint32_t>(c.a | (c.b << 2) | (c.c << 4) | (c.d << 6));
             k.z32 = z32;
@@ -752,12 +780,12 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
                 // Moved to the GS pixel's centre (#60), every target pixel of a GS pixel read the same texel, and the car select's scene, copied twice by such sprites before
                 // the display, came out at 1x at every scale (#125).
                 const bool scaled_in_place = c.tme && plan.tsrc == 3u && (D.options.scale_x != 1.0 || D.options.scale_y != 1.0);
-                v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = static_cast<std::uint32_t>(c.atst);
+                v.prim = k.prim, v.fpsm = static_cast<std::uint32_t>(fclass), v.atst = k.atst;
                 v.abcd = static_cast<std::uint32_t>(c.a | (c.b << 2) | (c.c << 4) | (c.d << 6));
                 v.tfx = static_cast<std::uint32_t>(c.tfx), v.wms = static_cast<std::uint32_t>(c.wms), v.wmt = static_cast<std::uint32_t>(c.wmt),
                 v.ztst = z32 ? static_cast<std::uint32_t>(c.ztst) : 0;
                 v.flags = (c.iip ? kFlagIip : 0u) | (c.fge ? kFlagFge : 0u) | (c.abe ? kFlagAbe : 0u) | (c.pabe ? kFlagPabe : 0u) | (c.colclamp ? kFlagColclamp : 0u) |
-                          (c.ate ? kFlagAte : 0u) | (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) |
+                          (ate ? kFlagAte : 0u) | (var.fail_draw ? kFlagFailDraw : 0u) | (c.date ? kFlagDate : 0u) | (c.datm ? kFlagDatm : 0u) | (c.fba ? kFlagFba : 0u) |
                           (z32 && var.zwrite ? kFlagZwrite : 0u) | (var.rgb_only ? kFlagRgbOnly : 0u) | (c.tme ? kFlagTme : 0u) | (c.tme && c.tcc ? kFlagTcc : 0u) |
                           (c.tme && c.bilinear ? kFlagBilinear : 0u) | (c.tme && c.fst ? kFlagFst : 0u) | (var.color ? kFlagColorWrite : 0u) | (k.fixed ? kFlagEmuFixed : 0u) |
                           ((sprite_point(c) && !scaled_in_place) || reduces ? kFlagSpritePoint : 0u) | (reduces ? kFlagGsTexels : 0u) | (wide16 ? kFlagColor32 : 0u) |
@@ -912,6 +940,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
         R.alpha_key = c.abe && !c.pabe && c.colclamp && fclass != 2 && c.c == 0 && fixed_blend(c.a, c.b, c.d).ok;
         R.tex_alpha = tex ? tex->max_alpha : c.tme ? 255u : 0u;
         R.fixed = R.alpha_key && alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80;
+        R.test = static_cast<int>(test), R.texel_min = texel_min, R.texel_max = texel_max;
         R.fetch_why = fetch_why;
         R.overwrites = overwrites_setup;
         run_cover(R, r, z_pages);
@@ -982,6 +1011,7 @@ bool draw_fast(const Vertex *v, int count) {
     std::uint32_t vertex_alpha_max = 0;
     for (int i = 0; i < nverts; ++i) vertex_alpha_max = std::max<std::uint32_t>(vertex_alpha_max, v[i].a);
     if (R.alpha_key && (alpha_bound(c, vertex_alpha_max, R.tex_alpha) <= 0x80) != R.fixed) return false;
+    if (c.ate && c.atst >= 2 && static_cast<int>(alpha_test(c, v, nverts, R.texel_min, R.texel_max)) != R.test) return false;  // drawn by another pipeline (#409)
     // What the full path records for it: its vertices in the batch, its pages drawn.
     Draws::Batch &B = D.batch;
     for (int i = 0; i < nverts; ++i) {
@@ -1008,7 +1038,7 @@ bool draw_fast(const Vertex *v, int count) {
                 run_pages |= fresh;
                 return;
             }
-            bump(pages);
+            bump_drawn(pages, box);
             D.synced.remove(pages);
             if (t.tall) tall_drawn(pages, box);
             T.t_draw_pages += pages.count();

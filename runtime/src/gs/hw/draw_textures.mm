@@ -114,9 +114,12 @@ static std::shared_ptr<std::vector<std::uint32_t>> halve_level(const std::vector
     return out;
 }
 
-// Level n of a texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory; `max_alpha` takes the largest texel alpha. `clut` is the
+// Level n of a texture as the CPU renderer's fetch() reads it (CLUT, TEXA and AEM applied), decoded from GS memory; `alpha` takes the smallest and the largest texel alpha. `clut` is the
 // CLUT's 512 values. With `indices` an indexed format keeps the CLUT index (CSA applied) in the red byte: the palette is read on the GPU (#82).
-std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint32_t n, std::uint32_t lw, std::uint32_t lh, std::uint32_t &max_alpha, const std::uint32_t *clut,
+struct AlphaRange {
+    std::uint32_t min = 255, max = 0;
+};
+std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint32_t n, std::uint32_t lw, std::uint32_t lh, AlphaRange &alpha, const std::uint32_t *clut,
                                                          bool indices) {
     const bool clut16 = !(c.cpsm == PSMCT32 || c.cpsm == PSMCT24);
     const std::uint32_t tbp = c.lvtbp[n], tbw = c.lvtbw[n];
@@ -150,7 +153,7 @@ std::shared_ptr<std::vector<std::uint32_t>> decode_level(const Cfg &c, std::uint
             default: out = raw; break;
             }
             (*pixels)[static_cast<std::size_t>(y) * lw + x] = out;
-            max_alpha = std::max(max_alpha, out >> 24);
+            alpha.min = std::min(alpha.min, out >> 24), alpha.max = std::max(alpha.max, out >> 24);
         }
     return pixels;
 }
@@ -320,7 +323,7 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
         if (Draws::TexEntry &e = it->second; e.used != D.frame_no && e.tex) unlink(e), link_newest(e);  // once a frame
         if (check && it->second.pixels) {
             // The cached decode against a fresh one from GS memory (the reference's): a difference is a write the page table missed.
-            std::uint32_t unused = 0;
+            AlphaRange unused;
             ++D.totals.k_hits;
             if (*decode_level(c, 0, level_w(0), level_h(0), unused, clut, indices) != *it->second.pixels) {
                 ++D.totals.k_stale;
@@ -333,17 +336,17 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     }
     ++D.totals.tex_misses;
     const auto t0 = timed ? tk1 : std::chrono::steady_clock::now();
-    std::uint32_t max_alpha = 0;
+    AlphaRange alpha;
     std::vector<std::shared_ptr<std::vector<std::uint32_t>>> level_pixels;
-    for (std::uint32_t n = 0; n < src_levels; ++n) level_pixels.push_back(decode_level(c, n, level_w(n), level_h(n), max_alpha, clut, indices));
+    for (std::uint32_t n = 0; n < src_levels; ++n) level_pixels.push_back(decode_level(c, n, level_w(n), level_h(n), alpha, clut, indices));
     for (std::uint32_t n = src_levels; n < levels; ++n) level_pixels.push_back(halve_level(*level_pixels[n - 1], level_w(n - 1), level_h(n - 1)));
-    if (indices) max_alpha = 255;  // the palette's alphas are not known here
+    if (indices) alpha = {0, 255};  // the palette's alphas are not known here
     const auto t1 = std::chrono::steady_clock::now();
     D.totals.tex_loop_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
     for (const auto &lp : level_pixels) D.totals.tex_loop_px += lp->size();
     if (!upload) {
         Draws::TexEntry &e = D.textures[key];
-        e.w = w, e.h = h, e.max_alpha = max_alpha, e.pixels = level_pixels[0];
+        e.w = w, e.h = h, e.min_alpha = alpha.min, e.max_alpha = alpha.max, e.pixels = level_pixels[0];
         return &e;
     }
     // Private, shader-read only, filled by blits: the GPU keeps it compressed (#63).
@@ -387,7 +390,8 @@ Draws::TexEntry *texture_for(const Cfg &c, bool keep_pixels, const std::uint32_t
     e.tex = t;
     e.w = w;
     e.h = h;
-    e.max_alpha = max_alpha;
+    e.min_alpha = alpha.min;
+    e.max_alpha = alpha.max;
     e.gen = gen;
     if (gen && automip_hw()) e.hview = [t newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm];
     if (keep_pixels || check) e.pixels = level_pixels[0];
@@ -541,27 +545,26 @@ void note_left(const char *why, const Cfg &c, const PageSet &tp) {
 
 // The pages of a draw's texture its vertices' UVs reach (#98): the texels a point sample (floor(u)) or a bilinear one (floor(u - 0.5) and the next) can read from the UV range,
 // through the wrap mode (repeat wraps the range around, in at most two parts per axis); false when that is the whole extent anyway (region repeat, a Q that is not positive,
-// a range as wide as the texture). FST: u / 16. STQ: s / q * 2^TW over every pair of a vertex's s and q (a sprite takes its Q from one vertex), which holds the
-// perspective-correct interpolation of any point of the primitive, with one more texel each side for float rounding. uv_texels gives the texel ranges per axis
+// a range as wide as the texture). FST: u / 16. STQ: s / q * 2^TW, with one more texel each side for float rounding. uv_texels gives the texel ranges per axis
 // (xs[i] = {lo, hi}, nx of them), uv_box_pages the pages they cover.
-bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, long xs[2][2], int &nx, long ys[2][2], int &ny) {
+bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, long xs[2][2], int &nx, long ys[2][2], int &ny, bool filtered = true) {
     if (nverts <= 0) return false;
     double u0 = 1e30, u1 = -1e30, v0 = 1e30, v1 = -1e30;
     double slack = 0.0;
     if (c.fst) {
         for (int k = 0; k < nverts; ++k) u0 = std::min(u0, v[k].u / 16.0), u1 = std::max(u1, v[k].u / 16.0), v0 = std::min(v0, v[k].v / 16.0), v1 = std::max(v1, v[k].v / 16.0);
     } else {
-        double s0 = 1e30, s1 = -1e30, t0 = 1e30, t1 = -1e30, q0 = 1e30, q1 = -1e30;
-        for (int k = 0; k < nverts; ++k) {
-            if (!std::isfinite(v[k].s) || !std::isfinite(v[k].t) || !std::isfinite(v[k].q) || !(v[k].q > 0.0f)) return false;
-            s0 = std::min(s0, static_cast<double>(v[k].s)), s1 = std::max(s1, static_cast<double>(v[k].s));
-            t0 = std::min(t0, static_cast<double>(v[k].t)), t1 = std::max(t1, static_cast<double>(v[k].t));
-            q0 = std::min(q0, static_cast<double>(v[k].q)), q1 = std::max(q1, static_cast<double>(v[k].q));
-        }
+        // Q is positive, so the S / Q of a pixel inside the primitive is between those of its vertices (an average of them, each weighted by its Q). A sprite takes its Q from one.
         const double W = static_cast<double>(1u << c.tw), H = static_cast<double>(1u << c.th);
-        u0 = std::min({s0 / q0, s0 / q1, s1 / q0, s1 / q1}) * W, u1 = std::max({s0 / q0, s0 / q1, s1 / q0, s1 / q1}) * W;
-        v0 = std::min({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H, v1 = std::max({t0 / q0, t0 / q1, t1 / q0, t1 / q1}) * H;
-        slack = 1.0;
+        for (int k = 0; k < nverts; ++k)
+            if (!std::isfinite(v[k].s) || !std::isfinite(v[k].t) || !std::isfinite(v[k].q) || !(v[k].q > 0.0f)) return false;
+        for (int k = 0; k < nverts; ++k)
+            for (int m = 0; m < nverts; ++m) {
+                if (m != k && c.prim != 6) continue;
+                const double u = static_cast<double>(v[k].s) / v[m].q * W, w = static_cast<double>(v[k].t) / v[m].q * H;
+                u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, w), v1 = std::max(v1, w);
+            }
+        slack = filtered ? 1.0 : 0.0;
     }
     struct Range {
         long lo, hi;
@@ -569,10 +572,12 @@ bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std:
     // The texel ranges of one axis, inside [0, size).
     const auto ranges = [&](double a, double b, int mode, std::uint32_t size, std::uint32_t mn, std::uint32_t mx, Range out_r[2], int &n) {
         if (!(a > -1e9 && b < 1e9)) return false;
-        long l = c.bilinear ? static_cast<long>(std::floor(a - 0.5)) : static_cast<long>(std::floor(a));
+        const bool bilinear = c.bilinear && filtered;
+        if (!filtered) a = std::min(a + 1.0 / 16, (a + b) / 2), b = std::max(b - 1.0 / 16, a);
+        long l = bilinear ? static_cast<long>(std::floor(a - 0.5)) : static_cast<long>(std::floor(a));
         // A sprite's far edge is exclusive (its pixels' UVs stay below it); other primitives can reach a vertex's UV at a pixel centre.
         const bool open = c.prim == 6 && b > a;
-        long h = c.bilinear ? static_cast<long>(std::floor(b - 0.5)) + 1 : open ? static_cast<long>(std::ceil(b)) - 1 : static_cast<long>(std::floor(b));
+        long h = bilinear ? static_cast<long>(std::floor(b - 0.5)) + 1 : open ? static_cast<long>(std::ceil(b)) - 1 : static_cast<long>(std::floor(b));
         l -= static_cast<long>(slack), h += static_cast<long>(slack);
         const long sz = static_cast<long>(size);
         n = 1;
@@ -597,6 +602,27 @@ bool uv_texels(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std:
     if (!ranges(u0, u1, c.wms, tw, c.minu, c.maxu, xr, nx) || !ranges(v0, v1, c.wmt, th, c.minv, c.maxv, yr, ny)) return false;
     for (int i = 0; i < nx; ++i) xs[i][0] = xr[i].lo, xs[i][1] = xr[i].hi;
     for (int i = 0; i < ny; ++i) ys[i][0] = yr[i].lo, ys[i][1] = yr[i].hi;
+    return true;
+}
+
+// The texels a draw's UVs go to, as up to four rectangles: not those only the filter takes from beside them, nor the slack for rounding (#409). GT4 leaves other data past the edge
+// of its textures (the flare table, the display buffer of the frame before), which the console blends into the edge as it is: not worth a wait for the GPU. False: every texel.
+struct UvRects {
+    PixRect r[4];
+    int n = 0;
+};
+
+static bool uv_reached(const Cfg &c, const Vertex *v, int nverts, std::uint32_t tw, std::uint32_t th, UvRects &out) {
+    long xs[2][2], ys[2][2];
+    int nx = 0, ny = 0;
+    if (!uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny, false)) return false;
+    // A repeated texture's other edge, when the range that crosses it has a texel or two there.
+    const auto edge = [](const long k[2][2], int n, int i) { return n == 2 && k[i][1] - k[i][0] < 3; };
+    for (int i = 0; i < nx; ++i)
+        for (int j = 0; j < ny; ++j)
+            if (!edge(xs, nx, i) && !edge(ys, ny, j))
+                out.r[out.n++] = {static_cast<std::uint32_t>(xs[i][0]), static_cast<std::uint32_t>(ys[j][0]), static_cast<std::uint32_t>(xs[i][1]),
+                                  static_cast<std::uint32_t>(ys[j][1])};
     return true;
 }
 
@@ -661,16 +687,12 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         // a 1024 x 512 texture whose rows below the upload no draw reads). A mipmapped texture, or UVs over the whole extent, read every texel of each level: the debts are
         // settled by those (#358: a race's 128 x 32 PSMT4 texture, uploaded whole, shares its page with bits still owed that it does not read).
         if (D.owed_all.intersects(tp)) {
-            long xs[2][2], ys[2][2];
-            int nx = 0, ny = 0;
-            if (c.mxl || !uv_texels(c, v, nverts, tw, th, xs, nx, ys, ny)) {
+            UvRects uv;
+            if (c.mxl || !uv_reached(c, v, nverts, tw, th, uv)) {
                 for (std::uint32_t n = 0; n <= c.mxl; ++n) settle_owed_rect(c.tpsm, c.lvtbp[n], c.lvtbw[n], 0, 0, std::max(tw >> n, 1u) - 1, std::max(th >> n, 1u) - 1);
             } else {
                 pl.by_uv = true;  // the next primitives' UVs are checked too: no run
-                for (int i = 0; i < nx; ++i)
-                    for (int j = 0; j < ny; ++j)
-                        settle_owed_rect(c.tpsm, c.tbp, c.tbw, static_cast<std::uint32_t>(xs[i][0]), static_cast<std::uint32_t>(ys[j][0]), static_cast<std::uint32_t>(xs[i][1]),
-                                         static_cast<std::uint32_t>(ys[j][1]));
+                for (int i = 0; i < uv.n; ++i) settle_owed_rect(c.tpsm, c.tbp, c.tbw, uv.r[i].x0, uv.r[i].y0, uv.r[i].x1, uv.r[i].y1);
             }
         }
         if (idx && tall_clut_wanted(color)) clut_from_tall_views(c);
@@ -711,6 +733,19 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
         }
         if (z24) z24_to_memory(tp, true);
         return from_memory();
+    }
+    // (#409) A texture the host uploaded into pages of a target (upload_to_owners keeps them the target's) is one GS memory has: of those pages it reads only blocks an upload
+    // filled and nothing wrote since. Decoded from there it is a texture like any other, where read through the target it costs a translated GS address per texel, four of them
+    // bilinear (the George V sky, trees and walls over the old 256 x 256 target at 0x2FC0; about 5 % of the frame's GPU time at 3.25x).
+    {
+        PageSet held;
+        tp.each([&](std::uint32_t p) {
+            if (D.owner[p] && !keeps_no_high_byte(D.owner[p])) held.set(p);
+        });
+        if (!not_uploaded_pages_of(held, c.tpsm, tw, th, c.mxl, c.lvtbp, c.lvtbw).any()) {
+            if (z24) z24_to_memory(tp, true);
+            return from_memory();
+        }
     }
     if (c.mxl) {
         ++T.x_left_mip;
@@ -791,7 +826,22 @@ bool plan_texture(const Cfg &c, Target &color, Target *zt, bool checked, TexPlan
             if (D.owner[p] && !keeps_no_high_byte(D.owner[p])) held.set(p);
         });
         held = not_uploaded_pages_of(held, c.tpsm, tw, th, 0, c.lvtbp, c.lvtbw);
+        // (#409) Nor one of which its UVs reach only such blocks: George V keeps the flare table in the last two blocks of a 128 x 128 PSMT4 texture at 0x3F12, which its triangles
+        // leave out, and each frame that drew it waited 12 ms.
+        UvRects uv;
+        if (held.any() && uv_reached(c, v, nverts, tw, th, uv)) {
+            PageSet reached;
+            for (int i = 0; i < uv.n; ++i) reached |= not_uploaded_pages_in(held, c.tpsm, c.tbp, c.tbw, uv.r[i].x0, uv.r[i].y0, uv.r[i].x1, uv.r[i].y1);
+            held.without(reached).each([&](std::uint32_t p) { D.part_serial[p] = D.serial[p]; });
+            held = reached;
+            pl.by_uv = true;
+        }
         if (held.any()) {
+            PageSet part;
+            held.each([&](std::uint32_t p) {
+                if (D.part_serial[p] == D.serial[p]) part.set(p);
+            });
+            if (part.any()) bump(part);
             g->why_read = "texture over target pages and pages no target covers";
             write_back(held, Back::Read);
         }

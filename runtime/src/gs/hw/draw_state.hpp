@@ -605,9 +605,12 @@ struct Draws {
     std::vector<PixRect> up_rects;
     std::vector<std::uint16_t> up_blocks;
     // (#370) The blocks those uploads filled whole, which GS memory therefore has although a target owns their page: true of page p while up_serial[p] is still its serial (every
-    // later write moves it), so draws have nothing to clear. A texture that reads only such blocks of a target's page needs no write-back (not_uploaded_pages_of).
+    // later write moves it; a draw whose box is known takes only its blocks out, bump_drawn). A texture that reads only such blocks of a target's page needs no write-back (not_uploaded_pages_of).
     BlockSet up_have;
     std::uint64_t up_serial[kPages] = {};
+    // (#409) A texture was decoded while this page was at this serial, with blocks of it that GS memory did not have and its UVs do not reach: before a draw whose UVs reach them
+    // the page is bumped, so the texture is decoded again.
+    std::uint64_t part_serial[kPages] = {};
     std::uint32_t next_target = 1;
     bool prim_hooks = false;  // a texture dump or the target check wants every primitive (#361)
     bool drew = false;  // the current primitive was drawn on the GPU (its pages are marked as the targets')
@@ -641,6 +644,7 @@ struct Draws {
         id<MTLTexture> tex = nil;
         std::shared_ptr<const std::vector<std::uint32_t>> pixels;
         std::uint32_t w = 0, h = 0;
+        std::uint32_t min_alpha = 0;  // the smallest, to know whether the alpha test can drop a pixel (#409)
         std::uint32_t max_alpha = 0;  // the largest texel alpha, to know whether As can pass 0x80 (a fixed-function blend needs C <= 1)
         std::uint32_t gen = 0;  // #309: levels below the base the runtime built from it (PS2_HW_AUTOMIP); 0 for a texture with the game's own levels
         id<MTLTexture> hview = nil;  // #320: with PS2_HW_AUTOMIP_HW, `tex` as RGBA8Unorm for the hardware sampler (generated levels only)
@@ -936,6 +940,8 @@ struct Draws {
         PageSet cpages, zpages, tex;  // pages the run drew into its colour and Z targets; every page its texture reads (all levels)
         bool alpha_key = false, fixed = false;  // the fixed-function blend depends on the vertices' alpha (alpha_bound), and what it was
         std::uint32_t tex_alpha = 0;
+        int test = 0;  // AlphaTest of its primitives, and the texel alphas it follows from (#409)
+        std::uint32_t texel_min = 0, texel_max = 255;
         int fetch_why = -1;  // the run's first reason for the framebuffer fetch (kFetchWhy), -1 without it; PS2_HW_ETIME only
         bool overwrites = false;  // what its draws write does not depend on what they draw over (draw_metal's overwrites_setup, #303)
         // The cells of its rectangles so far (#359), 64 x 32 GS pixels each, a bit per column and a word per row: their pages passed draw_fast's checks and were marked drawn in
@@ -1038,6 +1044,31 @@ struct Draws {
         std::uint64_t runs = 0, done = 0, passes = 0, rejects = 0, breaks = 0, replayed = 0, lost = 0, events = 0;
         std::map<std::string, std::uint64_t> why;  // proofs that failed, by reason
     } tone;
+    // GT4's light visibility loop as one pass (#409, draw_flares.mm).
+    struct Flares {
+        static constexpr std::size_t kMaxLights = 100;  // in a pass: setVertexBytes takes 4 KB
+        struct Item {
+            Cfg c{};
+            Vertex v[2]{};
+        };
+        struct Light {  // the MSL's Light
+            std::int32_t x, y;  // the first pixel of its 12 x 12 in the scene
+            std::uint32_t tx, ty;  // its texel of the table
+            std::uint32_t z, alpha, rgb, pad;  // alpha: what sprite 0 writes | what sprite 1 writes where Z passes << 8; rgb: sprite 7's colour
+        };
+        bool on = false;
+        bool quiet = false;  // no loop was open and this setup's primitives cannot open one, as Tone::quiet
+        std::uint32_t quiet_setup = 0;
+        std::array<Item, 8> cur;  // the lamp in progress, `pos` sprites of it
+        std::size_t pos = 0;
+        std::array<Item, 6> last;  // sprites 2-7 of the last whole lamp, not drawn yet
+        bool last_held = false;
+        Light last_light{};
+        Cfg scene{};  // its sprite 1: the scene's target and Z
+        std::vector<Light> lights;  // the whole lamps before it: only their texels are left to compute
+        id<MTLRenderPipelineState> pso = nil;
+        std::uint64_t passes = 0, done = 0, drawn = 0, breaks = 0, lost = 0;
+    } flares;
     // GT4's jittered supersampling above 2x (#347, draw_accum.mm): render 1 of a group is drawn, renders 2..N are not and their averaging sprites read render 1 moved.
     struct Accum {
         enum class Take { Draw, Skip };
@@ -1226,6 +1257,7 @@ void checkpoint();
 struct DrawnRect {
     std::uint32_t psm, bp, bw, x0, y0, x1, y1;
 };
+void bump_drawn(const PageSet &pages, const DrawnRect *box);
 void drawn(Target &t, const PageSet &pages, const DrawnRect *box = nullptr, bool no_stale = false);
 void tall_drawn(const PageSet &pages, const DrawnRect *box);
 // (#357) Whether GS memory's page `p` is written from logical page `logical` of its owner `t`: always, except the copies of a tall view it did not draw last.
@@ -1235,6 +1267,8 @@ inline bool newest_copy(const Target &t, std::uint32_t logical, std::uint32_t p)
 PageSet stale_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
 // (#370) As stale_pages_of, for a target of any size: the pages in which the texture reads a block GS memory may not have (no upload the owner took was the last to write it).
 PageSet not_uploaded_pages_of(const PageSet &pages, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::uint32_t mxl, const std::uint32_t *lvtbp, const std::uint32_t *lvtbw);
+// The same for the texels (x0, y0)-(x1, y1) of a texture without mipmaps.
+PageSet not_uploaded_pages_in(const PageSet &pages, std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1, std::uint32_t y1);
 std::uint64_t memory_write(const PageSet &pages, bool owed_done = false);
 bool keeps_no_high_byte(const Target *t);
 void check_stale(const PageSet &pages, const char *what, const Target *self = nullptr);
@@ -1326,9 +1360,16 @@ void prebuild();
 Draws::Accum::Take accum_take(const State &st);
 using Accum = Draws::Accum;
 
+// Defined in draw_flares.mm.
+void flares_start(Draws &D, MTLCompileOptions *options);
+void flares_end(bool drop = false);
+bool flares_take(const State &st, const Vertex *v, int count);
+
 // Defined in draw_tone.mm.
 void tone_end(bool drop = false);
 bool tone_take(const State *st, const Vertex *v, int count, std::uint64_t tex0, std::uint64_t texclut);
+// Before any other event: what a loop holds is drawn (the flares' first: their loop ends a tile run when it starts).
+inline void loops_end() { flares_end(), tone_end(); }
 
 }  // namespace ps2::gs::hwdraw::detail
 

@@ -156,14 +156,41 @@ void forget(const DownloadTag &tag) {
 // the first table after a stretch without any.
 constexpr std::uint64_t kMaxAnswerAge = 6;
 
-// `old` answers a read of `now`: recent, and of as many lights (a light that left moves every one after it to another texel). Without the count, of the same address, which
-// changes with most cuts of the camera.
-static bool answers(const DownloadTag &old, const DownloadTag &now) {
-    if (now.frame - old.frame > kMaxAnswerAge) return false;
-    return now.lights == ~0u ? old.key == now.key : old.lights == now.lights;
-}
+static std::uint32_t g_flare_lights = ~0u, g_flare_light[ps2::kMaxFlareLights];  // emulation thread (set_flare_lights)
 
-static std::uint32_t g_flare_lights = ~0u;  // emulation thread (set_flare_lights)
+// Answers a read of `now` with an earlier table, when it can: a recent one, light by light, since one that leaves or comes into view moves every one after it to another
+// texel. A light the earlier table does not have is dark until the next one, a frame or two after it came into view. When most of them are new and most of the earlier ones are
+// gone the camera cut, and the read waits for the real pixels, which the cut hides. Without the lights (no hook), only a table of the same address answers: it changes with most cuts.
+static bool answer(const CachedDownload &c, const DownloadTag &now, std::uint8_t *data) {
+    const DownloadTag &old = c.tag;
+    if (now.frame - old.frame > kMaxAnswerAge) return false;
+    const std::size_t bytes = c.data.size();
+    if (now.lights == ~0u || old.lights == ~0u || now.key.offset || now.lights > ps2::kMaxFlareLights || old.lights > ps2::kMaxFlareLights || now.lights * 4u > bytes) {
+        if (now.lights == ~0u ? !(old.key == now.key) : old.lights != now.lights) return false;
+        std::memcpy(data, c.data.data(), bytes);
+        return true;
+    }
+    std::uint32_t from[ps2::kMaxFlareLights], unknown = 0, at = 0;
+    for (std::uint32_t i = 0; i < now.lights; ++i) {
+        from[i] = ~0u;
+        // The game walks its lights in the same order every frame: the next one is nearly always the one after the last found.
+        for (std::uint32_t n = 0; n < old.lights && now.light[i]; ++n, ++at) {
+            if (at >= old.lights) at = 0;
+            if (old.light[at] == now.light[i]) {
+                from[i] = at++;
+                break;
+            }
+        }
+        unknown += from[i] == ~0u;
+    }
+    if (unknown * 2 > now.lights && (now.lights - unknown) * 2 < old.lights) return false;
+    std::memcpy(data, c.data.data(), bytes);
+    for (std::uint32_t i = 0; i < now.lights; ++i) {
+        if (from[i] == ~0u) std::memset(data + i * 4u, 0, 4);
+        else std::memcpy(data + i * 4u, c.data.data() + from[i] * 4u, 4);
+    }
+    return true;
+}
 
 // The tag of the EE's next download (emulation thread).
 static DownloadTag tag_of(const DownloadKey &key) {
@@ -172,7 +199,9 @@ static DownloadTag tag_of(const DownloadKey &key) {
     const std::uint64_t now = ps2::frame_count();
     if (now != frame) frame = now, slot = 0;
     else if (key.offset == 0) ++slot;
-    return DownloadTag{key, now, slot, g_flare_lights};
+    DownloadTag tag{key, now, slot, g_flare_lights, {}};
+    if (g_flare_lights <= ps2::kMaxFlareLights) std::memcpy(tag.light, g_flare_light, g_flare_lights * sizeof tag.light[0]);
+    return tag;
 }
 
 // write_pixel, inlined where the format is known per call (feed_image, #104).
@@ -672,12 +701,11 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     g_shadow.offset += qwords * 16;
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     const bool keep = cacheable(key);
-    const DownloadTag tag = keep ? tag_of(key) : DownloadTag{key, 0, 0, 0};
+    const DownloadTag tag = keep ? tag_of(key) : DownloadTag{key, 0, 0, 0, {}};
     if (keep) {
         std::lock_guard lock(g_cache_mutex);
         const auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return same_table(c.tag, tag); });
-        if (it != g_download_cache.end() && it->data.size() == bytes && answers(it->tag, tag)) {
-            std::memcpy(data, it->data.data(), bytes);
+        if (it != g_download_cache.end() && it->data.size() == bytes && answer(*it, tag, data)) {
             g_download_hits.fetch_add(1, std::memory_order_relaxed);
             queue::post(queue::kDownloadAsync, qwords, 0, &tag, sizeof tag);
             if (g_trace_downloads) trace_download(key, true, data);
@@ -776,4 +804,7 @@ void read_from_memory(std::uint8_t *data, std::uint32_t qwords) {
 
 }  // namespace ps2::gs
 
-void ps2::set_flare_lights(std::uint32_t lights) { ps2::gs::detail::g_flare_lights = lights; }
+void ps2::set_flare_lights(std::uint32_t lights, const std::uint32_t *ids) {
+    ps2::gs::detail::g_flare_lights = lights;
+    if (lights <= kMaxFlareLights) std::memcpy(ps2::gs::detail::g_flare_light, ids, lights * sizeof *ids);
+}

@@ -73,6 +73,7 @@ add_library(ps2runtime STATIC
     runtime/src/gs/hw/draw_textures.mm
     runtime/src/gs/hw/draw_clut.mm
     runtime/src/gs/hw/draw_texdump.mm
+    runtime/src/gs/hw/draw_flares.mm
     runtime/src/gs/hw/draw_tone.mm
     runtime/src/gs/hw/draw_accum.mm
     runtime/src/gs/hw/replace.mm
@@ -90,7 +91,7 @@ target_include_directories(ps2runtime PUBLIC runtime/include)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 # Metal and MetalFX are Objective-C only: the hardware renderer's files are Objective-C++ with ARC. They stay CXX
 # sources so that enabling OBJCXX does not also change how SDL2 compiles its .m files.
-set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/proto_record.mm runtime/src/gs/hw/proto_shader.mm runtime/src/gs/hw/proto_pipelines.mm runtime/src/gs/hw/proto_schedule.mm runtime/src/gs/hw/proto_encode.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/draw_batch.mm runtime/src/gs/hw/draw_prim.mm runtime/src/gs/hw/draw_atlas.mm runtime/src/gs/hw/draw_frame.mm runtime/src/gs/hw/draw_pipelines.mm runtime/src/gs/hw/draw_shaders.mm runtime/src/gs/hw/draw_targets.mm runtime/src/gs/hw/draw_textures.mm runtime/src/gs/hw/draw_clut.mm runtime/src/gs/hw/draw_texdump.mm runtime/src/gs/hw/draw_tone.mm runtime/src/gs/hw/draw_accum.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+set_source_files_properties(runtime/src/gs/hw/proto.mm runtime/src/gs/hw/proto_record.mm runtime/src/gs/hw/proto_shader.mm runtime/src/gs/hw/proto_pipelines.mm runtime/src/gs/hw/proto_schedule.mm runtime/src/gs/hw/proto_encode.mm runtime/src/gs/hw/metal.mm runtime/src/gs/hw/draw.mm runtime/src/gs/hw/draw_batch.mm runtime/src/gs/hw/draw_prim.mm runtime/src/gs/hw/draw_atlas.mm runtime/src/gs/hw/draw_frame.mm runtime/src/gs/hw/draw_pipelines.mm runtime/src/gs/hw/draw_shaders.mm runtime/src/gs/hw/draw_targets.mm runtime/src/gs/hw/draw_textures.mm runtime/src/gs/hw/draw_clut.mm runtime/src/gs/hw/draw_texdump.mm runtime/src/gs/hw/draw_flares.mm runtime/src/gs/hw/draw_tone.mm runtime/src/gs/hw/draw_accum.mm runtime/src/gs/hw/replace.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 # PGO (#369): the runtime is laid out by a profile of real races (docs/building.md, "The runtime's profile"). It never decides whether the build works:
 # no file, or one this compiler cannot read (tried here), builds without it, and a function that changed since is compiled as if it had no profile.
 # Names of static functions carry the file's name without its folder, so the profile matches a checkout anywhere.
