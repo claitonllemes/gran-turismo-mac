@@ -1,7 +1,7 @@
 // Achievements (#390): when the game writes something into the career, the catalogue's conditions are read again, and what is earned goes to the list in the
 // GT4 folder (#376, kept.hpp). Nothing is written into the career or the save, and only 0x003F6A20 runs per frame, inside a test.
 //
-//   0x0042F0E0  the diary's append, entry        a won race: the car's power and the parts it came with (below)
+//   0x0042F0E0  the diary's append, entry        a won race or championship: the car's power and the parts it came with (below)
 //   0x0042F17C  the diary's append, all written  every event of GT Mode: evaluate; a race waits for the next one
 //   0x0010FBB8  after a race, the car's condition is copied: s2 and s3 point to the meters driven in A-spec and in B-spec. Evaluate with the race
 //   0x001103E0  the player leaves an event, the distance is in the totals: evaluate
@@ -64,7 +64,7 @@ struct State {
     bool ready = false; // the catalogue was read
     Race race;
     bool race_waits = false;       // its day is in the diary, its end is not reached yet
-    bool series_driven = true;     // every race of the championship so far was in A-spec
+    bool series_driven = false;    // every race of the championship so far was seen, and in A-spec
     float ps = 0;                  // asked for the race whose day is about to be written
     bool stock = false;
     SprintTimer sprint;
@@ -114,6 +114,7 @@ void evaluate(const Moment &now, bool played_before) {
 
 void state_loaded() {
     state().race_waits = false;
+    state().series_driven = false; // who drove the races before it is not known
     state().sprint.forget();
     evaluate({}, true);
 }
@@ -184,7 +185,8 @@ bool achievements_diary(ps2::Cpu &c) {
     s.ps = 0;
     s.stock = false;
     const std::uint32_t place = ps2::ld32(career + kDrivenPlace);
-    if (ps2::ld8(day + 1) != 0 || place >= 1000 || !resolved(s)) return false; // only a win asks for them
+    // Only a win asks for them: the race, or the championship that it ends, which points can win from any place.
+    if ((ps2::ld8(day + 1) != 0 && ps2::ld8(day + 2) != 0) || place >= 1000 || !resolved(s)) return false;
     const std::uint32_t frame = sp - kFrame;
     ps2::st32(frame, kMagic);
     ps2::st32(frame + kSelf, frame);

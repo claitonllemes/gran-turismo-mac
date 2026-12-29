@@ -11,8 +11,10 @@
 #include "gt4/achievements/evaluate.hpp"
 #include "gt4/achievements/notices.hpp"
 #include "gt4/achievements/sprint.hpp"
+#include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
+#include "ps2/system.hpp"
 
 #include <bit>
 #include <cstdio>
@@ -510,6 +512,76 @@ void check_sprint(const Checker &c) {
     c.is("blink-of-an-eye", 0, "no test");
 }
 
+// The hooks at the end of a race, called as the game calls them, with the game's three functions played by the test: who drove a championship and with which
+// parts, also around a save state. The list is the hooks' own, in memory only, so what must not be earned comes first.
+void check_hooks() {
+    constexpr std::uint32_t kStack = 0x01F00000, kReturn = 0x0042F2A8, kStockParts = 0x5A5A5A5A;
+    fresh();
+    ps2::st32(kObject, 0x00687E50);
+    own(0, "civic_97", 160);
+    drive("civic_97", 100, 0, 0);
+    const std::uint32_t day = take(16), meters = take(16), race = take(0xA00), cars = take(16), order = take(4), car = take(0x3500);
+    ps2::st32(race + 0x60, cars), ps2::st32(cars, 6), ps2::st32(cars + 8, order), ps2::st32(order, car), ps2::st32(car + 0x3444, 5);
+    const auto parts = [](std::uint32_t record, std::uint32_t bits) {
+        for (std::uint32_t i = 0; i < 12; i += 4) ps2::st32(record + kPartsInRecord + i, bits);
+    };
+    const auto finish = [&](const std::string &label, std::uint8_t place, std::uint8_t series, bool player) {
+        ps2::st32(day, 3 | place << 8 | series << 16);
+        ps2::st32(day + 8, 1000 + unit.at(label));
+        ps2::Cpu c{};
+        ps2::set32(c.r[4], kObject + kDiary), ps2::set32(c.r[5], day), ps2::set32(c.r[29], kStack), ps2::set32(c.r[31], kReturn);
+        int asked = 0;
+        while (gt4::achievements_diary(c)) {
+            check(++asked <= 3 && c.r[31].w[0] == 0x0042F0E0, "the game's functions return to the hook");
+            if (c.pc == 0x00440EC8) parts(c.r[4].w[0], kStockParts);
+        }
+        check(c.r[4].w[0] == kObject + kDiary && c.r[5].w[0] == day && c.r[29].w[0] == kStack && c.r[31].w[0] == kReturn, "the append goes on as it was called");
+        check(asked == (place == 0 || series == 0 ? 3 : 0), "only a race or a championship won asks the game");
+        add_day(3, place, series, 1000 + unit.at(label));
+        ps2::set32(c.r[18], kObject + kDiary), ps2::set32(c.r[19], day);
+        gt4::achievements_day(c);
+        ps2::st32(meters, player ? 3000 : 0), ps2::st32(meters + 4, player ? 0 : 3000);
+        ps2::set32(c.r[17], race), ps2::set32(c.r[18], meters), ps2::set32(c.r[19], meters + 4);
+        gt4::achievements_race(c);
+    };
+    // The Japan Championship from one of its races to the last, which ends second in the race and first overall.
+    const auto championship = [&](int from, bool player) {
+        for (int n = from; n <= 5; ++n) finish("jprjapan_050" + std::to_string(n), n == 5 ? 1 : 0, n == 5 ? 0 : kNoSeries, player);
+    };
+    const auto earned = [] {
+        for (const Entry &e : list())
+            if (e.achievement->id == "factory-fresh") return e.earned;
+        return false;
+    };
+    parts(kObject + kDriven, kStockParts);
+    championship(5, true);
+    check(!earned(), "a championship seen only from its last race");
+    championship(1, false);
+    check(!earned(), "a championship in B-spec");
+    parts(kObject + kDriven, kStockParts | 1);
+    championship(1, true);
+    check(!earned(), "a championship with a part bought");
+
+    // A state from before a race that showed, loaded in the middle of a championship: the race no longer shows, and who drove before it is not known.
+    parts(kObject + kDriven, kStockParts);
+    const std::string state = std::filesystem::temp_directory_path() / ("achievements-check-" + std::to_string(::getpid()) + ".state");
+    ps2::set_frame_count(20'000);
+    check(ps2::save_state(state), "a state is saved");
+    finish("jprjapan_0501", 0, kNoSeries, true);
+    ps2::set_frame_count(100'000);
+    ps2::note_race();
+    check(ps2::race_shows(), "a race shows");
+    const bool loaded = ps2::load_state(state);
+    std::filesystem::remove(state);
+    check(loaded && ps2::frame_count() == 20'000, "the state is loaded");
+    check(!ps2::race_shows(), "the race from before the load no longer shows");
+    championship(2, true);
+    check(!earned(), "a championship whose first races were before the state");
+
+    championship(1, true);
+    check(earned(), "a championship won on points, without its last race");
+}
+
 int main(int argc, char **argv) {
     std::string error;
     Catalogue catalogue = parse(catalogue_text(), error);
@@ -737,6 +809,7 @@ int main(int argc, char **argv) {
 
     check(c.evaluator.series_race(id("pr_gtworld_1001")) == 1 && c.evaluator.series_race(id("pr_gtworld_1010")) == 10, "a race's place in its championship");
     check(c.evaluator.series_race(id("am_sunday_0002")) == 0 && c.evaluator.series_race(5) == 0, "a single race is in no championship");
+    check_hooks();
     check_kept(c.evaluator, tests);
     std::printf("achievements-check: %d checks passed\n", checks);
     return 0;

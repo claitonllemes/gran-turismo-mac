@@ -467,11 +467,18 @@ bool save_state(const std::string &path) {
     }
 }
 
+namespace {
+constexpr std::uint64_t kRaceFrames = 30;  // the race HUD pauses about 23 frames at a race start (#136)
+std::atomic<std::uint64_t> g_race_until{0};
+}
+
 bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
         g_resumed = true;
+        // The frame count is the state's now: a race that showed later than it would show until the count got there again.
+        g_race_until.store(0, std::memory_order_relaxed);
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));
         if (const auto loaded = g_state_loaded.load()) loaded();
         return true;
@@ -492,11 +499,6 @@ bool load_state(const std::string &path) {
 }
 
 std::uint64_t frame_count() { return g_frames; }
-
-namespace {
-constexpr std::uint64_t kRaceFrames = 30;  // the race HUD pauses about 23 frames at a race start (#136)
-std::atomic<std::uint64_t> g_race_until{0};
-}
 
 void note_race() { g_race_until.store(g_frames + kRaceFrames, std::memory_order_relaxed); }
 bool race_shows() {

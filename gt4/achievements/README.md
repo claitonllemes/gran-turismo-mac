@@ -122,8 +122,8 @@ checks every event of the file against the disc again.
 - **The first car** is the oldest one the diary says was got. The diary keeps 2,922 days: once it is full the first
   one is gone, and `car=first` is never true.
 - **The Test Course** keeps only the ten best runs of each test, so a run that is not among them does not count.
-- **A championship driven by the player** is known only for the races seen since the game was opened: closing the game
-  in the middle of one loses it.
+- **A championship driven by the player** is known only when all of its races were seen, from the first: closing the
+  game or loading a state in the middle of one loses it.
 - **0 to 100 km/h** counts from the last time the car stood still, on the test's own clock, between two steps of 1/60 s. A run already under way
   when a state is loaded does not count, nor does a replay.
 - **What was already earned** when a save is loaded: the kinds that count, and `used-car-bought`, `top-speed` and
