@@ -23,7 +23,7 @@ use crate::sharp::{self, Filter, Levels, SCALE};
 use crate::vol::Volume;
 use crate::{Result, invalid};
 
-/// The generator's revision, written to `stamp.txt` in the output folder: a folder
+/// The generator's revision, written to `stamp.txt` in the output folder (with [`disc_key`]): a folder
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit). 12: the original set writes `characters.tsv` (#262). 13: the plain
 /// variant keeps the glyphs' own size, no room for a rim it does not draw (#267).
@@ -76,11 +76,48 @@ impl Set {
 /// the Outfit set follows (#262).
 const CHARACTERS: &str = "characters.tsv";
 
-/// Whether `dir` holds the fonts of `set` made by this revision of the generator.
+/// Whether `dir` holds the fonts of `set` made by this revision of the generator, with every file
+/// the manifest names. The launcher asks before Play, without opening the disc.
 pub fn is_current(dir: &Path, set: Set) -> bool {
-    std::fs::read_to_string(dir.join(set.stamp()))
-        .is_ok_and(|text| text.trim() == REVISION.to_string())
-        && dir.join(set.manifest()).is_file()
+    read_stamp(dir, set).is_some_and(|(revision, _)| revision == REVISION.to_string())
+        && is_complete(dir, set)
+}
+
+/// [`is_current`], and made from the same files of the disc (`key` is [`disc_key`]). A stamp from
+/// before the key was written does not match.
+pub fn is_current_for(dir: &Path, set: Set, key: &str) -> bool {
+    is_current(dir, set) && read_stamp(dir, set).is_some_and(|(_, disc)| disc == key)
+}
+
+/// The content of the files the fonts are made from: a change in any of them makes the fonts again.
+pub fn disc_key(volume: &Volume) -> Result<String> {
+    let mut hash = xxhash_rust::xxh3::Xxh3::new();
+    for path in FILES.iter().chain([&crate::labels::FILE]) {
+        // A missing file counts as empty: `generate` is what reports it.
+        let data = match volume.find(path) {
+            Some(file) => volume.read(file)?,
+            None => Vec::new(),
+        };
+        hash.update(&(data.len() as u64).to_le_bytes());
+        hash.update(&data);
+    }
+    Ok(format!("{:016x}", hash.digest()))
+}
+
+/// The stamp's two lines: the generator's revision and the [`disc_key`] (empty in older stamps).
+fn read_stamp(dir: &Path, set: Set) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(dir.join(set.stamp())).ok()?;
+    let mut lines = text.lines().map(|line| line.trim().to_string());
+    Some((lines.next()?, lines.next().unwrap_or_default()))
+}
+
+/// Whether the manifest is there with every file it names (their contents are not checked).
+fn is_complete(dir: &Path, set: Set) -> bool {
+    let entries = std::fs::read_to_string(dir.join(set.manifest()))
+        .ok()
+        .and_then(|text| manifest::parse(&text).ok());
+    entries.is_some_and(|entries| entries.iter().all(|e| dir.join(&e.file).is_file()))
+        && (set != Set::Original || dir.join(CHARACTERS).is_file())
 }
 
 /// Outfit's faces (SIL Open Font License 1.1, `launcher/assets/fonts/OFL.txt`), built into
@@ -284,6 +321,16 @@ pub fn generate_from_disc(iso: &Path, out: &Path, set: Set) -> Result<Vec<Report
     generate(&Volume::open(&image)?, out, set)
 }
 
+/// [`generate_from_disc`], unless `out` already has these fonts (`None`).
+pub fn refresh_from_disc(iso: &Path, out: &Path, set: Set) -> Result<Option<Vec<Report>>> {
+    let image = crate::iso::Image::open(iso)?;
+    let volume = Volume::open(&image)?;
+    if is_current_for(out, set, &disc_key(&volume)?) {
+        return Ok(None);
+    }
+    generate(&volume, out, set).map(Some)
+}
+
 /// The outline fonts the race HUD's word pictures are set in (#258): Helvetica Neue's Bold and
 /// Medium, the better fit wins per picture.
 pub const LABEL_FACES: &[(&str, &str)] = &[
@@ -384,7 +431,10 @@ pub fn generate(volume: &Volume, out: &Path, set: Set) -> Result<Vec<Report>> {
         std::fs::write(out.join(CHARACTERS), characters)?;
     }
     // Last, so an interrupted run is not taken for a finished one.
-    std::fs::write(out.join(set.stamp()), format!("{REVISION}\n"))?;
+    std::fs::write(
+        out.join(set.stamp()),
+        format!("{REVISION}\n{}\n", disc_key(volume)?),
+    )?;
     Ok(reports)
 }
 
