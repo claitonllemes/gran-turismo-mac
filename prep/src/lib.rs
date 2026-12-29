@@ -4,6 +4,7 @@
 pub mod cancel;
 pub mod cnf;
 pub mod core_gt4;
+pub mod cursor;
 pub mod disc;
 pub mod events;
 pub mod explore;

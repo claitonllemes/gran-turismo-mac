@@ -108,18 +108,18 @@ pub fn generate(
     Ok((entries, reports))
 }
 
-/// A word picture decoded: the texels the renderer reads over the texture's region and its CLUT.
-struct Picture {
-    indices: Vec<u8>,
-    width: usize,
-    height: usize,
-    tw: u8,
-    th: u8,
-    clut: [u32; 16],
+/// A picture uploaded at its true size (a word here, the cursor in `cursor`) decoded: the texels the renderer reads over the texture's region and its CLUT.
+pub(crate) struct Picture {
+    pub(crate) indices: Vec<u8>,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) tw: u8,
+    pub(crate) th: u8,
+    pub(crate) clut: [u32; 16],
 }
 
 impl Picture {
-    fn read(data: &[u8]) -> Option<Picture> {
+    pub(crate) fn read(data: &[u8]) -> Option<Picture> {
         let set = Tex1::parse(data).ok()?;
         let texture = set.textures.first().filter(|t| t.psm() == PSMT4)?;
         let (u, v) = texture.region();

@@ -27,7 +27,8 @@ use crate::{Result, invalid};
 /// made by an older one is made again. Raise it when the files or the manifest change
 /// (new fonts, another fit). 12: the original set writes `characters.tsv` (#262). 13: the plain
 /// variant keeps the glyphs' own size, no room for a rim it does not draw (#267).
-pub const REVISION: u32 = 13;
+/// 14: the menus' cursor (#406).
+pub const REVISION: u32 = 14;
 
 /// Which typeface the sharp fonts are drawn in (#262).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +93,10 @@ pub fn is_current_for(dir: &Path, set: Set, key: &str) -> bool {
 /// The content of the files the fonts are made from: a change in any of them makes the fonts again.
 pub fn disc_key(volume: &Volume) -> Result<String> {
     let mut hash = xxhash_rust::xxh3::Xxh3::new();
-    for path in FILES.iter().chain([&crate::labels::FILE]) {
+    for path in FILES
+        .iter()
+        .chain([&crate::labels::FILE, &crate::cursor::FILE])
+    {
         // A missing file counts as empty: `generate` is what reports it.
         let data = match volume.find(path) {
             Some(file) => volume.read(file)?,
@@ -287,11 +291,11 @@ const FONT_DIRS: &[&str] = &[
 pub struct Report {
     /// `<file>.<font>`.
     pub name: String,
-    /// "A", "B <font file> <face>" or "B own vectors" (the icons, #263).
+    /// "A", "B <font file> <face>", "B own vectors" (the icons, #263) or "vector" (the cursor, #406).
     pub method: String,
     /// Rim growth in texels.
     pub rim: f32,
-    /// The plain variant's rebuilt fill over the original coverage.
+    /// The plain variant's rebuilt fill over the original coverage; the cursor's difference from the original.
     pub ink: f32,
     /// Method B: mean score and the codes left to method A.
     pub fit: Option<sharp::OutlineFit>,
@@ -425,6 +429,23 @@ pub fn generate(volume: &Volume, out: &Path, set: Set) -> Result<Vec<Report>> {
                 files: r.file.into_iter().collect(),
             });
         }
+    }
+    // The menus' cursor (#406), the same drawing in both sets.
+    let (cursor_entries, cursor_reports) = crate::cursor::generate(volume, set.prefix(), out)?;
+    entries.extend(cursor_entries);
+    for r in cursor_reports {
+        reports.push(Report {
+            name: format!("cursor.{}", r.state),
+            method: if r.file.is_some() {
+                "vector".into()
+            } else {
+                "left as is".into()
+            },
+            rim: 0.0,
+            ink: r.difference,
+            fit: None,
+            files: r.file.into_iter().collect(),
+        });
     }
     std::fs::write(out.join(set.manifest()), manifest::write(&entries))?;
     if set == Set::Original {
