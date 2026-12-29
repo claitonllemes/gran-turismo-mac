@@ -103,7 +103,7 @@ The reference for `runtime/src/gs/hw/` (epic #63). Read the section you need, no
   `PS2_HW_COMPARE=<frame>` (+ `PS2_HW_CPU=1`, 1x, `PS2_HW_COMPARE_LOG=1`) owned pages against CPU memory;
   `PS2_HW_CPU=1` keeps the CPU rasteriser drawing everything; `PS2_HW_FIELD_LOG=1`, `PS2_HW_TONE_LOG=1`,
   `PS2_TRACE_DOWNLOADS[=bytes]` (FNV-1a of each download), `PS2_EXACT_DOWNLOADS=1` (the windowed download cache
-  answers one frame late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
+  answers a frame or two late, #143; this waits for the real pixels), `PS2_HW_DUMP_TEXTURES` (#241).
 - `PS2_HW_TRACE=<draw>` prints one draw's vertices (with UVs), blend and texture state; with a `gs-replay --hw-game`
   capture, count the draws from its first frame (#405).
 - `PS2_HW_DEBUG_VIEW=untextured|texel|wire` (#308): what is geometry and what is texture. Only draws textured from the
@@ -259,6 +259,15 @@ Measuring traps:
 - Z24 targets are Depth32Float and do not keep the byte above 24 bits, which GT4 reads back. Z24-owned pages count as
   owned by nobody for texture planning; conversions into a destination that keeps that byte take GS memory's byte,
   staged when planned (`ConvPer::hb`, #101).
+- The flare table's cached answer (windowed runs, `transfer.cpp`): the copy made at the download is put into the cache at
+  a vblank only when the GPU is done with it (`download_ready`), else before the next download. Waiting at the vblank ran
+  the CPU's and the GPU's work of every night frame one after the other. An answer is used only when it is at most
+  `kMaxAnswerAge` frames old and holds as many lights as this frame's table (`gt4/flares.cpp`): the table's address
+  moves, so keyed by it the game got tables 30-120 frames old, and lights went out for a frame or two. Compare the
+  lights with a headless run's `PS2_TRACE_DOWNLOADS=bytes`: only row 0's first `lights` texels mean anything.
+- A Z format as the frame buffer (`z_format_fill`): GT4 clears its display buffer through PSMZ24. An untextured sprite over
+  whole pages is drawn as the colour format, the same memory; any other such draw still goes to the CPU renderer, and
+  `PS2_HW_STALE=1` prints it as `unsupported`.
 - Write-backs without draining the queue (#105): every frame command buffer has a sequence number and every encoder
   that writes a target records it with `wrote()`. **A new write site must call `wrote()`, or a write-back may read the
   target before that write.** A target written back once for a CPU read (`Target::eager`, up to 4 MB) is copied to a

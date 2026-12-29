@@ -154,6 +154,8 @@ void compare_memory();
 // and take it out again around a later read of the same transfer (gs.cpp: the refresh of the EE's download cache, finished at the next vblank). Neither changes the targets.
 void download_now();
 bool download_defer();
+// False while the GPU has not finished the copy: resolving it now would wait for the whole frame.
+bool download_ready();
 void download_resolve_begin();
 void download_resolve_end();
 // The synchronous readbacks so far (downloads and state saves), for the speed line.

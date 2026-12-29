@@ -375,7 +375,10 @@ bool before(const State &st, const Vertex *v, int count) {
         if (tone_take(&st, v, count, 0, 0)) return true;
     }
     if (draw_fast(v, count)) return true;
-    const bool taken = draw_metal(decode(st), st.clut, v, count);
+    Cfg c = decode(st);
+    Vertex fill[2];
+    const Vertex *const vs = z_format_fill(c, v, count, fill) ? fill : v;
+    const bool taken = draw_metal(c, st.clut, vs, count);
     if (!g->drew) {
         ++g->epoch;
         settle("cpu draw");  // pages the CPU renderer writes are GS memory's again: the work waiting on them is recorded first
@@ -1173,6 +1176,13 @@ bool download_defer() {
     D.dl_seq = D.cb_seq;
     ++D.totals.b_dl_deferred;
     return true;
+}
+
+bool download_ready() {
+    if (!g || g->dl_pieces.empty()) return true;
+    for (const auto &r : g->recent)
+        if (r.first >= g->dl_seq) return r.second.status >= MTLCommandBufferStatusCompleted;
+    return true;  // (a buffer no longer in `recent` is complete)
 }
 
 void download_resolve_begin() {

@@ -124,6 +124,10 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 
+- The attract race on George V (Paris, night), with a save that resumes on the map and `skipintro 1`: `750:triangle:8
+  850:cross:8` leaves GT Mode, the title is up by about 1130, `1200:triangle:8 1320:cross:8`; the race runs from about 1650.
+  Heaviest around 2800 (25k draws).
+
 From a new card to a saved GT Mode card (#352, `--options` with `skipintro 1`):
 
 - `300:start 600:cross` opens the name entry with the cursor on Enter: a Cross there is an error (no name). Type first:

@@ -8,6 +8,8 @@
 #include "queue.hpp"
 #include "record.hpp"
 
+#include "ps2/flares.hpp"
+
 #include <arm_neon.h>
 #include <atomic>
 #include <cstddef>
@@ -115,20 +117,22 @@ std::uint32_t bits_per_pixel(std::uint32_t psm) {
 
 std::mutex g_cache_mutex;
 std::vector<CachedDownload> g_download_cache;
-std::uint64_t g_cache_clock = 0;
 DownloadKey g_shadow{};
 
-void remember(const DownloadKey &key, const std::uint8_t *data, std::size_t bytes) {
+// The same part of the same table, whatever frame and address it was read at.
+static bool same_table(const DownloadTag &a, const DownloadTag &b) { return a.slot == b.slot && a.key.offset == b.key.offset && a.key.qwords == b.key.qwords; }
+
+void remember(const DownloadTag &tag, const std::uint8_t *data, std::size_t bytes) {
     std::lock_guard lock(g_cache_mutex);
-    auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return c.key == key; });
+    auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return same_table(c.tag, tag); });
     if (it == g_download_cache.end()) {
         if (g_download_cache.size() >= 16)
             g_download_cache.erase(
-                std::min_element(g_download_cache.begin(), g_download_cache.end(), [](const CachedDownload &a, const CachedDownload &b) { return a.used < b.used; }));
-        it = g_download_cache.insert(g_download_cache.end(), CachedDownload{key, {}, 0});
+                std::min_element(g_download_cache.begin(), g_download_cache.end(), [](const CachedDownload &a, const CachedDownload &b) { return a.tag.frame < b.tag.frame; }));
+        it = g_download_cache.insert(g_download_cache.end(), CachedDownload{});
     }
+    it->tag = tag;
     it->data.assign(data, data + bytes);
-    it->used = ++g_cache_clock;
 }
 
 // Only GT4's flare visibility table (64x8 CT32, read once per frame) may be answered from the cache (#143). Its one reader is a VU1 DMA REF tag, so the previous
@@ -143,9 +147,32 @@ bool cacheable(const DownloadKey &key) {
     return spsm == PSMCT32 && rrw == 64 && rrh == 8;
 }
 
-void forget(const DownloadKey &key) {
+void forget(const DownloadTag &tag) {
     std::lock_guard lock(g_cache_mutex);
-    std::erase_if(g_download_cache, [&](const CachedDownload &c) { return c.key == key; });
+    std::erase_if(g_download_cache, [&](const CachedDownload &c) { return same_table(c.tag, tag); });
+}
+
+// An answer older than this is not used: the lights of a camera or a road the game has left made the ones in view go out for a frame or two. The wait it costs comes once, at
+// the first table after a stretch without any.
+constexpr std::uint64_t kMaxAnswerAge = 6;
+
+// `old` answers a read of `now`: recent, and of as many lights (a light that left moves every one after it to another texel). Without the count, of the same address, which
+// changes with most cuts of the camera.
+static bool answers(const DownloadTag &old, const DownloadTag &now) {
+    if (now.frame - old.frame > kMaxAnswerAge) return false;
+    return now.lights == ~0u ? old.key == now.key : old.lights == now.lights;
+}
+
+static std::uint32_t g_flare_lights = ~0u;  // emulation thread (set_flare_lights)
+
+// The tag of the EE's next download (emulation thread).
+static DownloadTag tag_of(const DownloadKey &key) {
+    static std::uint64_t frame = ~0ull;
+    static std::uint32_t slot = 0;
+    const std::uint64_t now = ps2::frame_count();
+    if (now != frame) frame = now, slot = 0;
+    else if (key.offset == 0) ++slot;
+    return DownloadTag{key, now, slot, g_flare_lights};
 }
 
 // write_pixel, inlined where the format is known per call (feed_image, #104).
@@ -618,10 +645,10 @@ void trace_download(const DownloadKey &key, bool hit, const std::uint8_t *data) 
     if (!repeat) g_traced_keys.push_back(key);
     std::uint64_t hash = 0xCBF29CE484222325ull;
     for (std::size_t i = 0; i < static_cast<std::size_t>(key.qwords) * 16; ++i) hash = (hash ^ data[i]) * 0x100000001B3ull;
-    std::fprintf(stderr, "[download] frame %llu psm 0x%02X %ux%u dbp 0x%04X qwords %u offset %u repeat %d cacheable %d hit %d bytes %016llX\n",
+    std::fprintf(stderr, "[download] frame %llu psm 0x%02X %ux%u dbp 0x%04X qwords %u offset %u repeat %d cacheable %d lights %d hit %d bytes %016llX\n",
                  static_cast<unsigned long long>(ps2::frame_count()), static_cast<unsigned>((key.buf >> 24) & 0x3Fu), static_cast<unsigned>(key.reg & 0xFFFu),
                  static_cast<unsigned>((key.reg >> 32) & 0xFFFu), static_cast<unsigned>(key.buf & 0x3FFFu), key.qwords, key.offset, repeat ? 1 : 0, cacheable(key) ? 1 : 0,
-                 hit ? 1 : 0, static_cast<unsigned long long>(hash));
+                 static_cast<int>(g_flare_lights), hit ? 1 : 0, static_cast<unsigned long long>(hash));
     // PS2_TRACE_DOWNLOADS=bytes also prints the bytes of a download of up to 4 KiB, 32 bytes a line (#156: the flare table is 2 KiB).
     static const bool bytes = std::strcmp(std::getenv("PS2_TRACE_DOWNLOADS"), "bytes") == 0;
     const std::size_t n = static_cast<std::size_t>(key.qwords) * 16;
@@ -645,14 +672,14 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     g_shadow.offset += qwords * 16;
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     const bool keep = cacheable(key);
+    const DownloadTag tag = keep ? tag_of(key) : DownloadTag{key, 0, 0, 0};
     if (keep) {
         std::lock_guard lock(g_cache_mutex);
-        const auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return c.key == key; });
-        if (it != g_download_cache.end() && it->data.size() == bytes) {
+        const auto it = std::find_if(g_download_cache.begin(), g_download_cache.end(), [&](const CachedDownload &c) { return same_table(c.tag, tag); });
+        if (it != g_download_cache.end() && it->data.size() == bytes && answers(it->tag, tag)) {
             std::memcpy(data, it->data.data(), bytes);
-            it->used = ++g_cache_clock;
             g_download_hits.fetch_add(1, std::memory_order_relaxed);
-            queue::post(queue::kDownloadAsync, qwords, 0, &key, sizeof key);
+            queue::post(queue::kDownloadAsync, qwords, 0, &tag, sizeof tag);
             if (g_trace_downloads) trace_download(key, true, data);
             return;
         }
@@ -663,7 +690,7 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     queue::post(queue::kDownload, qwords, 0, &target, sizeof target);
     while (g_downloads.load() == seen) queue::wait(g_downloads, seen, queue::Why::Download);
     if (g_trace_downloads) trace_download(key, false, data);
-    if (keep) remember(key, data, bytes);
+    if (keep) remember(tag, data, bytes);
 }
 
 void note_transfer(std::uint32_t reg, std::uint64_t value) {
@@ -706,7 +733,7 @@ void finish_deferred_download() {
     std::memcpy(g_carry, carry, sizeof carry);
     g_carried = carried;
     g_state.bitbltbuf = buf, g_state.trxpos = pos, g_state.trxreg = reg, g_state.trxdir = dir;
-    remember(d.key, fresh.data(), fresh.size());
+    remember(d.tag, fresh.data(), fresh.size());
 }
 
 void read_from_memory(std::uint8_t *data, std::uint32_t qwords) {
@@ -748,3 +775,5 @@ void read_from_memory(std::uint8_t *data, std::uint32_t qwords) {
 }
 
 }  // namespace ps2::gs
+
+void ps2::set_flare_lights(std::uint32_t lights) { ps2::gs::detail::g_flare_lights = lights; }

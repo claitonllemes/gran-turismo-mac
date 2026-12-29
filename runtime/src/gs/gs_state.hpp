@@ -32,10 +32,17 @@ struct DownloadKey {
     bool operator==(const DownloadKey &) const = default;
 };
 
-struct CachedDownload {
+// Which flare table of which frame a cached download is: the game moves the table around GS memory, so its address says nothing about how old an answer is.
+struct DownloadTag {
     DownloadKey key;
+    std::uint64_t frame;
+    std::uint32_t slot;    // the table's place among those its frame reads
+    std::uint32_t lights;  // how many lights it holds, ~0 when the game's hook does not say
+};
+
+struct CachedDownload {
+    DownloadTag tag;
     std::vector<std::uint8_t> data;
-    std::uint64_t used;
 };
 
 // ---- gs.cpp ----
@@ -58,8 +65,8 @@ extern std::size_t g_carried;
 void build_tables();
 void feed_image(const std::uint8_t *data, std::size_t bytes);
 void local_copy();
-void remember(const DownloadKey &key, const std::uint8_t *data, std::size_t bytes);
-void forget(const DownloadKey &key);
+void remember(const DownloadTag &tag, const std::uint8_t *data, std::size_t bytes);
+void forget(const DownloadTag &tag);
 
 }  // namespace detail
 
@@ -68,7 +75,7 @@ using namespace detail;
 // A download cache refresh put off to the next vblank (#105): the transfer as it stood, read again from GS memory with the GPU's copy of the source pages in it.
 struct DeferredDownload {
     bool on = false;
-    DownloadKey key{};
+    DownloadTag tag{};
     std::uint32_t qwords = 0;
     Transfer transfer{};
     std::uint8_t carry[4] = {};

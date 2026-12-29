@@ -135,6 +135,26 @@ static void overwrites_owed(const Cfg &c, const Rect &cells) {
     if (c.zte && !c.zmsk && c.zpsm == PSMZ24) owed_overwritten(whole(c.zpsm, c.zbp), true);
 }
 
+// GT4 clears its display buffer through a Z format (the George V demo race: ten 64-pixel strips of PSMZ24 per frame). A Z format holds the same words as its colour format, in another
+// order within the page, so a sprite that does the same to every pixel of whole pages writes the same memory in either: it is drawn as the colour format, at the pixels' corners.
+bool z_format_fill(Cfg &c, const Vertex *v, int count, Vertex *out) {
+    if ((c.fpsm != PSMZ32 && c.fpsm != PSMZ24) || c.prim != 6 || count < 2 || c.tme || c.date || (c.ate && c.atst != 1) || c.scanmsk >= 2 || !c.fbw) return false;
+    if (c.zte && (c.ztst != 1 || !c.zmsk)) return false;
+    const Rect r = draw_rect(c, v, 2);
+    if (r.empty()) return false;
+    const Rect cells = sprite_cells(c, v, r);
+    std::uint32_t pw, ph;
+    page_dims(c.fpsm, pw, ph);
+    const int w = static_cast<int>(pw), h = static_cast<int>(ph);
+    if (cells.empty() || cells.x0 % w || cells.y0 % h || (cells.x1 + 1) % w || (cells.y1 + 1) % h) return false;
+    c.fpsm = c.fpsm == PSMZ32 ? PSMCT32 : PSMCT24;
+    c.zte = false;
+    out[0] = v[0], out[1] = v[1];
+    out[0].x = static_cast<decltype(out[0].x)>(cells.x0 * 16 + c.ofx), out[0].y = static_cast<decltype(out[0].y)>(cells.y0 * 16 + c.ofy);
+    out[1].x = static_cast<decltype(out[1].x)>((cells.x1 + 1) * 16 + c.ofx), out[1].y = static_cast<decltype(out[1].y)>((cells.y1 + 1) * 16 + c.ofy);
+    return true;
+}
+
 // The pages a draw left to the CPU renderer can write (its frame and, with a Z write, its Z buffer over the rectangle): GS memory's again (#80).
 void cpu_draw(const State &st, const Vertex *v, int count) {
     const Cfg c = decode(st);
@@ -226,6 +246,21 @@ void batch_why(const Draws::Batch &B, id<MTLTexture> color, std::int32_t ox, std
     ++g->flushes["state set: " + all];
 }
 
+// PS2_HW_STALE=1 (#97): the draws no target format takes, which the CPU renderer draws after a write-back.
+static void note_unsupported(const Cfg &c, const Vertex *v, int count) {
+    static const bool on = std::getenv("PS2_HW_STALE") != nullptr;
+    static int n = 0;
+    if (!on || n++ >= 40) return;
+    const int last = std::max(count - 1, 0);
+    std::fprintf(stderr,
+                 "[hw] draw %llu left to the CPU renderer: unsupported (prim %u count %d, frame bp %X bw %u psm %02X mask %08X, zte %d zmsk %d ztst %d z bp %X psm %02X, tme %d "
+                 "texture bp %X bw %u psm %02X, abe %d abcd %d%d%d%d fix %02X, ate %d atst %d aref %02X date %d, v0 %.1f %.1f z %X a %02X, v1 %.1f %.1f)\n",
+                 static_cast<unsigned long long>(g->totals.draws - 1), c.prim, count, c.fbp * 32, c.fbw, c.fpsm, c.fbmsk, c.zte, c.zmsk, c.ztst, c.zbp * 32, c.zpsm, c.tme, c.tbp,
+                 c.tbw, c.tpsm, c.abe, c.a, c.b, c.c, c.d, c.fix, c.ate, c.atst, c.aref, c.date, (static_cast<std::int32_t>(v[0].x) - c.ofx) / 16.0,
+                 (static_cast<std::int32_t>(v[0].y) - c.ofy) / 16.0, v[0].z, v[0].a, (static_cast<std::int32_t>(v[last].x) - c.ofx) / 16.0,
+                 (static_cast<std::int32_t>(v[last].y) - c.ofy) / 16.0);
+}
+
 bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, int count) {
     Draws &D = *g;
     Totals &T = D.totals;
@@ -235,6 +270,7 @@ bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, in
     const int fclass = frame_class(c.fpsm);
     if (fclass < 0 || (c.zte && !z_supported(c.zpsm)) || !c.fbw || c.prim == 7 || (c.prim >= 3 && c.prim <= 5 && count < 3)) {
         ++T.unsupported;
+        note_unsupported(c, v, count);
         return false;
     }
     @autoreleasepool {

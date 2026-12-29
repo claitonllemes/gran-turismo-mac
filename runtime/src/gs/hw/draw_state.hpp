@@ -1352,6 +1352,7 @@ Route schedule_pre(const Cfg &c, Target &color, Target *zt, const Rect &r, bool 
 
 // Defined in draw_prim.mm.
 void cpu_draw(const State &st, const Vertex *v, int count);
+bool z_format_fill(Cfg &c, const Vertex *v, int count, Vertex *out);
 bool draw_metal(const Cfg &c, const std::uint32_t *ref_clut, const Vertex *v, int count);
 bool draw_fast(const Vertex *v, int count);
 

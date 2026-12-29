@@ -720,7 +720,9 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank: {
-            finish_deferred_download();
+            // Only when the GPU is done with it: waiting here put the CPU's and the GPU's work of every frame one after the other (night races read the flare table each frame).
+            // Not done, it is finished at a later vblank or before the next download.
+            if (hwdraw::download_ready()) finish_deferred_download();
             if (census::g_on) census::vblank(h.arg0);
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
@@ -738,6 +740,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         }
         case queue::kState: serve_state(payload); break;
         case queue::kDownload: {
+            finish_deferred_download();  // (an older answer must not replace this one in the cache)
             std::uintptr_t target;
             std::memcpy(&target, payload, sizeof target);
             render_read_image(reinterpret_cast<std::uint8_t *>(target), h.arg0);
@@ -746,8 +749,9 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             break;
         }
         case queue::kDownloadAsync: {
-            DownloadKey key;
-            std::memcpy(&key, payload, sizeof key);
+            DownloadTag tag;
+            std::memcpy(&tag, payload, sizeof tag);
+            const DownloadKey &key = tag.key;
             std::vector<std::uint8_t> fresh(static_cast<std::size_t>(h.arg0) * 16);
             const bool keep = key.buf == g_state.bitbltbuf && key.pos == g_state.trxpos && key.reg == g_state.trxreg;
             finish_deferred_download();
@@ -755,15 +759,15 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             // waiting for the GPU here (#105).
             if (keep && hwdraw::g_on && !record::g_out && hwdraw::download_defer()) {
                 DeferredDownload &d = g_deferred;
-                d.on = true, d.key = key, d.qwords = h.arg0, d.transfer = g_transfer, d.carried = g_carried;
+                d.on = true, d.tag = tag, d.qwords = h.arg0, d.transfer = g_transfer, d.carried = g_carried;
                 std::memcpy(d.carry, g_carry, sizeof d.carry);
                 d.buf = g_state.bitbltbuf, d.pos = g_state.trxpos, d.reg = g_state.trxreg, d.dir = g_state.trxdir;
                 read_from_memory(fresh.data(), h.arg0);  // the transfer moves on as the read would move it
                 break;
             }
             render_read_image(fresh.data(), h.arg0);
-            if (keep) remember(key, fresh.data(), fresh.size());
-            else forget(key);
+            if (keep) remember(tag, fresh.data(), fresh.size());
+            else forget(tag);
             break;
         }
         default: break;
