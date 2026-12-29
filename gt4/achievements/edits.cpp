@@ -6,19 +6,22 @@
 
 namespace gt4::achievements {
 
-std::vector<Edit> parse_edits(std::string_view text) {
-    std::vector<Edit> out;
+Edits parse_edits(std::string_view text) {
+    Edits out;
     std::istringstream lines{std::string(text)};
     for (std::string line; std::getline(lines, line);) {
         std::istringstream words(line);
         std::string kind;
         Edit e{};
-        if (words >> kind && kind == "result" && words >> std::hex >> e.career >> std::dec >> e.unit >> e.was >> e.now && e.was <= 15 && e.now < e.was) out.push_back(e);
+        Gift g{};
+        words >> kind;
+        if (kind == "result" && words >> std::hex >> e.career >> std::dec >> e.unit >> e.was >> e.now && e.was <= 15 && e.now < e.was) out.results.push_back(e);
+        if (kind == "car" && words >> std::hex >> g.career >> std::dec >> g.car >> g.paint) out.cars.push_back(g);
     }
     return out;
 }
 
-std::vector<Edit> load_edits(const std::string &path) {
+Edits load_edits(const std::string &path) {
     std::ifstream in(path, std::ios::binary);
     return parse_edits(std::string(std::istreambuf_iterator<char>(in), {}));
 }

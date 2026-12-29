@@ -696,7 +696,8 @@ mod tests {
     /// Makes a card to try in the game: copies `GT4_CARD` to `GT4_OUT` with the missions (`GT4_MISSIONS=1,2,30`) and
     /// the Special Condition levels (`GT4_SPECIAL=0,1,2`), the halls (`GT4_HALLS=0,6`, 7 to 13 the makers' countries) and single events of the halls
     /// (`GT4_EVENTS=en_nur24h_0001,pr_tuning_0500`) completed as the editor completes them, with `GT4_SOLD=<labels>` the
-    /// prize cars of these events sold, and with `GT4_RECEIVE` the missing prize cars to receive again.
+    /// prize cars of these events sold, with `GT4_RECEIVE` the missing prize cars to receive again, and with
+    /// `GT4_BLACK` the missing black race cars in the garage.
     #[test]
     #[ignore]
     fn completes_missions_and_events_on_a_copy() {
@@ -738,6 +739,10 @@ mod tests {
         if std::env::var_os("GT4_RECEIVE").is_some() {
             eprintln!("missing: {:?}", save.missing(&disc));
             save.receive_missing(&disc);
+        }
+        if std::env::var_os("GT4_BLACK").is_some() {
+            eprintln!("black cars missing: {:?}", save.missing_black(&disc));
+            save.receive_black(&disc);
         }
         write_gt4(&out, &root, Some(5), &dir, &save).unwrap();
         let edits = fs::read_to_string(root.join(edits::FILE)).unwrap_or_default();

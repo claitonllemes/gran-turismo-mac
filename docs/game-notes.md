@@ -109,8 +109,17 @@ Found in headless runs on copies of a new game's card, all 38 cars seen on the p
 - **The other 110 events** (#410), the seven halls and the makers: each gives a car too, all 110 seen on the present page in one run, in the
   order of their units; names and cars are in `launcher/src/memcard/gt4/halls.rs`. Presents 0-110 are theirs (24 stayed clear). Single
   races work as above. **A championship's car depends only on its own unit**: the page gives it for a win there as the latest result and
-  leaves 0xFF02; the units of its races stay 0xF002. At 25 % of the game the Audi Nuvolari quattro '03 comes as well (bit 169).
-- **The editor's Receive Missing** has a car that was sold come again: for a set it clears the bit; for an event it puts one race, or a
+  leaves 0xFF02; the units of its races stay 0xF002.
+- **A part of the game completed** gives a car too, once, by a bit among the presents given (seen on the page at 148, 295 and 589 wins, and
+  nothing at 147, 294 or 588; there is none at 75 %):
+
+| Bit | Complete | Car |
+|---|---|---|
+| 169 | 25 % (it also opens the Endurance Events) | Audi Nuvolari quattro '03, `nuvolari_quattro_03` |
+| 170 | 50 % | Jaguar XJR-9 Race Car '88, `xjr9_race_88` |
+| 171 | 100 % | Formula Gran Turismo '04 in black, `formula_gran_turismo_04` with paint 10; the Nürburgring 24h gives the same car in another paint |
+
+- **The editor's Receive Missing** has a car that was sold come again: for a set and for a part of the game it clears the bit; for an event it puts one race, or a
   championship's own unit, back to 0xF002, a win the page has not looked at.
 - A present takes about 500 frames with Cross every 110, and one game day.
 
@@ -153,6 +162,12 @@ all of the ones below were compared byte by byte with the save on the card, afte
   refreshes it only when the player gets in or out of a car, so for the car being driven it can be old. One Civic was
   162.2 there, 160 HP on its garage page (the same power in HP) and 182 HP on a race's page (not worn). Some cars hide
   their power (0x448820, 0x4489A0).
+- **A garage place** is 32 bytes (payload 0xB8E0, 1,000 of them): the car's code (u64, all ones when never used), then u32s: + 8 bit 0 in use,
+  bit 1 driven, bits 2-8 the paint, bits 9-26 the power; + 0xC the weight in kg; + 0x10 the day it was got; + 0x14 the odometer in meters;
+  + 0x18 its record, 0x3FF while it has none (the game builds the factory's when the player gets in); + 0x1C zero.
+- **The four black race cars** are paint 1 of the ordinary ones: `_787b_91`, `r92cp_92`, `r390_race_98`, `gt_one_race_exxon_99`. The used car lots
+  sell them on days 694-700 of every 700 (the R390 and the GT-ONE seen in lot II on day 695, 2,924,999 Cr. each; the other two not looked for).
+  The editor writes them into free places as above, and the game shows them and gets in one.
 - **How a car was got** is not in its record, only in the diary's day. The career's first car is the oldest day of kind
   1; its place in the garage does not say so once it is sold.
 - **Loading**: 0x0043ABA0 (a0 the object, a1 the payload) reads a save; at its last block, **0x0043AC14**, all of it is

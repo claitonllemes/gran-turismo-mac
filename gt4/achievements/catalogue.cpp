@@ -108,6 +108,7 @@ bool condition(Text text, const Catalogue &c, Condition &out, std::string &error
             if (key == known) good = value == "?" ? (out.unknown = true) : (*place = number(value)).has_value();
         if (key == "from") good = whole(value, out.from);
         if (key == "to") good = whole(value, out.to);
+        if (key == "paint") good = whole(value, out.paint.emplace());
         if (key == "set") good = (out.set = find_set(c, value)) >= 0;
         if (key == "medal") good = (out.medal = value == "gold" ? 9 : value == "silver" ? 10 : value == "bronze" ? 11 : 0) != 0;
         if (key == "of") good = (out.championship = value == "championship") || value == "race";

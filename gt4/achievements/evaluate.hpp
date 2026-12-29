@@ -54,6 +54,12 @@ struct Moment {
 // Which of the career's results count: all, or without what the launcher's save editor gave and the player did not do in the game since (#376).
 enum class Results { All, Played };
 
+// A car in the garage.
+struct Car {
+    std::uint32_t id, paint;
+    float ps;
+};
+
 class Evaluator {
 public:
     explicit Evaluator(Catalogue catalogue) : catalogue_(std::move(catalogue)) {}
@@ -68,8 +74,8 @@ public:
     bool earned(const Achievement &a, const Moment &now = {}) const { return progress(a, now) >= a.target; }
 
     // What the save editor changed, in any career; read_edits() then finds what still comes from it in the career in memory. The diary says what the player
-    // did in the game: a day of the same race, license test or mission, with a result as good.
-    void set_edits(std::vector<Edit> edits) { edits_ = std::move(edits); }
+    // did in the game: a day of the same race, license test or mission, with a result as good, or one that got the same car in the same paint.
+    void set_edits(Edits edits) { edits_ = std::move(edits); }
     void read_edits();
 
     // The place of a race in its championship, from 1; 0 when it is in none.
@@ -90,6 +96,7 @@ private:
     std::uint32_t count_first(const std::vector<std::uint16_t> &units, Results results) const;
     bool won(const Event &e, Results results) const;
     bool win(const Condition &when, const Race &race) const;
+    std::vector<Car> garage(Results results) const;
 
     Catalogue catalogue_;
     bool resolved_ = false;
@@ -99,7 +106,8 @@ private:
     std::vector<std::uint16_t> licenses_, coffee_, missions_, completion_;
     std::unordered_map<std::uint32_t, std::uint16_t> unit_of_; // race id to unit
     std::unordered_map<std::uint32_t, std::uint16_t> year_of_; // car id to year
-    std::vector<Edit> edits_;
+    Edits edits_;
+    std::vector<Gift> gifts_; // the cars of this career that only the editor gave
     std::unordered_map<std::uint16_t, std::uint32_t> played_; // the units the editor changed: the best result the player has without it
 };
 

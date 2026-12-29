@@ -125,10 +125,10 @@ void fresh() {
         }
 }
 
-void own(std::uint32_t place, const std::string &car, float ps) {
+void own(std::uint32_t place, const std::string &car, float ps, std::uint32_t paint = 0) {
     const std::uint32_t at = kObject + kGarage + 32 * place;
     ps2::st64(at, car_id.at(car));
-    ps2::st64(at + 8, 1u | static_cast<std::uint64_t>(ps * 100.0f) << 9);
+    ps2::st64(at + 8, 1u | paint << 2 | static_cast<std::uint64_t>(ps * 100.0f) << 9);
 }
 
 void add_day(std::uint8_t kind, std::uint8_t a, std::uint8_t b, std::uint32_t id) {
@@ -299,7 +299,7 @@ void check_notices(Evaluator &evaluator, const std::vector<std::string> &tests, 
     again();
     ps2::st32(kObject + 0x13DFC, 0xE00451B0);
     set_unit("pr_gtworld_1000", 2, 0);
-    evaluator.set_edits({{0xE00451B0, unit.at("pr_gtworld_1000"), 15, 0}});
+    evaluator.set_edits({.results = {{0xE00451B0, unit.at("pr_gtworld_1000"), 15, 0}}, .cars = {}});
     {
         Kept kept(path);
         Notices notices;
@@ -381,7 +381,7 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     const std::uint32_t key = 0xE00451B0;
     ps2::st32(kObject + 0x13DFC, key);
     const auto edit = [&](std::uint32_t career, const std::string &label, std::uint32_t was, std::uint32_t now) { return Edit{career, unit.at(label), was, now}; };
-    evaluator.set_edits({edit(key, tests[0], 10, 9), edit(key, tests[1], 15, 9), edit(key, tests[2], 15, 9)});
+    evaluator.set_edits({.results = {edit(key, tests[0], 10, 9), edit(key, tests[1], 15, 9), edit(key, tests[2], 15, 9)}, .cars = {}});
     const auto test_day = [&](const std::string &label, std::uint8_t result) { add_day(4, result, 14, 1000 + unit.at(label)); };
     {
         Kept kept(path);
@@ -403,7 +403,7 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     }
     // The same results in another career, or changed by the game after the editor, are the player's.
     start();
-    evaluator.set_edits({edit(key + 1, tests[0], 15, 9), edit(key, tests[1], 15, 11)});
+    evaluator.set_edits({.results = {edit(key + 1, tests[0], 15, 9), edit(key, tests[1], 15, 11)}, .cars = {}});
     {
         Kept kept(path);
         for (const News &n : look(kept, "2026-12-23")) check(!n.editor, std::string(n.id) + " has no tag");
@@ -413,7 +413,7 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     fresh();
     ps2::st32(kObject + 0x13DFC, key);
     set_unit("pr_gtworld_1000", 2, 0), set_unit("usl0m0001", 3, 0);
-    evaluator.set_edits({edit(key, "pr_gtworld_1000", 15, 0), edit(key, "usl0m0001", 2, 0)});
+    evaluator.set_edits({.results = {edit(key, "pr_gtworld_1000", 15, 0), edit(key, "usl0m0001", 2, 0)}, .cars = {}});
     {
         Kept kept(path);
         check(look(kept, "2026-12-23").size() == 1 && kept.find("world-champion")->editor, "a championship from the editor");
@@ -427,9 +427,27 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         evaluator.read_edits();
         check(evaluator.progress(missions, {}, Results::Played) == 1, "won in the game");
     }
+    // A black car that the editor put in the garage is not the player's, until a day of the diary gets the same one in the same paint.
+    fresh();
+    ps2::st32(kObject + 0x13DFC, key);
+    const char *black[] = {"_787b_91", "r92cp_92", "r390_race_98", "gt_one_race_exxon_99"};
+    for (std::uint32_t i = 0; i < 4; ++i) own(i, black[i], 800, 1);
+    evaluator.set_edits({.results = {}, .cars = {{key, car_id[black[3]], 1}, {key + 1, car_id[black[0]], 1}}});
+    {
+        Kept kept(path);
+        look(kept, "2026-12-23");
+        check(kept.find("shadows-of-le-mans") && kept.find("shadows-of-le-mans")->editor, "a black car from the editor");
+        add_day(1, 0, 2, car_id[black[3]]);
+        look(kept, "2026-12-24");
+        check(kept.find("shadows-of-le-mans")->editor, "the same car bought in another paint");
+        add_day(1, 1, 2, car_id[black[3]]);
+        look(kept, "2026-12-25");
+        check(!kept.find("shadows-of-le-mans")->editor, "bought in black");
+    }
     evaluator.set_edits({});
-    check(parse_edits("# note\nresult e00451b0 590 15 9\nresult e00451b0 591 9 11\nresult zz 1 2 3\ndays e00451b0 10 400\n").size() == 1, "the editor's lines");
-    check(load_edits(dir / "none.txt").empty(), "no file of the editor");
+    check(parse_edits("# note\nresult e00451b0 590 15 9\nresult e00451b0 591 9 11\nresult zz 1 2 3\ndays e00451b0 10 400\n").results.size() == 1, "the editor's lines");
+    check(parse_edits("car e00451b0 296 1\ncar e00451b0 296\n").cars.size() == 1, "the editor's cars");
+    check(load_edits(dir / "none.txt").results.empty(), "no file of the editor");
 
     // What this build does not know is kept, whatever changes.
     start();
@@ -588,7 +606,7 @@ int main(int argc, char **argv) {
     if (!error.empty()) return std::fprintf(stderr, "achievements-check: the catalogue: %s\n", error.c_str()), 1;
     if (argc > 1) return on_a_state(argv[1], argc > 2 ? argv[2] : nullptr, Evaluator(std::move(catalogue)));
 
-    check(catalogue.achievements.size() == 43, "43 achievements");
+    check(catalogue.achievements.size() == 46, "46 achievements");
     for (const char *wrong : {"en = no block", "[a]\nlevel = tin", "[a]\nlevel = gold\nwhen = nothing", "[a]\nlevel = gold\nwhen = win of=race ps-below=x",
                               "[a]\nlevel = gold\nwhen = events-won set=none", "[set a]\nof = horses"}) {
         error.clear();
@@ -628,6 +646,10 @@ int main(int argc, char **argv) {
         {"s500_63", 1963},
         {"model_t_15", 1915},
         {"civic_97", 1997},
+        {"_787b_91", 1991},
+        {"r92cp_92", 1992},
+        {"r390_race_98", 1998},
+        {"gt_one_race_exxon_99", 1999},
     };
     for (const auto &[label, year] : models) {
         const std::uint32_t id = 50 + static_cast<std::uint32_t>(cars.size());
@@ -704,6 +726,18 @@ int main(int argc, char **argv) {
     check(c.evaluator.completion_total() == total, "the completion counts " + std::to_string(total));
     set_unit("am_sunday_0002", 2, 2);
     c.turns("legendary", 100, [&] { set_unit("am_sunday_0002", 2, 0); });
+    // The steps on the way: the first result that reaches the part, and not the one before it.
+    for (const auto &[step, percent] : {std::pair{"getting-serious", 25u}, std::pair{"halfway-there", 50u}}) {
+        fresh();
+        std::uint32_t won = 0;
+        const std::uint32_t needed = (total * percent + 99) / 100;
+        for (const auto &[label, u] : unit) {
+            if (label.starts_with("usl") && !label.starts_with("usl0m")) continue;
+            const auto win = [&] { set_unit(label, label.starts_with("usl") ? 3 : 2, 0); };
+            if (++won < needed) win();
+            if (won == needed) c.turns(step, percent, win);
+        }
+    }
 
     fresh();
     ps2::st64(kObject + 0x3B8, 4'999'999);
@@ -720,6 +754,10 @@ int main(int argc, char **argv) {
     c.is("bloodline", 4, "a sold car keeps its place, not in use");
     own(8, "civic_97", 1000);
     c.turns("raw-power", 1, [&] { own(8, "civic_97", 1000.5f); });
+    // The black race cars: the ordinary one, in another paint, is not one of them.
+    own(20, "_787b_91", 803, 1), own(21, "r92cp_92", 953, 1), own(22, "r390_race_98", 800, 1), own(23, "gt_one_race_exxon_99", 776);
+    c.is("shadows-of-le-mans", 3, "a GT-ONE that is not black");
+    c.turns("shadows-of-le-mans", 4, [&] { own(24, "gt_one_race_exxon_99", 776, 1); });
     add_day(1, 0, 1, car_id["civic_97"]), add_day(3, 0, 2, 1000), add_day(1, 0, 4, car_id["s500_63"]);
     c.turns("first-keys", 1, [&] { add_day(1, 0, 2, car_id["s500_63"]); });
 

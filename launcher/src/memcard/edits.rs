@@ -23,11 +23,13 @@ pub struct Changes {
     pub results: Vec<(usize, u32, u32)>,
     /// Days gone by, the old and the new.
     pub days: Option<(u32, u32)>,
+    /// Cars the editor put in the garage: the id and the paint.
+    pub cars: Vec<(u32, u32)>,
 }
 
 /// Adds `changes` to the file in `root`, written beside it and renamed.
 pub fn record(root: &Path, changes: &Changes) -> io::Result<()> {
-    if changes.results.is_empty() && changes.days.is_none() {
+    if changes.results.is_empty() && changes.days.is_none() && changes.cars.is_empty() {
         return Ok(());
     }
     let path = root.join(FILE);
@@ -57,6 +59,12 @@ fn with(text: &str, changes: &Changes) -> String {
         let was = first(&mut lines, &name, old);
         if new != was {
             lines.push(format!("{name} {was} {new}"));
+        }
+    }
+    for (id, paint) in &changes.cars {
+        let line = format!("car {:08x} {id} {paint}", changes.career);
+        if !lines.contains(&line) {
+            lines.push(line);
         }
     }
     lines.join("\n") + "\n"
@@ -92,7 +100,7 @@ mod tests {
         Changes {
             career: 0xE004_51B0,
             results: vec![(unit, old, new)],
-            days: None,
+            ..Changes::default()
         }
     }
 
@@ -127,6 +135,18 @@ mod tests {
             out,
             format!("{text}result e00451b0 590 15 9\ndays e00451b0 10 400\n")
         );
+    }
+
+    #[test]
+    fn a_car_has_one_line() {
+        let changes = Changes {
+            career: 0xE004_51B0,
+            cars: vec![(296, 1), (954, 1)],
+            ..Changes::default()
+        };
+        let text = with("", &changes);
+        assert_eq!(text, "car e00451b0 296 1\ncar e00451b0 954 1\n");
+        assert_eq!(with(&text, &changes), text);
     }
 
     #[test]

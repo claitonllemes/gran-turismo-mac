@@ -210,7 +210,13 @@ pub const KINDS: &[Kind] = &[
         "car-decades",
         &[needs("from", Value::Number), needs("to", Value::Number)],
     ),
-    count("cars-owned", &[needs("set", Value::Set(Of::Cars))]),
+    count(
+        "cars-owned",
+        &[
+            needs("set", Value::Set(Of::Cars)),
+            may("paint", Value::Number),
+        ],
+    ),
     fact("used-car-bought", &[]),
     fact(
         "win",
@@ -460,7 +466,7 @@ mod tests {
 
     /// Every id there is, in the file's order. A released id is never changed or removed: a new achievement only adds
     /// a line here.
-    const IDS: [&str; 43] = [
+    const IDS: [&str; 46] = [
         "first-keys",
         "bronze-license",
         "silver-license",
@@ -472,6 +478,8 @@ mod tests {
         "world-champion",
         "king-of-formula",
         "the-long-road",
+        "getting-serious",
+        "halfway-there",
         "legendary",
         "first-steps",
         "professional",
@@ -504,6 +512,7 @@ mod tests {
         "timeline",
         "bloodline",
         "raw-power",
+        "shadows-of-le-mans",
     ];
 
     fn get(id: &str) -> &'static Achievement {
@@ -514,7 +523,7 @@ mod tests {
     fn the_ids_are_the_ones_agreed() {
         let ids: Vec<_> = CATALOGUE.achievements.iter().map(|a| a.id).collect();
         assert_eq!(ids, IDS);
-        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 43);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 46);
     }
 
     #[test]
@@ -524,8 +533,8 @@ mod tests {
             all.filter(|a| a.level == level).count()
         };
         assert_eq!(of(Level::Bronze), 13);
-        assert_eq!(of(Level::Silver), 20);
-        assert_eq!(of(Level::Gold), 6);
+        assert_eq!(of(Level::Silver), 21);
+        assert_eq!(of(Level::Gold), 8);
         assert_eq!(of(Level::Legendary), 4);
     }
 

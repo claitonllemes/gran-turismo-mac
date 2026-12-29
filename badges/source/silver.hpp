@@ -736,3 +736,29 @@ Hit startlights(V q) {
         }
     return h;
 }
+Hit glove(V q) {  // a racing glove, closed in a fist
+    Hit h{9, 0};
+    V p = rz(ry(rx(q, -6), 24), -5);
+    // The hand behind the fingers.
+    add(h, smax(box3(p - V{.02, .20, -.16}, {.66, .60, .34}, .26), -9, .01), 10);
+    // Four fingers, bent over the palm: two joints that show, the tip tucked in.
+    for (int i = 0; i < 4; i++) {
+        const double x = -.485 + .325 * i, top = .74 + (i == 0 ? -.08 : i == 3 ? -.12 : i == 1 ? .02 : 0), r = i == 3 ? .150 : .168;
+        double d = cap(p, {x, top - .06, -.20}, {x, top, .20}, r);
+        d = smin(d, cap(p, {x, top, .20}, {x * .97, top - .44, .34}, r), .05);
+        d = smin(d, cap(p, {x * .97, top - .44, .34}, {x * .95, top - .56, .12}, r), .05);
+        // Air holes, as in a driver's glove.
+        const double u = p.x - x, v = p.y - top + .19;
+        add(h, d, p.z > .3 && min(len2(u, v - .075), len2(u, v + .075)) < .034 ? -1 : 20 + 2 * i);
+    }
+    // The thumb, across the fingers.
+    double t = smin(cap(p, {-.62, -.30, .10}, {-.56, .02, .42}, .20), cap(p, {-.56, .02, .42}, {.12, .10, .60}, .172), .10);
+    add(h, t, 40);
+    // The wrist and the cuff, with its strap.
+    add(h, box3(p - V{.0, -.46, -.10}, {.50, .22, .30}, .20), 12);
+    const double w = .56 + .10 * std::clamp((-.58 - p.y) / .5, 0.0, 1.0);
+    add(h, max(box2(p.x, p.z + .08, w, .36, .28), abs(p.y + .86) - .30) * .9, 14);
+    add(h, max(box2(p.x, p.z + .08, w + .05, .41, .30), abs(p.y + .80) - .115) * .9, 16);
+    add(h, box3(p - V{.26, -.80, .36}, {.20, .15, .05}, .04), 18);
+    return h;
+}

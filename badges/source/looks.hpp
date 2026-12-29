@@ -52,6 +52,7 @@ const std::map<std::string, Look> LOOKS = {
     {"bloodline", {dna, 1.40, .33, .02, 0, {-.45, .45, .77}, 0, 0, .3}},
     {"last-to-first", {tortoise, 1.60, .30, .02, -.02, {-.40, .60, .70}, 0, 0, .3}},
     {"blink-of-an-eye", {startlights, 1.76, .30, 0, -.06, {-.42, .52, .74}, 0, 0, .3}},
+    {"getting-serious", {glove, 1.46, .30, 0, -.12, {-.45, .50, .74}, 0, 0, .3}},
     // Gold
     {"gold-license", {helmet, 1.38, .15, .02, .0, {-.24, .46, .85}, 0, 0, .3}},
     {"king-of-formula", {crowned, 1.82, .28, 0, .0, {-.34, .50, .80}, 0, .72, .3}},
@@ -60,6 +61,8 @@ const std::map<std::string, Look> LOOKS = {
     {"made-in-japan", {kabuto, 1.86, .26, 0, .01, {-.28, .50, .82}, 0, 0, .3}},
     {"all-nighter", {alarm, 1.68, .30, 0, .02, {-.45, .50, .74}, 0, 0, .3}},
     {"insomnia", {owl, 1.60, .05, 0, -.04, {-.20, .40, .90}, 0, 0, .15}},
+    {"halfway-there", {fuel, 1.66, .30, 0.03, -0.12, {-.45, .55, .70}, 0, 0, .3}},
+    {"shadows-of-le-mans", {prototype, 1.70, .33, -0.07, -0.18, {-.42, .62, .66}, 0, .72, .3}},
     // Legendary
     {"legendary", {trophy, 1.76, .18, 0, .0, {-.32, .50, .80}, 0, 0, .3}},
     {"mission-accomplished", {summit, 1.70, .20, .20, .16, {-.40, .50, .76}, 0, 0, .3}},

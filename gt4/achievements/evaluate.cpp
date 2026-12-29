@@ -32,20 +32,6 @@ std::uint32_t best_result(std::uint32_t unit) {
     return (v & 15) ? (v >> 4) & 15 : 15;
 }
 
-struct Car {
-    std::uint32_t id;
-    float ps;
-};
-
-std::vector<Car> garage() {
-    std::vector<Car> out;
-    for (std::uint32_t i = 0; i < kPlaces; ++i) {
-        const std::uint32_t at = career() + kGarage + 32 * i;
-        if (ps2::ld64(at) != ~std::uint64_t{0} && (ps2::ld32(at + 8) & 1)) out.push_back({ps2::ld32(at), garage_ps(at)});
-    }
-    return out;
-}
-
 struct Day {
     std::uint8_t kind, a, b;
     std::uint32_t id;
@@ -100,6 +86,19 @@ std::string four_digits(std::uint32_t n) { return two_digits(n / 100) + two_digi
 bool career_in_memory() { return career() != 0 && career() < ps2::kRamSize && ps2::ld32(career()) == kVtable; }
 
 float garage_ps(std::uint32_t at) { return static_cast<float>((ps2::ld32(at + 8) >> 9) & 0x3FFFF) / 100.0f; }
+
+// The cars in the garage; without the editor's, for what the player has on their own.
+std::vector<Car> Evaluator::garage(Results results) const {
+    std::vector<Car> out;
+    for (std::uint32_t i = 0; i < kPlaces; ++i) {
+        const std::uint32_t at = career() + kGarage + 32 * i, how = ps2::ld32(at + 8);
+        if (ps2::ld64(at) == ~std::uint64_t{0} || !(how & 1)) continue;
+        const Car car{ps2::ld32(at), (how >> 2) & 0x7F, garage_ps(at)};
+        const bool given = results == Results::Played && std::ranges::any_of(gifts_, [&](const Gift &g) { return g.car == car.id && g.paint == car.paint; });
+        if (!given) out.push_back(car);
+    }
+    return out;
+}
 
 bool Evaluator::resolve() {
     if (resolved_) return true;
@@ -175,15 +174,19 @@ bool Evaluator::resolve() {
 
 void Evaluator::read_edits() {
     played_.clear();
+    gifts_.clear();
     const std::uint32_t key = ps2::ld32(career() + kKey);
-    for (const Edit &e : edits_)
+    for (const Gift &g : edits_.cars)
+        if (g.career == key) gifts_.push_back(g);
+    for (const Edit &e : edits_.results)
         if (e.career == key && e.unit < kUnitCount && best_result(e.unit) == e.now) played_[static_cast<std::uint16_t>(e.unit)] = e.was;
-    if (played_.empty()) return;
+    if (played_.empty() && gifts_.empty()) return;
     const auto done = [&](std::uint32_t unit, std::uint32_t result) {
         if (const auto at = played_.find(static_cast<std::uint16_t>(unit)); at != played_.end()) at->second = std::min(at->second, result);
     };
     for (std::uint32_t i = 0, days = day_count(); i < days; ++i) {
         const Day d = day(i);
+        if (d.kind == kCarGot) std::erase_if(gifts_, [&](const Gift &g) { return g.car == d.id && g.paint == d.a; });
         if (d.kind < kRaceRun || d.kind > kMissionRun) continue;
         const auto unit = unit_of_.find(d.id);
         if (unit == unit_of_.end()) continue;
@@ -275,16 +278,17 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Moment &now, Resul
     case Kind::CourseTestsOneCar: n = tests_of_one_car(); break;
     case Kind::CarDecades: {
         std::set<std::uint32_t> decades;
-        for (const Car &car : garage())
+        for (const Car &car : garage(results))
             if (const auto year = year_of_.find(car.id); year != year_of_.end())
                 if (const std::uint32_t decade = year->second / 10u * 10u; decade >= when.from && decade <= when.to) decades.insert(decade);
         n = static_cast<std::uint32_t>(decades.size());
         break;
     }
     case Kind::CarsOwned: {
-        const auto owned = garage();
-        n = count(cars_[static_cast<std::size_t>(when.set)],
-                  [&](const auto &ids) { return std::ranges::any_of(owned, [&](const Car &car) { return std::ranges::find(ids, car.id) != ids.end(); }); });
+        const auto owned = garage(results);
+        n = count(cars_[static_cast<std::size_t>(when.set)], [&](const auto &ids) {
+            return std::ranges::any_of(owned, [&](const Car &car) { return (!when.paint || car.paint == *when.paint) && std::ranges::find(ids, car.id) != ids.end(); });
+        });
         break;
     }
     case Kind::UsedCarBought:
@@ -293,7 +297,7 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Moment &now, Resul
     case Kind::Win: n = race && win(when, *race); break;
     case Kind::TopSpeed: n = top_kmh() > *when.kmh_over; break;
     // The garage's own numbers, and the car just raced: its place there is only refreshed when the player gets out of it.
-    case Kind::CarPower: n = (race && race->ps > *when.ps_over) || std::ranges::any_of(garage(), [&](const Car &car) { return car.ps > *when.ps_over; }); break;
+    case Kind::CarPower: n = (race && race->ps > *when.ps_over) || std::ranges::any_of(garage(results), [&](const Car &car) { return car.ps > *when.ps_over; }); break;
     case Kind::Acceleration: n = now.sprint && now.sprint->kmh >= *when.to_kmh && now.sprint->seconds < *when.seconds_below; break;
     }
     return std::min(n, a.target);

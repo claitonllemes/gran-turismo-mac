@@ -7,7 +7,7 @@
 //! The volume is read by `prep::vol`; the `GTDB` / `GTID` layouts follow GT4 Revisited's
 //! `docs/FORMATS.md` and `docs/formats/database.md` (MIT, see `codec.rs`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use prep::i18n::t;
@@ -179,6 +179,9 @@ pub struct Disc {
     pub missions: Vec<usize>,
     /// The prize cars' ids of [`MISSION_SETS`]; `None` when the car table does not name one.
     pub mission_prizes: [Option<u32>; 5],
+    /// The ids of the cars of [`super::COMPLETION_PRIZES`] and of [`super::BLACK_CARS`].
+    pub completion_prizes: [Option<u32>; 3],
+    pub black_cars: [Option<u32>; 4],
     /// The Special Condition events on Easy, Normal and Hard.
     pub special: [Vec<Event>; 3],
     /// The events of [`HALLS`], in the same order.
@@ -192,6 +195,15 @@ impl Disc {
     pub fn events(&self) -> impl Iterator<Item = &Event> {
         let lists = self.special.iter().chain(&self.halls).chain(&self.makers);
         lists.flatten()
+    }
+
+    /// The race record units that Home's "Complete" counts: every race, each championship's own and the missions. The
+    /// licenses are out.
+    pub fn completion(&self) -> BTreeSet<usize> {
+        let events = self
+            .events()
+            .flat_map(|e| e.races.iter().chain(&e.championship));
+        events.chain(&self.missions).copied().collect()
     }
 }
 
@@ -242,6 +254,8 @@ fn prize_ids(disc: &mut Disc, cars: &[(String, u32)]) {
         license.prizes[prize.earned as usize] = id(prize.label);
     }
     disc.mission_prizes = MISSION_SETS.map(|set| id(set.label));
+    disc.completion_prizes = super::COMPLETION_PRIZES.map(|prize| id(prize.label));
+    disc.black_cars = super::BLACK_CARS.map(|car| id(car.label));
     for (level, events) in disc.special.iter_mut().enumerate() {
         for (event, (_, labels)) in events.iter_mut().zip(SPECIAL) {
             event.prize = id(labels[level]);
@@ -375,6 +389,8 @@ fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Disc, String
         licenses,
         missions,
         mission_prizes: [None; 5],
+        completion_prizes: [None; 3],
+        black_cars: [None; 4],
         special,
         halls,
         makers,
@@ -564,14 +580,19 @@ mod tests {
     #[ignore]
     fn reads_the_tests_missions_and_events_from_the_disc() {
         let iso = std::env::var("GT4_ISO").expect("GT4_ISO");
+        let disc = read(Path::new(&iso)).unwrap();
+        // What Home's "Complete" is out of, in the game's own script.
+        assert_eq!(disc.completion().len(), 589);
         let Disc {
             licenses,
             missions,
             mission_prizes,
+            completion_prizes,
+            black_cars,
             special,
             halls,
             makers,
-        } = read(Path::new(&iso)).unwrap();
+        } = disc;
         for license in &licenses {
             for test in &license.tests {
                 eprintln!(
@@ -598,12 +619,13 @@ mod tests {
         assert!(special.iter().flatten().all(|event| {
             event.races.len() == 2 - event.label.contains("tsukuba_wet") as usize
         }));
-        let units: std::collections::BTreeSet<_> =
-            special.iter().flatten().flat_map(|e| &e.races).collect();
+        let units: BTreeSet<_> = special.iter().flatten().flat_map(|e| &e.races).collect();
         assert_eq!(units.len(), 3 * 21);
         assert_eq!(licenses.len(), 6);
         // Every prize car is in the car table.
         assert!(mission_prizes.iter().all(Option::is_some));
+        assert!(completion_prizes.iter().all(Option::is_some));
+        assert!(black_cars.iter().all(Option::is_some));
         let events = special.iter().chain(&halls).chain(&makers).flatten();
         assert!(events.clone().all(|event| event.prize.is_some()));
         assert_eq!(events.count(), 143);

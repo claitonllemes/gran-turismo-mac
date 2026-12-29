@@ -44,6 +44,7 @@ struct Condition {
     int set = -1;                                                  // index in Catalogue::sets
     std::uint32_t medal = 0;                                       // the race unit's result: 9 gold, 10 silver, 11 bronze
     std::uint32_t from = 0, to = 0;                                // decades
+    std::optional<std::uint32_t> paint;                            // cars-owned
     bool championship = false;                                     // of=championship, else of=race
     bool player = false, first_car = false, stock = false;         // driver=player, car=first, parts=none
     bool started_last = false;                                     // start=last

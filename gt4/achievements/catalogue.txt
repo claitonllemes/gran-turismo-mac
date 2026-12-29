@@ -118,6 +118,27 @@ pt.how = Dirija 5.000 km no total em A-spec, com qualquer carro.
 when = a-spec-km
 target = 5000
 
+# The game's own steps: it gives a car at 25 % and at 50 %, and none at 75 %.
+[getting-serious]
+group = career
+level = silver
+en = Getting Serious
+pt = Agora é sério
+en.how = Complete 25% of the game.
+pt.how = Complete 25% do jogo.
+when = game-percent
+target = 25
+
+[halfway-there]
+group = career
+level = gold
+en = Halfway There
+pt = Meio caminho andado
+en.how = Complete 50% of the game.
+pt.how = Complete 50% do jogo.
+when = game-percent
+target = 50
+
 [legendary]
 group = career
 level = legendary
@@ -444,6 +465,17 @@ en.how = Own a car with more than 1,000 PS.
 pt.how = Tenha um carro com mais de 1.000 PS.
 when = car-power ps-over=1000
 
+# The four are in the used car lots on days 694 to 700, then every 700 days. Black is a paint of the ordinary car.
+[shadows-of-le-mans]
+group = garage
+level = gold
+en = Shadows of Le Mans
+pt = Sombras de Le Mans
+en.how = Own the four black race cars: Mazda 787B, Nissan R92CP, Nissan R390 GT1 and Toyota GT-ONE.
+pt.how = Tenha os quatro carros de corrida pretos: Mazda 787B, Nissan R92CP, Nissan R390 GT1 e Toyota GT-ONE.
+when = cars-owned set=le-mans paint=1
+target = 4
+
 # ---- Sets: what the conditions above count ----
 #
 # Events are the disc's own labels, in the order of its halls (README.md, Sets). `checked = yes`: compared with the disc
@@ -591,3 +623,8 @@ members = 1-10 | 11-20 | 21-24 | 25-29 | 30-34
 of = cars
 checked = yes
 members = kpgc10_skyline_gtr_ | kpgc110_skyline_gtr_ | r32_gtr_/r32_skyline_gtr_ | r33_ | r34_
+
+[set le-mans]
+of = cars
+checked = yes
+members = _787b_91 | r92cp_92 | r390_race_98 | gt_one_race_exxon_99

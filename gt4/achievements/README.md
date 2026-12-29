@@ -55,7 +55,7 @@ out; `from` includes it.
 | `game-percent` | the completion on the game's Home screen | |
 | `course-tests-one-car` | the Test Course tests (400 m, 1,000 m, top speed) run by the car that has the most of them | |
 | `car-decades` | the decades, `from` the first `to` the last, with a car in the garage | `from`, `to` |
-| `cars-owned` | the members of a set with a car in the garage: a member is the start of a car's label, or several separated by `/` | `set` |
+| `cars-owned` | the members of a set with a car in the garage: a member is the start of a car's label, or several separated by `/`; with `paint`, only in that paint, by its number in the garage | `set`, `paint` |
 
 | Kind | True when | Parameters |
 |---|---|---|
@@ -167,17 +167,20 @@ only writer** (`launcher/src/memcard/edits.rs`), at Save to Card, with the game 
 ```
 result e00451b0 590 15 9
 days e00451b0 10 400
+car e00451b0 296 1
 ```
 
 - **`result`**: the save's key (a new game draws one and keeps it), the race unit, its best result before the editor and
   the one the editor put there: a license's medal (9 gold, 10 silver, 11 bronze), or a place from 0 in an event or a
   mission (#380). 15 is none. Lower is better, and only a better result has a line.
 - **`days`**: the days gone by, before and after. No condition depends on them today, so the game does not read it.
-- **The tag:** each condition is also counted without the editor's results. An achievement that needs one of them is
+- **`car`**: a car that the editor put in the garage, by its id and its paint: the black race cars. A day of the diary that
+  got the same car in the same paint makes it the player's.
+- **The tag:** each condition is also counted without the editor's results and cars. An achievement that needs one of them is
   earned with the tag. When the editor turns a silver into a gold, the silver still counts as the player's.
 - **Clearing it:** the save's own diary says what was done in the game: a day of the same test, mission or race with a
   result as good. When the condition holds without the editor, the tag goes, and does not come back.
-- **No tag:** cars, whether bought with edited credits or given for edited medals, and the game's hidden codes (the
+- **No tag:** other cars, whether bought with edited credits or given for edited medals, and the game's hidden codes (the
   player's decisions). What was edited before this record existed, or by another program, is not known either.
 - **Limits:** the diary keeps 2,922 days, and the editor's own Days takes the latest ones out when it goes back. A test
   redone on a day that is gone counts as the editor's again, until it is done once more.

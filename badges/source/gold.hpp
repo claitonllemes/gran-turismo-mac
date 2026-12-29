@@ -280,3 +280,70 @@ Hit owl(V q) {
     add(h, smax(ell(b, {.092, .17, .14}), b.y - .12, .03) * .8 * k, 97);
     return h;
 }
+Hit fuel(V q) {  // a fuel gauge, its needle at the half
+    Hit h{9, 0};
+    V p = ry(rx(q - V{0, -.42, 0}, -7), 20);
+    // A half moon with a short foot: the case, its rim, and the dark face inside.
+    const auto moon = [&](double r) { return p.y > 0 ? len2(p.x, p.y) - r : box2(p.x, p.y, r, .52 - (1.30 - r), .16); };
+    add(h, smax(moon(1.30), abs(p.z + .22) - .26, .06), 10);
+    add(h, smax(max(moon(1.30), -moon(1.14)), abs(p.z - .16) - .10, .05), 12);
+    // On the face: eight steps, the first four full; E and F.
+    const double r = len2(p.x, p.y), a = atan2(p.y, -p.x) / M_PI * 8;  // 0 at E, 8 at F
+    int id = -1;
+    if (p.y > 0 && a > 0 && a < 8) {
+        const double u = (a - floor(a) - .5) * r * M_PI / 8, step = box2(u, r - .90, .145, .125, .03);
+        if (step < 0 && (a < 4 || step > -.034)) id = 95;
+    }
+    const double ex = p.x + .49, fx = p.x - .49, y = p.y - .17, w = .036;
+    if (min(min(seg(ex, y, -.08, -.13, -.08, .13), seg(ex, y, -.08, .13, .08, .13)), min(seg(ex, y, -.08, 0, .05, 0), seg(ex, y, -.08, -.13, .08, -.13))) < w) id = 95;
+    if (min(min(seg(fx, y, -.07, -.13, -.07, .13), seg(fx, y, -.07, .13, .09, .13)), seg(fx, y, -.07, 0, .06, 0)) < w) id = 95;
+    add(h, max(moon(1.16), abs(p.z - .12) - .02), id);
+    // The needle, straight up, and its hub.
+    const double n = std::clamp(p.y / .70, 0.0, 1.0);
+    add(h, max(box2(p.x, p.y - .33, .075 - .045 * n, .38, .02), abs(p.z - .22) - .03) * .8, 96);
+    add(h, cyl(p.x, p.y + .02, p.z - .22, .17, .08, .04), 98);
+    return h;
+}
+Hit prototype(V q) {  // a closed Le Mans car, its lights on: the bubble, the wide wheel arches and the wing
+    Hit h{9, 0};
+    V p = ry(rx(q - V{-.04, .02, .0}, -13), 25);  // the nose is at +z
+    const double ax = abs(p.x);
+    // The body: a flat nose between two wheel arches, a deck behind.
+    double body = smax(box3(p - V{0, -.36, -.45}, {.98, .20, 1.45}, .14), p.y + .20 + .24 * std::clamp((p.z + .1) / 1.1, 0.0, 1.0), .08);
+    body = smin(body, ell(V{ax - .76, p.y + .32, p.z - .36}, {.31, .37, .72}), .07);
+    body = smin(body, ell(V{ax - .76, p.y + .26, p.z + 1.25}, {.30, .40, .62}), .10);
+    int id = 10;
+    if (p.z > .55 && p.y > -.40) {
+        // Behind each clear cover, two lamps.
+        const double lx = ax - .76, ly = p.y + .235;
+        if (box2(lx, ly, .215, .105, .09) < 0) id = min(len2(lx - .095, ly), len2(lx + .095, ly)) < .070 ? 95 : -1;
+    }
+    if (p.z > .3 && box2(ax - .25, p.z - .62, .10, .17, .05) < 0 && p.y > -.45) id = -1;  // the ducts on the nose
+    if (p.z > .8 && box2(p.x, p.y + .455, .40, .042, .03) < 0) id = -1;                      // the mouth
+    add(h, body * .8, id);
+    // The bubble: windscreen, side windows, and the one wiper.
+    const V c = p - V{0, -.10, -.50};
+    const double bubble = smax(ell(c, {.55, .56, .92}), -c.y - .15, .04);
+    int glass = 12;
+    if (c.y > .13 && c.y < .425) {
+        const double post = c.z - .36 + .9 * (c.y - .13);  // the post leans back
+        if (post > .06 && ax < .50) glass = abs(p.x - .02 - .55 * (c.y - .13)) < .018 && c.y < .36 ? 12 : -1;
+        if (post < -.05 && c.z > -.30) glass = -1;
+    }
+    add(h, bubble * .8, glass);
+    // The splitter, and the dark under the car.
+    add(h, box3(p - V{0, -.59, .84}, {1.04, .040, .30}, .03), 20);
+    for (int s = -1; s <= 1; s += 2) {
+        // Tires, in the arches' cut.
+        add(h, cyl(p.y + .44, p.z - .34, p.x - s * .80, .33, .19, .05), 24);
+        add(h, cyl(p.y + .40, p.z + 1.25, p.x - s * .80, .37, .20, .05), 26);
+        // Mirrors.
+        add(h, cap(p, {s * .46, .10, -.10}, {s * .66, .17, -.06}, .022), 30);
+        add(h, box3(p - V{s * .70, .18, -.06}, {.085, .055, .05}, .04), 30);
+        // The wing's ends and posts.
+        add(h, box3(p - V{s * .98, .40, -1.66}, {.050, .23, .29}, .04), 42);
+        add(h, box3(p - V{s * .40, .20, -1.66}, {.050, .30, .12}, .03), 44);
+    }
+    add(h, box3(rx(p - V{0, .50, -1.66}, 8), {.96, .055, .24}, .04), 40);
+    return h;
+}

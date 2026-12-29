@@ -545,6 +545,7 @@ pub fn panel(
                 }
                 rows.push(makers(save, disc, locked, p, &launcher));
                 rows.push(prizes(save, disc, locked, p, cx));
+                rows.push(black_cars(save, disc, locked, p, cx));
             }
             let changed = save.changed();
             rows.push(any(div()
@@ -722,7 +723,7 @@ fn license_row(
     )
 }
 
-/// The prize cars of the licenses, the missions and the events that the garage misses (sold), and a
+/// The prize cars of the licenses, the missions, the events and the completion that the garage misses (sold), and a
 /// button to have the game give them again.
 fn prizes(
     save: &Gt4Save,
@@ -758,10 +759,10 @@ fn prizes(
         t("Carros de prêmio", "Prize cars"),
         hint,
         t(
-            "Os carros das licenças, das missões e dos eventos. O jogo entrega cada um ao abrir o GT \
+            "Os carros das licenças, das missões, dos eventos e de 25, 50 e 100% do jogo. O jogo entrega cada um ao abrir o GT \
              Mode, um dia do jogo por carro. Um carro vendido não volta. O botão faz o jogo entregar de novo os carros \
              ganhos que não estão mais na garagem; os outros ficam como estão.",
-            "The cars of the licenses, the missions and the events. The game gives each one when GT Mode \
+            "The cars of the licenses, the missions, the events and 25, 50 and 100% of the game. The game gives each one when GT Mode \
              opens, one game day a car. A car sold does not come back. The button has the game give again the cars \
              earned that are no longer in the garage; the others stay as they are.",
         ),
@@ -775,6 +776,45 @@ fn prizes(
                     edit(this, cx, |save| save.receive_missing(&disc));
                 })),
         ),
+    )
+}
+
+/// The four black race cars of the used car lots, and a button that puts the missing ones in the garage.
+fn black_cars(
+    save: &Gt4Save,
+    disc: &Disc,
+    locked: bool,
+    p: &Palette,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let missing = save.missing_black(disc).len();
+    option_row(
+        p,
+        "gt4-black-cars",
+        t("Carros pretos", "Black cars"),
+        match missing {
+            0 => t("Os quatro estão na garagem", "All four are in the garage").to_string(),
+            n => tr!("{} fora da garagem", "{} not in the garage", n),
+        },
+        t(
+            "Mazda 787B, Nissan R92CP, Nissan R390 GT1 e Toyota GT-ONE, na pintura preta. O jogo só os vende nas lojas \
+             de usados, dos dias 694 a 700 e depois a cada 700 dias. O botão põe na garagem os que faltam, novos e sem \
+             custo; o dia do jogo não muda. A conquista deles fica com a etiqueta Editor.",
+            "Mazda 787B, Nissan R92CP, Nissan R390 GT1 and Toyota GT-ONE, painted black. The game only sells them in \
+             the used car lots, on days 694 to 700 and then every 700 days. The button puts the missing ones in the \
+             garage, new and for free; the game day does not change. Their achievement gets the Editor tag.",
+        ),
+        any(ui::button(
+            "gt4-black-cars",
+            t("Receber os que faltam", "Receive Missing"),
+        )
+        .disabled(missing == 0 || locked)
+        .on_click(cx.listener(|this, _, _, cx| {
+            let Some(Ok(disc)) = this.card.disc.clone() else {
+                return;
+            };
+            edit(this, cx, |save| save.receive_black(&disc));
+        }))),
     )
 }
 

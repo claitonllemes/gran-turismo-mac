@@ -16,7 +16,17 @@ struct Edit {
     std::uint32_t unit, was, now;
 };
 
-std::vector<Edit> parse_edits(std::string_view text); // a line that does not read is left out
-std::vector<Edit> load_edits(const std::string &path); // none for a missing file
+// A car that the editor put in the garage.
+struct Gift {
+    std::uint32_t career, car, paint; // the car's id, and the paint's number in the garage
+};
+
+struct Edits {
+    std::vector<Edit> results;
+    std::vector<Gift> cars;
+};
+
+Edits parse_edits(std::string_view text); // a line that does not read is left out
+Edits load_edits(const std::string &path); // none for a missing file
 
 }

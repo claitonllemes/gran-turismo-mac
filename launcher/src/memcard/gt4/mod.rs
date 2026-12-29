@@ -57,11 +57,15 @@ const LICENSE_PRESENTS: usize = 111;
 /// The mission sets' presents among them: a bit a set (#380). The Special Condition events have the bits between, which
 /// do not stop their cars.
 const MISSION_PRESENTS: usize = 164;
+/// The presents of 25, 50 and 100 % of the game among them, a bit each.
+const COMPLETION_PRESENTS: usize = 169;
 /// The garage's list: 1,000 places of 0x20, the car's code first (-1 a place never used), then a
 /// word whose bit 0 says the place holds a car (a car sold keeps its place, the bit cleared).
 const GARAGE_LIST: usize = 0xB8E0;
 const GARAGE_PLACES: usize = 1000;
 const GARAGE_PLACE: usize = 0x20;
+/// A garage place's car has no record of its own yet: the game makes it, as from the factory, when the player gets in.
+const NO_RECORD: u32 = 0x3FF;
 
 /// A new game's first day, 2005-04-02, as the program counts days (0x5797A8).
 pub const FIRST_DAY: u32 = 2_453_462;
@@ -208,6 +212,54 @@ pub const PRIZES: [Prize; 15] = [
     ),
 ];
 
+/// A car the game gives for a part of the game completed.
+pub struct CompletionPrize {
+    pub label: &'static str,
+    /// Its paint, by the garage's number: the Formula Gran Turismo of 100 % is the black one, and the one of the
+    /// Nürburgring 24h is another prize.
+    pub paint: u32,
+    /// Thousandths of the game, as Home counts them.
+    pub from: usize,
+}
+
+const fn completion(label: &'static str, paint: u32, from: usize) -> CompletionPrize {
+    CompletionPrize { label, paint, from }
+}
+
+/// The prizes of 25, 50 and 100 % of the game: Audi Nuvolari quattro, Jaguar XJR-9 and the black Formula Gran Turismo.
+/// There is none at 75 %.
+pub const COMPLETION_PRIZES: [CompletionPrize; 3] = [
+    completion("nuvolari_quattro_03", 0, 250),
+    completion("xjr9_race_88", 0, 500),
+    completion("formula_gran_turismo_04", 10, 1000),
+];
+
+/// A black race car of the used car lots: there on days 694 to 700, then every 700 days.
+pub struct BlackCar {
+    pub label: &'static str,
+    /// What the garage shows until the player gets in: PS x 100 and kg, as the game itself wrote them.
+    power: u32,
+    weight: u32,
+}
+
+const fn black(label: &'static str, power: u32, weight: u32) -> BlackCar {
+    BlackCar {
+        label,
+        power,
+        weight,
+    }
+}
+
+/// Mazda 787B, Nissan R92CP, Nissan R390 GT1 and Toyota GT-ONE. Black is a paint of the ordinary car.
+pub const BLACK_CARS: [BlackCar; 4] = [
+    black("_787b_91", 80298, 830),
+    black("r92cp_92", 95294, 900),
+    black("r390_race_98", 80047, 1000),
+    black("gt_one_race_exxon_99", 77586, 900),
+];
+/// Their black, by the garage's number.
+const BLACK: u32 = 1;
+
 fn license_of(prize: Prize, licenses: &[License]) -> Option<&License> {
     let category = disc::CATEGORIES[prize.license].0;
     licenses.iter().find(|license| license.category == category)
@@ -219,12 +271,14 @@ pub struct Missing<'a> {
     licenses: Vec<Prize>,
     /// Places in [`MISSION_SETS`].
     sets: Vec<usize>,
+    /// Places in [`COMPLETION_PRIZES`].
+    completion: Vec<usize>,
     events: Vec<&'a Event>,
 }
 
 impl Missing<'_> {
     pub fn len(&self) -> usize {
-        self.licenses.len() + self.sets.len() + self.events.len()
+        self.licenses.len() + self.sets.len() + self.completion.len() + self.events.len()
     }
 }
 
@@ -244,6 +298,13 @@ pub struct Gt4Save {
 
 fn get32(p: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(p[at..at + 4].try_into().unwrap())
+}
+
+/// The car in a garage place of a save's payload, its id and its paint; `None` for a place with none in use.
+fn car_at(payload: &[u8], place: usize) -> Option<(u32, u32)> {
+    let at = GARAGE_LIST + GARAGE_PLACE * place;
+    let (id, how) = (get32(payload, at), get32(payload, at + 8));
+    (id != u32::MAX && how & 1 != 0).then_some((id, how >> 2 & 0x7F))
 }
 
 fn put32(p: &mut [u8], at: usize, v: u32) {
@@ -613,6 +674,51 @@ impl Gt4Save {
         })
     }
 
+    /// Whether a place of the garage holds that car in that paint.
+    fn in_garage_painted(&self, id: u32, paint: u32) -> bool {
+        (0..GARAGE_PLACES).any(|i| car_at(&self.payload, i) == Some((id, paint)))
+    }
+
+    /// The black race cars that the garage does not hold, by their places in [`BLACK_CARS`].
+    pub fn missing_black(&self, disc: &Disc) -> Vec<usize> {
+        let missing = |id: Option<u32>| id.is_some_and(|id| !self.in_garage_painted(id, BLACK));
+        (0..BLACK_CARS.len())
+            .filter(|&car| missing(disc.black_cars[car]))
+            .collect()
+    }
+
+    /// Puts the missing black race cars in the garage, new, as the game leaves a prize car there. A full garage takes
+    /// no more.
+    pub fn receive_black(&mut self, disc: &Disc) {
+        for car in self.missing_black(disc) {
+            let free = |place: &usize| {
+                let at = GARAGE_LIST + GARAGE_PLACE * place;
+                self.payload[at..at + 8] == [0xFF; 8]
+            };
+            let (Some(id), Some(place)) = (disc.black_cars[car], (0..GARAGE_PLACES).find(free))
+            else {
+                return;
+            };
+            let BlackCar { power, weight, .. } = BLACK_CARS[car];
+            let day = self.days();
+            let at = GARAGE_LIST + GARAGE_PLACE * place;
+            let how = 1 | BLACK << 2 | power << 9;
+            for (i, v) in [id, 0, how, weight, day, 0, NO_RECORD, 0]
+                .into_iter()
+                .enumerate()
+            {
+                put32(&mut self.payload, at + 4 * i, v);
+            }
+        }
+    }
+
+    /// Whether so many thousandths of the game are completed, as Home counts them.
+    fn completed(&self, from: usize, disc: &Disc) -> bool {
+        let units = disc.completion();
+        let won = units.iter().filter(|&&unit| self.won(unit)).count();
+        !units.is_empty() && won * 1000 / units.len() >= from
+    }
+
     /// Marks the car of id `id` as sold, for the tests in the game.
     #[cfg(test)]
     pub fn sell(&mut self, id: u32) {
@@ -637,6 +743,15 @@ impl Gt4Save {
                         && sold(disc.mission_prizes[set])
                 })
                 .collect(),
+            completion: (0..COMPLETION_PRIZES.len())
+                .filter(|&i| {
+                    let CompletionPrize { from, paint, .. } = COMPLETION_PRIZES[i];
+                    self.present_given(COMPLETION_PRESENTS + i)
+                        && self.completed(from, disc)
+                        && disc.completion_prizes[i]
+                            .is_some_and(|id| !self.in_garage_painted(id, paint))
+                })
+                .collect(),
             events: disc
                 .events()
                 .filter(|e| self.event_won(e) && self.event_given(e) && sold(e.prize))
@@ -651,7 +766,12 @@ impl Gt4Save {
         let events = disc
             .events()
             .filter(|e| self.event_won(e) && !self.event_given(e));
-        self.waiting_prizes(&disc.licenses) + sets.count() + events.count()
+        let completion = (0..COMPLETION_PRIZES.len()).filter(|&i| {
+            disc.completion_prizes[i].is_some()
+                && !self.present_given(COMPLETION_PRESENTS + i)
+                && self.completed(COMPLETION_PRIZES[i].from, disc)
+        });
+        self.waiting_prizes(&disc.licenses) + sets.count() + events.count() + completion.count()
     }
 
     /// The license cars of [`Self::missing`].
@@ -675,8 +795,8 @@ impl Gt4Save {
             .count()
     }
 
-    /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens: clears the licenses' and
-    /// missions' bits, and makes a race of each event, or a championship's own record, a win the present page has yet to
+    /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens: clears the licenses',
+    /// missions' and completion's bits, and makes a race of each event, or a championship's own record, a win the present page has yet to
     /// look at. The best results stay.
     pub fn receive_missing(&mut self, disc: &Disc) {
         let missing = self.missing(disc);
@@ -685,6 +805,9 @@ impl Gt4Save {
         }
         for set in missing.sets {
             self.give_again(MISSION_PRESENTS + set);
+        }
+        for prize in missing.completion {
+            self.give_again(COMPLETION_PRESENTS + prize);
         }
         for event in missing.events {
             let at = RACE_UNITS + 4 * event.championship.unwrap_or(event.races[0]);
@@ -707,6 +830,10 @@ impl Gt4Save {
                 .filter(|(_, old, new)| old != new)
                 .collect(),
             days: (days != self.days()).then_some((days, self.days())),
+            cars: (0..GARAGE_PLACES)
+                .filter(|&i| car_at(&self.read_payload, i).is_none())
+                .filter_map(|i| car_at(&self.payload, i))
+                .collect(),
         }
     }
 
@@ -965,6 +1092,8 @@ mod tests {
             licenses: licenses.to_vec(),
             missions: (675..709).collect(),
             mission_prizes: [Some(20), Some(21), Some(22), Some(23), None],
+            completion_prizes: [Some(30), Some(31), Some(32)],
+            black_cars: [Some(40), Some(41), Some(42), Some(43)],
             special: Default::default(),
             halls: Default::default(),
             makers: Default::default(),
@@ -982,6 +1111,7 @@ mod tests {
             prize: Some(prize),
         };
         let mut disc = disc_of(&[]);
+        disc.completion_prizes = [None; 3];
         disc.special[0] = vec![
             event(&[521, 524], 30),
             event(&[527, 530], 31),
@@ -1026,6 +1156,77 @@ mod tests {
         save.payload[at..at + 8]
             .copy_from_slice(&(0x0000_0007_0000_0000u64 | id as u64).to_le_bytes());
         save.payload[at + 8] = if in_use { 0x0B } else { 0x0A };
+    }
+
+    #[test]
+    fn the_cars_of_the_completion_sold_come_again() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        // The missions alone are the whole game here: 34 of them, so 9 are 25 % and 17 are 50 %.
+        let disc = disc_of(&[]);
+        for unit in 675..683 {
+            save.win(unit, KIND_MISSION);
+        }
+        assert_eq!(save.waiting(&disc), 0);
+        for unit in 683..709 {
+            save.win(unit, KIND_MISSION);
+        }
+        let given = |save: &Gt4Save| [169, 170, 171].map(|bit| save.present_given(bit));
+        let sets = MISSION_SETS.len();
+        assert_eq!(save.waiting(&disc), sets + 3);
+        for bit in (MISSION_PRESENTS..MISSION_PRESENTS + sets).chain(169..172) {
+            save.payload[PRESENTS + bit / 8] |= 1 << (bit % 8);
+        }
+        // The Nuvolari kept, the Jaguar sold; the Formula Gran Turismo there is not the black one.
+        put_car(&mut save, 0, 30, true);
+        save.payload[GARAGE_LIST + 8] = 1;
+        put_car(&mut save, 1, 31, false);
+        put_car(&mut save, 2, 32, true);
+        assert_eq!(save.missing(&disc).completion, vec![1, 2]);
+        save.receive_missing(&disc);
+        assert_eq!(given(&save), [true, false, false]);
+        // The black one.
+        save.payload[GARAGE_LIST + GARAGE_PLACE * 2 + 8] = 1 | 10 << 2;
+        save.payload[PRESENTS + 171 / 8] |= 1 << (171 % 8);
+        assert!(save.missing(&disc).completion.is_empty());
+    }
+
+    #[test]
+    fn the_black_cars_go_to_the_garage() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let end = GARAGE_LIST + GARAGE_PLACE * GARAGE_PLACES;
+        save.payload[GARAGE_LIST..end].fill(0xFF);
+        save.read_payload = save.payload.clone();
+        let disc = disc_of(&[]);
+        // The ordinary 787B is another car; the R92CP is there, in black.
+        put_car(&mut save, 0, 40, true);
+        put_car(&mut save, 1, 41, true);
+        for (place, paint) in [(0, 0), (1, 1)] {
+            let at = GARAGE_LIST + GARAGE_PLACE * place + 8;
+            put32(&mut save.payload, at, 1 | paint << 2);
+        }
+        save.read_payload = save.payload.clone();
+        assert_eq!(save.missing_black(&disc), vec![0, 2, 3]);
+        save.receive_black(&disc);
+        assert!(save.missing_black(&disc).is_empty());
+        assert_eq!(save.changes().cars, vec![(40, 1), (42, 1), (43, 1)]);
+        // As the game leaves a prize car: in use, its paint, power and weight, the day, no record.
+        let at = GARAGE_LIST + GARAGE_PLACE * 2;
+        let words: Vec<u32> = (0..8).map(|i| get32(&save.payload, at + 4 * i)).collect();
+        assert_eq!(
+            words,
+            [40, 0, 1 | 1 << 2 | 80298 << 9, 830, 10, 0, 0x3FF, 0]
+        );
+        // A second time gives nothing.
+        let before = save.payload.clone();
+        save.receive_black(&disc);
+        assert!(save.payload == before);
+        // A full garage takes no more.
+        save.payload[GARAGE_LIST..end].fill(0);
+        let full = save.payload.clone();
+        save.receive_black(&disc);
+        assert!(save.payload == full);
     }
 
     #[test]
@@ -1112,7 +1313,7 @@ mod tests {
             Changes {
                 career: 0x5EED_1234,
                 results: vec![(5, 15, 11)],
-                days: None
+                ..Changes::default()
             }
         );
         let (dir, again) = reread(&dir, &save);
