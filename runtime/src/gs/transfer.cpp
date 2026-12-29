@@ -155,12 +155,14 @@ void forget(const DownloadTag &tag) {
 // An answer older than this is not used: the lights of a camera or a road the game has left made the ones in view go out for a frame or two. The wait it costs comes once, at
 // the first table after a stretch without any.
 constexpr std::uint64_t kMaxAnswerAge = 6;
+constexpr std::uint32_t kCutLights = 4;
 
 static std::uint32_t g_flare_lights = ~0u, g_flare_light[ps2::kMaxFlareLights];  // emulation thread (set_flare_lights)
 
 // Answers a read of `now` with an earlier table, when it can: a recent one, light by light, since one that leaves or comes into view moves every one after it to another
 // texel. A light the earlier table does not have is dark until the next one, a frame or two after it came into view. When most of them are new and most of the earlier ones are
-// gone the camera cut, and the read waits for the real pixels, which the cut hides. Without the lights (no hook), only a table of the same address answers: it changes with most cuts.
+// gone the camera cut, and the read waits for the real pixels, which the cut hides; not for fewer than kCutLights
+// new ones: on a dark stretch of road one lamp takes the place of the only other. Without the lights (no hook), only a table of the same address answers: it changes with most cuts.
 static bool answer(const CachedDownload &c, const DownloadTag &now, std::uint8_t *data) {
     const DownloadTag &old = c.tag;
     if (now.frame - old.frame > kMaxAnswerAge) return false;
@@ -183,7 +185,7 @@ static bool answer(const CachedDownload &c, const DownloadTag &now, std::uint8_t
         }
         unknown += from[i] == ~0u;
     }
-    if (unknown * 2 > now.lights && (now.lights - unknown) * 2 < old.lights) return false;
+    if (unknown >= kCutLights && unknown * 2 > now.lights && (now.lights - unknown) * 2 < old.lights) return false;
     std::memcpy(data, c.data.data(), bytes);
     for (std::uint32_t i = 0; i < now.lights; ++i) {
         if (from[i] == ~0u) std::memset(data + i * 4u, 0, 4);

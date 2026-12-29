@@ -270,8 +270,8 @@ Measuring traps:
   the CPU's and the GPU's work of every night frame one after the other; a copy still not done at the next download is
   skipped (`download_skip`). An answer at most `kMaxAnswerAge` frames old is given light by light, by the identity of each
   (`gt4/flares.cpp`, #409): a light that comes into view moves every one after it to another texel, and a wait for each was
-  a repeated picture. A new light is dark until the next table. Only a camera cut (most lights new, most earlier ones gone)
-  waits. Compare the lights with a headless run's `PS2_TRACE_DOWNLOADS=bytes`: only row 0's first `lights` texels mean
+  a repeated picture. A new light is dark until the next table. Only a camera cut (most lights new, at least
+  `kCutLights` of them, most earlier ones gone) and the first table after a stretch without any wait. Compare the lights with a headless run's `PS2_TRACE_DOWNLOADS=bytes`: only row 0's first `lights` texels mean
   anything; the window's are the exact ones a frame late.
 - The table itself (#409, `draw_flares.mm`): GT4 measures each lamp with eight small sprites, each reading what the one
   before wrote, some 13 encoders a lamp and up to 30 lamps. `fs_flare` computes all their texels from the depth buffer in one
