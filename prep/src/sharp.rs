@@ -26,6 +26,7 @@
 
 use crate::font::{Font, Glyph};
 use crate::gsmem::Atlas4;
+use crate::parallel;
 use crate::{Result, invalid};
 
 /// Output pixels per atlas texel.
@@ -220,53 +221,66 @@ pub(crate) fn shape_of(inside: Vec<bool>, columns: usize, rows: usize) -> Shape 
 pub(crate) fn distance_squared(inside: &[bool], columns: usize, rows: usize) -> Vec<f32> {
     const FAR: f64 = 1e10;
     let mut d: Vec<f64> = inside.iter().map(|&i| if i { 0.0 } else { FAR }).collect();
-    let mut line = Vec::new();
+    let (mut line, mut envelope) = (Vec::new(), Envelope::default());
     for x in 0..columns {
         line.clear();
         line.extend((0..rows).map(|y| d[y * columns + x]));
-        let out = transform_1d(&line);
+        let out = envelope.transform(&line);
         for y in 0..rows {
             d[y * columns + x] = out[y];
         }
     }
-    for y in 0..rows {
-        let out = transform_1d(&d[y * columns..(y + 1) * columns]);
-        d[y * columns..(y + 1) * columns].copy_from_slice(&out);
+    for row in d.chunks_exact_mut(columns) {
+        let out = envelope.transform(row);
+        row.copy_from_slice(out);
     }
     d.into_iter().map(|v| v as f32).collect()
 }
 
-/// The lower envelope of the parabolas (q - p)^2 + f[p].
-fn transform_1d(f: &[f64]) -> Vec<f64> {
-    let n = f.len();
-    let (mut v, mut z) = (vec![0usize; n], vec![0f64; n + 1]);
-    let mut k = 0;
-    z[0] = f64::NEG_INFINITY;
-    z[1] = f64::INFINITY;
-    let cross = |q: usize, p: usize| {
-        ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64))
-    };
-    for q in 1..n {
-        let mut s = cross(q, v[k]);
-        while s <= z[k] {
-            k -= 1;
-            s = cross(q, v[k]);
-        }
-        k += 1;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = f64::INFINITY;
-    }
-    let mut out = vec![0f64; n];
-    k = 0;
-    for (q, value) in out.iter_mut().enumerate() {
-        while z[k + 1] < q as f64 {
+/// The lower envelope of the parabolas (q - p)^2 + f[p], its buffers kept from line to line.
+#[derive(Default)]
+struct Envelope {
+    /// The parabolas of the envelope and where each one starts.
+    v: Vec<usize>,
+    z: Vec<f64>,
+    out: Vec<f64>,
+}
+
+impl Envelope {
+    fn transform(&mut self, f: &[f64]) -> &[f64] {
+        let n = f.len();
+        self.v.resize(n, 0);
+        self.z.resize(n + 1, 0.0);
+        self.out.resize(n, 0.0);
+        let (v, z, out) = (&mut self.v[..], &mut self.z[..], &mut self.out[..]);
+        v[0] = 0;
+        let mut k = 0;
+        z[0] = f64::NEG_INFINITY;
+        z[1] = f64::INFINITY;
+        let cross = |q: usize, p: usize| {
+            ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64))
+        };
+        for q in 1..n {
+            let mut s = cross(q, v[k]);
+            while s <= z[k] {
+                k -= 1;
+                s = cross(q, v[k]);
+            }
             k += 1;
+            v[k] = q;
+            z[k] = s;
+            z[k + 1] = f64::INFINITY;
         }
-        let p = v[k];
-        *value = (q as f64 - p as f64).powi(2) + f[p];
+        k = 0;
+        for (q, value) in out.iter_mut().enumerate() {
+            while z[k + 1] < q as f64 {
+                k += 1;
+            }
+            let p = v[k];
+            *value = (q as f64 - p as f64).powi(2) + f[p];
+        }
+        out
     }
-    out
 }
 
 /// Texels between the end of the rim and the box edge: the filter at the box edge reads
@@ -517,6 +531,27 @@ pub(crate) fn draw(
     }
 }
 
+/// How many cells of the shapes lie within each squared distance, 0 to `most`: the distances are
+/// whole numbers (cells of the grid), so one pass answers for every limit, rounded down.
+fn cells_within<'a>(shapes: impl Iterator<Item = &'a Shape>, most: usize) -> Vec<f64> {
+    let mut count = vec![0u64; most + 1];
+    for shape in shapes {
+        for &d in &shape.distance {
+            if let Some(cells) = count.get_mut(d as usize) {
+                *cells += 1;
+            }
+        }
+    }
+    let mut sum = 0;
+    count
+        .into_iter()
+        .map(|cells| {
+            sum += cells;
+            sum as f64
+        })
+        .collect()
+}
+
 /// The rim growth (texels) whose rebuilt rim area over the glyphs matches the
 /// original rim texels.
 pub(crate) fn rim_growth(shapes: &[(&Glyph, Shape)], atlas: &Atlas4, levels: &Levels) -> f32 {
@@ -530,14 +565,12 @@ pub(crate) fn rim_growth(shapes: &[(&Glyph, Shape)], atlas: &Atlas4, levels: &Le
         }
     }
     let target = target as f64 * (GRID * GRID) as f64;
-    let area = |growth: f32| -> f64 {
-        let limit = (growth * GRID as f32).powi(2);
-        shapes
-            .iter()
-            .map(|(_, s)| s.distance.iter().filter(|&&d| d <= limit).count() as f64)
-            .sum()
-    };
     let (mut low, mut high) = (0.0f32, 3.0f32);
+    let within = cells_within(
+        shapes.iter().map(|(_, s)| s),
+        (high * GRID as f32).powi(2) as usize,
+    );
+    let area = |growth: f32| within[(growth * GRID as f32).powi(2) as usize];
     for _ in 0..24 {
         let mid = (low + high) / 2.0;
         if area(mid) < target {
@@ -562,10 +595,7 @@ pub fn rebuild_font(
         .collect();
     let growth = rim_growth(&shapes, atlas, &levels);
     let common = common_scale(&shapes, growth);
-    let glyphs = shapes
-        .iter()
-        .map(|(g, s)| (g.code, finish(s, g, growth, common)))
-        .collect();
+    let glyphs = parallel::map(&shapes, |(g, s)| (g.code, finish(s, g, growth, common)));
     Ok((glyphs, growth))
 }
 
@@ -838,6 +868,19 @@ type Source<'a> = (
     Option<(f32, f32)>,
 );
 
+/// What fitting one glyph gives.
+struct Fitted {
+    shape: Shape,
+    /// The score of the code's own character at the font's scale, when it was tried.
+    own_score: Option<f32>,
+    /// Drawn from an outline: its score and the character it was drawn as.
+    drawn: Option<(f32, String)>,
+    /// What it was drawn from, when fitted to its own ink box ([`OutlineFit::free`]).
+    source: Option<String>,
+    /// Left to method A.
+    fallback: bool,
+}
+
 /// Method B: every drawn glyph of the font from an outline font, sized to the
 /// original's `H` and fitted by score, each centred across on the original
 /// glyph and set on the font's shared baseline, then grown to the original's
@@ -1014,10 +1057,9 @@ fn outline_fit(
             .sum::<f32>()
             / ascii.len().max(1) as f32
     };
-    let best = |values: Vec<f32>, score: &dyn Fn(f32) -> f32| -> f32 {
-        values
+    let best = |values: Vec<f32>, score: &(dyn Fn(f32) -> f32 + Sync)| -> f32 {
+        parallel::map(&values, |&v| (v, score(v)))
             .into_iter()
-            .map(|v| (v, score(v)))
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap()
             .0
@@ -1046,136 +1088,164 @@ fn outline_fit(
         };
         return Ok((Vec::new(), 0.0, fit));
     }
-    let (mut fallback, mut total, mut drawn, mut scores) = (Vec::new(), 0.0, 0, Vec::new());
-    let (mut free, mut characters) = (Vec::new(), Vec::new());
-    let mut shapes: Vec<(&Glyph, Shape, bool)> = glyphs
-        .iter()
-        .map(|(g, outline, cov, centre)| {
-            let own_char = code_char(g.code).map(String::from);
-            // The character the followed set drew this glyph as, if it drew it from an outline.
-            let followed = follow.and_then(|f| f.characters.get(&g.code));
-            let at_scale = followed.is_none_or(|c| Some(c) == own_char.as_ref());
-            if let (Some(outline), Some(centre), true) = (outline, centre, at_scale) {
-                let place = Place {
-                    anchor: (outline.centroid().0, 0.0),
-                    at: (centre.0, dy - g.top as f32),
-                    scale,
-                    stretch,
+    // Each glyph on its own, on every core; what the font adds up comes after, in the glyphs' order.
+    let fitted: Vec<Fitted> = parallel::map(&glyphs, |(g, outline, cov, centre)| {
+        let mut own_score = None;
+        let own_char = code_char(g.code).map(String::from);
+        // The character the followed set drew this glyph as, if it drew it from an outline.
+        let followed = follow.and_then(|f| f.characters.get(&g.code));
+        let at_scale = followed.is_none_or(|c| Some(c) == own_char.as_ref());
+        if let (Some(outline), Some(centre), true) = (outline, centre, at_scale) {
+            let place = Place {
+                anchor: (outline.centroid().0, 0.0),
+                at: (centre.0, dy - g.top as f32),
+                scale,
+                stretch,
+            };
+            let (inside, columns, rows, score) = outline_shape(outline, g, cov, place, GRID);
+            own_score = Some(score);
+            if score >= MIN_OUTLINE_SCORE && stays_in_ink(&inside, columns, cov, g) {
+                return Fitted {
+                    shape: shape_of(inside, columns, rows),
+                    own_score,
+                    drawn: Some((score, own_char.unwrap_or_default())),
+                    source: None,
+                    fallback: false,
                 };
-                let (inside, columns, rows, score) = outline_shape(outline, g, cov, place, GRID);
-                scores.push((g.code, score));
-                if score >= MIN_OUTLINE_SCORE && stays_in_ink(&inside, columns, cov, g) {
-                    total += score;
-                    drawn += 1;
-                    characters.push((g.code, own_char.clone().unwrap_or_default()));
-                    return (*g, shape_of(inside, columns, rows), true);
-                }
             }
-            // 0x7F is no character: GT4 draws the lap timer's dash with it (`-'--.---`), and the nearest
-            // outline, the `~` of the code before it, would draw a wave. A bar needs no outline: ours,
-            // drawn over the original's ink box with rounded ends.
-            if g.code == 0x7f {
-                if let Some(bar) = bar_shape(g, cov) {
-                    return (*g, bar, false);
-                }
-                fallback.push(g.code);
-                return (*g, shape(atlas, &levels, g, Filter::CatmullRom), false);
-            }
-            // Following another set: that set's character fitted to the glyph's ink box, from the
-            // outline font whatever its score (the character is known, the shapes are meant to
-            // differ), from the reserve faces only when the outline font lacks it. Picked by score
-            // instead, a face whose shapes differ more from GT4's (Outfit, upright against the
-            // HUD's italics) takes a neighbouring code's letter that overlaps better (an H as an I).
-            if let Some(c) = followed {
-                let pick = |range: std::ops::Range<usize>| {
-                    range
-                        .filter(|&i| labels[i] == *c)
-                        .filter_map(|i| {
-                            search(&candidates[i..i + 1], g, cov).map(|(_, p, s)| (i, p, s))
-                        })
-                        .max_by(|a, b| a.2.total_cmp(&b.2))
-                };
-                if let Some((i, place, score)) =
-                    pick(0..reserve_from).or_else(|| pick(reserve_from..candidates.len()))
-                {
-                    let (inside, columns, rows, _) =
-                        outline_shape(&candidates[i], g, cov, place, GRID);
-                    free.push((g.code, sources[i].clone()));
-                    characters.push((g.code, c.clone()));
-                    total += score;
-                    drawn += 1;
-                    return (*g, shape_of(inside, columns, rows), true);
-                }
-                fallback.push(g.code);
-                return (*g, shape(atlas, &levels, g, Filter::CatmullRom), false);
-            }
-            // Not the character the code suggests, or drawn at another size or height (signs,
-            // fractions): whichever outline fits the glyph's own ink box best.
-            // The code's own character first, with a lower bar: a different drawing of the
-            // same character beats the bitmap rebuild. GT4's table is not Windows-1252 /
-            // Latin-1 throughout: it leaves some signs out (no `¦`, so its 0xA6 is `§`) and
-            // moves others (its 0x88 is `‡`, 0x87 in Windows-1252), so the neighbouring codes'
-            // characters are tried too.
-            // Never a letter drawn as another letter: it would read wrong. (A sign in place of
-            // a letter is a code whose character is not the one the guess says.)
-            let letter = |text: &str| text.chars().all(char::is_alphabetic);
-            let code_letter = code_char(g.code).is_some_and(char::is_alphabetic);
-            // Nor a digit as a sign (the meters' 1 once came out as a bracket), nor as another
-            // digit (FC_48's italic 1 came out as a 7): GT4 keeps the digits at their codes.
-            let code_digit = g.code < 0x80 && (g.code as u8).is_ascii_digit();
-            // Nor an ASCII letter as a sign (FC_48's L came out as `‘`): GT4's tables move signs
-            // and accented letters, not A to Z (a meter font that moves its letters moves them
-            // to a neighbouring code, which `own` takes).
-            let code_ascii_letter = g.code < 0x80 && (g.code as u8).is_ascii_alphabetic();
-            // The outline font and the extra ones first; the reserve faces only when none of
-            // theirs fits (the Outfit set keeps its own letters over a closer Helvetica Neue).
-            let pick = |range: std::ops::Range<usize>| -> Option<(usize, Place, f32)> {
-                // A digit is its own code's, never a neighbour's.
-                let codes = if code_digit {
-                    vec![g.code]
-                } else {
-                    vec![g.code - 1, g.code, g.code + 1]
-                };
-                let own = codes
-                    .into_iter()
-                    .filter_map(code_char)
-                    .flat_map(|c| {
-                        let (c, labels) = (c.to_string(), &labels);
-                        range.clone().filter(move |&i| labels[i] == c)
-                    })
+        }
+        // 0x7F is no character: GT4 draws the lap timer's dash with it (`-'--.---`), and the nearest
+        // outline, the `~` of the code before it, would draw a wave. A bar needs no outline: ours,
+        // drawn over the original's ink box with rounded ends.
+        let method_a = || Fitted {
+            shape: shape(atlas, &levels, g, Filter::CatmullRom),
+            own_score,
+            drawn: None,
+            source: None,
+            fallback: true,
+        };
+        if g.code == 0x7f {
+            return match bar_shape(g, cov) {
+                Some(bar) => Fitted {
+                    shape: bar,
+                    own_score,
+                    drawn: None,
+                    source: None,
+                    fallback: false,
+                },
+                None => method_a(),
+            };
+        }
+        // Following another set: that set's character fitted to the glyph's ink box, from the
+        // outline font whatever its score (the character is known, the shapes are meant to
+        // differ), from the reserve faces only when the outline font lacks it. Picked by score
+        // instead, a face whose shapes differ more from GT4's (Outfit, upright against the
+        // HUD's italics) takes a neighbouring code's letter that overlaps better (an H as an I).
+        if let Some(c) = followed {
+            let pick = |range: std::ops::Range<usize>| {
+                range
+                    .filter(|&i| labels[i] == *c)
                     .filter_map(|i| {
                         search(&candidates[i..i + 1], g, cov).map(|(_, p, s)| (i, p, s))
                     })
                     .max_by(|a, b| a.2.total_cmp(&b.2))
-                    .filter(|(.., score)| *score >= MIN_OWN_SCORE);
-                let any = search(&candidates[range.clone()], g, cov)
-                    .map(|(i, p, s)| (i + range.start, p, s))
-                    .filter(|(i, _, score)| {
-                        !(code_letter && letter(&labels[*i]))
-                            && !(code_digit && Some(&labels[*i]) != own_char.as_ref())
-                            && !(code_ascii_letter && !letter(&labels[*i]))
-                            && *score >= MIN_FREE_SCORE
-                    });
-                // The code's character unless another one fits clearly better (a dot is not `„`).
-                match (own, any) {
-                    (Some(own), Some(any)) if any.2 > own.2 + OWN_MARGIN => Some(any),
-                    (Some(own), _) => Some(own),
-                    (None, any) => any,
-                }
             };
-            let best = pick(0..reserve_from).or_else(|| pick(reserve_from..candidates.len()));
-            if let Some((i, place, score)) = best {
+            if let Some((i, place, score)) =
+                pick(0..reserve_from).or_else(|| pick(reserve_from..candidates.len()))
+            {
                 let (inside, columns, rows, _) = outline_shape(&candidates[i], g, cov, place, GRID);
-                free.push((g.code, sources[i].clone()));
-                characters.push((g.code, labels[i].clone()));
-                total += score;
-                drawn += 1;
-                return (*g, shape_of(inside, columns, rows), true);
+                return Fitted {
+                    shape: shape_of(inside, columns, rows),
+                    own_score,
+                    drawn: Some((score, c.clone())),
+                    source: Some(sources[i].clone()),
+                    fallback: false,
+                };
             }
+            return method_a();
+        }
+        // Not the character the code suggests, or drawn at another size or height (signs,
+        // fractions): whichever outline fits the glyph's own ink box best.
+        // The code's own character first, with a lower bar: a different drawing of the
+        // same character beats the bitmap rebuild. GT4's table is not Windows-1252 /
+        // Latin-1 throughout: it leaves some signs out (no `¦`, so its 0xA6 is `§`) and
+        // moves others (its 0x88 is `‡`, 0x87 in Windows-1252), so the neighbouring codes'
+        // characters are tried too.
+        // Never a letter drawn as another letter: it would read wrong. (A sign in place of
+        // a letter is a code whose character is not the one the guess says.)
+        let letter = |text: &str| text.chars().all(char::is_alphabetic);
+        let code_letter = code_char(g.code).is_some_and(char::is_alphabetic);
+        // Nor a digit as a sign (the meters' 1 once came out as a bracket), nor as another
+        // digit (FC_48's italic 1 came out as a 7): GT4 keeps the digits at their codes.
+        let code_digit = g.code < 0x80 && (g.code as u8).is_ascii_digit();
+        // Nor an ASCII letter as a sign (FC_48's L came out as `‘`): GT4's tables move signs
+        // and accented letters, not A to Z (a meter font that moves its letters moves them
+        // to a neighbouring code, which `own` takes).
+        let code_ascii_letter = g.code < 0x80 && (g.code as u8).is_ascii_alphabetic();
+        // The outline font and the extra ones first; the reserve faces only when none of
+        // theirs fits (the Outfit set keeps its own letters over a closer Helvetica Neue).
+        let pick = |range: std::ops::Range<usize>| -> Option<(usize, Place, f32)> {
+            // A digit is its own code's, never a neighbour's.
+            let codes = if code_digit {
+                vec![g.code]
+            } else {
+                vec![g.code - 1, g.code, g.code + 1]
+            };
+            let own = codes
+                .into_iter()
+                .filter_map(code_char)
+                .flat_map(|c| {
+                    let (c, labels) = (c.to_string(), &labels);
+                    range.clone().filter(move |&i| labels[i] == c)
+                })
+                .filter_map(|i| search(&candidates[i..i + 1], g, cov).map(|(_, p, s)| (i, p, s)))
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .filter(|(.., score)| *score >= MIN_OWN_SCORE);
+            let any = search(&candidates[range.clone()], g, cov)
+                .map(|(i, p, s)| (i + range.start, p, s))
+                .filter(|(i, _, score)| {
+                    !(code_letter && letter(&labels[*i]))
+                        && !(code_digit && Some(&labels[*i]) != own_char.as_ref())
+                        && !(code_ascii_letter && !letter(&labels[*i]))
+                        && *score >= MIN_FREE_SCORE
+                });
+            // The code's character unless another one fits clearly better (a dot is not `„`).
+            match (own, any) {
+                (Some(own), Some(any)) if any.2 > own.2 + OWN_MARGIN => Some(any),
+                (Some(own), _) => Some(own),
+                (None, any) => any,
+            }
+        };
+        let best = pick(0..reserve_from).or_else(|| pick(reserve_from..candidates.len()));
+        if let Some((i, place, score)) = best {
+            let (inside, columns, rows, _) = outline_shape(&candidates[i], g, cov, place, GRID);
+            return Fitted {
+                shape: shape_of(inside, columns, rows),
+                own_score,
+                drawn: Some((score, labels[i].clone())),
+                source: Some(sources[i].clone()),
+                fallback: false,
+            };
+        }
+        method_a()
+    });
+    let (mut fallback, mut total, mut drawn, mut scores) = (Vec::new(), 0.0, 0, Vec::new());
+    let (mut free, mut characters) = (Vec::new(), Vec::new());
+    let mut shapes: Vec<(&Glyph, Shape, bool)> = Vec::with_capacity(fitted.len());
+    for ((g, ..), fit) in glyphs.iter().zip(fitted) {
+        scores.extend(fit.own_score.map(|score| (g.code, score)));
+        free.extend(fit.source.map(|source| (g.code, source)));
+        if fit.fallback {
             fallback.push(g.code);
-            (*g, shape(atlas, &levels, g, Filter::CatmullRom), false)
-        })
-        .collect();
+        }
+        let outlined = fit.drawn.is_some();
+        if let Some((score, character)) = fit.drawn {
+            total += score;
+            drawn += 1;
+            characters.push((g.code, character));
+        }
+        shapes.push((*g, fit.shape, outlined));
+    }
     // The outline font's weight to the original's: its glyphs grown (or kept) so their area
     // matches the original coverage of the same glyphs.
     let target: f64 = shapes
@@ -1187,13 +1257,14 @@ fn outline_fit(
         * (GRID * GRID) as f64;
     // Growth is in whole steps of the sample grid (squared distances are integers), so take the
     // step whose area is nearest; up to half a texel.
-    let area = |limit: f32| -> f64 {
+    let within = cells_within(
         shapes
             .iter()
             .filter(|(.., outlined)| *outlined)
-            .map(|(_, s, _)| s.distance.iter().filter(|&&d| d <= limit).count() as f64)
-            .sum()
-    };
+            .map(|(_, s, _)| s),
+        GRID * GRID / 4,
+    );
+    let area = |limit: f32| within[limit as usize];
     let limit = (0..=(GRID * GRID / 4) as u32)
         .map(|d| d as f32)
         .min_by(|a, b| {
@@ -1205,19 +1276,23 @@ fn outline_fit(
     let bold = limit.sqrt() / GRID as f32;
     let weight = (area(0.0) / target.max(1e-9)) as f32;
     if limit > 0.0 {
-        for (_, s, _) in shapes.iter_mut().filter(|(.., outlined)| *outlined) {
-            let rows = s.inside.len() / s.columns;
-            let inside = s.distance.iter().map(|&d| d <= limit).collect();
-            *s = shape_of(inside, s.columns, rows);
+        let grown = parallel::map(&shapes, |(_, s, outlined)| {
+            outlined.then(|| {
+                let rows = s.inside.len() / s.columns;
+                let inside = s.distance.iter().map(|&d| d <= limit).collect();
+                shape_of(inside, s.columns, rows)
+            })
+        });
+        for ((_, s, _), grown) in shapes.iter_mut().zip(grown) {
+            if let Some(grown) = grown {
+                *s = grown;
+            }
         }
     }
     let shapes: Vec<(&Glyph, Shape)> = shapes.into_iter().map(|(g, s, _)| (g, s)).collect();
     let growth = rim_growth(&shapes, atlas, &levels);
     let common = common_scale(&shapes, growth);
-    let rebuilt = shapes
-        .iter()
-        .map(|(g, s)| (g.code, finish(s, g, growth, common)))
-        .collect();
+    let rebuilt = parallel::map(&shapes, |(g, s)| (g.code, finish(s, g, growth, common)));
     let fit = OutlineFit {
         scale,
         stretch,

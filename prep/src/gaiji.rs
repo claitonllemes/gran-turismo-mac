@@ -593,16 +593,13 @@ pub fn rebuild_icons(
         }
     }
     let growth = sharp::rim_growth(&shapes, atlas, &levels);
-    let rebuilt = shapes
-        .iter()
-        .zip(&fills)
-        .map(|((g, s), level)| {
-            (
-                g.code,
-                sharp::draw(&s.inside, level.as_deref(), s.columns, g, growth),
-            )
-        })
-        .collect();
+    let drawn: Vec<_> = shapes.iter().zip(&fills).collect();
+    let rebuilt = crate::parallel::map(&drawn, |((g, s), level)| {
+        (
+            g.code,
+            sharp::draw(&s.inside, level.as_deref(), s.columns, g, growth),
+        )
+    });
     let fit = OutlineFit {
         scale: 1.0,
         stretch: 1.0,

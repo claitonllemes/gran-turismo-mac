@@ -19,6 +19,7 @@ pub mod manifest;
 pub mod map;
 pub mod microcode;
 pub mod outline;
+pub mod parallel;
 pub mod pattern;
 pub mod pipeline;
 pub mod png;

@@ -14,6 +14,8 @@ The engine comes from a **kit**: `eerecomp`, `vurecomp`, `ninja`, the static lib
 
 The exploration presses start and then X every 300 frames. With a memory card that has a GT4 save, this script reaches a race at the Nürburgring. `prep` looks for the save in `--memcard`, then in `~/Library/Application Support/GT4/memcard.ps2`, and then in the `save.ps2` it generated earlier. With none, the first round starts from an empty card, formats it, types the name and writes the save, and keeps that card as `save.ps2` for the following rounds and preparations. `prep` only uses copies and never changes your `memcard.ps2`.
 
+The VU1 programs of the microcode image are translated and compiled before the first round (#402), so the game does not interpret them; `vu1/` only gets a program that is not in the image.
+
 A new preparation skips the exploration when the last finished one explored the same thing and found no new function (#401): same disc, `entries.txt`, translated C++ and button script (`explored=` in `prep.stamp`). A change only in the runtime or the runner is therefore not tried by a reinstall; `prep.stamp` deleted, the exploration runs again.
 
 The exploration does not go through every track and car. When playing through the launcher, `gt4-run` records what was missing: EE functions in `misses.txt` (`--misses`) and VU1 microprograms in `vu1/` (`PS2_VU_RECORD`), one file per new microprogram (about 0.1 ms, once each). The Home screen shows how many were recorded since the preparation and the **Prepare quickly** button, which is `prep gt4 --quick`: it skips the exploration, adds the functions to `entries.txt`, translates again, runs `vurecomp` and rebuilds only what changed. The full preparation also adds `misses.txt`.

@@ -403,6 +403,9 @@ impl Pipeline<'_> {
                 "skipped: nothing changed since the last one, which found no new functions",
             ));
         } else {
+            // Before the first round, so it does not interpret the VU1 (#402). The microcode image has
+            // every program the game uploads; what a round still records is added in the next step.
+            self.translate_vu()?;
             explored = if self.explore(&serial)? {
                 Some(self.exploration_key(&serial)?)
             } else {
@@ -412,30 +415,12 @@ impl Pipeline<'_> {
 
         self.step(Step::Vu)?;
         let recorded = count_programs(&self.layout.vu1());
-        let microcode = crate::microcode::image(&fs::read(self.layout.elf())?);
-        match &microcode {
-            Some(image) => write_if_changed(&self.layout.microcode(), image)?,
-            None => {
-                let _ = fs::remove_file(self.layout.microcode());
-                self.warn(crate::i18n::t(
-                    "microcódigo do VU1 não encontrado no core.elf: só os programas gravados serão compilados",
-                    "VU1 microcode not found in core.elf: only the recorded programs are compiled",
-                ));
-            }
-        }
-        if recorded > 0 || microcode.is_some() {
-            let mut vurecomp = Command::new(self.kit.vurecomp());
-            vurecomp.arg(self.layout.vu1()).arg(self.layout.generated());
-            if microcode.is_some() {
-                vurecomp.arg("--image").arg(self.layout.microcode());
-            }
-            let out = self.out.tool("vurecomp", &mut vurecomp)?;
-            self.info(last_line(&out));
-        } else {
-            self.info(crate::i18n::t(
+        match self.translate_vu()? {
+            Some(line) => self.info(line),
+            None => self.info(crate::i18n::t(
                 "nenhum gravado: o gt4-run interpreta os microprogramas",
                 "none recorded: gt4-run interprets the microprograms",
-            ));
+            )),
         }
 
         self.step(Step::Build)?;
@@ -650,6 +635,32 @@ impl Pipeline<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// Translates the VU1 microprograms: the disc's whole microcode and the recorded ones. Returns
+    /// what `vurecomp` says it did, `None` with nothing to translate.
+    fn translate_vu(&mut self) -> Result<Option<String>> {
+        let microcode = crate::microcode::image(&fs::read(self.layout.elf())?);
+        match &microcode {
+            Some(image) => write_if_changed(&self.layout.microcode(), image)?,
+            None => {
+                let _ = fs::remove_file(self.layout.microcode());
+                self.warn(crate::i18n::t(
+                    "microcódigo do VU1 não encontrado no core.elf: só os programas gravados serão compilados",
+                    "VU1 microcode not found in core.elf: only the recorded programs are compiled",
+                ));
+            }
+        }
+        if microcode.is_none() && count_programs(&self.layout.vu1()) == 0 {
+            return Ok(None);
+        }
+        let mut vurecomp = Command::new(self.kit.vurecomp());
+        vurecomp.arg(self.layout.vu1()).arg(self.layout.generated());
+        if microcode.is_some() {
+            vurecomp.arg("--image").arg(self.layout.microcode());
+        }
+        let out = self.out.tool("vurecomp", &mut vurecomp)?;
+        Ok(Some(last_line(&out)))
     }
 
     /// The button script of an exploration round.

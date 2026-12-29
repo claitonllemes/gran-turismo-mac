@@ -532,16 +532,18 @@ fn generate_font(
         ink += glyph.plain.iter().map(|&f| f as f64).sum::<f64>() / (SCALE * SCALE) as f64;
     }
     let file_name = |variant: usize| format!("{}{name}.{variant}.png", set.prefix());
-    let mut files = Vec::new();
-    for variant in 0..atlas.cluts.len() {
+    let variants: Vec<usize> = (0..atlas.cluts.len()).collect();
+    let files = crate::parallel::map(&variants, |&variant| -> Result<String> {
         let rgba = sharp::atlas_rgba(font, &atlas, &rebuilt, &levels, variant);
         let (width, height) = (atlas.width as usize * SCALE, atlas.rows as usize * SCALE);
         std::fs::write(
             out.join(file_name(variant)),
             crate::png::rgba(width, height, &rgba),
         )?;
-        files.push(file_name(variant));
-    }
+        Ok(file_name(variant))
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>>>()?;
     let entries = manifest::atlas_entries(&font.texture.textures, &atlas, SCALE as u32, file_name);
     let report = Report {
         name,
