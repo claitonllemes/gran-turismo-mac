@@ -31,6 +31,7 @@ const std::map<std::string, Look> LOOKS = {
     {"timeline", {glass, 1.90, .34, -.02, -.08, {-.62, .55, .60}, 0, .72}},
     {"raw-power", {turbo, 1.42, .33, .16, -.04, {-.50, .60, .62}, 0, .72, .4}},
     {"first-keys", {key, 1.20, .42, .12, .16, {-.45, .55, .75}, 0, .80}},
+    {"collector", {keyring, 1.57, .33, 0.07, 0.19, {-.45, .55, .70}, 0, 0, .2}},
     // Silver
     {"silver-license", {keyseal, 1.46, .30, .08, .17, {-.45, .50, .74}, 0, 0, .3}},
     {"mission-underway", {compass, 1.76, .33, 0, .10, {-.45, .50, .75}, 0, 0, .3}},
@@ -53,6 +54,7 @@ const std::map<std::string, Look> LOOKS = {
     {"last-to-first", {tortoise, 1.60, .30, .02, -.02, {-.40, .60, .70}, 0, 0, .3}},
     {"blink-of-an-eye", {startlights, 1.76, .30, 0, -.06, {-.42, .52, .74}, 0, 0, .3}},
     {"getting-serious", {glove, 1.46, .30, 0, -.12, {-.45, .50, .74}, 0, 0, .3}},
+    {"out-of-space", {parkmeter, 1.50, .33, -0.06, -0.15, {-.45, .50, .74}, 0, 0, .3}},
     // Gold
     {"gold-license", {helmet, 1.38, .15, .02, .0, {-.24, .46, .85}, 0, 0, .3}},
     {"king-of-formula", {crowned, 1.82, .28, 0, .0, {-.34, .50, .80}, 0, .72, .3}},
@@ -67,5 +69,6 @@ const std::map<std::string, Look> LOOKS = {
     {"legendary", {trophy, 1.76, .18, 0, .0, {-.32, .50, .80}, 0, 0, .3}},
     {"mission-accomplished", {summit, 1.70, .20, .20, .16, {-.40, .50, .76}, 0, 0, .3}},
     {"around-the-world", {suitcase, 1.56, .15, .04, -.10, {-.20, .60, .78}, 0, .72, .2}},
+    {"private-dealership", {collection, 1.84, .24, -0.02, -0.25, {-.40, .62, .66}, 0, .72, .2}},
 };
 // clang-format on

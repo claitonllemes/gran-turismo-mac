@@ -420,3 +420,31 @@ Hit turbo(V q) {
     }
     return h;
 }
+Hit keyring(V q) {  // a ring full of keys, one for each kind of car
+    Hit h{9, 0};
+    V p = ry(rx(q - V{0, .80, 0}, 4), 8);  // from the middle of the ring
+    const double R = .52, turn = 48 * M_PI / 180;  // the ring stands across the keys and goes through their holes
+    static const double KEY[][3] = {{36, 34, 1.06}, {12, 12, 1.20}, {-12, -11, 1.14}, {-36, -33, 1.02}};  // place on the ring, lean, length
+    for (int i = 0; i < 4; i++) {
+        const double a = KEY[i][0] * M_PI / 180;
+        const V at{R * sin(a) * cos(turn), -R * cos(a), R * sin(a) * sin(turn)};
+        V k = rz(p - at, -KEY[i][1]);  // from the middle of its hole
+        const double z = abs(k.z), y = k.y + .15, L = KEY[i][2];
+        // Heads of three makes: round, square and six-sided.
+        const double six = max(abs(k.x) * .866 + abs(y) * .5, abs(y)) - .335;
+        const double head = i % 3 == 0 ? len2(k.x, y) - .355 : i % 3 == 1 ? box2(k.x, y, .325, .325, .11) : six;
+        const double hole = len2(k.x, k.y) - .145;
+        int id = 20 + 6 * i;
+        double d = max(smax(head, z - .075, .04), -hole);
+        if (abs(head + .085) < .015 && y < -.02) id = -1;
+        // The blade: a groove along it and teeth at one side.
+        const double s = -y - .30, w = std::fmod(s * 4.2 + 3 + i * .4, 1.0), tooth = .085 * (abs(w - .5) * 2);
+        const double blade = max(max(k.x - .150 + (s > .14 && s < L - .16 ? tooth : 0), -k.x - .150), max(-s - .05, s - L + .35 + .8 * abs(k.x)));
+        if (s > .08 && s < L - .50 && abs(k.x + .060) < .020) id = -1;
+        d = min(d, max(blade, z - .060) * .6);
+        add(h, d * .9, id);
+    }
+    const V r = ry(p, 48);
+    add(h, len2(len2(r.x, r.y) - R, r.z) - .058, 60);
+    return h;
+}

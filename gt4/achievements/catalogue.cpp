@@ -62,6 +62,7 @@ constexpr std::pair<Text, Kind> kKinds[] = {
     {"course-tests-one-car", Kind::CourseTestsOneCar},
     {"car-decades", Kind::CarDecades},
     {"cars-owned", Kind::CarsOwned},
+    {"car-models", Kind::CarModels},
     {"used-car-bought", Kind::UsedCarBought},
     {"win", Kind::Win},
     {"top-speed", Kind::TopSpeed},

@@ -217,6 +217,7 @@ pub const KINDS: &[Kind] = &[
             may("paint", Value::Number),
         ],
     ),
+    count("car-models", &[]),
     fact("used-car-bought", &[]),
     fact(
         "win",
@@ -466,7 +467,7 @@ mod tests {
 
     /// Every id there is, in the file's order. A released id is never changed or removed: a new achievement only adds
     /// a line here.
-    const IDS: [&str; 46] = [
+    const IDS: [&str; 49] = [
         "first-keys",
         "bronze-license",
         "silver-license",
@@ -512,6 +513,9 @@ mod tests {
         "timeline",
         "bloodline",
         "raw-power",
+        "collector",
+        "out-of-space",
+        "private-dealership",
         "shadows-of-le-mans",
     ];
 
@@ -523,7 +527,7 @@ mod tests {
     fn the_ids_are_the_ones_agreed() {
         let ids: Vec<_> = CATALOGUE.achievements.iter().map(|a| a.id).collect();
         assert_eq!(ids, IDS);
-        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 46);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 49);
     }
 
     #[test]
@@ -532,10 +536,10 @@ mod tests {
             let all = CATALOGUE.achievements.iter();
             all.filter(|a| a.level == level).count()
         };
-        assert_eq!(of(Level::Bronze), 13);
-        assert_eq!(of(Level::Silver), 21);
+        assert_eq!(of(Level::Bronze), 14);
+        assert_eq!(of(Level::Silver), 22);
         assert_eq!(of(Level::Gold), 8);
-        assert_eq!(of(Level::Legendary), 4);
+        assert_eq!(of(Level::Legendary), 5);
     }
 
     /// The parser refuses an entry without one of the texts; here, what it cannot see: each is one sentence, and no

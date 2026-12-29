@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace gt4::achievements {
@@ -92,7 +93,14 @@ private:
         std::vector<std::uint16_t> races; // units
         int championship = -1;            // its own unit
     };
+    // A car the game gives when so many of these units have a result as good.
+    struct Prize {
+        std::uint32_t car, worst;
+        std::size_t needed;
+        std::vector<std::uint16_t> units;
+    };
     std::uint32_t result(std::uint16_t unit, Results results) const;
+    bool earned(const Prize &prize, Results results) const;
     std::uint32_t count_first(const std::vector<std::uint16_t> &units, Results results) const;
     bool won(const Event &e, Results results) const;
     bool win(const Condition &when, const Race &race) const;
@@ -107,7 +115,9 @@ private:
     std::unordered_map<std::uint32_t, std::uint16_t> unit_of_; // race id to unit
     std::unordered_map<std::uint32_t, std::uint16_t> year_of_; // car id to year
     Edits edits_;
-    std::vector<Gift> gifts_; // the cars of this career that only the editor gave
+    std::vector<Gift> gifts_;                    // the cars of this career that only the editor gave
+    std::vector<Prize> prizes_;                  // by what earns them
+    std::unordered_set<std::uint32_t> unearned_; // the models that the game gave only for wins of the editor
     std::unordered_map<std::uint16_t, std::uint32_t> played_; // the units the editor changed: the best result the player has without it
 };
 

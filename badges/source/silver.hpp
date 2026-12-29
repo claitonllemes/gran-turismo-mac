@@ -762,3 +762,33 @@ Hit glove(V q) {  // a racing glove, closed in a fist
     add(h, box3(p - V{.26, -.80, .36}, {.20, .15, .05}, .04), 18);
     return h;
 }
+Hit parkmeter(V q) {  // a parking meter, its time run out
+    Hit h{9, 0};
+    V p = ry(rx(q, -4), 24);
+    const V c = p - V{0, .42, 0};
+    // The head: a round top over a body that narrows to the neck.
+    const double half = .60 - .16 * std::clamp((-.10 - c.y) / .62, 0.0, 1.0), flat = c.y > 0 ? len2(c.x, c.y) - .60 : max(abs(c.x) - half, -.72 - c.y);
+    const double head = smax(flat, abs(c.z) - .27, .10);
+    int id = 10;
+    if (c.z > .12) {
+        // The window: a scale, and the needle down at zero.
+        const double r = len2(c.x, c.y - .02), a = atan2(c.y - .02, c.x), u = a / M_PI * 6;
+        if (c.y > .02 && r < .45) {
+            id = -1;
+            if (r > .30 && r < .39 && abs(u - round(u)) * r < .045 && u > .3 && u < 5.7) id = 95;
+            if (seg(c.x, c.y, 0, .06, .30, .13) < .030 || r < .10) id = 95;
+        }
+        // "P", and the slot for the coin.
+        const double x = (c.x + .03) / 1.12, y = (c.y + .30) / 1.12;
+        const double bowl = x < .03 ? min(seg(x, y, -.10, .17, .03, .17), seg(x, y, -.10, -.01, .03, -.01)) : abs(len2(x - .03, y - .08) - .09);
+        if (min(seg(x, y, -.10, .17, -.10, -.17), bowl) < .042) id = -1;
+        if (box2(c.x, c.y + .60, .17, .026, .02) < 0) id = -1;
+    }
+    add(h, head * .8, id);
+    // Its brow, the neck, the collar and the post.
+    add(h, smax(max(abs(len2(c.x, c.y) - .61) - .045, -c.y + .02), abs(c.z - .20) - .16, .03) * .8, 12);
+    add(h, cyl(p.x, p.z, p.y + .40, .25, .10, .04), 14);
+    add(h, cyl(p.x, p.z, p.y + 1.30, .145, .85, .02), 16);
+    add(h, cyl(p.x, p.z, p.y + 1.18, .30, .07, .03), 18);
+    return h;
+}

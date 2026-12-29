@@ -571,6 +571,25 @@ fn parse_labels(d: &[u8]) -> Result<Vec<(String, u32)>, String> {
         .collect()
 }
 
+/// The rows of the driving missions' cars, as the game's list has them.
+#[cfg(test)]
+pub fn mission_prizes() -> Vec<String> {
+    let row = |set: &MissionSet| format!("{{{}, {}, \"{}\"}},", set.first, set.last, set.label);
+    MISSION_SETS.iter().map(row).collect()
+}
+
+/// The rows of the Special Condition events' cars, as the game's list has them.
+#[cfg(test)]
+pub fn special_prizes() -> Vec<String> {
+    let rows = |(level, name): (usize, &&str)| {
+        let row = |(event, cars): &(&str, [&str; 3])| {
+            format!("{{\"rh_{event}_{name}_0001\", \"{}\"}},", cars[level])
+        };
+        SPECIAL.iter().map(row).collect::<Vec<_>>()
+    };
+    LEVELS.iter().enumerate().flat_map(rows).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

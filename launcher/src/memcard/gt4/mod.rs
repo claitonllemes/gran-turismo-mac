@@ -1076,6 +1076,31 @@ mod tests {
         assert_eq!(PRIZES[12].car, "Jensen Interceptor MkIII '74");
     }
 
+    /// The game's evaluator has the same list (#412), to tell the cars that come from wins of the editor.
+    #[test]
+    fn the_prize_cars_are_the_ones_the_game_knows() {
+        let listed: Vec<&str> = include_str!("../../../../gt4/achievements/prizes.hpp")
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('{'))
+            .collect();
+        let mut ours = Vec::new();
+        for p in PRIZES {
+            let medal = 11 - p.earned as u32;
+            let license = disc::CATEGORIES[p.license].0;
+            ours.push(format!("{{\"{license}\", {medal}, \"{}\"}},", p.label));
+        }
+        ours.extend(disc::mission_prizes());
+        for p in COMPLETION_PRIZES {
+            ours.push(format!("{{{}, \"{}\"}},", p.from / 10, p.label));
+        }
+        let halls = halls::HALLS.iter().chain(&halls::MAKERS);
+        let events = halls.flat_map(|hall| hall.events);
+        ours.extend(events.map(|e| format!("{{\"{}\", \"{}\"}},", e.label, e.prize)));
+        ours.extend(disc::special_prizes());
+        assert_eq!(listed, ours);
+    }
+
     /// License B with two tests and ids 10, 11, 12 for its three cars.
     fn license_b() -> License {
         let mut tests = vec![test(590, 0), test(591, 1)];

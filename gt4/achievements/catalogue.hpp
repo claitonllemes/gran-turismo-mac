@@ -32,6 +32,7 @@ enum class Kind {
     CourseTestsOneCar,
     CarDecades,
     CarsOwned,
+    CarModels,
     UsedCarBought,
     Win,
     TopSpeed,

@@ -1,6 +1,7 @@
 #include "gt4/achievements/evaluate.hpp"
 
 #include "gt4/achievements/disc_tables.hpp"
+#include "gt4/achievements/prizes.hpp"
 #include "ps2/memory.hpp"
 
 #include <algorithm>
@@ -44,7 +45,7 @@ Day day(std::uint32_t i) {
     return {ps2::ld8(at), ps2::ld8(at + 1), ps2::ld8(at + 2), ps2::ld32(at + 8)};
 }
 
-constexpr std::uint8_t kCarGot = 1, kUsed = 2; // a day's kind, and how the car was got
+constexpr std::uint8_t kCarGot = 1, kUsed = 2, kPresent = 4; // a day's kind, and how the car was got
 constexpr std::uint8_t kRaceRun = 3, kMissionRun = 5; // and 4, a license test: days with a result
 
 // The car of the oldest "car got" day; 0 when there is none or the diary may have lost it.
@@ -94,7 +95,8 @@ std::vector<Car> Evaluator::garage(Results results) const {
         const std::uint32_t at = career() + kGarage + 32 * i, how = ps2::ld32(at + 8);
         if (ps2::ld64(at) == ~std::uint64_t{0} || !(how & 1)) continue;
         const Car car{ps2::ld32(at), (how >> 2) & 0x7F, garage_ps(at)};
-        const bool given = results == Results::Played && std::ranges::any_of(gifts_, [&](const Gift &g) { return g.car == car.id && g.paint == car.paint; });
+        const bool given =
+            results == Results::Played && (unearned_.contains(car.id) || std::ranges::any_of(gifts_, [&](const Gift &g) { return g.car == car.id && g.paint == car.paint; }));
         if (!given) out.push_back(car);
     }
     return out;
@@ -133,6 +135,7 @@ bool Evaluator::resolve() {
         if (const auto row = table_row(kGenericCar, static_cast<std::uint32_t>(i)); row.size() >= 0x0E)
             year_of_[car_ids[i]] = static_cast<std::uint16_t>(row[0x0C] | row[0x0D] << 8);
     std::set<std::uint16_t> completion(missions_.begin(), missions_.end());
+    std::unordered_map<std::string, std::vector<std::uint16_t>> event_of; // what wins each event
     for (const Set &set : catalogue_.sets) {
         auto &events = events_.emplace_back();
         auto &models = cars_.emplace_back();
@@ -152,6 +155,7 @@ bool Evaluator::resolve() {
                 if (e.races.empty() && own >= 0) e.races.push_back(static_cast<std::uint16_t>(own));
                 if (!base.ends_with("00") && label.ends_with("00")) e.championship = own;
                 if (e.races.empty()) missing_.push_back(label);
+                event_of[label] = e.championship >= 0 ? std::vector{static_cast<std::uint16_t>(e.championship)} : e.races;
                 completion.insert(e.races.begin(), e.races.end());
                 if (e.championship >= 0) completion.insert(static_cast<std::uint16_t>(e.championship));
                 events.push_back(std::move(e));
@@ -169,23 +173,45 @@ bool Evaluator::resolve() {
         }
     }
     completion_.assign(completion.begin(), completion.end());
+    // A prize whose car or event this disc does not have is left out.
+    const auto prize = [&](const char *car, std::uint32_t worst, std::vector<std::uint16_t> units, std::size_t needed) {
+        if (const auto id = cars.find(car); id != cars.end() && needed > 0) prizes_.push_back({id->second, worst, needed, std::move(units)});
+    };
+    const auto all_of = [&](const char *car, std::uint32_t worst, std::vector<std::uint16_t> units) {
+        const std::size_t n = units.size();
+        prize(car, worst, std::move(units), n);
+    };
+    for (const LicensePrize &p : kLicensePrizes) {
+        std::vector<std::uint16_t> tests;
+        for (std::uint32_t n = 1; n <= 16; ++n)
+            if (const int u = unit_here(p.license + four_digits(n)); u >= 0) tests.push_back(static_cast<std::uint16_t>(u));
+        all_of(p.car, p.medal, std::move(tests));
+    }
+    if (missions_.size() == 34)
+        for (const MissionPrize &p : kMissionPrizes) all_of(p.car, 0, {missions_.begin() + p.from - 1, missions_.begin() + p.to});
+    for (const EventPrize &p : kEventPrizes)
+        if (const auto e = event_of.find(p.event); e != event_of.end()) all_of(p.car, 0, e->second);
+    for (const PercentPrize &p : kPercentPrizes) prize(p.car, 0, completion_, (completion_.size() * p.percent + 99) / 100);
     return true;
 }
 
 void Evaluator::read_edits() {
     played_.clear();
     gifts_.clear();
+    unearned_.clear();
     const std::uint32_t key = ps2::ld32(career() + kKey);
     for (const Gift &g : edits_.cars)
         if (g.career == key) gifts_.push_back(g);
     for (const Edit &e : edits_.results)
         if (e.career == key && e.unit < kUnitCount && best_result(e.unit) == e.now) played_[static_cast<std::uint16_t>(e.unit)] = e.was;
     if (played_.empty() && gifts_.empty()) return;
+    std::unordered_set<std::uint32_t> got; // the models got in another way than as a prize
     const auto done = [&](std::uint32_t unit, std::uint32_t result) {
         if (const auto at = played_.find(static_cast<std::uint16_t>(unit)); at != played_.end()) at->second = std::min(at->second, result);
     };
     for (std::uint32_t i = 0, days = day_count(); i < days; ++i) {
         const Day d = day(i);
+        if (d.kind == kCarGot && d.b != kPresent) got.insert(d.id);
         if (d.kind == kCarGot) std::erase_if(gifts_, [&](const Gift &g) { return g.car == d.id && g.paint == d.a; });
         if (d.kind < kRaceRun || d.kind > kMissionRun) continue;
         const auto unit = unit_of_.find(d.id);
@@ -196,6 +222,16 @@ void Evaluator::read_edits() {
             for (const Event &e : events)
                 if (e.championship >= 0 && std::ranges::find(e.races, unit->second) != e.races.end()) done(static_cast<std::uint32_t>(e.championship), d.b);
     }
+    if (played_.empty()) return;
+    for (const Prize &p : prizes_) {
+        if (earned(p, Results::Played)) got.insert(p.car);
+        else if (earned(p, Results::All)) unearned_.insert(p.car);
+    }
+    std::erase_if(unearned_, [&](std::uint32_t car) { return got.contains(car); });
+}
+
+bool Evaluator::earned(const Prize &prize, Results results) const {
+    return static_cast<std::size_t>(std::ranges::count_if(prize.units, [&](std::uint16_t u) { return result(u, results) <= prize.worst; })) >= prize.needed;
 }
 
 std::uint32_t Evaluator::result(std::uint16_t unit, Results results) const {
@@ -289,6 +325,12 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Moment &now, Resul
         n = count(cars_[static_cast<std::size_t>(when.set)], [&](const auto &ids) {
             return std::ranges::any_of(owned, [&](const Car &car) { return (!when.paint || car.paint == *when.paint) && std::ranges::find(ids, car.id) != ids.end(); });
         });
+        break;
+    }
+    case Kind::CarModels: {
+        std::unordered_set<std::uint32_t> models;
+        for (const Car &car : garage(results)) models.insert(car.id);
+        n = static_cast<std::uint32_t>(models.size());
         break;
     }
     case Kind::UsedCarBought:

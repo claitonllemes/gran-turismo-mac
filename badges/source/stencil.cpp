@@ -1,5 +1,5 @@
 // stencil <achievement id>: models one object, lights it, cuts the light into a single flat colour and prints it as an SVG path (256 x 256).
-// Part ids: over 0 is ink where the light reaches it, 90 and up always ink, -1 always empty, -2 glass (its edge only).
+// Part ids: over 0 is ink where the light reaches it, 90 to 199 always ink, from 200 on the last two digits count as above (one hundred for each object of a scene), -1 always empty, -2 glass (its edge only).
 #include "looks.hpp"
 int main(int argc, char **argv) {
     if (argc != 2 || !LOOKS.contains(argv[1])) {
@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
         double edge = 1 + dot(n, d);
         bool rim = L.rim > 0 && edge > 1 - L.rim && dot(n, V{.55, -.6, 0}) > .1;
         nrm[py * N + px] = n;
-        ink[py * N + px] = h.id == -2 ? edge > .66 : h.id > 0 && (lit > L.thr || rim || h.id == 6 || h.id >= 90) ? 1 : 0;
+        ink[py * N + px] = h.id == -2 ? edge > .66 : h.id > 0 && (lit > L.thr || rim || h.id == 6 || (h.id >= 90 && (h.id < 200 || h.id % 100 >= 90))) ? 1 : 0;
     });
     // A gap where one thing passes in front of another: cut from the one behind.
     std::vector<float> cut = ink;

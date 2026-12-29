@@ -465,6 +465,37 @@ en.how = Own a car with more than 1,000 PS.
 pt.how = Tenha um carro com mais de 1.000 PS.
 when = car-power ps-over=1000
 
+# Different models: a second one, or another paint, does not count. The American disc has 722.
+[collector]
+group = garage
+level = bronze
+en = Collector
+pt = Colecionador
+en.how = Have 100 different cars in the garage.
+pt.how = Tenha 100 carros diferentes na garagem.
+when = car-models
+target = 100
+
+[out-of-space]
+group = garage
+level = silver
+en = Out of Space
+pt = Falta vaga
+en.how = Have 250 different cars in the garage.
+pt.how = Tenha 250 carros diferentes na garagem.
+when = car-models
+target = 250
+
+[private-dealership]
+group = garage
+level = legendary
+en = Private Dealership
+pt = Concessionária particular
+en.how = Have 500 different cars in the garage.
+pt.how = Tenha 500 carros diferentes na garagem.
+when = car-models
+target = 500
+
 # The four are in the used car lots on days 694 to 700, then every 700 days. Black is a paint of the ordinary car.
 [shadows-of-le-mans]
 group = garage

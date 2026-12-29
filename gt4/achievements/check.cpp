@@ -342,13 +342,15 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         own(0, "civic_97", 160);
         const auto news = look(kept, "2026-12-23");
         check(news.size() == 1 && news[0].id == "first-keys" && !news[0].editor && !news[0].cleared, "the first used car");
-        check(text_of(path) == file("earned first-keys 2026-12-23 new\nprogress timeline 1\n"), "the file after it:\n" + text_of(path));
+        check(text_of(path) == file("earned first-keys 2026-12-23 new\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\n"),
+              "the file after it:\n" + text_of(path));
         const auto written = fs::last_write_time(path);
         check(look(kept, "2026-12-24").empty() && fs::last_write_time(path) == written, "nothing new: nothing is written");
         kept.mark_shown("first-keys");
         kept.save();
     }
-    check(text_of(path) == file("earned first-keys 2026-12-23 shown\nprogress timeline 1\n"), "its notice was shown");
+    check(text_of(path) == file("earned first-keys 2026-12-23 shown\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\n"),
+          "its notice was shown");
 
     // A state from before it, then a new career: the list stays, no news again.
     fresh();
@@ -443,6 +445,24 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         add_day(1, 1, 2, car_id[black[3]]);
         look(kept, "2026-12-25");
         check(!kept.find("shadows-of-le-mans")->editor, "bought in black");
+    }
+    // A prize car of an event that the editor won: the 100th model is the player's when the event is won in the game, or the model is bought.
+    for (const bool bought : {false, true}) {
+        start();
+        fresh();
+        ps2::st32(kObject + 0x13DFC, key);
+        for (std::uint32_t i = 0; i < 99; ++i) ps2::st64(kObject + kGarage + 32 * i, 2000 + i), ps2::st64(kObject + kGarage + 32 * i + 8, 1);
+        own(99, "a112_abarth_79", 69);
+        for (const char *sunday : {"am_sunday_0001", "am_sunday_0002", "am_sunday_0003"}) set_unit(sunday, 2, 0);
+        evaluator.set_edits({.results = {edit(key, "am_sunday_0003", 15, 0)}, .cars = {}});
+        add_day(1, 0, 4, car_id["a112_abarth_79"]);
+        Kept kept(path);
+        look(kept, "2026-12-23");
+        check(kept.find("collector") && kept.find("collector")->editor, "a prize car of the editor's win");
+        if (bought) add_day(1, 0, 2, car_id["a112_abarth_79"]);
+        else add_day(3, 0, 14, 1000 + unit.at("am_sunday_0003"));
+        look(kept, "2026-12-24");
+        check(!kept.find("collector")->editor, bought ? "the same model bought" : "the event won in the game");
     }
     evaluator.set_edits({});
     check(parse_edits("# note\nresult e00451b0 590 15 9\nresult e00451b0 591 9 11\nresult zz 1 2 3\ndays e00451b0 10 400\n").results.size() == 1, "the editor's lines");
@@ -606,7 +626,7 @@ int main(int argc, char **argv) {
     if (!error.empty()) return std::fprintf(stderr, "achievements-check: the catalogue: %s\n", error.c_str()), 1;
     if (argc > 1) return on_a_state(argv[1], argc > 2 ? argv[2] : nullptr, Evaluator(std::move(catalogue)));
 
-    check(catalogue.achievements.size() == 46, "46 achievements");
+    check(catalogue.achievements.size() == 49, "49 achievements");
     for (const char *wrong : {"en = no block", "[a]\nlevel = tin", "[a]\nlevel = gold\nwhen = nothing", "[a]\nlevel = gold\nwhen = win of=race ps-below=x",
                               "[a]\nlevel = gold\nwhen = events-won set=none", "[set a]\nof = horses"}) {
         error.clear();
@@ -647,6 +667,8 @@ int main(int argc, char **argv) {
         {"model_t_15", 1915},
         {"civic_97", 1997},
         {"_787b_91", 1991},
+        {"a112_abarth_79", 1979},
+        {"lupo_14_02", 2002},
         {"r92cp_92", 1992},
         {"r390_race_98", 1998},
         {"gt_one_race_exxon_99", 1999},
@@ -758,6 +780,18 @@ int main(int argc, char **argv) {
     own(20, "_787b_91", 803, 1), own(21, "r92cp_92", 953, 1), own(22, "r390_race_98", 800, 1), own(23, "gt_one_race_exxon_99", 776);
     c.is("shadows-of-le-mans", 3, "a GT-ONE that is not black");
     c.turns("shadows-of-le-mans", 4, [&] { own(24, "gt_one_race_exxon_99", 776, 1); });
+    // Different models, whatever the paint; the table does not matter.
+    fresh();
+    const auto model = [&](std::uint32_t place, std::uint32_t id, std::uint32_t paint = 0) {
+        ps2::st64(kObject + kGarage + 32 * place, id);
+        ps2::st64(kObject + kGarage + 32 * place + 8, 1u | paint << 2);
+    };
+    for (std::uint32_t i = 0; i < 499; ++i) model(i, 2000 + i);
+    model(600, 2000, 3);
+    c.is("collector", 100, "499 models");
+    c.is("out-of-space", 250, "499 models");
+    c.turns("private-dealership", 500, [&] { model(601, 2600); });
+    fresh();
     add_day(1, 0, 1, car_id["civic_97"]), add_day(3, 0, 2, 1000), add_day(1, 0, 4, car_id["s500_63"]);
     c.turns("first-keys", 1, [&] { add_day(1, 0, 2, car_id["s500_63"]); });
 

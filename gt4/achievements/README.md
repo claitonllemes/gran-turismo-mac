@@ -55,6 +55,7 @@ out; `from` includes it.
 | `game-percent` | the completion on the game's Home screen | |
 | `course-tests-one-car` | the Test Course tests (400 m, 1,000 m, top speed) run by the car that has the most of them | |
 | `car-decades` | the decades, `from` the first `to` the last, with a car in the garage | `from`, `to` |
+| `car-models` | how many different cars are in the garage: a second one of the same, or another paint, does not count | |
 | `cars-owned` | the members of a set with a car in the garage: a member is the start of a car's label, or several separated by `/`; with `paint`, only in that paint, by its number in the garage | `set`, `paint` |
 
 | Kind | True when | Parameters |
@@ -180,7 +181,10 @@ car e00451b0 296 1
   earned with the tag. When the editor turns a silver into a gold, the silver still counts as the player's.
 - **Clearing it:** the save's own diary says what was done in the game: a day of the same test, mission or race with a
   result as good. When the condition holds without the editor, the tag goes, and does not come back.
-- **No tag:** other cars, whether bought with edited credits or given for edited medals, and the game's hidden codes (the
+- **Prize cars (#412):** a car that the game gave for a license, missions, an event or a part of the game that only the editor's results win
+  (`prizes.hpp` has what gives each car) is the editor's too, in every condition on the garage. It is the player's once the results are,
+  or when the diary has a day that got the same model in another way.
+- **No tag:** cars bought with edited credits, and the game's hidden codes (the
   player's decisions). What was edited before this record existed, or by another program, is not known either.
 - **Limits:** the diary keeps 2,922 days, and the editor's own Days takes the latest ones out when it goes back. A test
   redone on a day that is gone counts as the editor's again, until it is done once more.

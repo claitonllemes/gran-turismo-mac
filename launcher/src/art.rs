@@ -298,12 +298,15 @@ const BADGES: &[(&str, [&str; 2])] = badges! {
     "timeline"
     "bloodline"
     "raw-power"
+    "collector"
+    "out-of-space"
+    "private-dealership"
     "shadows-of-le-mans"
 };
 
 /// The size a badge's file gives itself.
 const BADGE_FILE: &str = r#"width="256" height="256" viewBox="0 0 256 256">"#;
-/// The sizes it is drawn at here, in the list and on the stage. GPUI decodes an SVG at twice its size, so the 46 of the
+/// The sizes it is drawn at here, in the list and on the stage. GPUI decodes an SVG at twice its size, so the 49 of the
 /// list stay small (50 KB each at 56), and a stage one (1.3 MB at 288) is decoded only when it is chosen.
 const BADGE_DRAWN: [u32; 2] = [56, 288];
 /// Behind a gray badge, white too faint to see (1/255): without it the clear pixels around the badge are black, and

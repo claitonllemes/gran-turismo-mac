@@ -1,6 +1,8 @@
 // The Legendary badges, one function for each object.
 #pragma once
+#include "bronze.hpp"
 #include "gold.hpp"
+#include "silver.hpp"
 Hit trophy(V q) {
     Hit h{9, 0};
     // The laurels: two branches that close a ring around the cup.
@@ -132,6 +134,27 @@ Hit suitcase(V q) {
     {
         double u = max(abs(p.x) - .20, 0.0), v = p.y - half.y - .08;
         add(h, max(len2(len2(u, max(v, 0.0)) - .15, p.z) - .055, -v) * .9, 30);
+    }
+    return h;
+}
+Hit collection(V q) {  // a collection: the Le Mans car ahead, the 4x4 and the muscle car behind it, each from its own badge
+    Hit h{9, 0};
+    const double k = .62;
+    const V g = rx(q, -14) - V{0, 0, 1.0};
+    static const double CARS[][3] = {{0, 0, 0}, {.95, -.80, 2}, {.95, .80, 1}};  // how far behind the first, how far to its side, which car
+    for (int i = 0; i < int(std::size(CARS)); i++) {
+        const double b = CARS[i][0], s = CARS[i][1];
+        const int kind = int(CARS[i][2]);
+        const V at{s, 0, -b};
+        const V p = ry((g - at) * (1 / k), -10);  // nearly from the front
+        const double far = len(p - V{.2, 0, -.5}) - 2.3;  // a ball round the car: no need to look closer from outside it
+        if (far > .3) {
+            h.d = min(h.d, far * k);
+            continue;
+        }
+        const Hit c = kind == 0 ? prototype(p) : kind == 1 ? muscle(p - V{0, .10, 0}) : offroader(p - V{0, .22, 0});
+        // Every car keeps its own part numbers, so that a gap is cut round it.
+        add(h, c.d * k * .9, c.id < 0 ? -1 : 100 * (i + 2) + c.id);
     }
     return h;
 }
