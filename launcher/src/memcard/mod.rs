@@ -694,8 +694,9 @@ mod tests {
     }
 
     /// Makes a card to try in the game: copies `GT4_CARD` to `GT4_OUT` with the missions (`GT4_MISSIONS=1,2,30`) and
-    /// the Special Condition levels (`GT4_SPECIAL=0,1,2`) completed as the editor completes them, and
-    /// with `GT4_RECEIVE` the missing prize cars to receive again.
+    /// the Special Condition levels (`GT4_SPECIAL=0,1,2`), the halls (`GT4_HALLS=0,6`, 7 to 13 the makers' countries) and single events of the halls
+    /// (`GT4_EVENTS=en_nur24h_0001,pr_tuning_0500`) completed as the editor completes them, with `GT4_SOLD=<labels>` the
+    /// prize cars of these events sold, and with `GT4_RECEIVE` the missing prize cars to receive again.
     #[test]
     #[ignore]
     fn completes_missions_and_events_on_a_copy() {
@@ -717,6 +718,23 @@ mod tests {
         for event in list("GT4_SPECIAL").iter().flat_map(|&l| &disc.special[l]) {
             save.complete_event(event);
         }
+        let halls: Vec<_> = disc.halls.iter().chain(&disc.makers).collect();
+        for event in list("GT4_HALLS").iter().flat_map(|&h| halls[h]) {
+            save.complete_event(event);
+        }
+        let events = std::env::var("GT4_EVENTS").unwrap_or_default();
+        for event in halls.into_iter().flatten() {
+            if events.split(',').any(|label| label == event.label) {
+                save.complete_event(event);
+            }
+        }
+        let sold = std::env::var("GT4_SOLD").unwrap_or_default();
+        for event in disc.events() {
+            if sold.split(',').any(|label| label == event.label) {
+                save.sell(event.prize.unwrap());
+            }
+        }
+        eprintln!("waiting: {}", save.waiting(&disc));
         if std::env::var_os("GT4_RECEIVE").is_some() {
             eprintln!("missing: {:?}", save.missing(&disc));
             save.receive_missing(&disc);

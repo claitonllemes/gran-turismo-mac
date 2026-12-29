@@ -121,6 +121,7 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Driving Missions, from the map with the cursor on Home at 2600: `2620:down:6 2680:down:6 2760:cross:6`. Special Condition Events: `2620:down:6
   2680:down:6 2740:left:6 2800:left:6 2880:cross:6`. A card to try with some of them completed: the ignored launcher test
   `completes_missions_and_events_on_a_copy` (#380).
+- Presents (#410), with the card made from a new game: Cross every 110 frames from 1300 takes them, about 550 frames each, then the map opens on Home.
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 

@@ -106,8 +106,12 @@ Found in headless runs on copies of a new game's card, all 38 cars seen on the p
 | Yosemite I, `yosemite_dirt` | `land_range_stormer_04` | `impreza_wrc_99` | `escudo_pikespeak_98` |
 | Yosemite II, `yosemite_dirt_short` | `hcd6_concept_01` | `celica_st185_wrc_95` | `pajero_evo_sp_03` |
 
-- **The editor's Receive Missing** has a car that was sold come again: for a set it clears the bit; for an event it puts one race back to
-  0xF002, a win the page has not looked at.
+- **The other 110 events** (#410), the seven halls and the makers: each gives a car too, all 110 seen on the present page in one run, in the
+  order of their units; names and cars are in `launcher/src/memcard/gt4/halls.rs`. Presents 0-110 are theirs (24 stayed clear). Single
+  races work as above. **A championship's car depends only on its own unit**: the page gives it for a win there as the latest result and
+  leaves 0xFF02; the units of its races stay 0xF002. At 25 % of the game the Audi Nuvolari quattro '03 comes as well (bit 169).
+- **The editor's Receive Missing** has a car that was sold come again: for a set it clears the bit; for an event it puts one race, or a
+  championship's own unit, back to 0xF002, a win the page has not looked at.
 - A present takes about 500 frames with Cross every 110, and one game day.
 
 ## The career in memory and the diary (#374)

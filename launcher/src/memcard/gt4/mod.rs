@@ -1,5 +1,5 @@
 //! GT4's saved game on the card (#227): reads the credits, the game day, the license tests' medals, the prize cars
-//! it misses and the missions and Special Condition events won (#380), of `BASCUS-97328GAMEDATA`, and changes
+//! it misses and the missions and events won (#380, #410), of `BASCUS-97328GAMEDATA`, and changes
 //! them. Only the changed fields change: the game data's payload keeps every other byte, its two CRCs are made again and
 //! it is scrambled as the program does; the garage file changes only in its 64-byte header (the credits).
 //!
@@ -8,6 +8,7 @@
 
 pub mod codec;
 pub mod disc;
+pub mod halls;
 
 use prep::i18n::t;
 use prep::tr;
@@ -539,13 +540,20 @@ impl Gt4Save {
         }
     }
 
+    /// Whether `event` is won, by the game's rule: a championship by its own record, the others by all of their races.
     pub fn event_won(&self, event: &Event) -> bool {
-        event.races.iter().all(|&unit| self.won(unit))
+        match event.championship {
+            Some(unit) => self.won(unit),
+            None => event.races.iter().all(|&unit| self.won(unit)),
+        }
     }
 
-    /// Wins every race of `event`.
+    /// Wins every race of `event`, and the championship. One already won stays as the player won it.
     pub fn complete_event(&mut self, event: &Event) {
-        for &unit in &event.races {
+        if self.event_won(event) {
+            return;
+        }
+        for &unit in event.races.iter().chain(&event.championship) {
             self.win(unit, KIND_EVENT);
         }
     }
@@ -574,11 +582,15 @@ impl Gt4Save {
             .is_some_and(|units| units.iter().all(|&unit| self.won(unit)))
     }
 
-    /// Whether the present page already saw every race of a won event: it moves a win to the result shown on the map
-    /// (bits 12-15), and gives the car when it moves the last one.
+    /// Whether the present page already saw a won event. It moves the win of a race to the result shown on the map (bits
+    /// 12-15), and gives the car when it moves the last one. Of a championship it looks only at the own record, gives the
+    /// car for a win there as the latest result (bits 8-11), and empties that result.
     fn event_given(&self, event: &Event) -> bool {
-        let shown = |unit: usize| get32(&self.payload, RACE_UNITS + 4 * unit) >> 12 & 15;
-        event.races.iter().all(|&unit| shown(unit) == 0)
+        let unit = |unit: usize| get32(&self.payload, RACE_UNITS + 4 * unit);
+        match event.championship {
+            Some(own) => unit(own) >> 8 & 15 != 0,
+            None => event.races.iter().all(|&race| unit(race) >> 12 & 15 == 0),
+        }
     }
 
     /// Whether the medals of `licenses` earn `prize`.
@@ -601,6 +613,17 @@ impl Gt4Save {
         })
     }
 
+    /// Marks the car of id `id` as sold, for the tests in the game.
+    #[cfg(test)]
+    pub fn sell(&mut self, id: u32) {
+        for i in 0..GARAGE_PLACES {
+            let at = GARAGE_LIST + GARAGE_PLACE * i;
+            if get32(&self.payload, at) == id {
+                self.payload[at + 8] &= !1;
+            }
+        }
+    }
+
     /// The prize cars earned and already given that the garage does not hold (sold). A prize whose car the disc's table
     /// does not name is never counted.
     pub fn missing<'a>(&self, disc: &'a Disc) -> Missing<'a> {
@@ -615,9 +638,7 @@ impl Gt4Save {
                 })
                 .collect(),
             events: disc
-                .special
-                .iter()
-                .flatten()
+                .events()
                 .filter(|e| self.event_won(e) && self.event_given(e) && sold(e.prize))
                 .collect(),
         }
@@ -627,8 +648,9 @@ impl Gt4Save {
     pub fn waiting(&self, disc: &Disc) -> usize {
         let sets = (0..MISSION_SETS.len())
             .filter(|&set| self.set_won(set, disc) && !self.present_given(MISSION_PRESENTS + set));
-        let events = disc.special.iter().flatten();
-        let events = events.filter(|e| self.event_won(e) && !self.event_given(e));
+        let events = disc
+            .events()
+            .filter(|e| self.event_won(e) && !self.event_given(e));
         self.waiting_prizes(&disc.licenses) + sets.count() + events.count()
     }
 
@@ -654,7 +676,8 @@ impl Gt4Save {
     }
 
     /// Has the game give the missing prize cars again, the next time Gran Turismo mode opens: clears the licenses' and
-    /// missions' bits, and makes a race of each event a win the present page has yet to look at. The best results stay.
+    /// missions' bits, and makes a race of each event, or a championship's own record, a win the present page has yet to
+    /// look at. The best results stay.
     pub fn receive_missing(&mut self, disc: &Disc) {
         let missing = self.missing(disc);
         for prize in missing.licenses {
@@ -664,7 +687,7 @@ impl Gt4Save {
             self.give_again(MISSION_PRESENTS + set);
         }
         for event in missing.events {
-            let at = RACE_UNITS + 4 * event.races[0];
+            let at = RACE_UNITS + 4 * event.championship.unwrap_or(event.races[0]);
             let rest = get32(&self.payload, at) & !0xFFFF;
             put32(&mut self.payload, at, rest | 0xF000 | KIND_EVENT);
         }
@@ -943,6 +966,8 @@ mod tests {
             missions: (675..709).collect(),
             mission_prizes: [Some(20), Some(21), Some(22), Some(23), None],
             special: Default::default(),
+            halls: Default::default(),
+            makers: Default::default(),
         }
     }
 
@@ -953,6 +978,7 @@ mod tests {
         let event = |races: &[usize], prize| Event {
             label: String::new(),
             races: races.to_vec(),
+            championship: None,
             prize: Some(prize),
         };
         let mut disc = disc_of(&[]);
@@ -1110,6 +1136,7 @@ mod tests {
         let event = Event {
             label: "rh_capri_e_0001".into(),
             races: vec![527, 530],
+            championship: None,
             prize: None,
         };
         let at = |unit: usize| RACE_UNITS + 4 * unit;
@@ -1144,6 +1171,50 @@ mod tests {
         twice.complete_missions(&[675, 676]);
         twice.complete_event(&event);
         assert!(!twice.changed());
+    }
+
+    #[test]
+    fn a_championship_is_won_by_its_own_record() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let championship = |unit: usize| Event {
+            label: "pr_tuning_0500".into(),
+            races: (unit + 1..unit + 6).collect(),
+            championship: Some(unit),
+            prize: None,
+        };
+        let (new, won) = (championship(55), championship(74));
+        // Won by the player on points, second in its last race.
+        let unit = |save: &Gt4Save, unit: usize| get32(&save.payload, RACE_UNITS + 4 * unit);
+        put32(&mut save.payload, RACE_UNITS + 4 * 74, 0x0F02);
+        put32(&mut save.payload, RACE_UNITS + 4 * 79, 0x1F12);
+        save.read_payload = save.payload.clone();
+        assert!(!save.event_won(&new) && save.event_won(&won));
+        save.complete_event(&won);
+        assert!(!save.changed());
+
+        // Every race alone is not the title.
+        for race in &new.races {
+            save.win(*race, KIND_EVENT);
+        }
+        assert!(!save.event_won(&new));
+        save.complete_event(&new);
+        assert!(save.event_won(&new));
+        assert!((55..61).all(|u| unit(&save, u) == 0xF002));
+        assert_eq!(save.changes().results.len(), 6);
+
+        // Its car: to receive, then given as the game leaves it, then sold and to receive again.
+        let mut disc = disc_of(&[]);
+        disc.halls[1] = vec![Event {
+            prize: Some(40),
+            ..new
+        }];
+        assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (0, 1));
+        put32(&mut save.payload, RACE_UNITS + 4 * 55, 0xFF02);
+        assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (1, 0));
+        save.receive_missing(&disc);
+        assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (0, 1));
+        assert_eq!(unit(&save, 55), 0xF002);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The license tests, the missions and the Special Condition events as the player's disc defines them (#227, #380):
+//! The license tests, the missions and the events as the player's disc defines them (#227, #380):
 //! each one's place among the save's race record units and the tests' gold, silver and bronze times, read from the
 //! `RACE` table of the car database in `GT4.VOL`; and the ids of all their prize cars in its car table (#249).
 //! Nothing of the disc is kept in this repository: the launcher reads it from the player's ISO when the save editor
@@ -14,6 +14,8 @@ use prep::i18n::t;
 use prep::iso::Image;
 use prep::tr;
 use prep::vol::Volume;
+
+use super::halls::{self, HALLS, Hall, MAKERS};
 
 /// The license categories the save editor offers, as the program names their tests' labels, with
 /// the number of tests each has.
@@ -156,12 +158,14 @@ pub struct License {
     pub prizes: [Option<u32>; 3],
 }
 
-/// An event whose races are won one by one: their race record units.
+/// An event: the race record units of its races and, for a championship, its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
-    /// `rh_capri_e_0001`, the label of its first race.
+    /// `rh_capri_e_0001`, the label of its first race, or the one its races count from: `am_sunday_0000`.
     pub label: String,
     pub races: Vec<usize>,
+    /// A championship's own unit: first place there wins it, whatever its races say.
+    pub championship: Option<usize>,
     /// Its prize car's id in the disc's car table; `None` when the table does not name it.
     pub prize: Option<u32>,
 }
@@ -177,9 +181,21 @@ pub struct Disc {
     pub mission_prizes: [Option<u32>; 5],
     /// The Special Condition events on Easy, Normal and Hard.
     pub special: [Vec<Event>; 3],
+    /// The events of [`HALLS`], in the same order.
+    pub halls: [Vec<Event>; HALLS.len()],
+    /// The makers' events, as [`MAKERS`] has them.
+    pub makers: [Vec<Event>; MAKERS.len()],
 }
 
-/// The license tests, the missions and the Special Condition events of the disc at `iso`.
+impl Disc {
+    /// Every event: the Special Condition ones, the halls' and the makers'.
+    pub fn events(&self) -> impl Iterator<Item = &Event> {
+        let lists = self.special.iter().chain(&self.halls).chain(&self.makers);
+        lists.flatten()
+    }
+}
+
+/// The license tests, the missions and the events of the disc at `iso`.
 pub fn read(iso: &Path) -> Result<Disc, String> {
     let fail = |error: String| tr!("disco: {}", "disc: {}", error);
     let image = Image::open(iso).map_err(|e| fail(e.to_string()))?;
@@ -231,6 +247,12 @@ fn prize_ids(disc: &mut Disc, cars: &[(String, u32)]) {
             event.prize = id(labels[level]);
         }
     }
+    let halls = disc.halls.iter_mut().zip(&HALLS);
+    for (events, hall) in halls.chain(disc.makers.iter_mut().zip(&MAKERS)) {
+        for (event, listed) in events.iter_mut().zip(hall.events) {
+            event.prize = id(listed.prize);
+        }
+    }
 }
 
 /// The `RACE` table with its labels.
@@ -256,15 +278,20 @@ impl Races<'_> {
     }
 
     /// The event of `label`: its races are the label with its last two digits from 01 on, the rule of the game's
-    /// scripts.
+    /// scripts. A championship without its own unit is no event.
     fn event(&self, label: String) -> Option<Event> {
         let base = &label[..label.len() - 2];
         let races: Vec<usize> = (1..99)
             .map_while(|n| self.unit(&format!("{base}{n:02}")))
             .collect();
+        let championship = match halls::championship(&label) {
+            true => Some(self.unit(&label)?),
+            false => None,
+        };
         (!races.is_empty()).then_some(Event {
             label,
             races,
+            championship,
             prize: None,
         })
     }
@@ -333,11 +360,24 @@ fn from_tables(table: &[u8], labels: &[u8], region: &str) -> Result<Disc, String
             events.push(races.event(label.clone()).ok_or_else(|| missing(&label))?);
         }
     }
+    let list = |halls: &[Hall; 7]| -> Result<[Vec<Event>; 7], String> {
+        let mut lists: [Vec<Event>; 7] = Default::default();
+        for (events, hall) in lists.iter_mut().zip(halls) {
+            for listed in hall.events {
+                let event = races.event(listed.label.to_string());
+                events.push(event.ok_or_else(|| missing(listed.label))?);
+            }
+        }
+        Ok(lists)
+    };
+    let (halls, makers) = (list(&HALLS)?, list(&MAKERS)?);
     Ok(Disc {
         licenses,
         missions,
         mission_prizes: [None; 5],
         special,
+        halls,
+        makers,
     })
 }
 
@@ -529,6 +569,8 @@ mod tests {
             missions,
             mission_prizes,
             special,
+            halls,
+            makers,
         } = read(Path::new(&iso)).unwrap();
         for license in &licenses {
             for test in &license.tests {
@@ -542,6 +584,15 @@ mod tests {
         for event in special.iter().flatten() {
             eprintln!("{} units {:?}", event.label, event.races);
         }
+        for event in halls.iter().chain(&makers).flatten() {
+            let Event {
+                label,
+                races,
+                championship,
+                ..
+            } = event;
+            eprintln!("{label} units {races:?} championship {championship:?}");
+        }
         assert_eq!(missions, (675..709).collect::<Vec<_>>());
         // Two races an event, one in Tsukuba Wet; no race in two events.
         assert!(special.iter().flatten().all(|event| {
@@ -553,7 +604,9 @@ mod tests {
         assert_eq!(licenses.len(), 6);
         // Every prize car is in the car table.
         assert!(mission_prizes.iter().all(Option::is_some));
-        assert!(special.iter().flatten().all(|event| event.prize.is_some()));
+        let events = special.iter().chain(&halls).chain(&makers).flatten();
+        assert!(events.clone().all(|event| event.prize.is_some()));
+        assert_eq!(events.count(), 143);
         assert!(
             licenses[..5]
                 .iter()

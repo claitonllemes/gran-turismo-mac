@@ -1,5 +1,5 @@
 //! The GT4 save editor's panel on the Memory card screen (#227): the credits, the game day, the
-//! license tests' medals, the missions and Special Condition events to complete (#380) and the prize cars
+//! license tests' medals, the missions and events to complete (#380, #410) and the prize cars
 //! missing from the garage (#248, #249), of the GT4 save on the card. Changes wait in the panel until Save to
 //! Card writes them (the card becomes a backup first); the game must be closed.
 
@@ -24,6 +24,7 @@ use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::memcard::SaveDir;
 use crate::memcard::gt4::disc::MISSION_SETS;
+use crate::memcard::gt4::halls::{HALLS, Hall, HallEvent, MAKERS};
 use crate::memcard::gt4::{
     Disc, Event, Gt4Save, License, LicenseTest, Medal, NAME_LETTERS, clock_date, valid_name,
 };
@@ -539,6 +540,10 @@ pub fn panel(
             if let Some(Ok(disc)) = &state.disc {
                 rows.push(missions(save, disc, locked, p, &launcher));
                 rows.push(special(save, disc, locked, p, &launcher));
+                for (hall, events) in HALLS.iter().zip(&disc.halls) {
+                    rows.push(hall_events(save, hall, events, locked, p, &launcher));
+                }
+                rows.push(makers(save, disc, locked, p, &launcher));
                 rows.push(prizes(save, disc, locked, p, cx));
             }
             let changed = save.changed();
@@ -717,7 +722,7 @@ fn license_row(
     )
 }
 
-/// The prize cars of the licenses, the missions and the Special Condition events that the garage misses (sold), and a
+/// The prize cars of the licenses, the missions and the events that the garage misses (sold), and a
 /// button to have the game give them again.
 fn prizes(
     save: &Gt4Save,
@@ -753,10 +758,10 @@ fn prizes(
         t("Carros de prêmio", "Prize cars"),
         hint,
         t(
-            "Os carros das licenças, das missões e dos eventos Special Condition. O jogo entrega cada um ao abrir o GT \
+            "Os carros das licenças, das missões e dos eventos. O jogo entrega cada um ao abrir o GT \
              Mode, um dia do jogo por carro. Um carro vendido não volta. O botão faz o jogo entregar de novo os carros \
              ganhos que não estão mais na garagem; os outros ficam como estão.",
-            "The cars of the licenses, the missions and the Special Condition events. The game gives each one when GT Mode \
+            "The cars of the licenses, the missions and the events. The game gives each one when GT Mode \
              opens, one game day a car. A car sold does not come back. The button has the game give again the cars \
              earned that are no longer in the garage; the others stay as they are.",
         ),
@@ -781,7 +786,53 @@ struct Completion {
 }
 
 /// A menu of what can be completed: everything at once, then each part. A part the save already has is checked and
-/// does nothing; with nothing left the button is off.
+/// does nothing.
+fn completion_items(
+    menu: PopupMenu,
+    parts: &[Completion],
+    launcher: &Entity<Launcher>,
+) -> PopupMenu {
+    let all: Vec<_> = parts.iter().map(|part| part.complete.clone()).collect();
+    let mut menu = menu
+        .min_w(px(190.))
+        .scrollable(true)
+        .item(choice(
+            t("Todos", "All"),
+            parts.iter().all(|part| part.done),
+            launcher.clone(),
+            move |this, cx| {
+                edit(this, cx, |save| {
+                    all.iter().for_each(|complete| complete(save))
+                })
+            },
+        ))
+        .separator();
+    for part in parts {
+        let complete = part.complete.clone();
+        menu = menu.item(choice(
+            part.label.clone(),
+            part.done,
+            launcher.clone(),
+            move |this, cx| edit(this, cx, |save| complete(save)),
+        ));
+    }
+    menu
+}
+
+/// The button that opens a menu of what can be completed; off with nothing left.
+fn completion_menu(
+    id: &'static str,
+    done: bool,
+    locked: bool,
+    menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> AnyElement {
+    let label = match done {
+        true => t("Tudo concluído", "All completed"),
+        false => t("Concluir", "Complete"),
+    };
+    menu_button(id, label.to_string(), locked || done, menu)
+}
+
 fn completion_button(
     id: &'static str,
     parts: Vec<Completion>,
@@ -790,42 +841,9 @@ fn completion_button(
 ) -> AnyElement {
     let done = parts.iter().all(|part| part.done);
     let launcher = launcher.clone();
-    menu_button(
-        id,
-        if done {
-            t("Tudo concluído", "All completed")
-        } else {
-            t("Concluir", "Complete")
-        }
-        .to_string(),
-        locked || done,
-        move |menu, _, _| {
-            let all: Vec<_> = parts.iter().map(|part| part.complete.clone()).collect();
-            let mut menu = menu
-                .min_w(px(190.))
-                .item(choice(
-                    t("Todos", "All"),
-                    done,
-                    launcher.clone(),
-                    move |this, cx| {
-                        edit(this, cx, |save| {
-                            all.iter().for_each(|complete| complete(save))
-                        })
-                    },
-                ))
-                .separator();
-            for part in &parts {
-                let complete = part.complete.clone();
-                menu = menu.item(choice(
-                    part.label.clone(),
-                    part.done,
-                    launcher.clone(),
-                    move |this, cx| edit(this, cx, |save| complete(save)),
-                ));
-            }
-            menu
-        },
-    )
+    completion_menu(id, done, locked, move |menu, _, _| {
+        completion_items(menu, &parts, &launcher)
+    })
 }
 
 /// The driving missions, by the sets that give a car.
@@ -881,10 +899,9 @@ fn special(
     p: &Palette,
     launcher: &Entity<Launcher>,
 ) -> AnyElement {
-    let won = |events: &[Event]| events.iter().filter(|e| save.event_won(e)).count();
     let levels = ["Easy", "Normal", "Hard"].into_iter().zip(&disc.special);
     let parts = levels.map(|(level, events)| {
-        let (won, events) = (won(events), events.clone());
+        let (won, events) = (won(save, events), events.clone());
         Completion {
             label: tr!("{} · {} de {}", "{} · {} of {}", level, won, events.len()),
             done: won == events.len(),
@@ -900,7 +917,10 @@ fn special(
         tr!(
             "{} de {} vencidos",
             "{} of {} won",
-            disc.special.iter().map(|events| won(events)).sum::<usize>(),
+            disc.special
+                .iter()
+                .map(|events| won(save, events))
+                .sum::<usize>(),
             disc.special.iter().map(Vec::len).sum::<usize>()
         ),
         t(
@@ -912,6 +932,139 @@ fn special(
              you win the events in the game.",
         ),
         completion_button("gt4-special", parts.collect(), locked, launcher),
+    )
+}
+
+/// How many of `events` are won.
+fn won(save: &Gt4Save, events: &[Event]) -> usize {
+    events.iter().filter(|event| save.event_won(event)).count()
+}
+
+/// The events of a hall, or of a country's makers, one by one.
+fn event_parts(save: &Gt4Save, hall: &Hall, events: &[Event]) -> Vec<Completion> {
+    let events = hall.events.iter().zip(events);
+    let part = |(listed, event): (&HallEvent, &Event)| {
+        let event = event.clone();
+        Completion {
+            label: listed.name.to_string(),
+            done: save.event_won(&event),
+            complete: Rc::new(move |save| save.complete_event(&event)),
+        }
+    };
+    events.map(part).collect()
+}
+
+fn events_help() -> &'static str {
+    t(
+        "Vence todas as corridas do evento e, num campeonato, também o título. Ao abrir o GT Mode, o jogo entrega o carro \
+         de cada evento, um dia do jogo por carro. Um evento já vencido fica como está. As conquistas que dependem deles \
+         ficam com a etiqueta Editor até você vencer os eventos no jogo.",
+        "Wins every race of the event and, in a championship, the title too. When GT Mode opens, the game gives each \
+         event's car, one game day a car. An event already won stays as it is. Achievements that depend on them carry the \
+         Editor tag until you win the events in the game.",
+    )
+}
+
+/// The name of a hall of [`HALLS`], or of a country of [`MAKERS`].
+fn hall_name(set: &str) -> &'static str {
+    match set {
+        "beginner" => t("Eventos Beginner", "Beginner events"),
+        "professional" => t("Eventos Professional", "Professional events"),
+        "extreme" => t("Eventos Extreme", "Extreme events"),
+        "endurance" => t("Eventos Endurance", "Endurance events"),
+        "japanese" => t("Eventos japoneses", "Japanese events"),
+        "american" => t("Eventos americanos", "American events"),
+        "european" => t("Eventos europeus", "European events"),
+        "makers-japan" => t("Japão", "Japan"),
+        "makers-germany" => t("Alemanha", "Germany"),
+        "makers-united-kingdom" => t("Reino Unido", "United Kingdom"),
+        "makers-united-states" => t("Estados Unidos", "United States"),
+        "makers-france" => t("França", "France"),
+        "makers-italy" => t("Itália", "Italy"),
+        "makers-korea" => t("Coreia do Sul", "South Korea"),
+        _ => "",
+    }
+}
+
+/// The events of a hall.
+fn hall_events(
+    save: &Gt4Save,
+    hall: &Hall,
+    events: &[Event],
+    locked: bool,
+    p: &Palette,
+    launcher: &Entity<Launcher>,
+) -> AnyElement {
+    option_row(
+        p,
+        hall.set,
+        hall_name(hall.set),
+        tr!(
+            "{} de {} vencidos",
+            "{} of {} won",
+            won(save, events),
+            events.len()
+        ),
+        events_help(),
+        completion_button(hall.set, event_parts(save, hall, events), locked, launcher),
+    )
+}
+
+/// The makers' events: all of them, or a menu a country.
+fn makers(
+    save: &Gt4Save,
+    disc: &Disc,
+    locked: bool,
+    p: &Palette,
+    launcher: &Entity<Launcher>,
+) -> AnyElement {
+    let count = disc.makers.iter().map(Vec::len).sum::<usize>();
+    let all_won: usize = disc.makers.iter().map(|events| won(save, events)).sum();
+    let countries: Vec<_> = MAKERS
+        .iter()
+        .zip(&disc.makers)
+        .map(|(hall, events)| {
+            let label = tr!(
+                "{} · {} de {}",
+                "{} · {} of {}",
+                hall_name(hall.set),
+                won(save, events),
+                events.len()
+            );
+            (label, Rc::new(event_parts(save, hall, events)))
+        })
+        .collect();
+    let launcher = launcher.clone();
+    let menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+        let all: Vec<_> = countries
+            .iter()
+            .flat_map(|(_, parts)| parts.iter().map(|part| part.complete.clone()))
+            .collect();
+        let to = launcher.clone();
+        // No check mark slot here: a submenu's label has none.
+        let everything = PopupMenuItem::new(t("Todos", "All")).on_click(move |_, _, cx| {
+            to.update(cx, |this, cx| {
+                edit(this, cx, |save| {
+                    all.iter().for_each(|complete| complete(save))
+                })
+            })
+        });
+        let mut menu = menu.min_w(px(190.)).item(everything).separator();
+        for (label, parts) in &countries {
+            let (parts, launcher) = (parts.clone(), launcher.clone());
+            menu = menu.submenu(label.clone(), window, cx, move |menu, _, _| {
+                completion_items(menu, &parts, &launcher)
+            });
+        }
+        menu
+    };
+    option_row(
+        p,
+        "gt4-makers",
+        t("Eventos das montadoras", "Makers' events"),
+        tr!("{} de {} vencidos", "{} of {} won", all_won, count),
+        events_help(),
+        completion_menu("gt4-makers", all_won == count, locked, menu),
     )
 }
 
