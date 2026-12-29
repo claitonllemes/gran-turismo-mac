@@ -44,13 +44,13 @@ Hit summit(V q) {
     V p = ry(rx(q - V{0, -.12, 0}, -10), 18);
     // The mountain: one tall peak and two shoulders, each a rough pyramid; the snow ends in a jagged line.
     {
-        const double M[][6] = {{.02, .52, 0, 1.0, .25, 1}, {-.98, -.22, .16, 1.15, .9, 2}, {1.02, -.08, -.10, 1.15, .55, 3}};  // x, top, z, slope, turn, id
+        const double M[][6] = {{.02, .52, 0, .74, .25, 1}, {-.78, -.10, .30, .62, .25, 2}, {.80, .02, .22, .62, .25, 3}};  // x, top, z, slope, turn, id
         for (auto &m : M) {
             double x = p.x - m[0], z = (p.z - m[2]) * 1.7, a = atan2(x, z) + m[4], rr = len2(x, z), n = 5, st = 2 * M_PI / n;
             double f = a - st * round(a / st), k = round(a / st), down = m[1] - p.y;
             double face = rr * cos(f) - down * m[3] * .80;                                       // the flat faces of the pyramid
             double rough = .030 * sin(p.y * 9 + k * 2) * abs(sin(f * 2.5)) + .06 * (noise(rr * 5 + k * 7, p.y * 6) - .5);
-            double d = max(face + rough, -2.6 - p.y);  // it runs off the badge, below and at the sides
+            double d = max(face + rough, -.98 - .07 * abs(fmod(a * 2.3 + 9, 2.0) - 1) - p.y);  // it stands whole, on a broken edge
             bool snow = m[5] < 2 && abs(down - .52 - .13 * abs(fmod(a * 3.1 + 9, 2.0) - 1)) < .020;
             bool crack = down > .75 && abs(f - .20 * sin(p.y * 4 + k)) * rr < .014 * std::clamp((down - .75) * 4, 0.0, 1.0);
             // The shadow side, from the ridge that faces us to a ragged edge.

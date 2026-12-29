@@ -67,7 +67,7 @@ const std::map<std::string, Look> LOOKS = {
     {"shadows-of-le-mans", {prototype, 1.70, .33, -0.07, -0.18, {-.42, .62, .66}, 0, .72, .3}},
     // Legendary
     {"legendary", {trophy, 1.76, .18, 0, .0, {-.32, .50, .80}, 0, 0, .3}},
-    {"mission-accomplished", {summit, 1.70, .20, .20, .16, {-.40, .50, .76}, 0, 0, .3}},
+    {"mission-accomplished", {summit, 1.94, .20, 0.08, 0.01, {-.40, .50, .76}, 0, 0, .3}},
     {"around-the-world", {suitcase, 1.56, .15, .04, -.10, {-.20, .60, .78}, 0, .72, .2}},
     {"private-dealership", {collection, 1.84, .24, -0.02, -0.25, {-.40, .62, .66}, 0, .72, .2}},
 };
