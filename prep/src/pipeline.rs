@@ -323,6 +323,7 @@ impl Pipeline<'_> {
             fs::create_dir_all(dir)?;
         }
         clean_prep_logs(&self.layout)?;
+        let last = Stamp::read(&self.layout.root);
         Stamp::remove(&self.layout.root)?;
 
         self.step(Step::Disc)?;
@@ -390,13 +391,23 @@ impl Pipeline<'_> {
         self.translate(&serial)?;
 
         self.step(Step::Explore)?;
-        if self.config.explore {
-            self.explore(&serial)?;
-        } else {
+        let mut explored = last.as_ref().and_then(|last| last.explored.clone());
+        if !self.config.explore {
             self.info(crate::i18n::t(
                 "pulada: instalação rápida",
                 "skipped: quick install",
             ));
+        } else if self.already_explored(last.as_ref(), &serial)? {
+            self.info(crate::i18n::t(
+                "pulada: nada mudou desde a última, que não achou funções novas",
+                "skipped: nothing changed since the last one, which found no new functions",
+            ));
+        } else {
+            explored = if self.explore(&serial)? {
+                Some(self.exploration_key(&serial)?)
+            } else {
+                None
+            };
         }
 
         self.step(Step::Vu)?;
@@ -437,6 +448,7 @@ impl Pipeline<'_> {
         self.make_fonts();
         let mut stamp = Stamp::current(&self.config.engine, &self.config.iso, &serial)?;
         stamp.vu_programs = Some(recorded);
+        stamp.explored = explored;
         stamp.write(&self.layout.root)?;
         (self.out.emit)(Event::Done {
             runner: self.layout.runner(),
@@ -447,17 +459,22 @@ impl Pipeline<'_> {
         Ok(())
     }
 
-    /// The sharp fonts of #242, from the disc, for the launcher's "Sharp text". They are an extra: a
-    /// failure is a warning, and the launcher makes them again when it needs them.
+    /// The sharp fonts of #242, from the disc, for the launcher's "Sharp text", unless the folder has
+    /// them already (#401). They are an extra: a failure is a warning, and the launcher makes them
+    /// again when it needs them.
     fn make_fonts(&mut self) {
         let started = Instant::now();
-        let result = crate::fonts::generate_from_disc(
+        let result = crate::fonts::refresh_from_disc(
             &self.config.iso,
             &self.layout.fonts(),
             crate::fonts::Set::Original,
         );
         match result {
-            Ok(reports) => self.info(format!(
+            Ok(None) => self.info(crate::i18n::t(
+                "texto nítido: já está atualizado",
+                "sharp text: already current",
+            )),
+            Ok(Some(reports)) => self.info(format!(
                 "{}: {} fonts, {:.0} s",
                 crate::i18n::t("texto nítido", "sharp text"),
                 reports.len(),
@@ -635,13 +652,59 @@ impl Pipeline<'_> {
         Ok(())
     }
 
-    fn explore(&mut self, serial: &str) -> Result<()> {
-        let mut seed = self.seed_card(serial)?;
-        let presses = if self.config.presses.is_empty() {
+    /// The button script of an exploration round.
+    fn presses(&self) -> Vec<String> {
+        if self.config.presses.is_empty() {
             explore::default_presses(self.config.frames)
         } else {
             self.config.presses.clone()
+        }
+    }
+
+    /// What an exploration depends on, as a hash: the disc, the known functions, the translated C++
+    /// (not the VU1 programs, which the exploration itself records) and the script. The runtime and
+    /// the runner are left out on purpose (#401).
+    fn exploration_key(&self, serial: &str) -> Result<String> {
+        let mut hash = xxhash_rust::xxh3::Xxh3::new();
+        let mut add = |data: &[u8]| {
+            hash.update(&(data.len() as u64).to_le_bytes());
+            hash.update(data);
         };
+        add(serial.as_bytes());
+        add(fs::canonicalize(&self.config.iso)?
+            .as_os_str()
+            .as_encoded_bytes());
+        add(&self.config.frames.to_le_bytes());
+        add(self.presses().join(" ").as_bytes());
+        add(&fs::read(self.layout.elf())?);
+        add(&fs::read(self.layout.entries())?);
+        for unit in kit::units(&self.layout.generated())? {
+            if !unit.starts_with("vu1_") {
+                add(unit.as_bytes());
+                add(&fs::read(self.layout.generated().join(&unit))?);
+            }
+        }
+        Ok(format!("{:016x}", hash.digest()))
+    }
+
+    /// Whether the last finished preparation explored exactly this and the VU1 programs it
+    /// recorded are still there.
+    fn already_explored(&self, last: Option<&Stamp>, serial: &str) -> Result<bool> {
+        let Some(last) = last else { return Ok(false) };
+        let Some(explored) = &last.explored else {
+            return Ok(false);
+        };
+        Ok(
+            count_programs(&self.layout.vu1()) >= last.vu_programs.unwrap_or(0)
+                && *explored == self.exploration_key(serial)?,
+        )
+    }
+
+    /// Runs the game in rounds until one finds no new function. Returns whether it got there: the
+    /// last round ran all its frames and found nothing.
+    fn explore(&mut self, serial: &str) -> Result<bool> {
+        let mut seed = self.seed_card(serial)?;
+        let presses = self.presses();
         let dir = self.layout.explore();
         let (misses, card, shots, log_path) = (
             dir.join("misses.txt"),
@@ -755,7 +818,10 @@ impl Pipeline<'_> {
             match explore::after_round(saving, saved, added.len()) {
                 explore::Next::Translate => self.translate(serial)?,
                 explore::Next::Explore => {}
-                explore::Next::Stop => return Ok(()),
+                // A game that stopped early also finds nothing.
+                explore::Next::Stop => {
+                    return Ok(outcome.frames.is_some_and(|ran| ran >= frames as u64));
+                }
                 explore::Next::NoSave => {
                     self.warn(crate::tr!(
                         "a rodada do save não criou o save do {serial} (quadros em {}): a \
@@ -764,7 +830,7 @@ impl Pipeline<'_> {
                          exploration cannot get past the name screen to a race",
                         shots.display()
                     ));
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
@@ -774,7 +840,7 @@ impl Pipeline<'_> {
             "exploration was still finding new functions in round {rounds}; run prep again \
              to continue"
         ));
-        Ok(())
+        Ok(false)
     }
 
     /// The memory card that seeds the exploration: the one from `--memcard`, the

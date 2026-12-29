@@ -12,6 +12,7 @@
 //! serial=SCUS-97328
 //! vu_programs=82
 //! build=161 a26871a
+//! explored=5d0c7be21f94a386
 //! ```
 
 use std::fs;
@@ -55,6 +56,9 @@ pub struct Stamp {
     /// The engine's build (`version::Build`), to show which build the game was
     /// prepared with. `None` when unknown or in stamps from before this field.
     pub build: Option<Build>,
+    /// What the last finished exploration explored (`pipeline`'s `exploration_key`), when it found
+    /// no new function: the next preparation skips the exploration while it is the same (#401).
+    pub explored: Option<String>,
 }
 
 impl Stamp {
@@ -68,6 +72,7 @@ impl Stamp {
             serial: serial.to_string(),
             vu_programs: None,
             build: engine.build(),
+            explored: None,
         })
     }
 
@@ -79,6 +84,7 @@ impl Stamp {
         let mut serial = None;
         let mut vu_programs = None;
         let mut build = None;
+        let mut explored = None;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -91,6 +97,7 @@ impl Stamp {
                 "serial" => serial = Some(value.to_string()),
                 "vu_programs" => vu_programs = value.parse().ok(),
                 "build" => build = Build::parse(value),
+                "explored" => explored = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -102,6 +109,7 @@ impl Stamp {
             serial: serial?,
             vu_programs,
             build,
+            explored,
         })
     }
 
@@ -119,6 +127,9 @@ impl Stamp {
         }
         if let Some(build) = &self.build {
             text.push_str(&format!("build={}\n", build.to_text()));
+        }
+        if let Some(explored) = &self.explored {
+            text.push_str(&format!("explored={explored}\n"));
         }
         text
     }

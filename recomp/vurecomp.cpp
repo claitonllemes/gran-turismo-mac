@@ -29,6 +29,16 @@ struct Program {
     std::vector<std::uint8_t> code;
 };
 
+// Leaves a file that already has this text alone, so Ninja does not compile it again (#401).
+void write_if_changed(const fs::path &path, const std::string &text) {
+    std::ifstream in(path, std::ios::binary);
+    if (in) {
+        const std::string old((std::istreambuf_iterator<char>(in)), {});
+        if (old == text) return;
+    }
+    std::ofstream(path, std::ios::binary) << text;
+}
+
 std::uint32_t word(const std::vector<std::uint8_t> &code, std::uint32_t at) {
     std::uint32_t v;
     std::memcpy(&v, code.data() + (at & kMask), 4);
@@ -866,8 +876,11 @@ int main(int argc, char **argv) {
     }
     std::sort(programs.begin(), programs.end(), [](const Program &a, const Program &b) { return a.key < b.key; });
     fs::create_directories(out_dir);
-    for (const auto &e : fs::directory_iterator(out_dir))
-        if (e.path().filename().string().rfind("vu1_", 0) == 0) fs::remove(e.path());
+    std::set<std::string> written;
+    const auto write = [&](const std::string &file, const std::string &text) {
+        write_if_changed(out_dir / file, text);
+        written.insert(file);
+    };
     const std::size_t per_file = 16;
     std::vector<std::string> names;
     for (std::size_t first = 0; first < programs.size(); first += per_file) {
@@ -878,7 +891,7 @@ int main(int argc, char **argv) {
             names.push_back(name);
         }
         text += "}\n";
-        std::ofstream(out_dir / std::format("vu1_{:03}.cpp", first / per_file)) << text;
+        write(std::format("vu1_{:03}.cpp", first / per_file), text);
     }
     std::string table = "#include \"ps2/vu_ops.hpp\"\n\nnamespace gen {\n";
     for (const auto &n : names) table += std::format("void {}(ps2::Vu0Regs &r, std::uint8_t *mem);\n", n);
@@ -886,7 +899,12 @@ int main(int argc, char **argv) {
     for (std::size_t i = 0; i < programs.size(); ++i) table += std::format("    {{0x{:016X}ull, {}}},\n", programs[i].key, names[i]);
     if (programs.empty()) table += "    {0, nullptr},\n";
     table += std::format("}};\n\n}}\n\nvoid register_generated_vu() {{ ps2::vu::register_programs(gen::kVuPrograms, {}u); }}\n", programs.size());
-    std::ofstream(out_dir / "vu1_table.cpp") << table;
+    write("vu1_table.cpp", table);
+    // What an earlier run with more programs left behind.
+    for (const auto &e : fs::directory_iterator(out_dir)) {
+        const std::string file = e.path().filename().string();
+        if (file.starts_with("vu1_") && !written.contains(file)) fs::remove(e.path());
+    }
     std::printf("%zu VU1 programs: %zu recorded, %zu more from the microcode image (%zu entries refused), %zu jump targets\n", programs.size(), recorded, from_image, refused,
                 programs.size() - recorded - from_image);
     return 0;

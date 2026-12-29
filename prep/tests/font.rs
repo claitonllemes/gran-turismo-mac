@@ -514,15 +514,22 @@ fn collection_face_by_post_script_name() {
     assert!(Face::open_named(path, "NoSuchFont").unwrap().is_none());
 }
 
-/// A fonts folder is current only with this revision's stamp and a manifest, per set: the
-/// Outfit set's stamp and manifest are its own (#262).
+/// A fonts folder is current only with this revision's stamp and every file of the manifest, per
+/// set: the Outfit set's stamp and manifest are its own (#262). A preparation also asks for the
+/// same disc files (#401).
 #[test]
 fn fonts_folder_is_current_by_stamp() {
     use prep::fonts::Set;
     let dir = std::env::temp_dir().join(format!("gt4-fonts-stamp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     assert!(!prep::fonts::is_current(&dir, Set::Original));
-    std::fs::write(dir.join(prep::manifest::FILE), "").unwrap();
+    let manifest = format!(
+        "{}\n20\t7\t10\t128\t605\t0123456789abcdef\tfedcba9876543210\t4\ta.png\n",
+        prep::manifest::HEADER
+    );
+    std::fs::write(dir.join(prep::manifest::FILE), &manifest).unwrap();
+    std::fs::write(dir.join("characters.tsv"), "").unwrap();
+    std::fs::write(dir.join("a.png"), "").unwrap();
     assert!(!prep::fonts::is_current(&dir, Set::Original));
     std::fs::write(
         dir.join("stamp.txt"),
@@ -536,8 +543,21 @@ fn fonts_folder_is_current_by_stamp() {
     )
     .unwrap();
     assert!(prep::fonts::is_current(&dir, Set::Original));
+    // A stamp from before the disc key: the launcher takes it, a preparation does not.
+    assert!(!prep::fonts::is_current_for(&dir, Set::Original, "d15c"));
+    std::fs::write(
+        dir.join("stamp.txt"),
+        format!("{}\nd15c\n", prep::fonts::REVISION),
+    )
+    .unwrap();
+    assert!(prep::fonts::is_current(&dir, Set::Original));
+    assert!(prep::fonts::is_current_for(&dir, Set::Original, "d15c"));
+    assert!(!prep::fonts::is_current_for(&dir, Set::Original, "07e4"));
+    std::fs::remove_file(dir.join("a.png")).unwrap();
+    assert!(!prep::fonts::is_current(&dir, Set::Original));
+    std::fs::write(dir.join("a.png"), "").unwrap();
     assert!(!prep::fonts::is_current(&dir, Set::Outfit));
-    std::fs::write(dir.join(Set::Outfit.manifest()), "").unwrap();
+    std::fs::write(dir.join(Set::Outfit.manifest()), &manifest).unwrap();
     assert!(!prep::fonts::is_current(&dir, Set::Outfit));
     std::fs::write(
         dir.join("stamp.outfit.txt"),

@@ -50,11 +50,13 @@ fn stamp_round_trips() {
             commit: "a26871a".into(),
             dirty: true,
         }),
+        explored: Some("5d0c7be21f94a386".into()),
     };
     assert_eq!(Stamp::parse(&stamp.to_text()), Some(stamp.clone()));
     let old = Stamp {
         vu_programs: None,
         build: None,
+        explored: None,
         ..stamp
     };
     assert_eq!(Stamp::parse(&old.to_text()), Some(old));
