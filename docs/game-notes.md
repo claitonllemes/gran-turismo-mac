@@ -308,6 +308,8 @@ reads them.
   `setColor(MColorObject(r, g, b, a))`: assigning `color` to it crashes the page.
 - `context.loadGpb(folder, name)` opens a pack of pictures and `unloadGpb(name)` closes it. The smallest with a check is `projects/option/US/LANRoot.gpb` (704
   bytes): `image/option/check.png`, 24x24, black.
+- A widget's `color` multiplies its picture's, so a black picture stays black. 0x0048F628 finds a picture in a pack (a1 = its name) and unpacks it; at 0x0048F6C8
+  s0 is the unpacked `Tex1`, whose table of buffers is at the offset in + 0x1C, 12 bytes each, the second one its palette.
 - The used car lots are `UsedCarRoot` (one item for each car, in `ScrollBox.SelectBox`); a car chosen there and the dealers' new, classic and tuned cars are
   `BuyCarRoot`, whose `set_car(context)` shows `current_car`, and `current_type` is "used" for a lot's car.
 - The script's garage object cannot say whether a car is in it: `pickup` copies the whole garage into a list. `MCarData::NotForSell(label)` (0x00130300) finds a

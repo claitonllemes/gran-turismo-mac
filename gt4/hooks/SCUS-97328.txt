@@ -97,6 +97,9 @@
 00130300 27BDFFA0 owned_asked   # addiu sp, sp, -96: entry of the function, a1 = how many arguments
 00448A14 0260282D owned_code   # move a1, s3: the car's label was found, v1 = its code
 001303B4 0240202D owned_answer   # move a0, s2: v0 = the answer
+# The check of their thumbnails, the game's own, black, made orange as it is opened under a name of ours; the game's stays black.
+0048F628 27BDCF80 check_asked   # addiu sp, sp, -12416: entry of the search in a pack, a1 = the picture's name
+0048F6C8 0200102D check_opened   # move v0, s0: the picture is unpacked at s0
 
 # Achievements (achievements/hooks.cpp): the career is read when the game writes an event into it, at the end of a race, when the player leaves an event
 # and after a save is loaded, and a Power & Speed test's speed at each of its steps; nothing is written into it (#390).

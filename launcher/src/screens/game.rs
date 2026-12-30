@@ -549,8 +549,8 @@ fn owned_cars_row(
             ),
         ),
         t(
-            "Nas concessionárias, as miniaturas também ganham uma linha laranja e um check. Outra cor do mesmo carro conta como sua, e a marca some quando você vende o carro.",
-            "In the dealers, the thumbnails also get an orange line and a check. Another color of the same car counts as yours, and the mark goes away when you sell the car.",
+            "Nas concessionárias, as miniaturas também ganham um check laranja. Outra cor do mesmo carro conta como sua, e a marca some quando você vende o carro.",
+            "In the dealers, the thumbnails also get an orange check. Another color of the same car counts as yours, and the mark goes away when you sell the car.",
         ),
         any(switch),
     )

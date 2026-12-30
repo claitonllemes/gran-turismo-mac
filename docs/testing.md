@@ -135,7 +135,8 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
   Hyundai's new cars `1000:right:6 1060:right:6 1200:cross:6 1650:cross:6 1950:cross:6`; Nissan `1000:right:6 1060:right:6 1120:down:6 1200:cross:6
   1500:right:6 1560:down:6 1620:down:6 1700:cross:6`, `2000:cross:6` its new cars or `1960:down:6 2050:cross:6` its Classics; Used Car Showroom I
   `1000:right:6 1060:right:6 1120:up:6 1200:cross:6`, II `1000:down:6 1060:right:6 1120:down:6 1200:cross:6`, Historic `1000:down:6 1060:down:6 1120:left:6
-  1200:cross:6`. `cross:6` at 1650 opens the lot's first car, and `down` held from 1800 scrolls the list.
+  1200:cross:6`. The first visit after the line-up changes shows a notice, which `cross:6` at 1650 closes; without it the same press
+  opens the lot's first car. `down` held from 1800 scrolls the list.
 - Buying (#436) writes the card, so use a copy: on a dealer's car `2300:cross 2450:cross 2600:cross 2700:right 2780:cross:10` buys it, then `right` and `cross`
   is No to getting in and `cross` closes "Purchase complete". Selling is Home, Garage, the car's page, Sell: `right` and `cross` twice, the cursor starts on Cancel.
 - Arcade's laps (#420, `skipintro 1`): `300:start 600:cross 1000:cross:6 1600:right:6 1660:down:6 1740:cross:6` is the Options menu, `2300:down:6

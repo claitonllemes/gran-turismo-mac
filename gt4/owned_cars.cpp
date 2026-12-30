@@ -1,6 +1,6 @@
 // Cars already owned, marked in the game's shops (#436), with a switch of the launcher, off by default: Home's word for the garage, in the orange of the
-// lots' SOLD OUT, on each car of the used car lots that the player has, and under the price of a dealer's car. A dealer's thumbnails have an orange line and
-// a check, so what is missing from a maker shows at a glance. It is made when the page opens, from the garage as it is then, and nothing is written into the
+// lots' SOLD OUT, on each car of the used car lots that the player has, and under the price of a dealer's car. A dealer's thumbnails have a check in the same
+// orange, so what is missing from a maker shows at a glance. It is made when the page opens, from the garage as it is then, and nothing is written into the
 // save.
 //
 // The pages' part is instructions of ours after the ones of GT Mode's script (menu_script.hpp): the marks are copies of the pages' own widgets, put once in
@@ -17,8 +17,11 @@ namespace gt4 {
 
 namespace {
 
-constexpr std::string_view kMark = "native_mark", kAddMark = "native_add_mark", kPut = "native_put";
+constexpr std::string_view kMark = "native_mark", kAddMark = "native_add_mark";
 constexpr std::string_view kPack = "LANRoot"; // the smallest pack of pictures with a check, 704 bytes: image/option/check.png and nothing else
+// That check is black, and a color given to a widget multiplies the picture's, so ours is asked for under a name of our own and colored as it is opened.
+constexpr std::string_view kTint = "orange:", kCheck = "orange:image/option/check.png";
+constexpr std::uint8_t kOrange[] = {230, 134, 0}; // SOLD OUT's
 
 // Whether the player has the car whose label `label` puts there.
 template <typename Label>
@@ -27,8 +30,11 @@ Code &owned(Code &f, Label label) {
     return label(f).number(1).call(2);
 }
 
-// The orange of SOLD OUT.
-Code &orange(Code &f) { return f.global({"main", "menu", "MColorObject"}).real(230 / 255.F).real(134 / 255.F).real(0).real(1).call(4); }
+Code &orange(Code &f) {
+    f.global({"main", "menu", "MColorObject"});
+    for (const std::uint8_t part : kOrange) f.real(part / 255.F);
+    return f.real(1).call(4);
+}
 
 // Makes the local variable `mark` a copy of a text of the page, with Home's word for the garage, and puts it in the local variable `into`.
 void add_text(Code &f, Code::Path like, std::string_view into, float y, float scale) {
@@ -41,26 +47,6 @@ void add_text(Code &f, Code::Path like, std::string_view into, float y, float sc
     f.local("mark").attribute_place("text").local(kContext).attribute("translate").global("HomeRoot").text("Garage").call(2).assign();
     f.local(into).attribute("appendChild").local(kContext).local("mark").call(2).end();
     f.local("mark").attribute_place("y").real(y).assign(); // a place is the parent's, so it is given after
-}
-
-// A function of the open module that puts a widget in an item, then in its place there: a place is the parent's, so it is given after.
-void add_put(Code &file) {
-    Code f({kContext, "item", "mark", "x", "y", "w", "h"});
-    f.local("item").attribute("appendChild").local(kContext).local("mark").call(2).end();
-    for (const std::string_view side : {"x", "y", "w", "h"}) f.local("mark").attribute_place(side).local(side).assign();
-    f.nil().give();
-    file.function(kPut, {kContext, "item", "mark", "x", "y", "w", "h"}, f);
-}
-
-// Calls it for the local variables `item` and `mark`.
-void put(Code &f, float x, float y, float w, float h) { f.global(kPut).local(kContext).local("item").local("mark").real(x).real(y).real(w).real(h).call(7).end(); }
-
-// An orange rectangle in the item.
-void add_square(Code &f, float x, float y, float w, float h) {
-    f.local_place("mark").global({"hidden", "ColItem", "shadow"}).attribute("doCopy").call(0).assign();
-    f.local("mark").attribute("setColor");
-    orange(f).call(1).end();
-    put(f, x, y, w, h);
 }
 
 // Calls add_mark(context, item) for each item of a list whose car the player has.
@@ -95,7 +81,7 @@ void add_lots(Code &file) {
     file.function("onInitialize", {kContext}, f).close_module();
 }
 
-// The dealers' page, which also shows the car chosen in a lot: the word under the price, and a line and a check on each thumbnail.
+// The dealers' page, which also shows the car chosen in a lot: the word under the price, and a check on each thumbnail.
 void add_dealers(Code &file) {
     constexpr std::string_view game = "native_on_initialize", game_car = "native_set_car", word = "native_word", left = "native_on_finalize", used = "used";
     file.open_module({kProject, "BuyCarRoot"});
@@ -104,15 +90,14 @@ void add_dealers(Code &file) {
     file.variable(left).global("onFinalize").assign();
     file.variable(word).nil().assign();
 
-    add_put(file);
-    // A line along the bottom of the thumbnail (50 x 32), and a check in its corner: the game's own, black, on a square.
+    // A check in the corner of the thumbnail, which is 50 x 32.
     Code m({kContext, "item"});
-    add_square(m, 1, 29, 48, 3);
-    add_square(m, 38, 2, 10, 12);
     m.local_place("mark").global({"hidden", "CarItem", "image"}).attribute("doCopy").call(0).assign();
     m.local("mark").attribute_place("from_disk").number(0).assign();
-    m.local("mark").attribute_place("image_path").text("image/option/check.png").assign();
-    put(m, 38, 2, 10, 12);
+    m.local("mark").attribute_place("image_path").text(kCheck).assign();
+    m.local("item").attribute("appendChild").local(kContext).local("mark").call(2).end();
+    const std::pair<std::string_view, float> place[] = {{"x", 36}, {"y", 1}, {"w", 12}, {"h", 14}};
+    for (const auto &[side, value] : place) m.local("mark").attribute_place(side).real(value).assign();
     m.nil().give();
     file.function(kAddMark, {kContext, "item"}, m);
 
@@ -157,6 +142,7 @@ bool in_garage(std::uint32_t code) {
 
 bool g_asked = false;     // the call now running is ours
 std::uint32_t g_code = 0; // the code of the car it asks for
+bool g_tint = false;      // the picture being opened is our check
 
 }
 
@@ -181,6 +167,25 @@ bool owned_code(ps2::Cpu &c) {
 bool owned_answer(ps2::Cpu &c) {
     if (g_asked) c.r[2].d[0] = in_garage(g_code);
     g_asked = false;
+    return false;
+}
+
+// 0x0048F628 `addiu sp, sp, -12416`: a picture is looked for in a pack, a1 = its name. Ours is the game's name after a word.
+bool check_asked(ps2::Cpu &c) {
+    const std::uint32_t name = c.r[5].w[0];
+    g_tint = true;
+    for (std::uint32_t k = 0; g_tint && k < kTint.size(); ++k) g_tint = ps2::ld8(name + k) == static_cast<std::uint8_t>(kTint[k]);
+    if (g_tint) c.r[5].d[0] = name + kTint.size();
+    return false;
+}
+
+// 0x0048F6C8 `move v0, s0`: the picture was unpacked at s0, a set ("Tex1") whose second buffer is its 16 colors. The shape is in their alpha.
+bool check_opened(ps2::Cpu &c) {
+    if (!g_tint) return false;
+    const std::uint32_t set = c.r[16].w[0], colors = set + ps2::ld32(set + ps2::ld32(set + 0x1C) + 12);
+    for (std::uint32_t k = 0; k < 16; ++k)
+        for (std::uint32_t part = 0; part < 3; ++part) ps2::st8(colors + 4 * k + part, kOrange[part]);
+    g_tint = false;
     return false;
 }
 
