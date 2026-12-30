@@ -8,6 +8,8 @@
 
 #include "menu_draw.hpp"
 
+#include "gt4/game_options.hpp"
+
 #include "ps2/color_lut.hpp"
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
@@ -274,6 +276,37 @@ void step_effect(int &value, int step) {
                               static_cast<float>(g_crt) / 100.0f, static_cast<float>(g_bloom) / 100.0f});
 }
 
+// GT4's own options (#417): a row shows the game's value and changes it, as its Options screen does. Greyed out without a save, because loading one brings
+// its options over the live ones.
+using GameOption = gt4::game_options::Option;
+
+bool no_save() { return !gt4::game_options::available(); }
+
+template <GameOption option>
+bool game_on() {
+    return gt4::game_options::get(option) != 0;
+}
+
+template <GameOption option>
+void game_flip(int) {
+    if (!no_save()) gt4::game_options::set(option, !gt4::game_options::get(option));
+}
+
+template <GameOption option>
+std::string game_volume() {
+    return std::to_string(gt4::game_options::get(option));
+}
+
+template <GameOption option>
+void game_volume_step(int step) {
+    if (!no_save()) gt4::game_options::set(option, std::clamp(gt4::game_options::get(option) + step, 0, gt4::game_options::kVolumeSteps));
+}
+
+std::string game_hint(const char *pt, const char *en) {
+    if (no_save()) return t("É uma opção do próprio GT4 e vem com o save: carregue um primeiro.", "One of GT4's own options, which come with the save: load one first.");
+    return t(pt, en);
+}
+
 // clang-format off: the options table keeps one line per field group and its lambdas inline.
 const Option kOptions[] = {
     // Home: what a pause is usually for.
@@ -315,6 +348,30 @@ const Option kOptions[] = {
      .control = draw::Control::toggle,
      .on = [] { return g_actions.fullscreen && g_actions.fullscreen(); },
      .change = [](int) { if (g_actions.toggle_fullscreen) g_actions.toggle_fullscreen(); }},
+    // GT4's own HUD options (#417), its Options screen's Race page.
+    {.section = kDisplay, .label_pt = "HUD da corrida", .label_en = "Race HUD", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = [] { return std::string(game_on<GameOption::race_hud>() ? t("Simples", "Simple") : "Normal"); },
+     .change = game_flip<GameOption::race_hud>,
+     .disabled = no_save,
+     .hint = [] {
+         return game_hint("Simples esconde as voltas, os nomes dos carros, a marcha sugerida e o medidor de força G. É a opção do próprio GT4 e fica no save.",
+                          "Simple hides the laps, the cars' names, the suggested gear and the G meter. It is GT4's own option and stays in the save.");
+     }},
+    {.section = kDisplay, .label_pt = "Mapa na corrida", .label_en = "Race map", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::toggle,
+     .on = game_on<GameOption::map>, .change = game_flip<GameOption::map>, .disabled = no_save,
+     .hint = [] {
+         return game_hint("O mapa do circuito durante a corrida. É a opção do próprio GT4 e fica no save.",
+                          "The course map during a race. It is GT4's own option and stays in the save.");
+     }},
+    {.section = kDisplay, .label_pt = "Medidor de direção", .label_en = "Steering gauge", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::toggle,
+     .on = game_on<GameOption::steering>, .change = game_flip<GameOption::steering>, .disabled = no_save,
+     .hint = [] {
+         return game_hint("Só aparece ao dirigir com um volante, não com um controle. É a opção do próprio GT4 e fica no save.",
+                          "GT4 shows it only when you drive with a steering wheel, not with a controller. It is GT4's own option and stays in the save.");
+     }},
     {.section = kDisplay, .label_pt = "Cores (LUT)", .label_en = "Colour LUT", .hint_pt = "", .hint_en = "",
      .control = draw::Control::stepper,
      .value = [] { return g_lut.empty() ? std::string(t("Desligada", "Off")) : lut_name(g_lut); },
@@ -422,6 +479,21 @@ const Option kOptions[] = {
          g_volume = std::clamp(g_volume + step * 10, 0, 100);
          if (g_actions.set_volume) g_actions.set_volume(g_volume);
      }},
+    // GT4's own race volumes (#417), on its scale; the Volume row scales everything together after them.
+    {.section = kSound, .label_pt = "Música da corrida", .label_en = "Race music", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = game_volume<GameOption::race_music>, .change = game_volume_step<GameOption::race_music>, .disabled = no_save,
+     .hint = [] {
+         return game_hint("O volume da música nas corridas, de 0 a 16. É a opção do próprio GT4 e fica no save.",
+                          "The music's volume in races, from 0 to 16. It is GT4's own option and stays in the save.");
+     }},
+    {.section = kSound, .label_pt = "Efeitos da corrida", .label_en = "Race effects", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = game_volume<GameOption::race_effects>, .change = game_volume_step<GameOption::race_effects>, .disabled = no_save,
+     .hint = [] {
+         return game_hint("O volume dos motores, pneus e batidas nas corridas, de 0 a 16. É a opção do próprio GT4 e fica no save.",
+                          "The volume of engines, tires and crashes in races, from 0 to 16. It is GT4's own option and stays in the save.");
+     }},
     {.section = kSound, .label_pt = "Vento", .label_en = "Wind", .hint_pt = "O som do vento no seu carro: 100%, 50% ou desligado.",
      .hint_en = "The wind noise on your car: 100%, 50% or off.",
      .control = draw::Control::stepper,
@@ -461,6 +533,25 @@ const Option kOptions[] = {
      .change = [](int) {
          ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
          if (g_actions.camera_changed) g_actions.camera_changed();
+     }},
+    // GT4's own options (#417).
+    {.section = kDriving, .label_pt = "Unidade de velocidade", .label_en = "Speed unit", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = [] { return std::string(game_on<GameOption::speed_unit>() ? "mph" : "km/h"); },
+     .change = game_flip<GameOption::speed_unit>,
+     .disabled = no_save,
+     .hint = [] {
+         return game_hint("Velocidades e distâncias em quilômetros ou milhas, no jogo todo. É a opção do próprio GT4 e fica no save.",
+                          "Speeds and distances in kilometers or miles, in the whole game. It is GT4's own option and stays in the save.");
+     }},
+    {.section = kDriving, .label_pt = "Câmbio", .label_en = "Transmission", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = [] { return std::string(game_on<GameOption::transmission>() ? "Auto" : "Manual"); },
+     .change = game_flip<GameOption::transmission>,
+     .disabled = no_save,
+     .hint = [] {
+         return game_hint("Vale a partir da próxima corrida. É a opção do próprio GT4 e fica no save.",
+                          "Applies from the next race. It is GT4's own option and stays in the save.");
      }},
     {.section = kDriving, .label_pt = "Todos os circuitos no Arcade", .label_en = "Every course in Arcade",
      .hint_pt = "O Arcade oferece todos os circuitos, mesmo os que o save não liberou. O save não muda.",

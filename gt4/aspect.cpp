@@ -43,6 +43,7 @@
 // the ELF and read from a block in RAM, here the font hook sets the register; and the mirror's whole rectangle is mapped into the 16:9
 // box (theirs changes only its width above 16:9), so it keeps its place and size under the HUD at 16:10 too.
 
+#include "gt4/game_options.hpp"
 #include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
@@ -257,7 +258,9 @@ bool aspect_camera(ps2::Cpu &c) {
 
 // 0x0039F498, `addiu sp, sp, -64` (entry of RaceDisplay::render): the HUD canvas, and the race shows.
 // It also tells the runner a race shows (ps2::note_race, #168), whatever the aspect setting.
+// The options changed in the in-game menu also reach the race here (game_options.cpp, #417).
 bool aspect_hud(ps2::Cpu &c) {
+    game_options::race_frame(c.r[4].w[0]);
     if (new_request()) g_photo = g_request[2] == kPhotoRow;
     g_split = !apply_hud(c.r[4].w[0]);
     ps2::note_race();

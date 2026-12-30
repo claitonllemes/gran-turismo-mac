@@ -289,6 +289,39 @@ sound mixer is 0 in the chase view and for AI cars; `+88` reaches about 4.4 at 3
 to 0 at once in a slipstream. the addresses in GT4Recomp's pull request 260 are other volumes (a "car sounds off" flag and the volume
 of all car sounds).
 
+## The options block (#417)
+
+What the Options screen edits is in the career, at **[0x00622F4C] + 0x38CB0**, and is saved with it. The screen's script writes
+the fields through accessors at 0x0017FCB0-0x00189DA0 (names such as `unit_velocity`, `race_bgm_volume_raw`,
+`race_display_steering`), then OK calls 0x004365B8 (apply) and sets the career's word + 0x3ADC0, "needs a save".
+
+| Offset | Field |
+|---|---|
+| + 0x10, 0x11, 0x12 (bytes) | units: speed and distance (0 km, 1 miles), power, torque; apply copies them to the words at 0x006244D8 |
+| + 0x5C, 0x64 | menu music, menu effects: a word for on, then the volume (raw, 0 to 128) |
+| + 0x6C, 0x74 | race music, race effects: the same pair, so the volumes are at + 0x70 and + 0x78 |
+| + 0x7C, 0x84, 0x8C | replay music, replay effects (pairs), slideshow music (volume only) |
+| + 0x10C8 | transmission: 1 automatic, 0 manual |
+| + 0x1140 | race display flags |
+
+- Volumes show as raw / 8, cut: a new game's 115 is 14. OK in the Sound dialog writes all of them as step * 8, changed or not.
+- Display flags: 1 replay display, 2 map, 4 steering, 8 meter, 0x10 time, 0x20 lap, 0x40 position, 0x80 car name, 0x100
+  suggested gear, 0x200 G meter, 0x400 layout. Screen Display writes 0x3F8 (Normal) or 0x458 (Simple) over 0x7F8.
+- The career's word + 0x13DFC is 0 until a save is loaded or a game is started.
+
+What a running race does with them (RaceDisplay is a0 of 0x0039F498, vtable 0x0067E278 in the Arcade and Sunday Cup races seen):
+
+- Flags: 0x0039B3E8 copies them to the display + 92, 0x0039CCF0 from there to + 88, the ones drawn, in modes 0 and 1 (display
+  + 32). Replays (2, 3) use + 96. A 1 in the byte + 49 makes 0x0039EC40 rebuild the dials on the next frame.
+- Units: read each frame. The pictures "km/h" and "mph" are looked up by name the first time a meter draws, while its first
+  picture pointer is 0: display + 360 (dials), + 3476 (bar of the chase camera), + 14860 (Prius), + 15992 (`mtr_*`).
+- Steering gauge: 0x003A1EE0 also asks for a steering input (byte + 70) of kind 0 or 3 (byte + 72, from the car's + 1385). A D-pad
+  gives 1 and a stick 2, so it is taken to be for steering wheels only (no wheel was tried).
+- Race music: 0x0033D568 sets a track's volume when it starts, the mixer's music level ([0x00623A48] + 20) * raw / 128. It is the
+  float + 444 of the race's music, at race + 0xCF88 with race = [[display + 4] + 0x84].
+- Race effects: read from the block every frame (0x00391ED0).
+- Transmission: 0x003C0C40 gives it to each car when the race is set up.
+
 ## The GT Mode map picture (#266)
 
 - 16 `Tex1` sets in `projects/gtmode/US/TopRoot.gpb`, each a PSMT8 360x270 linear buffer (DBP 0, DBW 6) with a 16x16
