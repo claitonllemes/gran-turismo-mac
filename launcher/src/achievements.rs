@@ -246,6 +246,7 @@ pub const KINDS: &[Kind] = &[
             DRIVER,
         ],
     ),
+    count("achievements-earned", &[]),
 ];
 
 /// A `[name]` block: the line of its header and its `key = value` lines, each with its line number.
@@ -467,7 +468,7 @@ mod tests {
 
     /// Every id there is, in the file's order. A released id is never changed or removed: a new achievement only adds
     /// a line here.
-    const IDS: [&str; 49] = [
+    const IDS: [&str; 50] = [
         "first-keys",
         "bronze-license",
         "silver-license",
@@ -517,6 +518,7 @@ mod tests {
         "out-of-space",
         "private-dealership",
         "shadows-of-le-mans",
+        "nothing-left-to-prove",
     ];
 
     fn get(id: &str) -> &'static Achievement {
@@ -527,7 +529,7 @@ mod tests {
     fn the_ids_are_the_ones_agreed() {
         let ids: Vec<_> = CATALOGUE.achievements.iter().map(|a| a.id).collect();
         assert_eq!(ids, IDS);
-        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 49);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 50);
     }
 
     #[test]
@@ -539,7 +541,7 @@ mod tests {
         assert_eq!(of(Level::Bronze), 14);
         assert_eq!(of(Level::Silver), 22);
         assert_eq!(of(Level::Gold), 8);
-        assert_eq!(of(Level::Legendary), 5);
+        assert_eq!(of(Level::Legendary), 6);
     }
 
     /// The parser refuses an entry without one of the texts; here, what it cannot see: each is one sentence, and no
@@ -588,6 +590,15 @@ mod tests {
                 _ => assert_eq!(target, size, "{}", a.id),
             }
         }
+    }
+
+    /// A new achievement raises the target of the one for the whole list.
+    #[test]
+    fn the_last_one_needs_every_other() {
+        let last = CATALOGUE.achievements.last().unwrap();
+        assert_eq!(last.when.kind.name, "achievements-earned");
+        let others = CATALOGUE.achievements.len() as u32 - 1;
+        assert_eq!(last.target, Some(others));
     }
 
     /// Reads the player's disc when `GT4_ISO` names it (`cargo test -- --ignored`).

@@ -7,7 +7,7 @@ root because both the launcher (#378) and the game (#377) show them.
 - `not-earned/<id>.svg`: the same drawing in gray.
 - `source/`: what draws them. `python3 badges/source/make.py [id...]` rebuilds all, or only the ids given.
 
-Drawn: all 49 (14 bronze, 22 silver, 8 gold, 5 Legendary).
+Drawn: all 50 (14 bronze, 22 silver, 8 gold, 6 Legendary).
 
 SVG is the only format, on purpose: it is sharp at any size. The launcher reads SVG as it is, like its icons and the logo. The game's
 menu draws with CoreGraphics, which has no SVG reader, but these files are only paths (`M`, `L`, `C`, `z`), one clip and one linear

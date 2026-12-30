@@ -507,6 +507,19 @@ pt.how = Tenha os quatro carros de corrida pretos: Mazda 787B, Nissan R92CP, Nis
 when = cars-owned set=le-mans paint=1
 target = 4
 
+# ---- The whole list ----
+
+# Last in the file, so that it is the last badge of the in-game menu's grid. The target is every other achievement: a new one raises it.
+[nothing-left-to-prove]
+group = career
+level = legendary
+en = Nothing Left to Prove
+pt = Nada a provar
+en.how = Earn every other achievement.
+pt.how = Ganhe todas as outras conquistas.
+when = achievements-earned
+target = 49
+
 # ---- Sets: what the conditions above count ----
 #
 # Events are the disc's own labels, in the order of its halls (README.md, Sets). `checked = yes`: compared with the disc

@@ -180,7 +180,17 @@ std::vector<News> update(Kept &kept, Evaluator &evaluator, const Moment &now, st
     std::vector<std::pair<std::string_view, std::uint32_t>> progress;
     bool any = false;
     evaluator.read_edits();
-    for (const Achievement &a : evaluator.catalogue().achievements) {
+    const auto &all = evaluator.catalogue().achievements;
+    // One that reached its target; `editor`: not without what came from the save editor.
+    const auto reached = [&](const Achievement &a, bool editor) {
+        const bool before = kept.find(a.id) != nullptr;
+        if (!before) kept.earn(a.id, date, editor);
+        else if (!editor) kept.clear_editor(a.id);
+        else return;
+        news.push_back({.id = a.id, .editor = editor, .cleared = before});
+    };
+    for (const Achievement &a : all) {
+        if (a.when.kind == Kind::AchievementsEarned) continue;
         const Earned *before = kept.find(a.id);
         const std::uint32_t n = evaluator.progress(a, now);
         if (a.target > 1) {
@@ -188,15 +198,24 @@ std::vector<News> update(Kept &kept, Evaluator &evaluator, const Moment &now, st
             progress.emplace_back(a.id, before || n >= a.target ? 0 : n);
         }
         if (n < a.target || (before && !before->editor)) continue;
-        const bool editor = evaluator.progress(a, now, Results::Played) < a.target;
-        if (!before) kept.earn(a.id, date, editor);
-        else if (!editor) kept.clear_editor(a.id);
-        else continue;
-        news.push_back({.id = a.id, .editor = editor, .cleared = before != nullptr});
+        reached(a, evaluator.progress(a, now, Results::Played) < a.target);
     }
     // A career with nothing in it (Arcade before a save is loaded, a new game) does not replace the progress of the one last played.
     if (any)
         for (const auto &[id, n] : progress) kept.set_progress(id, n);
+    // The list is the player's, not the career's: its count is right whatever career is in memory.
+    for (const Achievement &a : all) {
+        if (a.when.kind != Kind::AchievementsEarned) continue;
+        std::uint32_t n = 0, played = 0;
+        for (const Achievement &other : all) {
+            const Earned *e = other.when.kind == Kind::AchievementsEarned ? nullptr : kept.find(other.id);
+            n += e != nullptr;
+            played += e && !e->editor;
+        }
+        const Earned *before = kept.find(a.id);
+        kept.set_progress(a.id, before || n >= a.target ? 0 : n);
+        if (n >= a.target && (!before || before->editor)) reached(a, played < a.target);
+    }
     kept.save();
     return news;
 }

@@ -341,6 +341,7 @@ std::uint32_t Evaluator::progress(const Achievement &a, const Moment &now, Resul
     // The garage's own numbers, and the car just raced: its place there is only refreshed when the player gets out of it.
     case Kind::CarPower: n = (race && race->ps > *when.ps_over) || std::ranges::any_of(garage(results), [&](const Car &car) { return car.ps > *when.ps_over; }); break;
     case Kind::Acceleration: n = now.sprint && now.sprint->kmh >= *when.to_kmh && now.sprint->seconds < *when.seconds_below; break;
+    case Kind::AchievementsEarned: break; // the career does not know: update() counts the list
     }
     return std::min(n, a.target);
 }

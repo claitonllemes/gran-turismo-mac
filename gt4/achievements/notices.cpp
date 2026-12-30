@@ -34,15 +34,19 @@ void Notices::add(const Catalogue &catalogue, const Kept &kept, const std::vecto
     first_ = false;
     if (played_before) return;
     Notice medals;
+    const Achievement *whole_list = nullptr; // it crowns the others, so its notice is the last
     for (const Achievement &a : catalogue.achievements) {
         if (!new_now(a)) continue;
         if (a.when.kind == Kind::LicenseMedals) medals.of.push_back(&a);
+        else if (a.when.kind == Kind::AchievementsEarned) whole_list = &a;
         else waiting_.push_back({.of = {&a}, .editor = kept.find(a.id)->editor});
     }
-    if (medals.of.empty()) return;
-    highest_first(medals);
-    medals.editor = kept.find(medals.of.front()->id)->editor;
-    waiting_.push_back(std::move(medals));
+    if (!medals.of.empty()) {
+        highest_first(medals);
+        medals.editor = kept.find(medals.of.front()->id)->editor;
+        waiting_.push_back(std::move(medals));
+    }
+    if (whole_list) waiting_.push_back({.of = {whole_list}, .editor = kept.find(whole_list->id)->editor});
 }
 
 std::optional<Notice> Notices::next(Kept &kept) {

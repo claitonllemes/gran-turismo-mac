@@ -18,7 +18,8 @@ launcher to show it (`launcher/src/achievements.rs`, whose tests check the whole
 ## Rules
 
 - An id never changes and never leaves the file once released: the file of what was earned names it.
-- A new achievement is a new block, plus its id in the test's list. The ones already earned are not touched.
+- A new achievement is a new block above `nothing-left-to-prove`, plus its id in the test's list, and it raises that one's
+  target (a test checks it). The ones already earned are not touched, that one included.
 - The names in Portuguese, the levels and the rules are the player's. A change goes back to the player.
 
 ## Keys
@@ -56,6 +57,7 @@ out; `from` includes it.
 | `course-tests-one-car` | the Test Course tests (400 m, 1,000 m, top speed) run by the car that has the most of them | |
 | `car-decades` | the decades, `from` the first `to` the last, with a car in the garage | `from`, `to` |
 | `car-models` | how many different cars are in the garage: a second one of the same, or another paint, does not count | |
+| `achievements-earned` | the other achievements in the list of what was earned, whatever the career; the target is all of them | |
 | `cars-owned` | the members of a set with a car in the garage: a member is the start of a car's label, or several separated by `/`; with `paint`, only in that paint, by its number in the garage | `set`, `paint` |
 
 | Kind | True when | Parameters |
@@ -148,7 +150,7 @@ end
   `editor` while it has the Editor tag. A line is never taken out: loading a state, an older save or another card only
   adds.
 - **`progress`**: how far a counting achievement not earned yet is, in the career last played; no line is 0. The target
-  is in the catalogue.
+  is in the catalogue. `nothing-left-to-prove` counts this list and not the career, so its line is always up to date.
 - **When it is written:** after an event of GT Mode or a load, only if something in it changed; that includes the
   progress, so the launcher never shows an old one. A career with no progress at all (Arcade before a save is loaded, a
   new game) leaves the progress lines of the one before. It is written to `.partial` and renamed.
@@ -179,6 +181,7 @@ car e00451b0 296 1
   got the same car in the same paint makes it the player's.
 - **The tag:** each condition is also counted without the editor's results and cars. An achievement that needs one of them is
   earned with the tag. When the editor turns a silver into a gold, the silver still counts as the player's.
+- **The one for the whole list** (`nothing-left-to-prove`) has the tag while any of the others has it.
 - **Clearing it:** the save's own diary says what was done in the game: a day of the same test, mission or race with a
   result as good. When the condition holds without the editor, the tag goes, and does not come back.
 - **Prize cars (#412):** a car that the game gave for a license, missions, an event or a part of the game that only the editor's results win

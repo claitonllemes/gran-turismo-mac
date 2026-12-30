@@ -158,3 +158,39 @@ Hit collection(V q) {  // a collection: the Le Mans car ahead, the 4x4 and the m
     }
     return h;
 }
+Hit diamond(V q) {  // a cut diamond: a flat table, a crown of sixteen triangles, and eight long faces that meet in the point
+    const V p = ry(rx(q, -9), 8);
+    static const auto CUT = [] {
+        std::vector<std::array<double, 4>> f;  // a face: its normal and how far it is from the centre
+        const auto ring = [&](double turn, double r0, double y0, double r1, double y1) {  // eight faces, each through (r0, y0) and (r1, y1), upwards
+            const double l = len2(y1 - y0, r0 - r1), out = (y1 - y0) / l, up = (r0 - r1) / l;
+            for (int i = 0; i < 8; i++) {
+                const double a = (i + turn) * M_PI / 4;
+                f.push_back({sin(a) * out, up, cos(a) * out, r0 * out + y0 * up});
+            }
+        };
+        const double wide = 1.14, table = .74, side = cos(M_PI / 8), girdle = .28, top = .74, point = -1.22;  // side: the middle of an octagon's side
+        f.push_back({0, 1, 0, top});
+        ring(0, wide * side, girdle, table, top);
+        ring(.5, wide, girdle, table * side, top);
+        ring(0, 0, point, wide * side, girdle);
+        return f;
+    }();
+    double d = -9, line = 9;
+    size_t face = 0;
+    for (size_t i = 0; i < CUT.size(); i++)
+        if (const double e = p.x * CUT[i][0] + p.y * CUT[i][1] + p.z * CUT[i][2] - CUT[i][3]; e > d) d = e, face = i;
+    const V n{CUT[face][0], CUT[face][1], CUT[face][2]};
+    for (size_t i = 0; i < CUT.size(); i++) {  // how far the nearest edge of this face is
+        if (i == face) continue;
+        const V m{CUT[i][0], CUT[i][1], CUT[i][2]};
+        const double c = dot(n, m), s = sqrt(max(1 - c * c, 1e-6));
+        line = min(line, (CUT[i][3] - dot(p, m)) / s);
+    }
+    bool dark = line < .024;
+    if (face >= 17) {  // the light that the stone sends back: a dark sliver down each long face
+        const double a = atan2(n.x, n.z), side = p.x * cos(a) - p.z * sin(a), down = (.28 - p.y) / 1.5;
+        dark |= side > .05 && side < .05 + .24 * (1 - 1.5 * down) && down > .09;
+    }
+    return {d, dark ? -1 : 90};
+}

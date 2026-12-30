@@ -68,6 +68,7 @@ constexpr std::pair<Text, Kind> kKinds[] = {
     {"top-speed", Kind::TopSpeed},
     {"car-power", Kind::CarPower},
     {"acceleration", Kind::Acceleration},
+    {"achievements-earned", Kind::AchievementsEarned},
 };
 
 int find_set(const Catalogue &c, Text id) {

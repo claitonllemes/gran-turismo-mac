@@ -21,7 +21,8 @@ struct Notice {
 class Notices {
 public:
     // What one moment of the game earned. A career already played gives one summary, and so does what an earlier session left with no notice shown. Anything else
-    // gives one notice each, except the license medals, a ladder: gold everywhere earns all three with one. A cleared Editor tag gives none.
+    // gives one notice each, except the license medals, a ladder: gold everywhere earns all three with one. The one for the
+    // whole list comes last. A cleared Editor tag gives none.
     void add(const Catalogue &catalogue, const Kept &kept, const std::vector<News> &news, bool played_before);
 
     // Takes the next one out and marks it as shown in the list, which is written.

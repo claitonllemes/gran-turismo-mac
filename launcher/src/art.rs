@@ -302,6 +302,7 @@ const BADGES: &[(&str, [&str; 2])] = badges! {
     "out-of-space"
     "private-dealership"
     "shadows-of-le-mans"
+    "nothing-left-to-prove"
 };
 
 /// The size a badge's file gives itself.

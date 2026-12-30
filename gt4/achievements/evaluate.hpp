@@ -70,7 +70,8 @@ public:
     // Turns the catalogue's labels into places in the save, the first time the disc's tables are in memory. False while they are not.
     bool resolve();
 
-    // How far an achievement is, up to its target; a fact is 0 or 1. Needs resolve().
+    // How far an achievement is, up to its target; a fact is 0 or 1. Needs resolve(). Always 0 for
+    // `achievements-earned`, which update() (kept.hpp) counts in the list.
     std::uint32_t progress(const Achievement &a, const Moment &now = {}, Results results = Results::All) const;
     bool earned(const Achievement &a, const Moment &now = {}) const { return progress(a, now) >= a.target; }
 

@@ -315,6 +315,39 @@ void check_notices(Evaluator &evaluator, const std::vector<std::string> &tests, 
     for (const std::string &test : tests) set_unit(test, 1, 9);
 }
 
+// The achievement for all the others, which counts the list and not the career.
+void check_whole_list(Evaluator &evaluator, const std::vector<std::string> &tests, const std::string &path) {
+    const Catalogue &c = evaluator.catalogue();
+    const std::string last(c.achievements.back().id);
+    check(c.achievements.back().when.kind == Kind::AchievementsEarned && c.achievements.back().target == c.achievements.size() - 1, "the last one needs every other");
+    // Everything but the licenses, one with the Editor tag, and an id of a newer build, which does not count.
+    std::filesystem::remove(path);
+    fresh();
+    Kept kept(path);
+    Notices notices;
+    kept.earn("from-the-future", "2026-12-23", false);
+    for (const Achievement &a : c.achievements)
+        if (a.when.kind != Kind::LicenseMedals && a.id != last) kept.earn(a.id, "2026-12-23", a.id == "world-champion"), kept.mark_shown(a.id);
+    kept.mark_shown("from-the-future");
+    const auto happens = [&](const char *date) {
+        const auto news = update(kept, evaluator, {}, date);
+        notices.add(c, kept, news, false);
+        return news;
+    };
+    check(happens("2026-12-24").empty() && !kept.find(last), "three are missing");
+    check(kept.progress(last) == c.achievements.size() - 4, "its progress, with a career that has nothing in it");
+    for (const std::string &test : tests) set_unit(test, 1, 9);
+    const auto news = happens("2026-12-25");
+    check(news.size() == 4 && news.back().id == last && kept.find(last), "earned in the same moment as the last of the others");
+    check(kept.find(last)->editor && kept.progress(last) == 0, "with the tag while one of them has it");
+    const auto licenses = notices.next(kept), whole = notices.next(kept);
+    check(licenses && licenses->of.size() == 3 && whole && whole->of.front()->id == last && whole->editor && !notices.waiting(), "its notice is the last");
+    kept.clear_editor("world-champion");
+    const auto cleared = happens("2026-12-26");
+    check(cleared.size() == 1 && cleared[0].id == last && cleared[0].cleared && !kept.find(last)->editor, "the tag goes with the last of theirs");
+    check(happens("2026-12-27").empty() && kept.find(last)->date == "2026-12-25", "once");
+}
+
 // The file of what was earned (#376), in a folder of its own.
 void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     namespace fs = std::filesystem;
@@ -342,15 +375,21 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         own(0, "civic_97", 160);
         const auto news = look(kept, "2026-12-23");
         check(news.size() == 1 && news[0].id == "first-keys" && !news[0].editor && !news[0].cleared, "the first used car");
-        check(text_of(path) == file("earned first-keys 2026-12-23 new\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\n"),
-              "the file after it:\n" + text_of(path));
+        check(
+            text_of(path) ==
+                file(
+                    "earned first-keys 2026-12-23 new\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\nprogress nothing-left-to-prove 1\n"),
+            "the file after it:\n" + text_of(path));
         const auto written = fs::last_write_time(path);
         check(look(kept, "2026-12-24").empty() && fs::last_write_time(path) == written, "nothing new: nothing is written");
         kept.mark_shown("first-keys");
         kept.save();
     }
-    check(text_of(path) == file("earned first-keys 2026-12-23 shown\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\n"),
-          "its notice was shown");
+    check(
+        text_of(path) ==
+            file(
+                "earned first-keys 2026-12-23 shown\nprogress timeline 1\nprogress collector 1\nprogress out-of-space 1\nprogress private-dealership 1\nprogress nothing-left-to-prove 1\n"),
+        "its notice was shown");
 
     // A state from before it, then a new career: the list stays, no news again.
     fresh();
@@ -373,10 +412,13 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
     {
         Kept kept(path);
         check(look(kept, "2026-12-23").size() == 3, "all gold earns the three licenses at once");
-        check(text_of(path) == file("earned bronze-license 2026-12-23 new\nearned silver-license 2026-12-23 new\nearned gold-license 2026-12-23 new\n"), "in the file");
+        check(text_of(path) ==
+                  file("earned bronze-license 2026-12-23 new\nearned silver-license 2026-12-23 new\nearned gold-license 2026-12-23 new\nprogress nothing-left-to-prove 3\n"),
+              "in the file");
     }
 
     check_notices(evaluator, tests, path);
+    check_whole_list(evaluator, tests, path);
 
     // The Editor tag: B-1 to B-3 had silver, nothing and nothing before the editor made them gold.
     start();
@@ -479,8 +521,11 @@ void check_kept(Evaluator &evaluator, const std::vector<std::string> &tests) {
         Kept kept(path);
         look(kept, "2026-12-23");
     }
-    check(text_of(path) == file("earned from-the-future 2027-01-01 shown editor star\nearned first-keys 2026-12-23 new\nprogress another-one 12\nseason 3 winter\n"),
-          "an unknown id, word and line:\n" + text_of(path));
+    check(
+        text_of(path) ==
+            file(
+                "earned from-the-future 2027-01-01 shown editor star\nearned first-keys 2026-12-23 new\nprogress another-one 12\nprogress nothing-left-to-prove 1\nseason 3 winter\n"),
+        "an unknown id, word and line:\n" + text_of(path));
 
     // Damaged files: set aside whole, never over an earlier one, and what still reads is kept.
     const std::string good = file("earned first-keys 2026-12-23 shown\n");
@@ -626,7 +671,7 @@ int main(int argc, char **argv) {
     if (!error.empty()) return std::fprintf(stderr, "achievements-check: the catalogue: %s\n", error.c_str()), 1;
     if (argc > 1) return on_a_state(argv[1], argc > 2 ? argv[2] : nullptr, Evaluator(std::move(catalogue)));
 
-    check(catalogue.achievements.size() == 49, "49 achievements");
+    check(catalogue.achievements.size() == 50, "50 achievements");
     for (const char *wrong : {"en = no block", "[a]\nlevel = tin", "[a]\nlevel = gold\nwhen = nothing", "[a]\nlevel = gold\nwhen = win of=race ps-below=x",
                               "[a]\nlevel = gold\nwhen = events-won set=none", "[set a]\nof = horses"}) {
         error.clear();

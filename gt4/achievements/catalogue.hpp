@@ -38,6 +38,7 @@ enum class Kind {
     TopSpeed,
     CarPower,
     Acceleration,
+    AchievementsEarned,
 };
 
 struct Condition {
