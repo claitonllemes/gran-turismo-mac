@@ -187,6 +187,18 @@ void keep_options() {
     if (!g_options_path.empty()) runner::save_options(g_options_path, g_player_options);
 }
 
+// Pausing by itself (#428): off in a scripted run. When each controller and the keyboard were last used, in SDL_GetTicks, 0 for never: a controller that goes away
+// pauses the game only when it was the one in use, so one that sleeps beside a keyboard player, a replay or a B-spec race interrupts nothing. The thread that
+// runs poll() only.
+bool g_pauses = false;
+Uint32 g_pad_used[2] = {}, g_keys_used = 0;
+constexpr Uint32 kInUseMs = 60000;
+
+bool in_use(int port) {
+    if (!g_pad_used[port] || SDL_GetTicks() - g_pad_used[port] >= kInUseMs) return false;
+    return port > 0 || g_pad_used[port] >= g_keys_used;
+}
+
 void toggle_fullscreen() {
     const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
     SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
@@ -282,7 +294,8 @@ void open_pad(int device) {
 void poll_port(int port) {
     static bool plugged[2] = {};
     SDL_GameController *pad = g_pads[port];
-    if (port > 0 && plugged[port] != (pad != nullptr)) {
+    // Not while the menu is open: a controller that goes away and comes back during that pause (#428) never left for the game.
+    if (port > 0 && !menu::is_open() && plugged[port] != (pad != nullptr)) {
         plugged[port] = pad != nullptr;
         ps2::set_pad_connected(port, plugged[port]);
     }
@@ -308,10 +321,12 @@ void poll_port(int port) {
             if (typed & kDown) ly = 0xFF;
         }
         pressed |= typed;
+        if (typed) g_keys_used = SDL_GetTicks();
     }
     if (pad) {
+        bool used = false;
         for (const PadBinding &b : g_pad_buttons)
-            if (b.button != kNoButton && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+            if (b.button != kNoButton && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask, used = true;
         // A trigger gives its pressure to whatever button it is bound to (#133): GT4 accelerates with Cross by default,
         // so RT on Cross is an analog throttle. A key or a button that holds the same PS2 button presses it fully;
         // two triggers on one button give the deeper one. That binding holds only while a race shows (#168): in the
@@ -331,6 +346,9 @@ void poll_port(int port) {
             analog |= mask;
         }
         pressed |= analog;
+        for (const SDL_GameControllerAxis a : {SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY})
+            used |= tilt(pad, a) != 0.0f;
+        if (used || analog) g_pad_used[port] = SDL_GetTicks();
         if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX, g_steering.load(std::memory_order_relaxed));
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
         rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
@@ -402,6 +420,7 @@ const char *event_name(Uint32 type) {
 void poll() {
     SDL_Event e;
     PollClock clock;
+    bool lost_focus = false;
     while (SDL_PollEvent(&e)) {
         clock.lap("events");
         if (e.type == SDL_QUIT) {
@@ -420,6 +439,7 @@ void poll() {
                                                                                 : nullptr;
             if (what) std::fprintf(stderr, "[window] %s at %u ms, frontmost app %s\n", what, SDL_GetTicks(), runner::frontmost_app().c_str());
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) menu::refocus();
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) lost_focus = true;
         }
         if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE)
             std::fprintf(stderr, "[window] Home button pressed at %u ms (pad %d)\n", SDL_GetTicks(), e.cbutton.which);
@@ -433,16 +453,26 @@ void poll() {
             ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
             menu::resized();
         }
-        if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
+        if (e.type == SDL_CONTROLLERDEVICEADDED) {
+            open_pad(e.cdevice.which);
+            menu::refocus();
+        }
         if (e.type == SDL_CONTROLLERDEVICEREMOVED)
-            for (SDL_GameController *&pad : g_pads)
-                if (pad && e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
+            for (int port = 0; port < 2; ++port)
+                if (SDL_GameController *&pad = g_pads[port]; pad && e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
                     SDL_GameControllerClose(pad);
                     pad = nullptr;
+                    const bool pauses = g_pauses && in_use(port);
+                    g_pad_used[port] = 0;
+                    std::fprintf(stderr, "[window] controller %d disconnected at %u ms%s\n", port + 1, SDL_GetTicks(), pauses ? ", pausing" : "");
+                    if (pauses) menu::pause(menu::Cause::controller);
+                    else menu::refocus();
                 }
         clock.lap(event_name(e.type), e.type);
     }
     clock.lap("events");
+    // Decided once the queue is empty (#428): a focus that went and came back meanwhile is no reason to stop.
+    if (lost_focus && g_pauses && g_player_options.pause_background && !(SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS)) menu::pause(menu::Cause::focus);
     menu::tick();
     poll_port(0);
     poll_port(1);
@@ -767,7 +797,8 @@ void keep_awake() {
 }
 
 bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file, const std::string &options_path,
-                 const runner::Options &options, const ColorGrade &grade) {
+                 const runner::Options &options, const ColorGrade &grade, bool pauses) {
+    g_pauses = pauses;
     g_options_path = options_path;
     g_player_options = options;
     g_volume.store(options.volume);
@@ -808,6 +839,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.volume = options.volume;
     config.steering = options.steering;
     config.vibration = options.vibration;
+    config.pause_background = options.pause_background;
     config.luts_dir = grade.luts_dir;
     config.lut = grade.lut;
     config.lut_amount = grade.amount;
@@ -840,6 +872,10 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     actions.set_vibration = [](bool on) {
         g_vibration.store(on);
         g_player_options.vibration = on;
+        keep_options();
+    };
+    actions.set_pause_background = [](bool on) {
+        g_player_options.pause_background = on;
         keep_options();
     };
     actions.set_notices = [](bool on) {

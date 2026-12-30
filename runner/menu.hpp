@@ -28,6 +28,8 @@ struct Actions {
     std::function<void(int curve)> set_steering;
     // The controllers' vibration (#415), for both ports.
     std::function<void(bool on)> set_vibration;
+    // Pause when the window loses the focus (#428): keeps the on/off, which the window reads.
+    std::function<void(bool on)> set_pause_background;
     // The achievements' notices (#377): keeps the on/off, and plays their sound.
     std::function<void(bool on)> set_notices;
     std::function<void()> chime;
@@ -50,6 +52,7 @@ struct Config {
     int volume = 100;
     int steering = 0;
     bool vibration = true;  // #415
+    bool pause_background = true;  // #428
     // Colour grading (#246): the folder of .cube LUTs, the file name of the LUT on now (empty: off) and its intensity in percent;
     // the saturation in percent (#253).
     std::string luts_dir, lut;
@@ -67,13 +70,17 @@ void init(const Config &config, Actions actions);
 // True while the menu is on screen, which is also while the emulation is held.
 bool is_open();
 void toggle();
+// Opens the menu because of something that is not the player's choice (#428) and says why. Already open, it stays where it is.
+enum class Cause { controller, focus };
+void pause(Cause cause);
 void key(SDL_Scancode key);
 void pad(SDL_GameControllerButton button);
 // Shows what a finished save or load reports and the achievements' notices, and takes each off the screen after a moment.
 void tick();
 // The window changed size: the menu is drawn again at the new size.
 void resized();
-// The window got the focus back, for instance from System Settings: reads the Home button setting again.
+// The window got the focus back, for instance from System Settings, or a controller came or went: reads the Home button setting again and draws the keys of
+// what the player holds.
 void refocus();
 // #225: a card over black while the renderer builds its GPU shaders on the first start (minutes, once). Called about once a second with the seconds spent so far
 // from the thread that polls the window; hide_wait_notice takes it off before the game's first picture.

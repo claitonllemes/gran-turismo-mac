@@ -51,6 +51,8 @@ int g_section = kHome, g_row = 0;  // g_row counts within the section
 int g_badge = -1;                 // the chosen badge of the achievements' grid, -1 while a row is chosen
 int g_slot = 0, g_volume = 100, g_steering = 0;
 bool g_vibration = true;  // #415
+bool g_pause_background = true;  // #428
+enum class Why { player, controller, focus } g_why = Why::player;  // what opened the menu (#428), for Resume's hint
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 draw::Tone g_tone = draw::Tone::info;
@@ -203,6 +205,7 @@ void open() {
     g_section = kHome;
     g_row = 0;  // Resume
     g_badge = -1;
+    g_why = Why::player;
     g_toast.clear();
     g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
     list_luts();
@@ -310,9 +313,19 @@ std::string game_hint(const char *pt, const char *en) {
 // clang-format off: the options table keeps one line per field group and its lambdas inline.
 const Option kOptions[] = {
     // Home: what a pause is usually for.
-    {.section = kHome, .label_pt = "Continuar", .label_en = "Resume", .hint_pt = "Volta ao jogo de onde parou.",
-     .hint_en = "Back to the game where it stopped.",
-     .activate = [] { close(); return true; }},
+    {.section = kHome, .label_pt = "Continuar", .label_en = "Resume", .hint_pt = "", .hint_en = "",
+     .activate = [] { close(); return true; },
+     .hint = [] {
+         switch (g_why) {
+         case Why::controller:
+             return std::string(t("O jogo pausou porque o controle foi desconectado. Continue com ele de volta ou pelo teclado.",
+                                  "The game paused because the controller was disconnected. Resume once it is back, or with the keyboard."));
+         case Why::focus:
+             return std::string(t("O jogo pausou porque a janela perdeu o foco. A opção Pausar em segundo plano, em Tela, desliga isso.",
+                                  "The game paused because its window lost the focus. Pause in the background, under Display, turns this off."));
+         default: return std::string(t("Volta ao jogo de onde parou.", "Back to the game where it stopped."));
+         }
+     }},
     {.section = kHome, .label_pt = "Slot", .label_en = "Slot", .hint_pt = "O slot onde salvar e de onde carregar o estado. São 4.",
      .hint_en = "The slot to save the state to and load it from. There are 4.",
      .control = draw::Control::stepper,
@@ -348,6 +361,15 @@ const Option kOptions[] = {
      .control = draw::Control::toggle,
      .on = [] { return g_actions.fullscreen && g_actions.fullscreen(); },
      .change = [](int) { if (g_actions.toggle_fullscreen) g_actions.toggle_fullscreen(); }},
+    {.section = kDisplay, .label_pt = "Pausar em segundo plano", .label_en = "Pause in the background",
+     .hint_pt = "Pausa quando a janela perde o foco, como ao trocar de app. Desligado, o jogo continua atrás das outras janelas.",
+     .hint_en = "Pauses when the window loses the focus, as when you switch apps. Off, the game goes on behind the other windows.",
+     .control = draw::Control::toggle,
+     .on = [] { return g_pause_background; },
+     .change = [](int) {
+         g_pause_background = !g_pause_background;
+         if (g_actions.set_pause_background) g_actions.set_pause_background(g_pause_background);
+     }},
     // GT4's own HUD options (#417), its Options screen's Race page.
     {.section = kDisplay, .label_pt = "HUD da corrida", .label_en = "Race HUD", .hint_pt = "", .hint_en = "",
      .control = draw::Control::stepper,
@@ -735,6 +757,7 @@ void init(const Config &config, Actions actions) {
     g_volume = std::clamp(config.volume, 0, 100);
     g_steering = std::clamp(config.steering, 0, 2);
     g_vibration = config.vibration;
+    g_pause_background = config.pause_background;
     g_lut = config.lut;
     g_lut_amount = std::clamp(config.lut_amount, 0, 100);
     g_saturation = std::clamp(config.saturation, 50, 150);
@@ -785,6 +808,17 @@ void resized() { render(); }
 void toggle() {
     if (g_open.load()) close();
     else open();
+}
+
+void pause(Cause cause) {
+    if (g_open.load()) {
+        if (cause == Cause::focus) return;
+    } else {
+        open();
+    }
+    g_why = cause == Cause::controller ? Why::controller : Why::focus;
+    if (cause == Cause::controller) say(t("Controle desconectado", "Controller disconnected"), draw::Tone::warn);
+    render();
 }
 
 void key(SDL_Scancode scancode) {

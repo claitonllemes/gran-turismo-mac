@@ -165,6 +165,10 @@ not frontmost (App Nap, occluded presents) and runs slow. A run gets focus throu
 relinked binary, ad-hoc signed: `open -n -W --env VAR=val --stdout <log> --stderr <log> -a <scratch GT4.app> --args
 ...`.
 
+A window that loses the focus pauses the game (#428) unless the run is scripted (`--press`, `--axis`, `--play-input`,
+`--record-input`, `--run`, `--frames` or `--save-state`). A timing run with only `--load-state` stops when another app comes
+to the front: give it `--run N`.
+
 ## The launcher on an empty data folder
 
 `HOME=<scratch>/fresh-home launcher/target/debug/gt4-launcher` (after `cargo build` in `launcher/`): data goes to

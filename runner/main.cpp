@@ -193,7 +193,10 @@ int main(int argc, char **argv) {
     if (grade.hdr) std::fprintf(stderr, "[fx] hdr on (display headroom up to %.2fx)\n", ps2::hdr_headroom());
     if (grade.sharpen || grade.vignette || grade.grain || grade.crt || grade.bloom)
         std::fprintf(stderr, "[fx] sharpen %d%%, vignette %d%%, grain %d%%, crt %d%%, bloom %d%%\n", grade.sharpen, grade.vignette, grade.grain, grade.crt, grade.bloom);
-    if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options, grade)) return 1;
+    // A run that records or plays input, or that stops by itself, never pauses by itself (#428).
+    const bool scripted = !record_path.empty() || !play_path.empty() || !ps2::g_options.presses.empty() || !ps2::g_options.axis_presses.empty() || run_frames ||
+                          ps2::g_options.max_frames || !ps2::g_options.save_state_path.empty();
+    if (window && !open_window(fullscreen, controls, states_dir, stamp_file, options_path, options, grade, !scripted)) return 1;
     register_generated_code();
     register_generated_vu();
     const auto emulate = [&]() -> int {

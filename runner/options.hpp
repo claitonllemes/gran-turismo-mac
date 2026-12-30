@@ -28,6 +28,8 @@ struct Options {
     bool achievement_notices = true;
     // The controllers' vibration (#415), on by default: kept as "vibration 0" when off. The launcher's switch writes the same line.
     bool vibration = true;
+    // Pause when the window loses the focus (#428), on by default: kept as "pausebackground 0" when off.
+    bool pause_background = true;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.

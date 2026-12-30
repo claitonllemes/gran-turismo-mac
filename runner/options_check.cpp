@@ -42,18 +42,23 @@ int main() {
     expect(load(path, "vibration 1\n").vibration, "vibration 1 must leave it on");
     expect(load(path, "# vibration 0\n").vibration, "a comment must not count");
 
+    // The pause in the background (#428): the same rule.
+    expect(load(path, "volume 80\n").pause_background, "a file without the line must leave the pause in the background on");
+    expect(!load(path, "pausebackground 0\n").pause_background, "pausebackground 0 must turn it off");
+
     runner::Options options;
     expect(runner::save_options(path, options), "the defaults must save");
     expect(read(path).find("vibration") == std::string::npos, "the default must not be written");
+    expect(read(path).find("pausebackground") == std::string::npos, "the default pause in the background must not be written");
 
     // Every option comes back as it was saved.
     options.volume = 70, options.fov_steps = -24, options.camera_360 = true, options.wind = 50, options.steering = 1;
     options.arcade_courses = options.skip_intro = true;
-    options.achievement_notices = options.vibration = false;
+    options.achievement_notices = options.vibration = options.pause_background = false;
     expect(runner::save_options(path, options), "changed options must save");
     const runner::Options back = runner::load_options(path);
     expect(back.volume == 70 && back.fov_steps == -24 && back.camera_360 && back.wind == 50 && back.steering == 1, "volume, fov, camera360, wind or steering changed");
-    expect(back.arcade_courses && back.skip_intro && !back.achievement_notices && !back.vibration, "a switch changed");
+    expect(back.arcade_courses && back.skip_intro && !back.achievement_notices && !back.vibration && !back.pause_background, "a switch changed");
 
     std::filesystem::remove(path);
     if (g_failures == 0) std::puts("options-check: ok");

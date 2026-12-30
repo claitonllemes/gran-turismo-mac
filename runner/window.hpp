@@ -29,6 +29,7 @@ struct ColorGrade {
 };
 
 // options_path: where the menu keeps the player's options (already applied as `options`), or empty to keep none
+// pauses: whether the game may pause by itself (#428), false for a run that a script drives or measures
 bool open_window(bool fullscreen, const std::string &controls, const std::string &states_dir, const std::string &stamp_file, const std::string &options_path,
-                 const runner::Options &options, const ColorGrade &grade);
+                 const runner::Options &options, const ColorGrade &grade, bool pauses);
 int run_window(const std::function<int()> &emulate);
