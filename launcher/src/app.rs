@@ -91,6 +91,10 @@ pub struct Launcher {
     pub arcade_courses: bool,
     pub skip_intro: bool,
     pub car_data: bool,
+    /// The race length lines (#420): the lap multiplier, the shorter championships and Arcade's 99 laps.
+    pub race_laps: u32,
+    pub short_series: bool,
+    pub arcade_laps: bool,
     pub game_usage: Option<crate::data::Usage>,
     /// What Game's Manage data panel lists (#264), measured with the storage bar.
     pub game_manage: Option<crate::data::Manage>,
@@ -220,6 +224,9 @@ impl Launcher {
             arcade_courses: false,
             skip_intro: false,
             car_data: false,
+            race_laps: 1,
+            short_series: false,
+            arcade_laps: false,
             game_usage: None,
             game_manage: None,
             support_logs: screens::settings::Fold::new(false),

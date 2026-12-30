@@ -92,6 +92,10 @@ struct Gameplay {
     // Real car data (#419): a few cars take the published weight or weight distribution of the real car, except in license tests, missions and replays
     // from a memory card. Set once at boot, so a race and its replay have the same cars; a change applies from the next start. Off by default.
     std::atomic<bool> car_data{false};
+    // Race length (#420): the laps of GT Mode's races times 1 to 10, with the prizes in proportion; a fifth of the laps in 1,000 Miles! and Formula GT; up to
+    // 99 laps in Arcade. Set once at boot, so a championship has the same length from its first race to its last. Neutral by default.
+    std::atomic<int> race_laps{1};
+    std::atomic<bool> short_series{false}, arcade_laps{false};
 };
 
 extern Gameplay g_gameplay;

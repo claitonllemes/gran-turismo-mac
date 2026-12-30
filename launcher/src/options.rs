@@ -1,7 +1,8 @@
 //! The game's own options file, `options.txt` in the GT4 folder: one `name value` per line, written by `gt4-run`'s
 //! in-game menu (`--options`). The launcher sets the lines that must be chosen before the game starts, such as
-//! `arcadecourses 1` (#231), `skipintro 1` (#277), `cardata 1` (#419) and `vibration 0` (#415), and keeps every other line as it is. While the game runs the file is the game's: it
-//! writes the whole file on each change in its menu, so the launcher does not write it then.
+//! `arcadecourses 1` (#231), `skipintro 1` (#277), `cardata 1` (#419), `racelaps 3` (#420) and `vibration 0` (#415), and
+//! keeps every other line as it is. While the game runs the file is the game's: it writes the whole file on each change
+//! in its menu, so the launcher does not write it then.
 
 use std::fs;
 use std::io;
@@ -17,6 +18,16 @@ const SKIP_INTRO: &str = "skipintro";
 
 /// Real car data (#419): `cardata 1`, off when the line is missing.
 const CAR_DATA: &str = "cardata";
+
+/// The lap multiplier of GT Mode's races (#420): `racelaps 2` to `racelaps 10`, 1 when the line is missing.
+const RACE_LAPS: &str = "racelaps";
+pub const MAX_RACE_LAPS: u32 = 10;
+
+/// Shorter 1,000 Miles! and Formula GT (#420): `shortseries 1`, off when the line is missing.
+const SHORT_SERIES: &str = "shortseries";
+
+/// Up to 99 laps in Arcade (#420): `arcadelaps 1`, off when the line is missing.
+const ARCADE_LAPS: &str = "arcadelaps";
 
 /// The controllers' vibration (#415): `vibration 0` when off, on when the line is missing.
 const VIBRATION: &str = "vibration";
@@ -51,6 +62,40 @@ pub fn set_car_data(root: &Path, on: bool) -> io::Result<()> {
     write_flag(root, CAR_DATA, on, false)
 }
 
+/// The lap multiplier in the file in `root`, 1 to 10 as the game reads it; a missing file has 1.
+pub fn race_laps(root: &Path) -> u32 {
+    value(&read(root), RACE_LAPS)
+        .and_then(|laps| laps.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, MAX_RACE_LAPS)
+}
+
+/// Sets the lap multiplier in the file in `root`.
+pub fn set_race_laps(root: &Path, laps: u32) -> io::Result<()> {
+    let laps = (laps != 1).then(|| laps.to_string());
+    write_line(root, RACE_LAPS, laps.as_deref())
+}
+
+/// Whether the file in `root` has the shorter championships on; a missing file has them off.
+pub fn short_series(root: &Path) -> bool {
+    read_flag(root, SHORT_SERIES, false)
+}
+
+/// Turns the shorter championships on or off in the file in `root`.
+pub fn set_short_series(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, SHORT_SERIES, on, false)
+}
+
+/// Whether the file in `root` has Arcade's 99 laps on; a missing file has them off.
+pub fn arcade_laps(root: &Path) -> bool {
+    read_flag(root, ARCADE_LAPS, false)
+}
+
+/// Turns Arcade's 99 laps on or off in the file in `root`.
+pub fn set_arcade_laps(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, ARCADE_LAPS, on, false)
+}
+
 /// Whether the file in `root` lets the controllers vibrate; a missing file does.
 pub fn vibration(root: &Path) -> bool {
     read_flag(root, VIBRATION, true)
@@ -61,17 +106,23 @@ pub fn set_vibration(root: &Path, on: bool) -> io::Result<()> {
     write_flag(root, VIBRATION, on, true)
 }
 
-/// The flag `name` in the file in `root`; `default` when the file or the line is missing.
-fn read_flag(root: &Path, name: &str, default: bool) -> bool {
-    flag(
-        &fs::read_to_string(root.join(FILE)).unwrap_or_default(),
-        name,
-        default,
-    )
+/// The file in `root`, empty when it is missing.
+fn read(root: &Path) -> String {
+    fs::read_to_string(root.join(FILE)).unwrap_or_default()
 }
 
-/// Sets the flag `name` in the file in `root`, written beside it and renamed.
+/// The flag `name` in the file in `root`; `default` when the file or the line is missing.
+fn read_flag(root: &Path, name: &str, default: bool) -> bool {
+    flag(&read(root), name, default)
+}
+
+/// Sets the flag `name` in the file in `root`.
 fn write_flag(root: &Path, name: &str, on: bool, default: bool) -> io::Result<()> {
+    write_line(root, name, flag_value(on, default))
+}
+
+/// Sets the line `name` in the file in `root`, written beside it and renamed; `None` leaves it out.
+fn write_line(root: &Path, name: &str, value: Option<&str>) -> io::Result<()> {
     let path = root.join(FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -80,13 +131,13 @@ fn write_flag(root: &Path, name: &str, on: bool, default: bool) -> io::Result<()
     };
     fs::create_dir_all(root)?;
     let partial = root.join(format!("{FILE}.partial"));
-    fs::write(&partial, with_flag(&text, name, on, default))?;
+    fs::write(&partial, with_line(&text, name, value))?;
     fs::rename(partial, path)
 }
 
-/// The value of `name` read as the game reads it: the text before a `#`, a name and a value, and a number other than 0
-/// is on. The last line with the name wins; without one it is `default`.
-fn flag(text: &str, name: &str, default: bool) -> bool {
+/// The value of `name` read as the game reads it: the text before a `#`, a name and a value. The last line with the name
+/// wins.
+fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.lines()
         .filter_map(|line| {
             let mut fields = line.split('#').next().unwrap_or("").split_whitespace();
@@ -95,11 +146,20 @@ fn flag(text: &str, name: &str, default: bool) -> bool {
                 .flatten()
         })
         .next_back()
-        .map_or(default, |value| value.parse::<i64>().is_ok_and(|n| n != 0))
 }
 
-/// `text` without its `name` lines, and with `name 1` or `name 0` at the end when `on` is not the `default`.
-fn with_flag(text: &str, name: &str, on: bool, default: bool) -> String {
+/// The value of `name` as a flag: a number other than 0 is on; without a line it is `default`.
+fn flag(text: &str, name: &str, default: bool) -> bool {
+    value(text, name).map_or(default, |value| value.parse::<i64>().is_ok_and(|n| n != 0))
+}
+
+/// What a flag's line says; none when it is the `default`.
+fn flag_value(on: bool, default: bool) -> Option<&'static str> {
+    (on != default).then_some(if on { "1" } else { "0" })
+}
+
+/// `text` without its `name` lines, and with `name value` at the end when there is a value.
+fn with_line(text: &str, name: &str, value: Option<&str>) -> String {
     let mut out: String = text
         .lines()
         .filter(|line| {
@@ -112,9 +172,8 @@ fn with_flag(text: &str, name: &str, on: bool, default: bool) -> String {
         })
         .flat_map(|line| [line, "\n"])
         .collect();
-    if on != default {
-        out.push_str(name);
-        out.push_str(if on { " 1\n" } else { " 0\n" });
+    if let Some(value) = value {
+        out.push_str(&format!("{name} {value}\n"));
     }
     out
 }
@@ -122,6 +181,10 @@ fn with_flag(text: &str, name: &str, on: bool, default: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_flag(text: &str, name: &str, on: bool, default: bool) -> String {
+        with_line(text, name, flag_value(on, default))
+    }
 
     const GAME: &str = "# Written by gt4-run's in-game menu\nvolume 80\nwind 50\n";
 
@@ -191,6 +254,22 @@ mod tests {
         assert!(car_data(&root) && skip_intro(&root));
         set_car_data(&root, false).unwrap();
         assert!(!car_data(&root) && skip_intro(&root));
+        assert_eq!(race_laps(&root), 1);
+        set_race_laps(&root, 3).unwrap();
+        set_short_series(&root, true).unwrap();
+        set_arcade_laps(&root, true).unwrap();
+        assert!(race_laps(&root) == 3 && short_series(&root) && arcade_laps(&root));
+        set_race_laps(&root, 1).unwrap();
+        set_short_series(&root, false).unwrap();
+        set_arcade_laps(&root, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(FILE)).unwrap(),
+            format!("{GAME}skipintro 1\n")
+        );
+        // Out of range, as the game reads it.
+        fs::write(root.join(FILE), format!("{GAME}skipintro 1\nracelaps 40\n")).unwrap();
+        assert_eq!(race_laps(&root), MAX_RACE_LAPS);
+        set_race_laps(&root, 1).unwrap();
         set_vibration(&root, false).unwrap();
         assert!(!vibration(&root) && skip_intro(&root));
         set_vibration(&root, true).unwrap();

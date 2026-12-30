@@ -172,6 +172,9 @@ int main(int argc, char **argv) {
     ps2::g_gameplay.arcade_courses.store(options.arcade_courses);
     ps2::g_gameplay.skip_intro.store(options.skip_intro);
     ps2::g_gameplay.car_data.store(options.car_data);
+    ps2::g_gameplay.race_laps.store(options.race_laps);
+    ps2::g_gameplay.short_series.store(options.short_series);
+    ps2::g_gameplay.arcade_laps.store(options.arcade_laps);
     // A LUT that does not read is reported and left off; the game starts anyway.
     if (!lut_path.empty()) {
         ps2::ColorLut lut;

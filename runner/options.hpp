@@ -26,6 +26,9 @@ struct Options {
     bool skip_intro = false;
     // Real car data (#419): kept as "cardata 1" when on. Only the launcher sets it; the game reads it at start.
     bool car_data = false;
+    // Race length (#420): "racelaps <1 to 10>" when not 1, "shortseries 1" and "arcadelaps 1" when on. Only the launcher sets them; the game reads them at start.
+    int race_laps = 1;
+    bool short_series = false, arcade_laps = false;
     // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.
     bool achievement_notices = true;
     // The controllers' vibration (#415), on by default: kept as "vibration 0" when off. The launcher's switch writes the same line.

@@ -546,7 +546,12 @@ fn effect_menu(
 }
 
 /// A button with the current choice and the launcher's caret, for a dropdown menu.
-fn menu_button(id: &'static str, label: String, accessibility: String, disabled: bool) -> Button {
+pub(super) fn menu_button(
+    id: &'static str,
+    label: String,
+    accessibility: String,
+    disabled: bool,
+) -> Button {
     Button::new(id)
         .accessibility_label(accessibility)
         .disabled(disabled)
@@ -575,7 +580,12 @@ fn menu_button(id: &'static str, label: String, accessibility: String, disabled:
 }
 
 /// A menu line: the check on the chosen one, the text, and a muted detail on the right.
-fn menu_line(chosen: bool, text: String, detail: Option<String>, muted: gpui::Hsla) -> gpui::Div {
+pub(super) fn menu_line(
+    chosen: bool,
+    text: String,
+    detail: Option<String>,
+    muted: gpui::Hsla,
+) -> gpui::Div {
     div()
         .flex()
         .flex_row()

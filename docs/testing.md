@@ -110,13 +110,23 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Saving from the boot, with a save that resumes on the map (#376): `300:start 600:cross` has the map up by 900, cursor
   on Home; `1000:cross:6` is Home, then `1600:right:6 1660:down:6 1720:down:6 1780:down:6 1860:cross:10 2060:cross:10` and
   `cross:10` every 200 frames from 2400 to 2800 save the card by 3000. Two such runs differ only in the card's directory
-  times and their ECC. After a loaded state the game refuses to save: "a different memory card has been inserted".
+  times and their ECC. After a loaded state the game refuses to save, "a different memory card has been inserted", unless the card is the file the state was made with (#420).
 - License B-1, bronze (#376): Cross held for 515 frames from 7 frames before the clock starts, then Square for 200 stops
   in the box at 10.432 s (505 stops too early to count, 535 is 10.832). RETRY / EXIT: `down cross`; `triangle` on the
   test's page leaves it, and only then the diary has the day.
 - Sunday Cup, first race (#390), from the map with the cursor on the License Center at 3580: `3620:right 3700:cross
   4000:cross 4300:cross 4600:cross 4900:cross` is the race's page. `5200:cross` drives it; `5260:right 5320:cross
   5700:cross 6000:cross` is B-spec, which finishes by itself at about 13,700.
+- Sunday Cup, first race in B-spec from the boot, with every event already won (#420, `skipintro 1`): `300:start 600:cross 1000:down:6 1060:right:6
+  1140:cross:6 1440:cross:6 1740:cross:6 2040:cross:6 2340:cross:6` is the race's page, `2670:cross:6 2780:cross:6 3080:right:6 3140:cross:6 3500:cross:6
+  3800:cross:6` drives it: 4 laps are over by about 18,500, the prize is shown by 20,400. Then `20500:cross:6` is the result's menu (Retry, Replay, Save
+  Replay, settings, exit): Save Replay is `20620:right:6 20680:right:6 20740:cross:6` and `cross:10` at 21000, 21250 and 21500; leaving to Home is
+  `20620:left:6 20700:cross:6 21200:triangle:6 21500:triangle:6 21800:left:6 21860:up:6 21940:cross:6`, and Save `22540:right:6`, `down:6` at 22600, 22660
+  and 22720, `cross:10` at 22800 and 23000.
+- Arcade's laps (#420, `skipintro 1`): `300:start 600:cross 1000:cross:6 1600:right:6 1660:down:6 1740:cross:6` is the Options menu, `2300:down:6
+  2360:cross:6` Arcade's settings, `2700:cross:6` the laps slider (`right` held moves it); after `cross`, five `down` are on OK.
+- Replay Theater from the boot (#420, `skipintro 1`): `300:start 600:cross 750:triangle:8 850:cross:8` is the title, `1200:down:6 1260:cross:6` the
+  theater, `1800:right:6 1860:cross:6 1950:right:6`, `up:6` at 2010, 2050 and 2090 and `2150:cross:6` play the first replay.
 - Power & Speed (#379), from the map with the cursor on Home at 3500: `3510:right:6 3560:up:6 3610:up:6 3660:right:6
   3720:cross:6` enters it, `4100:cross:6` is the Test Course (`right cross` Las Vegas), `4500:cross:6` 0-400 m (`right` 0-1,000
   m, twice top speed), `4900:cross:6` Start. The light goes green at about 5357.

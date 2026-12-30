@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
 
@@ -19,6 +20,7 @@ use prep::i18n::t;
 use prep::tr;
 
 use super::settings::{fold, option_row};
+use super::video::{menu_button, menu_line};
 use crate::app::{Launcher, Removal};
 use crate::art::Icon;
 use crate::data::{Fit, Part, StateFile, Usage, bytes};
@@ -32,6 +34,9 @@ pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.arcade_courses = crate::options::arcade_courses(&this.backend.root);
     this.skip_intro = crate::options::skip_intro(&this.backend.root);
     this.car_data = crate::options::car_data(&this.backend.root);
+    this.race_laps = crate::options::race_laps(&this.backend.root);
+    this.short_series = crate::options::short_series(&this.backend.root);
+    this.arcade_laps = crate::options::arcade_laps(&this.backend.root);
     measure(this, cx);
 }
 
@@ -207,10 +212,17 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         ),
         any(cars_switch),
     );
+    let laps = format!("x{}", this.race_laps);
     let changed: Vec<&str> = [
         (this.skip_intro, t("Sem intro", "No intro")),
         (on, t("Todos os circuitos", "Every course")),
         (this.car_data, t("Dados reais", "Real car data")),
+        (this.race_laps != 1, laps.as_str()),
+        (
+            this.short_series,
+            t("Campeonatos curtos", "Shorter championships"),
+        ),
+        (this.arcade_laps, t("99 voltas", "99 laps")),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -229,8 +241,178 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         &this.game_gameplay,
         data_group,
         0,
-        vec![intro_row, row, cars_row],
+        vec![
+            intro_row,
+            row,
+            arcade_laps_row(this, p, playing, cx),
+            race_laps_row(this, p, playing, cx),
+            short_series_row(this, p, playing, cx),
+            cars_row,
+        ],
         cx,
+    )
+}
+
+/// The hint of an option the game reads as it opens, or, with the game open, when a change applies.
+fn start_hint(playing: bool, hint: &'static str) -> &'static str {
+    if playing {
+        t(
+            "O jogo está aberto: a mudança vale a partir da próxima vez que ele abrir.",
+            "The game is open: a change applies from the next time it opens.",
+        )
+    } else {
+        hint
+    }
+}
+
+/// Up to 99 laps in Arcade (#420).
+fn arcade_laps_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t("Até 99 voltas no Arcade", "Up to 99 laps in Arcade");
+    let switch = Switch::new("arcade-laps")
+        .checked(this.arcade_laps)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_arcade_laps(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.arcade_laps = on;
+            }
+            this.attempt(result, cx);
+        }));
+    option_row(
+        p,
+        "arcade-laps",
+        label,
+        start_hint(
+            playing,
+            t(
+                "O número de voltas do Arcade, no menu Options do jogo, vai até 99 em vez de 50.",
+                "Arcade's number of laps, in the game's Options menu, goes up to 99 instead of 50.",
+            ),
+        ),
+        t(
+            "Vale também para a batalha de 2 jogadores. O número é escolhido no jogo, como antes, e \
+             fica no save. O GT Mode não muda.",
+            "It applies to the 2 player battle too. The number is chosen in the game, as before, \
+             and stays in the save. GT Mode does not change.",
+        ),
+        any(switch),
+    )
+}
+
+/// The lap multiplier of GT Mode (#420).
+fn race_laps_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t("Voltas no GT Mode", "Laps in GT Mode");
+    let name = |laps: u32| match laps {
+        1 => t("Como no PS2", "As on a PS2").to_string(),
+        _ => format!("x{laps}"),
+    };
+    let (current, muted, launcher) = (this.race_laps, p.muted, cx.entity());
+    let menu = menu_button(
+        "race-laps",
+        name(current),
+        format!("{label}: {}", name(current)),
+        playing,
+    )
+    .dropdown_menu(move |menu, _, _| {
+        (1..=crate::options::MAX_RACE_LAPS).fold(menu.min_w(px(160.)), |menu, laps| {
+            let launcher = launcher.clone();
+            menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    menu_line(laps == current, name(laps), None, muted)
+                })
+                .on_click(move |_, _, cx| {
+                    launcher.update(cx, |this, cx| {
+                        let result = crate::options::set_race_laps(&this.backend.root, laps)
+                            .map_err(|e| e.to_string());
+                        if result.is_ok() {
+                            this.race_laps = laps;
+                        }
+                        this.attempt(result, cx);
+                    });
+                }),
+            )
+        })
+    });
+    option_row(
+        p,
+        "race-laps",
+        label,
+        start_hint(
+            playing,
+            t(
+                "Multiplica as voltas das corridas, e o prêmio em dinheiro na mesma proporção.",
+                "Multiplies the laps of the races, and the prize money in proportion.",
+            ),
+        ),
+        t(
+            "Vale para os eventos e os Special Condition Events, até 255 voltas. As corridas de \
+             resistência, a 1,000 Miles! e a Formula GT ficam como no disco, e as licenças e \
+             missões também. Um replay sempre tem as voltas da corrida em que foi gravado.",
+            "It applies to the events and the Special Condition Events, up to 255 laps. The \
+             endurance races, 1,000 Miles! and Formula GT stay as on the disc, and so do the \
+             licence tests and missions. A replay always has the laps of the race it was recorded in.",
+        ),
+        any(menu),
+    )
+}
+
+/// Shorter 1,000 Miles! and Formula GT (#420).
+fn short_series_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t(
+        "Campeonatos longos mais curtos",
+        "Shorter long championships",
+    );
+    let switch = Switch::new("short-series")
+        .checked(this.short_series)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_short_series(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.short_series = on;
+            }
+            this.attempt(result, cx);
+        }));
+    option_row(
+        p,
+        "short-series",
+        label,
+        start_hint(
+            playing,
+            t(
+                "A 1,000 Miles! e a Formula GT têm um quinto das voltas e do prêmio em dinheiro.",
+                "1,000 Miles! and Formula GT have a fifth of the laps and of the prize money.",
+            ),
+        ),
+        t(
+            "A 1,000 Miles! passa de 25, 95, 99 e 35 voltas para 5, 19, 20 e 7. O número de \
+             corridas, os carros de prêmio e a contagem de 100% não mudam.",
+            "1,000 Miles! goes from 25, 95, 99 and 35 laps to 5, 19, 20 and 7. The number of \
+             races, the prize cars and the 100% count do not change.",
+        ),
+        any(switch),
     )
 }
 

@@ -62,6 +62,11 @@
 # car, in the row the game has just read from its CHASSIS table; not in license tests, missions and replays from a memory card (#419).
 004493CC DFB00000 car_data   # ld s0, 0(sp): end of the read of a table's row, s2 = the table, s6 = the row's id, s3 = the unpacked row
 
+# Race length (race_length.cpp): with the launcher's options, GT Mode's races have up to ten times the laps and the prize money, 1,000 Miles! and the
+# Formula GT championship a fifth, and Arcade's laps go up to 99 (#420).
+00447140 0200202D race_length   # move a0, s0: a race's row is unpacked at s0, s1 = its code (the row's id in the low word)
+002DFA10 27BDFFE0 arcade_laps   # addiu sp, sp, -32: entry of a slider's set range, a0 = the slider, a1 and a2 = the ends, for ra 0x002DFB9C (the layout)
+
 # Light flares (flares.cpp): which light each texel of the visibility table is, so a windowed run answers its read light by light from an earlier table
 # (headlights and street lamps went out for a frame or two, and a light that came or left cost a wait for the GPU).
 003B7EE8 3C014120 flare_light   # lui at, 0x4120: entry of a light's measurement, a0 = the flare renderer

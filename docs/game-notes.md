@@ -221,6 +221,19 @@ reads them.
 - [0x00621CB4] is the race's parameters: + 0x68 its row in `RACE`, + 0x70 the course (0 in menus). License tests and missions are the rows from
   3458 on (missions from 3713). [0x006187A8], the race's project object, is 0 in the attract race and in replays from a memory card only.
 
+### A race's laps and prizes (#420)
+
+- `RACE` (table 0x23): the laps, byte + 0x43 (0 in a race against the clock); the prizes by place, six u16 from + 0x20, and the championship's, u16 + 0x2C,
+  in hundreds of credits. The menus read a prize as a signed 16-bit number (`getPrize`, 0x001A26D0).
+- A championship's first row is its own unit, with the numbers of its first race: 1,000 Miles! is 3016 and its **four** races 3017 to 3020 (25, 95, 99
+  and 35 laps). The events are rows 2804 to 3300, the endurance races 2958 to 2973, the Formula GT championship 2924 to 2939, the Special
+  Condition Events 3383 to 3448.
+- Every read of a race goes through 0x004470E8 (a0 = the object, the unpacked row first, its code at + 152; the same code is not read again): the event's
+  pages (a script's race object, 0x001A0F08), a race's information (0x003BB440) and the race being set up (0x003BFD58).
+- The race's information keeps the laps it runs at + 176. In Arcade they come from the options (the career's object + 0xC8, -1 for the row's); a replay
+  file has 96 bytes from there on, at + 80 (0x003DD838), so a replay has its own number of laps.
+- A menu slider's range is set in 0x002DFA10 (a0 = the widget, whose place is four floats at + 52; ra 0x002DFB9C from the layout); the layouts are the `.mproject` text files of `GT4.VOL`.
+
 ### Completion
 
 Home's "Complete" is `won * 1000 / 589`, cut to one decimal (script `projects/gtmode/gtmode.adc`). It counts first places
