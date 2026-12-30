@@ -364,6 +364,22 @@ What a running race does with them (RaceDisplay is a0 of 0x0039F498, vtable 0x00
 - Race effects: read from the block every frame (0x00391ED0).
 - Transmission: 0x003C0C40 gives it to each car when the race is set up.
 
+## The race's cameras and dials (#422)
+
+- Select goes through three views: 0 the first one (bumper), 1 the chase camera, 6 the bonnet. The rear view (L1) already works in all three.
+- Chase camera: 0x00345658, once per car and frame. The state is at [car + 4] + 0xCAB8 + 48 * the byte car + 1348: heading, rate, acceleration. The
+  acceleration is difference * 120 - rate * 15 (floats at 0x0069F4C8 and 0x0069F4D0), so a steady turn is trailed by 15 / 120 s. A second spring (20 and 10)
+  at + 12 follows another of the car's angles, taken to be its pitch.
+- The race camera's update is 0x0037A458 (vtable 0x0067A63C has its projection): shake of the road at + 464 and + 476, of speed at + 440 and + 452, a crash's
+  springs at + 488 to + 559 and its blur's strength at + 624, only for views 0 and 25. The matrix is 0x0037B020 for view 0 and 0x0037B580 for the others.
+- The lean of 15 degrees per g (filter at + 400) is drawn only in a view 25. It was not found in a race: Select does not reach it.
+- Dials: 0x0039CE60 (display, view) sets display + 36: 0 round (views 0 and 6), 1 digits (the others). 0x0039EC40 rebuilds the display through 0x003A1638
+  when the byte + 49 is set. 0x003A18A8 has the last word: a split screen and B-spec (mode 1) have one kind each, and some cars have their own.
+- What a race draws, by flag of display + 88: 8 the dials, the pedals' bars, the lamps and the G meter; 0x10 the race time, the best lap and the last; 0x20
+  the laps; 0x40 the position.
+- Two-player battle from the boot (`skipintro 1`, second controller connected): `300:start 600:cross 750:triangle:8 850:cross:8 1200:up:6 1300:cross:6
+  1600:down:6 1700:cross:6`, then Cross at 2300, 2800 and every 300 frames; in each player's car list `right` twice first (the Ford Model T is refused).
+
 ## The GT Mode map picture (#266)
 
 - 16 `Tex1` sets in `projects/gtmode/US/TopRoot.gpb`, each a PSMT8 360x270 linear buffer (DBP 0, DBW 6) with a 16x16

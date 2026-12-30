@@ -80,6 +80,10 @@ struct Gameplay {
     std::atomic<int> fov_steps{0};
     // 360-degree chase camera (#135): the right stick turns the chase camera and no longer works the pedals. Off by default.
     std::atomic<bool> camera_360{false};
+    // The chase camera's lag behind the car (#422): 0 the game's own, 1 loose, 2 looser.
+    std::atomic<int> chase_camera{0};
+    // The first view without the blur and jolt of a crash (#422).
+    std::atomic<bool> steady_view{false};
     // Races at the screen's shape (#136): 0 keeps the game's 16:9 picture; a ratio R (16:10 to 16:9) fills a screen of that shape in
     // races, with the HUD kept at 16:9; -1 takes R from the window (Auto). Read when a race camera is set up, so a change applies from
     // the next race.

@@ -17,6 +17,9 @@ struct Options {
     int fov_steps = 0;
     // 360-degree chase camera on the right stick (#135): kept as "camera360 1" when on.
     bool camera_360 = false;
+    // Cameras (#422): "chasecamera 1" (loose) or "chasecamera 2" (looser), and "steadyview 1".
+    int chase_camera = 0;
+    bool steady_view = false;
     // Wind volume (#164): 100, 50 or 0 percent; kept as "wind <percent>" when not 100.
     int wind = 100;
     // Steering response curve on the left stick's X (#165): 0 linear, 1 power 1.5, 2 quadratic; kept as

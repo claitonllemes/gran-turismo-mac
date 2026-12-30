@@ -862,6 +862,8 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     };
     actions.camera_changed = [] {
         g_player_options.camera_360 = ps2::g_gameplay.camera_360.load();
+        g_player_options.chase_camera = ps2::g_gameplay.chase_camera.load();
+        g_player_options.steady_view = ps2::g_gameplay.steady_view.load();
         keep_options();
     };
     actions.set_steering = [](int curve) {

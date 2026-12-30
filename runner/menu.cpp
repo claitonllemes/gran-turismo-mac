@@ -565,6 +565,30 @@ const Option kOptions[] = {
          ps2::g_gameplay.camera_360.store(!ps2::g_gameplay.camera_360.load());
          if (g_actions.camera_changed) g_actions.camera_changed();
      }},
+    {.section = kDriving, .label_pt = "Câmera de perseguição", .label_en = "Chase camera",
+     .hint_pt = "O quanto a câmera demora a acompanhar o carro nas curvas. Solta e Mais solta mostram mais a lateral do carro.",
+     .hint_en = "How long the camera takes to follow the car in corners. Loose and Looser show more of the car's side.",
+     .control = draw::Control::stepper,
+     .value = []() -> std::string {
+         switch (ps2::g_gameplay.chase_camera.load()) {
+         case 1: return t("Solta", "Loose");
+         case 2: return t("Mais solta", "Looser");
+         default: return t("Padrão", "Standard");
+         }
+     },
+     .change = [](int step) {
+         ps2::g_gameplay.chase_camera.store((ps2::g_gameplay.chase_camera.load() + step + 3) % 3);
+         if (g_actions.camera_changed) g_actions.camera_changed();
+     }},
+    {.section = kDriving, .label_pt = "Primeira visão estável", .label_en = "Steady first view",
+     .hint_pt = "Uma batida não borra nem sacode mais a imagem na primeira visão, a do para-choque.",
+     .hint_en = "A crash no longer blurs or shakes the picture in the first view, the one from the bumper.",
+     .control = draw::Control::toggle,
+     .on = [] { return ps2::g_gameplay.steady_view.load(); },
+     .change = [](int) {
+         ps2::g_gameplay.steady_view.store(!ps2::g_gameplay.steady_view.load());
+         if (g_actions.camera_changed) g_actions.camera_changed();
+     }},
     // GT4's own options (#417).
     {.section = kDriving, .label_pt = "Unidade de velocidade", .label_en = "Speed unit", .hint_pt = "", .hint_en = "",
      .control = draw::Control::stepper,

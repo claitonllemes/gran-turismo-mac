@@ -52,7 +52,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 | [Building and testing](docs/building.md) | Requirements, build, tests, the app and DMG, the repository layout |
 | [Launcher](docs/launcher.md) | The player-facing app: Home, Prepare, Settings, Controls, Memory card |
 | [Preparing the game](docs/prep.md) | `prep` from the command line, the kit, the exploration, quick preparation |
-| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, wind, Arcade courses, real car data, race length, driving aids, skip the intro, and more) |
+| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, looser chase camera, steady first view, wind, Arcade courses, real car data, race length, driving aids, skip the intro, and more) |
 | [GS renderer and MetalFX](docs/gs-renderer.md) | The Metal hardware renderer, the CPU reference and `gs-replay` |
 | [In-game menu and controls](docs/in-game-menu.md) | The Esc menu, controller mapping and stick curves |
 | [Tools](tools/README.md) | The frame gate and other helpers |

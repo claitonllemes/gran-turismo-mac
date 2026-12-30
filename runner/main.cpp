@@ -168,6 +168,8 @@ int main(int argc, char **argv) {
     const runner::Options options = options_path.empty() ? runner::Options{} : runner::load_options(options_path);
     ps2::g_gameplay.fov_steps.store(options.fov_steps);
     ps2::g_gameplay.camera_360.store(options.camera_360);
+    ps2::g_gameplay.chase_camera.store(options.chase_camera);
+    ps2::g_gameplay.steady_view.store(options.steady_view);
     ps2::g_gameplay.wind_volume.store(options.wind);
     ps2::g_gameplay.arcade_courses.store(options.arcade_courses);
     ps2::g_gameplay.skip_intro.store(options.skip_intro);
