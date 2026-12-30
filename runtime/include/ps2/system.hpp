@@ -66,6 +66,8 @@ struct Options {
     // The achievements earned, which the game writes, and what the launcher's save editor changed, which it reads (#376). Empty keeps nothing.
     std::string achievements_path;
     std::string save_edits_path;
+    // The speed over each Power & Speed test, which the game writes for the launcher's chart. Empty keeps nothing.
+    std::string speed_tests_path;
 };
 
 extern Options g_options;

@@ -117,6 +117,9 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Sunday Cup, first race (#390), from the map with the cursor on the License Center at 3580: `3620:right 3700:cross
   4000:cross 4300:cross 4600:cross 4900:cross` is the race's page. `5200:cross` drives it; `5260:right 5320:cross
   5700:cross 6000:cross` is B-spec, which finishes by itself at about 13,700.
+- Power & Speed, 400 m, from the boot with a save that resumes on the map with the cursor on Home: `300:start 600:cross
+  3510:right:6 3560:up:6 3610:up:6 3660:right:6 3720:cross:6 4100:cross:6 4500:cross:6 4900:cross:6 5340:cross:1100` is a run;
+  `cross:6` at 6600, six `right:6` from 6900 every 50 and `7250:cross:6` leave it. `--speed-tests <file>` keeps its speeds.
 - Sunday Cup, first race in B-spec from the boot, with every event already won (#420, `skipintro 1`): `300:start 600:cross 1000:down:6 1060:right:6
   1140:cross:6 1440:cross:6 1740:cross:6 2040:cross:6 2340:cross:6` is the race's page, `2670:cross:6 2780:cross:6 3080:right:6 3140:cross:6 3500:cross:6
   3800:cross:6` drives it: 4 laps are over by about 18,500, the prize is shown by 20,400. Then `20500:cross:6` is the result's menu (Retry, Replay, Save

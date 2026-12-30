@@ -5,7 +5,8 @@
 //   0x0042F17C  the diary's append, all written  every event of GT Mode: evaluate; a race waits for the next one
 //   0x0010FBB8  after a race, the car's condition is copied: s2 and s3 point to the meters driven in A-spec and in B-spec. Evaluate with the race
 //   0x001103E0  the player leaves an event, the distance is in the totals: evaluate
-//   0x003F6A20  a step of a Power & Speed test, for its car: the time from a standstill to 100 km/h (sprint.hpp)
+//   0x003F6A20  a step of a Power & Speed test, for its car: the time from a standstill to 100 km/h (sprint.hpp). The speed is recorded there too, for the
+//               launcher's chart (gt4/speed_tests.hpp), and the run is over at the next one, at a day of the diary or when the player leaves
 //   0x0043AC14  a save is loaded (s0 = the career it went into): evaluate, what is earned comes from the career already played
 //
 // Arcade reaches only 0x001103E0, where it adds nothing. A save state goes through none of them: the runtime says when one was loaded, and its career is
@@ -25,6 +26,7 @@
 #include "gt4/achievements/notices.hpp"
 #include "gt4/achievements/sprint.hpp"
 #include "gt4/hooks.hpp"
+#include "gt4/speed_tests.hpp"
 
 #include "ps2/memory.hpp"
 #include "ps2/state_request.hpp"
@@ -116,6 +118,7 @@ void state_loaded() {
     state().race_waits = false;
     state().series_driven = false; // who drove the races before it is not known
     state().sprint.forget();
+    speed_tests::forget();
     evaluate({}, true);
 }
 
@@ -200,6 +203,7 @@ bool achievements_diary(ps2::Cpu &c) {
 
 bool achievements_day(ps2::Cpu &c) {
     if (c.r[18].w[0] != ps2::ld32(kCareer) + kDiary) return false;
+    speed_tests::over();
     const std::uint32_t day = c.r[19].w[0];
     State &s = state();
     if (ps2::ld8(day) == kRaceDay) {
@@ -231,11 +235,14 @@ bool achievements_race(ps2::Cpu &c) {
 
 bool achievements_sprint(ps2::Cpu &c) {
     State &s = state();
-    if (!s.acceleration) return false;
     const std::uint32_t conductor = c.r[4].w[0], car = c.r[5].w[0];
+    const float clock = static_cast<float>(ps2::ld32(conductor + kClock)) / 3000.0f, speed = std::bit_cast<float>(ps2::ld32(car + kSpeed));
+    const bool driving = ps2::ld32(ps2::ld32(ps2::ld32(conductor) + kKind) + kMode) == 0;
+    speed_tests::step(clock, speed, driving);
+    if (!s.acceleration) return false;
     const float to_kmh = *s.acceleration->when.to_kmh;
-    const auto seconds = s.sprint.step(static_cast<float>(ps2::ld32(conductor + kClock)) / 3000.0f, std::bit_cast<float>(ps2::ld32(car + kSpeed)), to_kmh / 3.6f);
-    if (!seconds || ps2::ld32(ps2::ld32(ps2::ld32(conductor) + kKind) + kMode) != 0) return false;
+    const auto seconds = s.sprint.step(clock, speed, to_kmh / 3.6f);
+    if (!seconds || !driving) return false;
     const Sprint sprint{.kmh = to_kmh, .seconds = *seconds};
     // Only one fast enough is worth a look at the whole list, in the middle of a run.
     if (resolved(s) && s.evaluator.earned(*s.acceleration, {.sprint = &sprint})) evaluate({.sprint = &sprint}, false);
@@ -243,6 +250,7 @@ bool achievements_sprint(ps2::Cpu &c) {
 }
 
 bool achievements_distance(ps2::Cpu &) {
+    speed_tests::over();
     evaluate({}, false);
     return false;
 }
@@ -251,6 +259,7 @@ bool achievements_loaded(ps2::Cpu &c) {
     // A trade loads the other card's career into a temporary object.
     if (c.r[16].w[0] != ps2::ld32(kCareer)) return false;
     state().race_waits = false;
+    speed_tests::forget();
     evaluate({}, true);
     return false;
 }
