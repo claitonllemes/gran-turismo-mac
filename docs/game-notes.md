@@ -280,6 +280,23 @@ reads them.
 - The Extreme and Endurance halls open by the script too: `pr_gtworld_1000` won, and 25% of the game.
 - The car being driven is also in its three settings, 0x13940, 0x13AB8 and 0x13C30 of the career: the menus take the car from there, not from its place.
 
+### The menus' scripts (#426)
+
+- A script (`projects/*/*.adc`, "ADCH005") is a tree of blocks of instructions for a virtual machine; the pages' widgets are in the text file beside it
+  (`.mproject`). GT Mode's pages, Home, the garage and the events are one script of 12,152 instructions, read again when GT Mode opens and after a race.
+- The file: "ADCH005" and a 0, its source's name, then a block. A **block** is a count of parameters with their names, its number of places, the most values on
+  its stack, the count of instructions and the instructions. An instruction is a line number (u32), the operation (u8) and its operands; a text is a u16 length and
+  its bytes. A name has a numbered place in its block: the parameters first, then one that is the machine's, then the others.
+- The operations used by `gt4/event_garage.cpp` are in its `Operation`. 27 with 1 returns the value before, with 0 it ends a module, a class or, as the last
+  instruction, the file: nothing after that one runs. A jump that tests nil, and a name that does not exist, crash the game.
+- In the game's code: 0x002EA7D0 opens and reads a file, 0x002F4A10 reads a block, 0x002FB218 makes an instruction from its operation, 0x00326388 writes an
+  exception's text (a1 the message, a2 the source, a3 the line): a diagnostic hook there shows a script's errors. The file object has a buffer of 2,048 bytes at
+  + 236, how much is in it at + 240 and how much was used at + 244; a read past the end of the file never comes back.
+- A function is a variable of its module: a second script can keep it under another name and define it again, and the pages use the new one.
+- `main::game` has a stack for the way back (`menuPush`, `menuRef`, `menuPop`). A list of events has four values in it: its title, its background, the widget to
+  focus and the page to go back to. `start_page(context, page)` changes the page; `last_select_index` of `EventHallRoot` is the event last chosen.
+- A championship left halfway is the byte at career + 0x38C20 (`isSuspended`): Home's garage and every list of events ask for it before they open.
+
 ### A car's driving aids and the race's copy of its settings (#421)
 
 - The car's record (career + 0x13938) has three settings sheets, A to C, of 376 bytes from + 8; the one in use is the word at + 1168. In a sheet, the

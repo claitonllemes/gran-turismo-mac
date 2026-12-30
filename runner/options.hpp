@@ -40,6 +40,8 @@ struct Options {
     bool short_series = false, arcade_laps = false;
     // Event rules (#423): "classics1979 1" and "wonanycar 1" when on. Only the launcher sets them; the game reads them at start.
     bool classics_1979 = false, won_any_car = false;
+    // Garage button on an event's page (#426): "eventgarage 1" when on. Only the launcher sets it; the game reads it at start.
+    bool event_garage = false;
     // Driving aids (#421): "asmoversteer", "asmundersteer" and "tcs", each "off" or "on"; no line leaves the car's own setting.
     ps2::Aid asm_oversteer = ps2::Aid::car, asm_understeer = ps2::Aid::car, tcs = ps2::Aid::car;
     // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.

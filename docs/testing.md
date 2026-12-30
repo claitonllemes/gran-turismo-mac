@@ -125,6 +125,9 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
   and 22720, `cross:10` at 22800 and 23000.
 - FF Challenge (#423), from the map as above: `1140:cross:6 1400:down:6 1500:cross:6` is its rules, `1800:cross:6` the race list or the refusal. Professional
   Events: `1000:down:6`, `right:6` at 1060, 1200 and 1300, `1450:up:6 1650:cross:6`; World Classics is the sixth event.
+- Garage from an event (#426, `skipintro 1` and `eventgarage 1`): on the FF Challenge's rules, `1750:left:6 1850:cross:6` is the garage by 2050, its cursor on
+  Country; the first car is two `down:6` away, then `cross:6` is its page and `cross:6` again Get In, back on the event about 100 frames later. One-make
+  races of Alfa Romeo: `1000:up:6 1100:cross:6 1500:cross:6`, `right:6` at 1720, 1760 and 1800, `1840:cross:6`.
 - Arcade's laps (#420, `skipintro 1`): `300:start 600:cross 1000:cross:6 1600:right:6 1660:down:6 1740:cross:6` is the Options menu, `2300:down:6
   2360:cross:6` Arcade's settings, `2700:cross:6` the laps slider (`right` held moves it); after `cross`, five `down` are on OK.
 - Replay Theater from the boot (#420, `skipintro 1`): `300:start 600:cross 750:triangle:8 850:cross:8` is the title, `1200:down:6 1260:cross:6` the
