@@ -8,8 +8,8 @@
 //                   "mph" or "km/h" picture until its pointer is 0, which is how each kind of meter knows it has to look its pictures up (0x003A8708,
 //                   0x003A78B8, 0x003A9E80, 0x003AD458). race_frame does both
 //   race effects    read every frame by 0x00391ED0
-//   race HUD, map,  RaceDisplay::reset 0x0039B3E8 copies the flags to the display + 92, and 0x0039CCF0 from there to the ones drawn (+ 88) in the two
-//   steering gauge  driving modes; race_frame does both for the bits that changed, so what an event hides by itself stays hidden
+//   race HUD, map   RaceDisplay::reset 0x0039B3E8 copies the flags to the display + 92, and 0x0039CCF0 from there to the ones drawn (+ 88) in the two
+//                   driving modes; race_frame does both for the bits that changed, so what an event hides by itself stays hidden
 //   race music      0x0033D568 multiplies it into a track's volume when the track starts (music + 444); race_frame puts the new value there
 //   transmission    given to each car when a race is set up (0x003C0C40). Left alone: a replay keeps the pad and the gearbox the race started with, so
 //                   changing it halfway would play back another race (expected, not tested)
@@ -35,7 +35,7 @@ constexpr std::uint32_t kLiveUnit = 0x006244D8;
 
 // The HUD flags. Screen Display is not one of them: the game's script sets the meter, time, lap, position, car name, suggested gear and G meter
 // (0x8 to 0x200) and the layout (0x400) to one of two sets.
-constexpr std::uint32_t kMap = 0x2, kSteering = 0x4, kLayout = 0x400, kLayoutBits = 0x7F8, kNormal = 0x3F8, kSimple = 0x458;
+constexpr std::uint32_t kMap = 0x2, kLayout = 0x400, kLayoutBits = 0x7F8, kNormal = 0x3F8, kSimple = 0x458;
 constexpr std::uint32_t kRawPerStep = 8, kRawFull = 128;
 
 // The race: RaceDisplay's fields, the kind of race it belongs to, the race, its music.
@@ -77,7 +77,6 @@ int read(Option option, std::uint32_t at) {
     case Option::transmission: return ps2::ld32(at + kAutomatic) != 0;
     case Option::race_hud: return (ps2::ld32(at + kHud) & kLayout) != 0;
     case Option::map: return (ps2::ld32(at + kHud) & kMap) != 0;
-    case Option::steering: return (ps2::ld32(at + kHud) & kSteering) != 0;
     case Option::race_music: return volume_step(ps2::ld32(at + kMusic));
     case Option::race_effects: return volume_step(ps2::ld32(at + kEffects));
     default: return 0;
@@ -103,7 +102,6 @@ void write(Option option, int value, std::uint32_t at) {
     case Option::transmission: ps2::st32(at + kAutomatic, on); break;
     case Option::race_hud: write_hud(at, kLayoutBits, on ? kSimple : kNormal); break;
     case Option::map: write_hud(at, kMap, on ? kMap : 0); break;
-    case Option::steering: write_hud(at, kSteering, on ? kSteering : 0); break;
     case Option::race_music:
         if (!g_pending.music) g_pending.music_before = ps2::ld32(at + kMusic);
         g_pending.music = true;

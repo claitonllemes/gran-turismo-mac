@@ -12,7 +12,6 @@ enum class Option {
     transmission,   // 0 manual, 1 automatic; the race's car takes it at the start, so a change applies from the next race
     race_hud,       // 0 Normal, 1 Simple
     map,            // 0 off, 1 on
-    steering,       // 0 off, 1 on
     race_music,     // 0 to 16, the scale of the game's Sound screen
     race_effects,   // 0 to 16
     count,

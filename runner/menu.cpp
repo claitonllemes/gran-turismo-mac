@@ -365,13 +365,6 @@ const Option kOptions[] = {
          return game_hint("O mapa do circuito durante a corrida. É a opção do próprio GT4 e fica no save.",
                           "The course map during a race. It is GT4's own option and stays in the save.");
      }},
-    {.section = kDisplay, .label_pt = "Medidor de direção", .label_en = "Steering gauge", .hint_pt = "", .hint_en = "",
-     .control = draw::Control::toggle,
-     .on = game_on<GameOption::steering>, .change = game_flip<GameOption::steering>, .disabled = no_save,
-     .hint = [] {
-         return game_hint("Só aparece ao dirigir com um volante, não com um controle. É a opção do próprio GT4 e fica no save.",
-                          "GT4 shows it only when you drive with a steering wheel, not with a controller. It is GT4's own option and stays in the save.");
-     }},
     {.section = kDisplay, .label_pt = "Cores (LUT)", .label_en = "Colour LUT", .hint_pt = "", .hint_en = "",
      .control = draw::Control::stepper,
      .value = [] { return g_lut.empty() ? std::string(t("Desligada", "Off")) : lut_name(g_lut); },
