@@ -296,12 +296,13 @@ fn credits(value: u64) -> String {
     format!("{} Cr", ui::thousands(value))
 }
 
-/// The game's calendar date (the day count is in the field).
+/// The game's calendar date (the day count is in the field), its years counted from 1 as the game's own menus do (#437).
 fn day(save: &Gt4Save) -> String {
     let (year, month, day) = save.date();
+    let year = year - 2004;
     tr!(
-        "Data no jogo: {day:02}/{month:02}/{year}",
-        "Date in the game: {year}-{month:02}-{day:02}"
+        "Data no jogo: {day:02}/{month:02}, ano {year}",
+        "Date in the game: {month:02}/{day:02}, year {year}"
     )
 }
 
