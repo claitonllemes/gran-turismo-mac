@@ -21,6 +21,7 @@
 
 #include "gt4/achievements/disc_tables.hpp"
 #include "gt4/achievements/edits.hpp"
+#include "gt4/car_care.hpp"
 #include "gt4/hooks.hpp"
 
 #include "ps2/memory.hpp"
@@ -42,6 +43,7 @@ constexpr std::uint32_t kClassicEnds = 1970, kClassicEndsLater = 1979;
 // The rows of the events, one after the other in RACE; the Special Condition Events are further on and have no car rules. A race's unit in the career is
 // its row's place in the table: 16 for the first event, am_sunday_0001.
 constexpr std::uint32_t kFirstEvent = 2804, kLastEvent = 3300, kFirstUnit = 16;
+constexpr std::uint32_t kLastRace = 3448; // the last Special Condition Event
 constexpr std::uint32_t kCareer = 0x00622F4C, kUnits = 0x13E2C, kKey = 0x13DFC;
 
 bool classic(std::uint32_t row) { return (row >= 2862 && row <= 2867) || (row >= 3004 && row <= 3009); } // World Classics, Europe Classic Car League
@@ -83,7 +85,9 @@ std::bitset<kLastEvent - kFirstEvent + 1> g_skipped; // the rows that lost their
 }
 
 void event_rules(std::uint32_t at, std::uint32_t row) {
-    if (row < kFirstEvent || row > kLastEvent) return;
+    if (row < kFirstEvent || row > kLastRace) return;
+    car_care::check_needs();
+    if (row > kLastEvent) return;
     if (ps2::g_gameplay.classics_1979.load(std::memory_order_relaxed) && classic(row) && ps2::ld16(at + kNewest) == kClassicEnds) {
         ps2::st16(at + kNewest, kClassicEndsLater);
     }

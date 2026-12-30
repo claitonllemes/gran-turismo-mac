@@ -876,6 +876,10 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.hud_times = ps2::g_gameplay.hud_times.load();
         keep_options();
     };
+    actions.care_changed = [] {
+        g_player_options.care_notice = ps2::g_gameplay.care_notice.load();
+        keep_options();
+    };
     actions.set_steering = [](int curve) {
         g_steering.store(curve);
         g_player_options.steering = curve;

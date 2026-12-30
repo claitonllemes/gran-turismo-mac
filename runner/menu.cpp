@@ -43,7 +43,7 @@ namespace fs = std::filesystem;
 enum Section { kHome, kDisplay, kSound, kDriving, kGarage, kController, kAchievements, kSections };
 
 constexpr int kSlots = 4;
-constexpr Uint32 kToastMs = 2500;
+constexpr Uint32 kToastMs = 2500, kCareMs = 6000;
 
 Config g_config;
 Actions g_actions;
@@ -143,10 +143,10 @@ void on_complete(bool loading, bool success) {
     g_result.store(loading ? (success ? 3 : 4) : (success ? 1 : 2));
 }
 
-void say(const std::string &text, draw::Tone tone = draw::Tone::info) {
+void say(const std::string &text, draw::Tone tone = draw::Tone::info, Uint32 for_ms = kToastMs) {
     g_toast = text;
     g_tone = tone;
-    g_toast_until = SDL_GetTicks() + kToastMs;
+    g_toast_until = SDL_GetTicks() + for_ms;
 }
 
 void render();
@@ -422,6 +422,19 @@ std::string restore_hint() {
     if (!car.worn) return t("O carro já está como novo.", "The car is already as new.");
     return t("Motor, carroceria, óleo, limpeza e quilometragem voltam ao estado de novo. As peças e os ajustes ficam. Salve o jogo para manter.",
              "Engine, body, oil, dirt and mileage go back to new. Parts and settings stay. Save the game to keep it.");
+}
+
+// The notice of what the car needs before a race (#431).
+std::string needs_text(unsigned needs) {
+    using namespace gt4::car_care;
+    std::string text;
+    const auto add = [&](unsigned need, const char *pt, const char *en) {
+        if (needs & need) text += (text.empty() ? "" : " · ") + std::string(t(pt, en));
+    };
+    add(kOil, "Troca de óleo vencida", "Oil change due");
+    add(kEngine, "Motor gasto", "Engine worn");
+    add(kBody, "Carroceria gasta", "Body worn");
+    return text;
 }
 
 // An item of the race HUD (#422), shown or not.
@@ -785,6 +798,15 @@ const Option kOptions[] = {
      .disabled = [] { const Car car = gt4::car_care::read(); return !car.known || !car.worn; },
      .note = [] { const Car car = gt4::car_care::read(); return car.known && car.worn ? credits(car.restore) : std::string(); },
      .hint = restore_hint},
+    {.section = kGarage, .label_pt = "Aviso de manutenção", .label_en = "Care notice",
+     .hint_pt = "Avisa ao abrir um evento que o óleo venceu ou que o motor ou a carroceria estão gastos. Uma vez por carro, nunca durante uma corrida.",
+     .hint_en = "Tells you, when you open an event, that the oil is old or that the engine or the body is worn. Once per car, never during a race.",
+     .control = draw::Control::toggle,
+     .on = [] { return ps2::g_gameplay.care_notice.load(); },
+     .change = [](int) {
+         ps2::g_gameplay.care_notice.store(!ps2::g_gameplay.care_notice.load());
+         if (g_actions.care_changed) g_actions.care_changed();
+     }},
 
     // Controller.
     {.section = kController, .label_pt = "Direção", .label_en = "Steering",
@@ -1082,6 +1104,11 @@ void tick() {
         g_toast.clear();
         render();
     }
+    if (!g_open.load() && !toast_on())
+        if (const unsigned needs = gt4::car_care::take_needs()) {
+            say(needs_text(needs), draw::Tone::warn, kCareMs);
+            render();
+        }
     // An achievement's notice waits for the menu, for what a save or load says and for the end of a race.
     if (achievements::tick(g_open.load() || toast_on() || ps2::race_shows())) render();
 }

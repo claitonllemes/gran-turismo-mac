@@ -243,7 +243,9 @@ reads them.
   rows of `VARIATION` (table 0x2A) that share the id at sheet + 16: the color's number from 1 at + 4, the name at + 12, a place in the string list
   `[[0x0062378C]]`: a count at + 4, the offsets from + 16, then the strings, each after a u16 with its length. `GENERIC_CAR` + 18, bit 1: the last color is not shown in the shops (15 cars,
   the four black race cars among them).
-- **Condition** (0x13DD8): engine, oil, dirt and body are 0 when new, and a byte at + 20 freezes them. The body's rate is 0x00343A80, the Rigidity
+- **Condition** (0x13DD8): engine and oil are meters since new, below 0 at first, and a byte at + 20 freezes it all. The power's factor is 0x00350868, with
+  its limits at 0x00620320: a new engine is at -300 km and 3% short until 0, loses from 1,000 km and is 5% down at 11,000; an oil change leaves -300 km,
+  5% more power until -100 km and none at 0; old oil takes from 5,000 km, 5% at 6,000 (0x003437B0 is the game's own test for it). The body's rate is 0x00343A80, the Rigidity
   Refresher 0x00343A58. Its price, 50,000, is a constant of the menus' script (`getPartsCondition` in gtmode.adc). A full restoration of a worn Sileighty
   took its power from 438 to 461 HP.
 - `ALLOW_ENTRY` (`[0x00623808]`) is in memory in the menus and 0 in a race: the test for "no race has a copy of the car".

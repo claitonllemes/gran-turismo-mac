@@ -30,4 +30,11 @@ bool pending();
 // Emulation thread, while the menu holds it.
 void apply();
 
+// What the car being driven needs before a race (#431), as bits.
+enum Need : unsigned { kOil = 1, kEngine = 2, kBody = 4 };
+// EE thread, when the menus read an event's race (event_rules.cpp): leaves what the car needs for take_needs(), once per car and need until it is seen to.
+void check_needs();
+// The thread that polls the window: what to tell the player now, 0 for nothing.
+unsigned take_needs();
+
 }

@@ -4,10 +4,14 @@
 // is keeps in two places of the career, at [0x00622F4C]: its place in the garage list and, for the one being driven, its record.
 //
 //   record + 0x08     three settings sheets of 376 bytes: the car's code, its row in VARIATION (+ 16) and its paint (s8 + 24), the same in the three
-//   record + 0x4A0    the condition: the odometer in meters, then as f32 the wear of the engine, the oil, the dirt and the body, all 0 when new; a byte at
-//                     + 20 stops the game from changing it, and stops this too
+//   record + 0x4A0    the condition: the odometer in meters, then as f32 the meters since the engine and the oil were new, the dirt and the wear of the body; a
+//                     byte at + 20 stops the game from changing it, and stops this too
 //   place             the paint in bits 2 to 8 of the word at + 8, the odometer at + 0x14. Its power, wear included, is written by the game when the
 //                     player gets in or out of the car
+//
+// The engine and the oil also go below 0 (0x00350868 makes the power's factor of them): a new engine is at -300 km and 3% short until it is run in at 0,
+// starts to lose power at 1,000 km and is 5% down at 11,000; GT Auto leaves new oil at -300 km, 5% more power until -100 km, then less and less until 0;
+// from 5,000 km the oil takes power, 5% at 6,000. A restoration leaves the engine run in and the oil as GT Auto does, the best of both.
 //
 // VARIATION (table 0x2A) has a row per color, all with the id of the car's: the color's number from 1 at + 4, its name at + 12 (a place in the string list at
 // [[0x0062378C]]). GENERIC_CAR says in bit 1 of its byte at + 18 that the last color is not shown in the shops: the black of the four race cars, among others.
@@ -22,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <mutex>
 
@@ -35,6 +40,10 @@ constexpr std::uint32_t kPlaces = 1000, kPlaceSize = 32;
 constexpr std::uint32_t kSheets = 0x08, kSheetSize = 376, kVariation = 16, kPaint = 24, kCondition = 0x4A0, kFrozen = 20;
 // ALLOW_ENTRY's rows, which are in memory only while the menus are: a race frees them.
 constexpr std::uint32_t kMenusTable = achievements::kDatabase + 0x134 + 4 * 0x4B;
+// From where the car needs care: the oil by the game's own test, when it starts to take power; the engine and the body halfway to the most they lose (2.5%
+// of the power, and the stiffness between 500 and 3,000 km).
+constexpr float kOldOil = 5'000'000.0f, kWornEngine = 6'000'000.0f, kWornBody = 1'750'000.0f;
+constexpr float kNewOil = -300'000.0f; // 0x00343928, GT Auto's oil change
 constexpr std::uint32_t kVariationTable = 0x2A, kColorNames = 0x0062378C;
 
 // The prices. A repaint is 2% of the car's, a restoration 10% but not less than the game's Rigidity Refresher, which only does the body.
@@ -44,6 +53,7 @@ constexpr std::uint64_t kCreditsMask = 0x7A726F706C6C525E; // the game keeps the
 
 std::atomic<int> g_repaint{-1};
 std::atomic<bool> g_restore{false};
+std::atomic<unsigned> g_needs{0};
 
 bool in_ram(std::uint32_t at, std::uint32_t size = 0x40) { return at >= 0x100000 && at < ps2::kRamSize - size && at % 4 == 0; }
 
@@ -107,8 +117,8 @@ int paint_of(const Where &at) { return static_cast<std::int8_t>(ps2::ld8(at.reco
 bool worn(const Where &at) {
     const std::uint32_t condition = at.record + kCondition;
     if (ps2::ld8(condition + kFrozen) != 0) return false;
-    bool any = false;
-    for (std::uint32_t field = 0; field < 5; ++field) any |= ps2::ld32(condition + 4 * field) != 0;
+    bool any = ps2::ld32(condition) != 0;
+    for (std::uint32_t field = 1; field < 5; ++field) any |= std::bit_cast<float>(ps2::ld32(condition + 4 * field)) > 0.0f;
     return any;
 }
 
@@ -165,10 +175,26 @@ void apply() {
     }
     if (g_restore.load() && car.known && car.worn && pay(at, car.restore)) {
         for (std::uint32_t field = 0; field < 5; ++field) ps2::st32(at.record + kCondition + 4 * field, 0);
+        ps2::st32(at.record + kCondition + 8, std::bit_cast<std::uint32_t>(kNewOil));
         ps2::st32(at.place + 0x14, 0);
     }
     g_restore.store(false);
     g_repaint.store(-1);
 }
+
+void check_needs() {
+    if (!ps2::g_gameplay.care_notice.load(std::memory_order_relaxed)) return;
+    static std::uint32_t told_key = 0, told_place = 0;
+    static unsigned told = 0;
+    const Where at = where();
+    if (!at.record || ps2::ld8(at.record + kCondition + kFrozen) != 0) return;
+    if (const std::uint32_t key = ps2::ld32(at.career + kKey); key != told_key || at.place != told_place) told_key = key, told_place = at.place, told = 0;
+    const auto past = [&](std::uint32_t field, float limit) { return std::bit_cast<float>(ps2::ld32(at.record + kCondition + 4 * field)) > limit; };
+    const unsigned needs = (past(1, kWornEngine) ? kEngine : 0u) | (past(2, kOldOil) ? kOil : 0u) | (past(4, kWornBody) ? kBody : 0u);
+    if (needs & ~told) g_needs.store(needs);
+    told = needs;
+}
+
+unsigned take_needs() { return g_needs.load(std::memory_order_relaxed) ? g_needs.exchange(0) : 0; }
 
 }
