@@ -393,6 +393,9 @@ impl Backend {
             .arg(self.root.join(crate::earned::FILE))
             .arg("--save-edits")
             .arg(self.root.join(memcard::edits::FILE))
+            // The speed over each Power & Speed test, which the game writes for the Career page.
+            .arg("--speed-tests")
+            .arg(self.root.join(crate::speed_tests::FILE))
             // What is missing when playing is recorded for the quick preparation.
             .arg("--misses")
             .arg(layout.misses())

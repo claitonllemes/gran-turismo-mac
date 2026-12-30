@@ -427,6 +427,7 @@ mod tests {
             "launcher.json",
             "entries.txt",
             "achievements.txt",
+            "speed-tests.txt",
         ] {
             fs::write(root.join(keep), b"keep").unwrap();
         }
@@ -453,6 +454,7 @@ mod tests {
             "launcher.json",
             "entries.txt",
             "achievements.txt",
+            "speed-tests.txt",
             "states",
         ] {
             assert!(root.join(keep).exists(), "{keep} was removed");

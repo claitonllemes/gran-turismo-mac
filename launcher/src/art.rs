@@ -104,7 +104,7 @@ pub fn logo_white() -> Arc<Image> {
     .clone()
 }
 
-/// The Settings icons (Lucide, ISC licence, `assets/icons/`).
+/// The icons of Settings and Career (Lucide, ISC licence, `assets/icons/`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Video,
@@ -150,6 +150,26 @@ pub enum Icon {
     Minus,
     /// Video's Effects panel (#252).
     Sparkles,
+    /// The Career page: what a day of the diary, a car or an event is.
+    Race,
+    Mission,
+    License,
+    Prize,
+    Bought,
+    Sold,
+    Dealer,
+    Used,
+    Trophy,
+    Car,
+    Money,
+    Points,
+    Director,
+    Practice,
+    Days,
+    Summary,
+    Search,
+    Special,
+    Speed,
 }
 
 /// The colours an icon is drawn in: an image cannot take the text colour, so each colour is its
@@ -164,7 +184,7 @@ pub enum Shade {
     Ink,
 }
 
-const ICONS: [&str; 29] = [
+const ICONS: [&str; 48] = [
     include_str!("../assets/icons/monitor.svg"),
     include_str!("../assets/icons/gamepad-2.svg"),
     include_str!("../assets/icons/memory-stick.svg"),
@@ -194,6 +214,25 @@ const ICONS: [&str; 29] = [
     include_str!("../assets/icons/arrow-right.svg"),
     include_str!("../assets/icons/minus.svg"),
     include_str!("../assets/icons/sparkles.svg"),
+    include_str!("../assets/icons/flag.svg"),
+    include_str!("../assets/icons/target.svg"),
+    include_str!("../assets/icons/id-card.svg"),
+    include_str!("../assets/icons/gift.svg"),
+    include_str!("../assets/icons/key-round.svg"),
+    include_str!("../assets/icons/hand-coins.svg"),
+    include_str!("../assets/icons/store.svg"),
+    include_str!("../assets/icons/tag.svg"),
+    include_str!("../assets/icons/trophy.svg"),
+    include_str!("../assets/icons/car-front.svg"),
+    include_str!("../assets/icons/coins.svg"),
+    include_str!("../assets/icons/star.svg"),
+    include_str!("../assets/icons/headset.svg"),
+    include_str!("../assets/icons/gauge.svg"),
+    include_str!("../assets/icons/list.svg"),
+    include_str!("../assets/icons/book-open.svg"),
+    include_str!("../assets/icons/search.svg"),
+    include_str!("../assets/icons/mountain.svg"),
+    include_str!("../assets/icons/timer.svg"),
 ];
 
 /// An icon in a shade, built once: the SVG's `currentColor` becomes the shade's colour.
@@ -210,6 +249,22 @@ pub fn icon(icon: Icon, shade: Shade) -> Arc<Image> {
             };
             let svg = ICONS[icon as usize].replace("currentColor", colour);
             Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        })
+        .clone()
+}
+
+/// The circuit's width over its height (560 x 336).
+pub const CIRCUIT_ASPECT: f32 = 560. / 336.;
+
+/// The wireframe of an invented circuit at the top of the Career page.
+pub fn circuit() -> Arc<Image> {
+    static CIRCUIT: OnceLock<Arc<Image>> = OnceLock::new();
+    CIRCUIT
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../assets/circuit.svg").to_vec(),
+            ))
         })
         .clone()
 }

@@ -8,7 +8,9 @@
 //! - `CAR_NAME_american`: u32 + 0x00 the full name, a place in the strings of `american_StrDB.sdb`: `GTST`, u32 count, then from
 //!   0x10 the offsets and the strings, each after a u16 with its length.
 //! - `DEFAULT_PARTS`: pairs of u32 (row, table); in the row of `DRIVETRAIN` (table 0x0A) u8 + 0x10 is the drivetrain, and in the
-//!   one of `CHASSIS` (table 6) u16 + 0x00 is the length in mm.
+//!   one of `CHASSIS` (table 6) u16 + 0x00 is the length in mm. In the one of `ENGINE` (table 0x0C) is the torque curve as
+//!   the car leaves the factory: u8 + 0x54 the points, u8 + 0x55 on their rpm / 100, u16 + 0x1E on their torque in
+//!   kgfm x 100. Its peak power is the one the game shows for a car with no parts.
 //! - The lists are compiled scripts: `projects/gtmode/US_carlist.adc`, a list a maker, and `usedcar/US_usedNNNN.adc`, a week each,
 //!   the three lots' lists of cars. They are lists of the cars' labels, so only the few instructions that make a list are read.
 
@@ -28,6 +30,7 @@ pub const WEEKS: usize = 100;
 pub const LOTS: usize = 3;
 const CHASSIS: u32 = 6;
 const DRIVETRAIN: u32 = 0x0A;
+const ENGINE: u32 = 0x0C;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drive {
@@ -74,6 +77,8 @@ pub struct Car {
     pub length: u16,
     /// In the dealers' list, for sale or only shown.
     pub dealer: bool,
+    /// The factory engine's torque curve: rpm and kgfm.
+    pub engine: Vec<(f32, f32)>,
 }
 
 /// What an event asks of a car and of the player; what is not asked is `None`.
@@ -139,6 +144,15 @@ pub struct World {
 }
 
 impl World {
+    /// Only the races' ids, in order.
+    #[cfg(test)]
+    pub fn of_races(races: Vec<u32>) -> Self {
+        Self {
+            races,
+            ..Self::default()
+        }
+    }
+
     pub fn car(&self, id: u32) -> Option<&Car> {
         self.cars.iter().find(|car| car.id == id)
     }
@@ -278,6 +292,7 @@ pub fn read(iso: &Path) -> Result<World, String> {
             &table("DEFAULT_PARTS")?,
             &table("DRIVETRAIN")?,
             &table("CHASSIS")?,
+            &table("ENGINE")?,
         ],
         &strings(&get("specdb/", "/american_StrDB.sdb")?).map_err(fail)?,
     )
@@ -313,15 +328,15 @@ pub fn read(iso: &Path) -> Result<World, String> {
     })
 }
 
-/// The cars, from `[GENERIC_CAR, CAR_NAME, DEFAULT_PARTS, DRIVETRAIN]`.
+/// The cars, from `[GENERIC_CAR, CAR_NAME, DEFAULT_PARTS, DRIVETRAIN, CHASSIS, ENGINE]`.
 fn cars(
     ids: &HashMap<String, u32>,
     names: &[(String, u32)],
-    tables: [&[u8]; 5],
+    tables: [&[u8]; 6],
     strings: &[String],
 ) -> Result<Vec<Car>, String> {
-    let [generic, name, parts, drivetrain, chassis] = tables;
-    let chassis = Table::parse(chassis)?;
+    let [generic, name, parts, drivetrain, chassis, engine] = tables;
+    let (chassis, engine) = (Table::parse(chassis)?, Table::parse(engine)?);
     let (generic, name) = (Table::parse(generic)?, Table::parse(name)?);
     let (parts, drivetrain) = (Table::parse(parts)?, Table::parse(drivetrain)?);
     let names: HashMap<&str, u32> = names.iter().map(|(l, id)| (l.as_str(), *id)).collect();
@@ -362,10 +377,26 @@ fn cars(
             open: row[0x12] & 0x10 != 0,
             length: le16(&body, 0)?,
             dealer: false,
+            engine: match part(ENGINE, &engine)? {
+                Some(row) => curve(&row)?,
+                None => Vec::new(),
+            },
         });
     }
     cars.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
     Ok(cars)
+}
+
+/// The torque curve of an `ENGINE` row.
+fn curve(row: &[u8]) -> Result<Vec<(f32, f32)>, String> {
+    let points = row.get(0x54).map_or(0, |n| *n as usize);
+    let rpm = row.get(0x55..0x55 + points).ok_or("ENGINE: no curve")?;
+    let points = rpm.iter().enumerate();
+    let points = points.map(|(n, rpm)| {
+        let torque = le16(row, 0x1E + 2 * n)?;
+        Ok((*rpm as f32 * 100., torque as f32 / 100.))
+    });
+    points.collect()
 }
 
 /// A car's name as written here: the disc has a year as `04, more than one space in some names, and "Mazda Mazda6".
@@ -571,6 +602,7 @@ mod tests {
             open: true,
             length: 3_655,
             dealer: false,
+            engine: Vec::new(),
         };
         let owned = Owned {
             id: 1,
@@ -614,6 +646,16 @@ mod tests {
     }
 
     /// Reads the player's disc when `GT4_ISO` names it (`cargo test -- --ignored`).
+    #[test]
+    fn an_engine_has_its_torque_at_each_rpm() {
+        let mut row = vec![0; 0x71];
+        row[0x54] = 2;
+        row[0x55..0x57].copy_from_slice(&[10, 15]);
+        row[0x1E..0x22].copy_from_slice(&[0x2C, 0x01, 0x90, 0x01]);
+        assert_eq!(curve(&row).unwrap(), [(1000., 3.), (1500., 4.)]);
+        assert!(curve(&row[..0x55]).is_err());
+    }
+
     #[test]
     #[ignore]
     fn reads_the_cars_from_the_disc() {

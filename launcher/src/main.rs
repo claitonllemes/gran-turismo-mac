@@ -17,6 +17,7 @@ mod prepare;
 mod report;
 mod screens;
 mod settings;
+mod speed_tests;
 mod state;
 mod theme;
 mod tools;

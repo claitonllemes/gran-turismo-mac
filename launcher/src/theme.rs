@@ -34,6 +34,11 @@ pub struct Palette {
     pub warn: Hsla,
     pub error: Hsla,
     pub info: Hsla,
+    /// Gold, silver and bronze: the badges' metals, flat, for a place or a medal.
+    pub medals: [Hsla; 3],
+    /// The parts of a bar split in parts (`ui::parts_bar`): slots 1-5 and 7 of the data-viz skill's categorical palette,
+    /// whose adjacent pairs pass its colour-blind check in every order that empty parts can leave.
+    pub parts: [Hsla; 6],
     /// Home's notice of a new version (#394).
     pub news: News,
     /// Background and border of the notice banners: ok, warn, error, info.
@@ -72,6 +77,15 @@ impl Palette {
             warn: c(0xff9100),
             error: c(0xc93030),
             info: c(0x2f63c0),
+            parts: [
+                c(0x2a78d6),
+                c(0xeb6834),
+                c(0x1baf7a),
+                c(0xeda100),
+                c(0xe87ba4),
+                c(0x6250d6),
+            ],
+            medals: [c(0xe6c35c), c(0xc3c9d1), c(0xd69a6c)],
             news: News {
                 bg: c(0xfff6d6),
                 hover: c(0xffefb8),

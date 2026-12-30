@@ -6,6 +6,7 @@ use gpui::{
     relative,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::tooltip::Tooltip;
 
 use crate::theme::{Palette, Tone};
 
@@ -82,6 +83,68 @@ pub fn bar(track: Hsla, fill: Hsla, progress: f32) -> Div {
                 .rounded(px(2.))
                 .bg(fill),
         )
+}
+
+/// A part of a [`parts_bar`].
+pub struct Part {
+    pub name: SharedString,
+    /// Its amount as the bar counts it, and as it is written.
+    pub amount: u64,
+    pub text: String,
+    pub color: Hsla,
+}
+
+/// One bar split into its parts, each naming itself on hover, over a legend with each part's amount.
+pub fn parts_bar(p: &Palette, id: &str, parts: Vec<Part>) -> Div {
+    let total: u64 = parts.iter().map(|part| part.amount).sum();
+    let text = p.text;
+    let segments = parts.iter().enumerate().map(|(n, part)| {
+        let tip: SharedString = format!("{}: {}", part.name, part.text).into();
+        div()
+            .id(SharedString::from(format!("{id}-{n}")))
+            .h_full()
+            .w(relative(part.amount as f32 / total.max(1) as f32))
+            // A sliver even for very little, so every part in the legend shows on the bar.
+            .min_w(px(4.))
+            .bg(part.color)
+            .tooltip(move |window, cx| {
+                let tip = tip.clone();
+                Tooltip::element(move |_, _| {
+                    div().text_size(px(12.)).text_color(text).child(tip.clone())
+                })
+                .build(window, cx)
+            })
+    });
+    // 2-point gaps of the panel's white between the parts; the bar's ends are rounded.
+    let bar = div()
+        .flex()
+        .flex_row()
+        .gap(px(2.))
+        .h(px(8.))
+        .w_full()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .bg(p.panel_2)
+        .children(segments);
+    let legend = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_x(px(20.))
+        .gap_y(px(6.))
+        .mt(px(14.))
+        .text_size(px(13.))
+        .children(parts.iter().map(|part| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(part.color))
+                .child(muted(p, part.name.clone()))
+                .child(div().text_color(p.text).child(part.text.clone()))
+        }));
+    div().flex().flex_col().child(bar).child(legend)
 }
 
 /// `71.845` / `71,845`.

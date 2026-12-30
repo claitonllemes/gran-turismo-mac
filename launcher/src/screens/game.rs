@@ -6,15 +6,13 @@
 //! sidebar's About popover.
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, Hsla, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
-    rgb,
+    AnyElement, Context, ElementId, FontWeight, Hsla, ParentElement, Styled, div,
+    prelude::FluentBuilder, px, rgb,
 };
 use gpui_component::Disableable;
 use gpui_component::button::ButtonVariants;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::tooltip::Tooltip;
 
 use prep::i18n::t;
 use prep::tr;
@@ -780,20 +778,17 @@ fn part_name(part: Part) -> &'static str {
     }
 }
 
-/// Each part's colour, fixed to the part so it never changes when another is empty: slots 1-5
-/// and 7 of the data-viz skill's categorical palette, whose adjacent pairs pass its colour-blind
-/// check in every order the empty parts can leave; "Other" is neutral grey.
-fn part_colour(part: Part) -> Hsla {
-    rgb(match part {
-        Part::Game => 0x2a78d6,
-        Part::ShaderCache => 0xeb6834,
-        Part::MemoryCard => 0x1baf7a,
-        Part::SaveStates => 0xeda100,
-        Part::Captures => 0xe87ba4,
-        Part::Logs => 0x6250d6,
-        Part::Other => 0xb4b4b4,
-    })
-    .into()
+/// Each part's colour, fixed to the part so it never changes when another is empty; "Other" is neutral grey.
+fn part_colour(p: &Palette, part: Part) -> Hsla {
+    match part {
+        Part::Game => p.parts[0],
+        Part::ShaderCache => p.parts[1],
+        Part::MemoryCard => p.parts[2],
+        Part::SaveStates => p.parts[3],
+        Part::Captures => p.parts[4],
+        Part::Logs => p.parts[5],
+        Part::Other => rgb(0xb4b4b4).into(),
+    }
 }
 
 /// How much the launcher's files take, the lower half of the Game panel: the total in large type with the space still free on
@@ -846,64 +841,15 @@ fn storage(usage: Option<&Usage>, p: &Palette) -> AnyElement {
             .text_size(px(13.)),
         );
 
-    let text = p.text;
-    let segments = parts.iter().map(|&(part, n)| {
-        let share = n as f32 / total.max(1) as f32;
-        let tip: SharedString = format!("{}: {}", part_name(part), bytes(n)).into();
-        div()
-            .id(SharedString::from(format!("storage-{part:?}")))
-            .h_full()
-            .w(relative(share))
-            // A sliver even for a few kilobytes, so every part in the legend shows on the bar.
-            .min_w(px(4.))
-            .bg(part_colour(part))
-            .tooltip(move |window, cx| {
-                let tip = tip.clone();
-                Tooltip::element(move |_, _| {
-                    div().text_size(px(12.)).text_color(text).child(tip.clone())
-                })
-                .build(window, cx)
-            })
+    let parts = parts.into_iter().map(|(part, n)| ui::Part {
+        name: part_name(part).into(),
+        amount: n,
+        text: bytes(n),
+        color: part_colour(p, part),
     });
-    // 2-point gaps of the panel's white between the parts; the bar's ends are rounded.
-    let bar = div()
-        .flex()
-        .flex_row()
-        .gap(px(2.))
-        .h(px(8.))
-        .w_full()
-        .mt(px(16.))
-        .rounded(px(4.))
-        .overflow_hidden()
-        .bg(p.panel_2)
-        .children(segments);
+    let bar = ui::parts_bar(p, "storage", parts.collect()).mt(px(16.));
 
-    let legend = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap_x(px(20.))
-        .gap_y(px(6.))
-        .mt(px(14.))
-        .text_size(px(13.))
-        .children(parts.iter().map(|&(part, n)| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(part_colour(part)),
-                )
-                .child(muted(p, part_name(part)))
-                .child(div().text_color(p.text).child(bytes(n)))
-        }));
-
-    any(panel.child(figure).child(bar).child(legend))
+    any(panel.child(figure).child(bar))
 }
 
 /// "Slot 2", or the file's name for one the in-game menu does not know.

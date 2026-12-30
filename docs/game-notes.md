@@ -147,6 +147,11 @@ all of the ones below were compared byte by byte with the save on the card, afte
 
 - **Player block**, object offsets: A-spec points 0x388 (u64), prize money 0x390 (u64), prize cars 0x398, finishes by
   place 0x39C (7 x u32), **A-spec distance 0x3B8 and B-spec 0x3C0 (u64, meters)**.
+- **B-spec driver**, object + 0x3E4 (payload 0xA4): three tables of 8 x 8 u16, the experience with the machine and with the
+  course (1,024 is full) and of battles (256 is full). The level is not kept: 0x00468B58 works it out, the total up to
+  10,000 (Home's "B-spec Skill Level") and machine, course and battle up to 100 (0x00467C58, 0x00467D90, 0x00467F60). A row
+  weighs 8 to 15 (0x00623E40), only cells up to 4 from the diagonal count, and cells 120 and 184, outside it, are totals of
+  their own (59,160 is full). `Driver::of` in the launcher does the same sum: three made-up drivers gave the Status page's numbers.
 - **Car being driven**, object offsets: parts (96 bits, record + 0x494; the ones it was built with are set too, so a
   stock car is not zero) 0x13DCC, then the condition at 0x13DD8: odometer (u32,
   meters), engine, oil, dirt and body (f32; oil is meters since the change).
@@ -226,6 +231,8 @@ reads them.
 
 - `GENERIC_CAR` + 0 is the car's row in `DEFAULT_PARTS` (table 0x24), a list of pairs (row, table): `CHASSIS` is 0x06, `GEAR` 0x0B,
   `ENGINE` 0x0C. No two cars share a `CHASSIS` row.
+- `ENGINE`: the factory torque curve: u8 + 0x54 the points, u8 from + 0x55 their rpm / 100, u16 from + 0x1E their torque in kgfm x 100.
+  Its peak power is the garage's for a car with no parts.
 - `CHASSIS`, 37 bytes: u16 length + 0, height + 2, wheelbase + 4, weight in kg + 6, the weight again + 12 (0 when the game hides the
   car's dimensions); bytes front share of the weight in % + 28, yaw + 29. In a race the car's mass is that weight + 70 kg.
 - `GEAR`, 45 bytes, u16 ratios x 1000: forward gears from + 0, reverse + 22, final drive + 24, a second final drive + 30 (byte + 40 says which

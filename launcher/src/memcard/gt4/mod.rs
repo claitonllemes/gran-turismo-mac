@@ -32,6 +32,8 @@ const MAGIC: u32 = 0xFF60_BAD3;
 const NAME: usize = 0x10;
 /// The A-spec points (u64), then the prize money (u64), the prize cars, the finishes by place and the distances.
 const POINTS: usize = 0x48;
+/// The B-Spec driver's experience: three tables of 8 x 8 u16.
+const DRIVER: usize = 0xA4;
 const DIARY_COUNT: usize = 0x230;
 const DIARY: usize = 0x234;
 const DIARY_DAYS: usize = 2922;
@@ -40,6 +42,13 @@ const GARAGE_KEY: usize = 0x135E4;
 const GARAGE_SERIAL: usize = 0x135F8;
 const RACE_UNITS: usize = 0x13AC0;
 const RACE_UNIT_COUNT: usize = 768;
+/// The machine tests' rankings, a table each: 400 m, 1,000 m, top speed and 400 m in Las Vegas. An entry's value is in
+/// milliseconds, or an f32 in m/s for the top speed; the car's code is at + 8.
+const MACHINE_TESTS: usize = 0x262C8;
+const MACHINE_TABLE: usize = 0x238;
+/// The top speed's place among the machine tests.
+pub const TOP_SPEED: usize = 2;
+const MACHINE_ENTRY: usize = 48;
 const LICENSE_RECORDS: usize = 0x26BA0;
 const LICENSE_RECORD: usize = 0x1F8;
 const RANK_ENTRY: usize = 0x2C;
@@ -488,7 +497,7 @@ impl Gt4Save {
                     what: match kind {
                         1 => Happened::Got(code, b),
                         2 => Happened::Sold(code, u16::from_le_bytes([b, c])),
-                        3 => Happened::Race(code, a, time(value)),
+                        3 => Happened::Race(code, a, time(value), b == 0),
                         4 => Happened::License(code, a, time(value)),
                         5 => Happened::Mission(code, a, time(value)),
                         6 | 7 => Happened::Part,
@@ -498,6 +507,24 @@ impl Gt4Save {
                 }
             })
             .collect()
+    }
+
+    /// Each car's best in the game's ranking of a machine test, the best first: its id, the seconds, or the km/h of the
+    /// top speed, and the value as the save has it.
+    pub fn machine_test(&self, test: usize) -> Vec<(u32, f32, u32)> {
+        let mut best: Vec<(u32, f32, u32)> = Vec::new();
+        for n in 0..RANK_ENTRIES {
+            let at = MACHINE_TESTS + MACHINE_TABLE * test + MACHINE_ENTRY * n;
+            let (raw, car) = (get32(&self.payload, at), get32(&self.payload, at + 8));
+            let value = match test {
+                TOP_SPEED => f32::from_bits(raw) * 3.6,
+                _ => raw as f32 / 1000.,
+            };
+            if car != u32::MAX && value > 0. && best.iter().all(|run| run.0 != car) {
+                best.push((car, value, raw));
+            }
+        }
+        best
     }
 
     pub fn totals(&self) -> Totals {
@@ -510,6 +537,15 @@ impl Gt4Save {
             places: std::array::from_fn(|n| get32(&self.payload, POINTS + 0x14 + 4 * n)),
             meters: (get64(POINTS + 0x30), get64(POINTS + 0x38)),
         }
+    }
+
+    /// The B-Spec driver's skill as the game counts it (0x00468B58).
+    pub fn driver(&self) -> Driver {
+        let table: [u32; 192] = std::array::from_fn(|n| {
+            let at = DRIVER + 2 * n;
+            u16::from_le_bytes([self.payload[at], self.payload[at + 1]]).into()
+        });
+        Driver::of(&table)
     }
 
     /// Moves the game to `days` after the first day as the game passes days: going on adds days
@@ -1019,8 +1055,8 @@ pub enum Happened {
     Got(u32, u8),
     /// The car's id and the price, which stops at 65,535.
     Sold(u32, u16),
-    /// The race's id, the place from 0 (15 unfinished) and the best lap in ms.
-    Race(u32, u8, Option<u32>),
+    /// The race's id, the place from 0 (15 unfinished), the best lap in ms and whether it ended a championship, won.
+    Race(u32, u8, Option<u32>, bool),
     /// The test's race, the result as the game keeps it and the time in ms.
     License(u32, u8, Option<u32>),
     /// The mission's race, the place from 0 (15 unfinished) and the time in ms.
@@ -1041,6 +1077,57 @@ pub struct Totals {
     pub places: [u32; 7],
     /// Driven in A-spec and in B-spec.
     pub meters: (u64, u64),
+}
+
+/// The B-Spec driver's skill, as Home and the Status page show it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Driver {
+    /// Up to 10,000.
+    pub level: u32,
+    /// Up to 100 each.
+    pub machine: u32,
+    pub course: u32,
+    pub battle: u32,
+}
+
+impl Driver {
+    /// Two tables of the experience with the machine and the course, up to 1,024 a cell, and one of battles, up to 256.
+    /// Only the cells near the diagonal count; two of the others keep the distance driven.
+    fn of(table: &[u32; 192]) -> Self {
+        const FULL: u32 = 59_160;
+        let near = |i: usize| i.saturating_sub(4)..(i + 5).min(8);
+        // A row's weight (0x00623E40).
+        let weight = |row: usize| row as u32 + 8;
+        let first = |at: usize| table[at].min(1024) + table[64 + at].min(1024);
+        let battle = |at: usize| table[128 + at].min(256);
+        let driven = |scale: u32| [120, 184].map(|at| table[at] * scale / FULL);
+
+        let (mut machine, mut course) = (0, 0);
+        let (mut battles, mut all, mut full) = (0, 0, 0);
+        for i in 0..8 {
+            let column: u32 = near(i).map(|row| first(row * 8 + i) * weight(row)).sum();
+            machine += column * 125 / near(i).map(|row| 2048 * weight(row)).sum::<u32>();
+            let cells = near(i).len() as u32;
+            let row: u32 = near(i).map(|n| first(i * 8 + n)).sum::<u32>() * weight(i);
+            course += row * 125 / (2048 * weight(i) * cells);
+            let won = near(i).map(|n| battle(i * 8 + n)).sum::<u32>() * weight(i);
+            battles += won;
+            all += u64::from(row + 4 * won);
+            full += weight(i) * cells;
+        }
+        let [a, b] = driven(1000);
+        let course = (course * 70 + a * 20 + b * 10) / 100;
+        let battle = (battles * 1000 / (256 * full) * 70 + b * 30) / 100;
+        let [a, b] = driven(10_000);
+        let level = (all * 10_000 / u64::from(3072 * full)) as u32;
+        let level = (level * 70 + a * 20 + b * 10) / 100;
+        Self {
+            level: level.min(10_000),
+            machine: machine.min(1000) / 10,
+            course: course.min(1000) / 10,
+            battle: battle.min(1000) / 10,
+        }
+    }
 }
 
 /// A name, or a name being typed, the game takes: ASCII letters and digits, at most
@@ -1462,6 +1549,64 @@ mod tests {
         save.set_medal(&licenses[0].tests[1], Medal::None, (2026, 12, 3));
         assert!(!save.prize_earned(PRIZES[0], &licenses));
         assert_eq!(save.waiting_prizes(&licenses), 0);
+    }
+
+    #[test]
+    fn the_b_spec_driver_has_the_level_the_game_shows() {
+        assert_eq!(Driver::of(&[0; 192]), Driver::default());
+        let full = Driver {
+            level: 10_000,
+            machine: 100,
+            course: 100,
+            battle: 100,
+        };
+        assert_eq!(Driver::of(&[u16::MAX.into(); 192]), full);
+        // Three made-up drivers written on a card, and what the game's Status page showed for each.
+        let shown = [[2623, 23, 25, 21], [5009, 52, 50, 56], [7084, 59, 67, 62]];
+        for (k, [level, machine, course, battle]) in (1..).zip(shown) {
+            let mut x = 12345 * k;
+            let table = std::array::from_fn(|n| {
+                x = u32::wrapping_mul(x, 1_103_515_245).wrapping_add(12345);
+                let value = match n {
+                    120 | 184 => (x >> 12) % (25_000 * k),
+                    0..128 => (x >> 16) % (500 * k),
+                    _ => (x >> 16) % (400 * k / 3),
+                };
+                value.min(u16::MAX.into())
+            });
+            let driver = Driver {
+                level,
+                machine,
+                course,
+                battle,
+            };
+            assert_eq!(Driver::of(&table), driver);
+        }
+    }
+
+    #[test]
+    fn a_car_has_its_best_machine_test() {
+        let mut save = Gt4Save::read(&made_up()).unwrap();
+        let mut rank = |test: usize, ranking: [(u32, u32); 4]| {
+            for n in 0..RANK_ENTRIES {
+                let (value, car) = ranking[n.min(3)];
+                let at = MACHINE_TESTS + MACHINE_TABLE * test + MACHINE_ENTRY * n;
+                put32(&mut save.payload, at, value);
+                put32(&mut save.payload, at + 8, car);
+            }
+        };
+        let none = (0, u32::MAX);
+        rank(0, [(9_500, 7), (9_750, 7), (10_250, 9), none]);
+        let speed = |speed: f32, car| (speed.to_bits(), car);
+        rank(
+            TOP_SPEED,
+            [speed(100., 7), speed(90., 9), speed(80., 7), none],
+        );
+        assert_eq!(save.machine_test(0), [(7, 9.5, 9_500), (9, 10.25, 10_250)]);
+        assert_eq!(
+            save.machine_test(TOP_SPEED),
+            [(7, 360., 100f32.to_bits()), (9, 324., 90f32.to_bits())]
+        );
     }
 
     #[test]
