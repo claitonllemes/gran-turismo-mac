@@ -162,7 +162,7 @@ target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static "-framework
 
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)
-add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp gt4/car_data.cpp gt4/race_length.cpp gt4/event_rules.cpp gt4/car_care.cpp gt4/aids.cpp gt4/flares.cpp gt4/game_options.cpp gt4/race_hud.cpp
+add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp gt4/car_data.cpp gt4/race_length.cpp gt4/event_rules.cpp gt4/car_care.cpp gt4/aids.cpp gt4/flares.cpp gt4/game_options.cpp gt4/race_hud.cpp gt4/lap_gap.cpp
     gt4/achievements/catalogue.cpp gt4/achievements/disc_tables.cpp gt4/achievements/edits.cpp gt4/achievements/evaluate.cpp
     gt4/achievements/hooks.cpp gt4/achievements/kept.cpp gt4/achievements/notices.cpp)
 # The achievements' catalogue is compiled in (#390).

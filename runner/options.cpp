@@ -42,6 +42,7 @@ Options load_options(const std::string &path) {
         else if (name == "dials") options.dials = read_dials(value);
         else if (name == "hudposition") options.hud_position = std::atoi(value.c_str()) != 0;
         else if (name == "hudlaps") options.hud_laps = std::atoi(value.c_str()) != 0;
+        else if (name == "lapgap") options.lap_gap = std::atoi(value.c_str()) != 0;
         else if (name == "hudtimes") options.hud_times = std::atoi(value.c_str()) != 0;
         else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
         else if (name == "arcadecourses") options.arcade_courses = std::atoi(value.c_str()) != 0;
@@ -84,6 +85,7 @@ bool save_options(const std::string &path, const Options &options) {
         if (!options.hud_position) out << "hudposition 0\n";
         if (!options.hud_laps) out << "hudlaps 0\n";
         if (!options.hud_times) out << "hudtimes 0\n";
+        if (options.lap_gap) out << "lapgap 1\n";
         if (options.wind != 100) out << "wind " << options.wind << "\n";
         if (options.steering != 0) out << "steering " << (options.steering == 1 ? "1.5" : "2") << "\n";
         if (options.arcade_courses) out << "arcadecourses 1\n";

@@ -874,6 +874,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.hud_position = ps2::g_gameplay.hud_position.load();
         g_player_options.hud_laps = ps2::g_gameplay.hud_laps.load();
         g_player_options.hud_times = ps2::g_gameplay.hud_times.load();
+        g_player_options.lap_gap = ps2::g_gameplay.lap_gap.load();
         keep_options();
     };
     actions.care_changed = [] {

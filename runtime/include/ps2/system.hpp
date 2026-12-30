@@ -90,6 +90,7 @@ struct Gameplay {
     // The race HUD's dials and items (#422), while driving; what GT4's own Race HUD option hides stays hidden.
     std::atomic<Dials> dials{Dials::view};
     std::atomic<bool> hud_position{true}, hud_laps{true}, hud_times{true};
+    std::atomic<bool> lap_gap{false}; // the live gap to the best lap (#432)
     // Races at the screen's shape (#136): 0 keeps the game's 16:9 picture; a ratio R (16:10 to 16:9) fills a screen of that shape in
     // races, with the HUD kept at 16:9; -1 takes R from the window (Auto). Read when a race camera is set up, so a change applies from
     // the next race.

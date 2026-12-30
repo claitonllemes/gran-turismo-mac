@@ -407,6 +407,10 @@ What a running race does with them (RaceDisplay is a0 of 0x0039F498, vtable 0x00
 - The lean of 15 degrees per g (filter at + 400) is drawn only in a view 25. It was not found in a race: Select does not reach it.
 - Dials: 0x0039CE60 (display, view) sets display + 36: 0 round (views 0 and 6), 1 digits (the others). 0x0039EC40 rebuilds the display through 0x003A1638
   when the byte + 49 is set. 0x003A18A8 has the last word: a split screen and B-spec (mode 1) have one kind each, and some cars have their own.
+- **Times of the HUD** (#432): 0x0039ECD0 (display, car) updates them each frame. A time is a piece drawn by 0x003A43A8: place at + 4 and + 6 (s16), scale
+  + 12, color + 24, icon + 32, value in ms + 108. In the display: the race's clock at + 5176 and, the one on screen, + 5624; best lap + 5288, last + 5512.
+- **Laps of a car** (#432): laps done at + 0x1A4, the sum of their times in ms at + 0x1B0, each from + 0x1B4, the best at + 0x11DC (359999999 none). Of the
+  car as it is driven (+ 0x18): **meters along the course** at + 0x5A8, from 0 at the line whatever the path taken, and the lap at + 0x5B0, 0 before the line.
 - What a race draws, by flag of display + 88: 8 the dials, the pedals' bars, the lamps and the G meter; 0x10 the race time, the best lap and the last; 0x20
   the laps; 0x40 the position.
 - Two-player battle from the boot (`skipintro 1`, second controller connected): `300:start 600:cross 750:triangle:8 850:cross:8 1200:up:6 1300:cross:6

@@ -31,6 +31,9 @@ bool camera_steady(ps2::Cpu &c);
 bool aspect_camera(ps2::Cpu &c);
 bool aspect_hud(ps2::Cpu &c);
 bool hud_dials(ps2::Cpu &c);
+bool lap_gap(ps2::Cpu &c);
+bool lap_gap_draw(ps2::Cpu &c);
+bool lap_gap_text(ps2::Cpu &c);
 // Called by aspect_hud with the RaceDisplay about to draw (race_hud.cpp).
 void hud_items(std::uint32_t display);
 bool aspect_font(ps2::Cpu &c);

@@ -174,6 +174,7 @@ int main(int argc, char **argv) {
     ps2::g_gameplay.hud_position.store(options.hud_position);
     ps2::g_gameplay.hud_laps.store(options.hud_laps);
     ps2::g_gameplay.hud_times.store(options.hud_times);
+    ps2::g_gameplay.lap_gap.store(options.lap_gap);
     ps2::g_gameplay.care_notice.store(options.care_notice);
     ps2::g_gameplay.wind_volume.store(options.wind);
     ps2::g_gameplay.arcade_courses.store(options.arcade_courses);
