@@ -166,8 +166,12 @@ all of the ones below were compared byte by byte with the save on the card, afte
   bit 1 driven, bits 2-8 the paint, bits 9-26 the power; + 0xC the weight in kg; + 0x10 the day it was got; + 0x14 the odometer in meters;
   + 0x18 its record, 0x3FF while it has none (the game builds the factory's when the player gets in); + 0x1C zero.
 - **The four black race cars** are paint 1 of the ordinary ones: `_787b_91`, `r92cp_92`, `r390_race_98`, `gt_one_race_exxon_99`. The used car lots
-  sell them on days 694-700 of every 700 (the R390 and the GT-ONE seen in lot II on day 695, 2,924,999 Cr. each; the other two not looked for).
+  sell them on days 694-700 of every 700: the 787B and the R92CP in the lot of the early 90s, the R390 and the GT-ONE in the one of the late 90s
+  (2,924,999 Cr. each on day 695).
   The editor writes them into free places as above, and the game shows them and gets in one.
+- **Where the cars come from** (#414): the three used car lots change every 7 days (days 7k + 1 to 7k + 7) and repeat after 100 weeks. Over them they
+  sell 274 of the 722 cars. A dealer's car with price 0 in `GENERIC_CAR` (u32 at + 0x08) shows "Not for sale": 412 of the 447 in the dealers' list have
+  a price. Dealers, prizes and lots together have all 722; one week's lots are enough for more than 500.
 - **How a car was got** is not in its record, only in the diary's day. The career's first car is the oldest day of kind
   1; its place in the garage does not say so once it is sold.
 - **Loading**: 0x0043ABA0 (a0 the object, a1 the payload) reads a save; at its last block, **0x0043AC14**, all of it is
