@@ -251,6 +251,8 @@ pub struct State {
     /// The machine test that shows (the first with a car until one is chosen) and the car in it.
     test: Option<usize>,
     run: usize,
+    /// The car under the mouse in the list, whose line stands out.
+    over: Option<usize>,
     side: ScrollHandle,
     list: ScrollHandle,
 }
@@ -1630,7 +1632,7 @@ fn lines(
         Section::Events => event_rows(state, career, &sought, p, cx),
         Section::Diary if sought.is_empty() && state.group[2] < DAYS => match state.group[2] {
             MILESTONES => milestone_rows(&career.summary, p, cx),
-            TESTS => machine::panels(state, &career.summary.tests, p, cx),
+            TESTS => machine::panels(state, &career.summary.tests, narrow, p, cx),
             _ => summary_panels(career, narrow, p, cx),
         },
         Section::Diary => day_rows(state, career, &sought, view_h, p, cx),
