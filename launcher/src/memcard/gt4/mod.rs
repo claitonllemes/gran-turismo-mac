@@ -307,6 +307,18 @@ fn car_at(payload: &[u8], place: usize) -> Option<(u32, u32)> {
     (id != u32::MAX && how & 1 != 0).then_some((id, how >> 2 & 0x7F))
 }
 
+fn won_in(payload: &[u8], unit: usize) -> bool {
+    let unit = get32(payload, RACE_UNITS + 4 * unit);
+    unit & 15 != 0 && (unit >> 4) & 15 == 0
+}
+
+fn event_won_in(payload: &[u8], event: &Event) -> bool {
+    match event.championship {
+        Some(unit) => won_in(payload, unit),
+        None => event.races.iter().all(|&unit| won_in(payload, unit)),
+    }
+}
+
 fn put32(p: &mut [u8], at: usize, v: u32) {
     p[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
@@ -578,8 +590,12 @@ impl Gt4Save {
 
     /// Whether the race or mission of `unit` is won, in first place.
     pub fn won(&self, unit: usize) -> bool {
-        let unit = get32(&self.payload, RACE_UNITS + 4 * unit);
-        unit & 15 != 0 && (unit >> 4) & 15 == 0
+        won_in(&self.payload, unit)
+    }
+
+    /// Whether it was won when the save was read, before the changes not yet written.
+    pub fn won_on_card(&self, unit: usize) -> bool {
+        won_in(&self.read_payload, unit)
     }
 
     /// Completes a race or a mission as the game leaves it at the finish of a win: first place as the best and as the
@@ -601,12 +617,29 @@ impl Gt4Save {
         }
     }
 
+    /// Takes back [`Self::complete_missions`]: the missions of `units` not won on the card are as they were read.
+    pub fn undo_missions(&mut self, units: &[usize]) {
+        for &unit in units {
+            if !self.won_on_card(unit) {
+                self.restore(unit);
+            }
+        }
+    }
+
+    /// A race record unit as it was read from the card.
+    fn restore(&mut self, unit: usize) {
+        let at = RACE_UNITS + 4 * unit;
+        put32(&mut self.payload, at, get32(&self.read_payload, at));
+    }
+
     /// Whether `event` is won, by the game's rule: a championship by its own record, the others by all of their races.
     pub fn event_won(&self, event: &Event) -> bool {
-        match event.championship {
-            Some(unit) => self.won(unit),
-            None => event.races.iter().all(|&unit| self.won(unit)),
-        }
+        event_won_in(&self.payload, event)
+    }
+
+    /// Whether it was won when the save was read, before the changes not yet written.
+    pub fn event_won_on_card(&self, event: &Event) -> bool {
+        event_won_in(&self.read_payload, event)
     }
 
     /// Wins every race of `event`, and the championship. One already won stays as the player won it.
@@ -616,6 +649,16 @@ impl Gt4Save {
         }
         for &unit in event.races.iter().chain(&event.championship) {
             self.win(unit, KIND_EVENT);
+        }
+    }
+
+    /// Takes back [`Self::complete_event`]: an event not won on the card is as it was read.
+    pub fn undo_event(&mut self, event: &Event) {
+        if self.event_won_on_card(event) {
+            return;
+        }
+        for &unit in event.races.iter().chain(&event.championship) {
+            self.restore(unit);
         }
     }
 
@@ -1441,6 +1484,39 @@ mod tests {
         save.receive_missing(&disc);
         assert_eq!((save.missing(&disc).len(), save.waiting(&disc)), (0, 1));
         assert_eq!(unit(&save, 55), 0xF002);
+    }
+
+    #[test]
+    fn what_was_completed_is_undone_until_it_is_written() {
+        let dir = made_up();
+        let mut save = Gt4Save::read(&dir).unwrap();
+        let event = |races: [usize; 2], championship| Event {
+            label: "pr_tuning_0500".into(),
+            races: races.into(),
+            championship,
+            prize: None,
+        };
+        // The card has a mission and a race won, and a race lost.
+        put32(&mut save.payload, RACE_UNITS + 4 * 675, 0x0003);
+        put32(&mut save.payload, RACE_UNITS + 4 * 530, 0x1002);
+        put32(&mut save.payload, RACE_UNITS + 4 * 531, 0x1332);
+        save.read_payload = save.payload.clone();
+        let (half, title) = (event([530, 531], None), event([56, 57], Some(55)));
+        save.complete_missions(&[675, 676]);
+        save.complete_event(&half);
+        save.complete_event(&title);
+        assert!(save.event_won(&half) && !save.event_won_on_card(&half));
+        save.undo_event(&half);
+        assert!(!save.event_won(&half) && save.event_won(&title));
+        save.undo_event(&title);
+        save.undo_missions(&[675, 676]);
+        assert!(save.won(675) && !save.won(676) && !save.changed());
+
+        // Once written it is the card's: undoing leaves it won.
+        save.complete_event(&title);
+        let (_, mut written) = reread(&dir, &save);
+        written.undo_event(&title);
+        assert!(written.event_won(&title) && !written.changed());
     }
 
     #[test]

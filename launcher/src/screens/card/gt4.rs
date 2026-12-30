@@ -818,59 +818,130 @@ fn black_cars(
     )
 }
 
-/// What a menu completes: its label, whether the save has it already, and the change.
+/// The missions or the events that a menu's part completes.
+enum Goal {
+    Missions(Vec<usize>),
+    Events(Vec<Event>),
+}
+
+impl Goal {
+    fn complete(&self, save: &mut Gt4Save) {
+        match self {
+            Goal::Missions(units) => save.complete_missions(units),
+            Goal::Events(events) => events.iter().for_each(|event| save.complete_event(event)),
+        }
+    }
+
+    /// Takes the completion back; what the card already had stays.
+    fn undo(&self, save: &mut Gt4Save) {
+        match self {
+            Goal::Missions(units) => save.undo_missions(units),
+            Goal::Events(events) => events.iter().for_each(|event| save.undo_event(event)),
+        }
+    }
+}
+
+/// A part of a menu of what can be completed: its label, whether it is complete in the editor and on the card.
 struct Completion {
     label: String,
     done: bool,
-    complete: Rc<dyn Fn(&mut Gt4Save)>,
+    on_card: bool,
+    goal: Rc<Goal>,
 }
 
-/// A menu of what can be completed: everything at once, then each part. A part the save already has is checked and
-/// does nothing.
+impl Completion {
+    fn missions(save: &Gt4Save, label: String, units: Vec<usize>) -> Self {
+        Self {
+            label,
+            done: units.iter().all(|&unit| save.won(unit)),
+            on_card: units.iter().all(|&unit| save.won_on_card(unit)),
+            goal: Rc::new(Goal::Missions(units)),
+        }
+    }
+
+    fn events(save: &Gt4Save, label: String, events: Vec<Event>) -> Self {
+        Self {
+            label,
+            done: events.iter().all(|event| save.event_won(event)),
+            on_card: events.iter().all(|event| save.event_won_on_card(event)),
+            goal: Rc::new(Goal::Events(events)),
+        }
+    }
+}
+
+/// How far all the parts of a menu are.
+#[derive(Clone, Copy)]
+struct Progress {
+    done: bool,
+    on_card: bool,
+}
+
+impl Progress {
+    fn of<'a>(parts: impl Iterator<Item = &'a Completion> + Clone) -> Self {
+        Self {
+            done: parts.clone().all(|part| part.done),
+            on_card: parts.clone().all(|part| part.on_card),
+        }
+    }
+}
+
+/// Completes `goals`, or takes them back when they are `done`.
+fn toggle(this: &mut Launcher, cx: &mut Context<Launcher>, goals: &[Rc<Goal>], done: bool) {
+    edit(this, cx, |save| {
+        for goal in goals {
+            match done {
+                true => goal.undo(save),
+                false => goal.complete(save),
+            }
+        }
+    });
+}
+
+/// A menu of what can be completed: everything at once, then each part. What is complete is checked, and choosing it
+/// again undoes it; what the card already has is off.
 fn completion_items(
     menu: PopupMenu,
     parts: &[Completion],
     launcher: &Entity<Launcher>,
 ) -> PopupMenu {
-    let all: Vec<_> = parts.iter().map(|part| part.complete.clone()).collect();
+    let item = |label: &str, Progress { done, on_card }, goals: Vec<Rc<Goal>>| {
+        choice(
+            label.to_string(),
+            done,
+            launcher.clone(),
+            move |this, cx| toggle(this, cx, &goals, done),
+        )
+        .disabled(on_card)
+    };
+    let all = parts.iter().map(|part| part.goal.clone()).collect();
     let mut menu = menu
         .min_w(px(190.))
         .scrollable(true)
-        .item(choice(
-            t("Todos", "All"),
-            parts.iter().all(|part| part.done),
-            launcher.clone(),
-            move |this, cx| {
-                edit(this, cx, |save| {
-                    all.iter().for_each(|complete| complete(save))
-                })
-            },
-        ))
+        .item(item(t("Todos", "All"), Progress::of(parts.iter()), all))
         .separator();
     for part in parts {
-        let complete = part.complete.clone();
-        menu = menu.item(choice(
-            part.label.clone(),
-            part.done,
-            launcher.clone(),
-            move |this, cx| edit(this, cx, |save| complete(save)),
-        ));
+        let progress = Progress {
+            done: part.done,
+            on_card: part.on_card,
+        };
+        menu = menu.item(item(&part.label, progress, vec![part.goal.clone()]));
     }
     menu
 }
 
-/// The button that opens a menu of what can be completed; off with nothing left.
+/// The button that opens a menu of what can be completed; off only when the card has it all, so that a change not yet
+/// written can be undone.
 fn completion_menu(
     id: &'static str,
-    done: bool,
+    progress: Progress,
     locked: bool,
     menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> AnyElement {
-    let label = match done {
+    let label = match progress.done {
         true => t("Tudo concluído", "All completed"),
-        false => t("Concluir", "Complete"),
+        false => t("Escolher", "Choose"),
     };
-    menu_button(id, label.to_string(), locked || done, menu)
+    menu_button(id, label.to_string(), locked || progress.on_card, menu)
 }
 
 fn completion_button(
@@ -879,9 +950,9 @@ fn completion_button(
     locked: bool,
     launcher: &Entity<Launcher>,
 ) -> AnyElement {
-    let done = parts.iter().all(|part| part.done);
+    let progress = Progress::of(parts.iter());
     let launcher = launcher.clone();
-    completion_menu(id, done, locked, move |menu, _, _| {
+    completion_menu(id, progress, locked, move |menu, _, _| {
         completion_items(menu, &parts, &launcher)
     })
 }
@@ -897,17 +968,14 @@ fn missions(
     let won = disc.missions.iter().filter(|&&unit| save.won(unit)).count();
     let sets = MISSION_SETS.map(|set| {
         let units = disc.missions[set.first - 1..set.last].to_vec();
-        Completion {
-            label: tr!(
-                "{} a {} · {}",
-                "{} to {} · {}",
-                set.first,
-                set.last,
-                set.car
-            ),
-            done: units.iter().all(|&unit| save.won(unit)),
-            complete: Rc::new(move |save| save.complete_missions(&units)),
-        }
+        let label = tr!(
+            "{} a {} · {}",
+            "{} to {} · {}",
+            set.first,
+            set.last,
+            set.car
+        );
+        Completion::missions(save, label, units)
     });
     option_row(
         p,
@@ -922,10 +990,11 @@ fn missions(
         t(
             "Conclui em primeiro lugar as missões que faltam. Ao abrir o GT Mode, o jogo entrega uma vez o carro de cada \
              série completa, um dia do jogo por carro. As conquistas que dependem delas ficam com a etiqueta Editor até \
-             você vencer as missões no jogo.",
+             você vencer as missões no jogo. \
+             Até gravar no card, escolher de novo o que está marcado desfaz.",
             "Completes the missions left, in first place. When GT Mode opens, the game gives once the car of each \
              complete set, one game day a car. Achievements that depend on them carry the Editor tag until you win the \
-             missions in the game.",
+             missions in the game. Until Save to Card, choosing a checked one again undoes it.",
         ),
         completion_button("gt4-missions", sets.into(), locked, launcher),
     )
@@ -941,14 +1010,9 @@ fn special(
 ) -> AnyElement {
     let levels = ["Easy", "Normal", "Hard"].into_iter().zip(&disc.special);
     let parts = levels.map(|(level, events)| {
-        let (won, events) = (won(save, events), events.clone());
-        Completion {
-            label: tr!("{} · {} de {}", "{} · {} of {}", level, won, events.len()),
-            done: won == events.len(),
-            complete: Rc::new(move |save| {
-                events.iter().for_each(|event| save.complete_event(event))
-            }),
-        }
+        let won = won(save, events);
+        let label = tr!("{} · {} de {}", "{} · {} of {}", level, won, events.len());
+        Completion::events(save, label, events.clone())
     });
     option_row(
         p,
@@ -966,10 +1030,12 @@ fn special(
         t(
             "Vence as corridas que faltam dos eventos do nível. Ao abrir o GT Mode, o jogo entrega o carro de cada evento, \
              um dia do jogo por carro. Um evento já vencido fica como está. As conquistas que dependem deles ficam com a \
-             etiqueta Editor até você vencer os eventos no jogo.",
+             etiqueta Editor até você vencer os eventos no jogo. \
+             Até gravar no card, escolher de novo o que está marcado desfaz.",
             "Wins the races left in the level's events. When GT Mode opens, the game gives each event's car, one game day \
              a car. An event already won stays as it is. Achievements that depend on them carry the Editor tag until \
-             you win the events in the game.",
+             you win the events in the game. \
+             Until Save to Card, choosing a checked one again undoes it.",
         ),
         completion_button("gt4-special", parts.collect(), locked, launcher),
     )
@@ -984,12 +1050,7 @@ fn won(save: &Gt4Save, events: &[Event]) -> usize {
 fn event_parts(save: &Gt4Save, hall: &Hall, events: &[Event]) -> Vec<Completion> {
     let events = hall.events.iter().zip(events);
     let part = |(listed, event): (&HallEvent, &Event)| {
-        let event = event.clone();
-        Completion {
-            label: listed.name.to_string(),
-            done: save.event_won(&event),
-            complete: Rc::new(move |save| save.complete_event(&event)),
-        }
+        Completion::events(save, listed.name.to_string(), vec![event.clone()])
     };
     events.map(part).collect()
 }
@@ -998,10 +1059,12 @@ fn events_help() -> &'static str {
     t(
         "Vence todas as corridas do evento e, num campeonato, também o título. Ao abrir o GT Mode, o jogo entrega o carro \
          de cada evento, um dia do jogo por carro. Um evento já vencido fica como está. As conquistas que dependem deles \
-         ficam com a etiqueta Editor até você vencer os eventos no jogo.",
+         ficam com a etiqueta Editor até você vencer os eventos no jogo. \
+         Até gravar no card, escolher de novo o que está marcado desfaz.",
         "Wins every race of the event and, in a championship, the title too. When GT Mode opens, the game gives each \
          event's car, one game day a car. An event already won stays as it is. Achievements that depend on them carry the \
-         Editor tag until you win the events in the game.",
+         Editor tag until you win the events in the game. \
+         Until Save to Card, choosing a checked one again undoes it.",
     )
 }
 
@@ -1074,20 +1137,21 @@ fn makers(
             (label, Rc::new(event_parts(save, hall, events)))
         })
         .collect();
+    let progress = Progress::of(countries.iter().flat_map(|(_, parts)| parts.iter()));
     let launcher = launcher.clone();
     let menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         let all: Vec<_> = countries
             .iter()
-            .flat_map(|(_, parts)| parts.iter().map(|part| part.complete.clone()))
+            .flat_map(|(_, parts)| parts.iter().map(|part| part.goal.clone()))
             .collect();
         let to = launcher.clone();
-        // No check mark slot here: a submenu's label has none.
-        let everything = PopupMenuItem::new(t("Todos", "All")).on_click(move |_, _, cx| {
-            to.update(cx, |this, cx| {
-                edit(this, cx, |save| {
-                    all.iter().for_each(|complete| complete(save))
-                })
-            })
+        // No check mark slot here, as a submenu's label has none: the label says that it undoes.
+        let label = match progress.done {
+            true => t("Desfazer todos", "Undo All"),
+            false => t("Todos", "All"),
+        };
+        let everything = PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            to.update(cx, |this, cx| toggle(this, cx, &all, progress.done))
         });
         let mut menu = menu.min_w(px(190.)).item(everything).separator();
         for (label, parts) in &countries {
@@ -1104,7 +1168,7 @@ fn makers(
         t("Eventos das montadoras", "Makers' events"),
         tr!("{} de {} vencidos", "{} of {} won", all_won, count),
         events_help(),
-        completion_menu("gt4-makers", all_won == count, locked, menu),
+        completion_menu("gt4-makers", progress, locked, menu),
     )
 }
 
