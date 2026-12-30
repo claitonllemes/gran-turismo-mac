@@ -326,6 +326,18 @@ void aid_step(int step) {
     if (g_actions.aids_changed) g_actions.aids_changed();
 }
 
+// An item of the race HUD (#422), shown or not.
+template <std::atomic<bool> ps2::Gameplay::*item>
+bool hud_shown() {
+    return (ps2::g_gameplay.*item).load();
+}
+
+template <std::atomic<bool> ps2::Gameplay::*item>
+void hud_flip(int) {
+    (ps2::g_gameplay.*item).store(!(ps2::g_gameplay.*item).load());
+    if (g_actions.hud_changed) g_actions.hud_changed();
+}
+
 // clang-format off: the options table keeps one line per field group and its lambdas inline.
 const Option kOptions[] = {
     // Home: what a pause is usually for.
@@ -403,6 +415,35 @@ const Option kOptions[] = {
          return game_hint("O mapa do circuito durante a corrida. É a opção do próprio GT4 e fica no save.",
                           "The course map during a race. It is GT4's own option and stays in the save.");
      }},
+    // The race HUD piece by piece (#422), over GT4's own two options above.
+    {.section = kDisplay, .label_pt = "Mostradores", .label_en = "Dials",
+     .hint_pt = "Os ponteiros ou os números em qualquer visão, ou nada. Padrão usa os ponteiros nas visões do carro e os números na câmera de perseguição.",
+     .hint_en = "The round dials or the digits in every view, or none. Standard has the round ones in the views from the car and the digits in the chase camera.",
+     .control = draw::Control::stepper,
+     .value = []() -> std::string {
+         switch (ps2::g_gameplay.dials.load()) {
+         case ps2::Dials::analog: return t("Ponteiros", "Round");
+         case ps2::Dials::digital: return t("Números", "Digits");
+         case ps2::Dials::off: return t("Nenhum", "None");
+         default: return t("Padrão", "Standard");
+         }
+     },
+     .change = [](int step) {
+         ps2::g_gameplay.dials.store(static_cast<ps2::Dials>((static_cast<int>(ps2::g_gameplay.dials.load()) + step + 4) % 4));
+         if (g_actions.hud_changed) g_actions.hud_changed();
+     }},
+    {.section = kDisplay, .label_pt = "Posição na corrida", .label_en = "Race position",
+     .hint_pt = "A posição, no alto à esquerda, enquanto você dirige.", .hint_en = "The position, at the top left, while you drive.",
+     .control = draw::Control::toggle,
+     .on = hud_shown<&ps2::Gameplay::hud_position>, .change = hud_flip<&ps2::Gameplay::hud_position>},
+    {.section = kDisplay, .label_pt = "Voltas na corrida", .label_en = "Race laps",
+     .hint_pt = "A volta atual e o total, no alto à esquerda. O HUD Simples já as esconde.", .hint_en = "The lap and the total, at the top left. The Simple race HUD hides them already.",
+     .control = draw::Control::toggle,
+     .on = hud_shown<&ps2::Gameplay::hud_laps>, .change = hud_flip<&ps2::Gameplay::hud_laps>},
+    {.section = kDisplay, .label_pt = "Tempos na corrida", .label_en = "Race times",
+     .hint_pt = "O tempo da corrida, a melhor volta e a última.", .hint_en = "The race time, the best lap and the last one.",
+     .control = draw::Control::toggle,
+     .on = hud_shown<&ps2::Gameplay::hud_times>, .change = hud_flip<&ps2::Gameplay::hud_times>},
     {.section = kDisplay, .label_pt = "Cores (LUT)", .label_en = "Colour LUT", .hint_pt = "", .hint_en = "",
      .control = draw::Control::stepper,
      .value = [] { return g_lut.empty() ? std::string(t("Desligada", "Off")) : lut_name(g_lut); },

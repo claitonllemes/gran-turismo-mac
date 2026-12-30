@@ -46,6 +46,10 @@
 004903A4 12000010 aspect_text       # beqz s0: after the text style parser's loop, scales at context (s2) + 0x24 / + 0x28
 003EC240 0C129500 aspect_text_end   # jal 0x004A5400: the strobe renderer's first call after its draw
 
+# Race HUD (race_hud.cpp): the round dials or the digits in every view, with the in-game menu's Dials row (#422). The items hidden one by one have no hook
+# of their own: aspect_hud calls them.
+003A1638 27BDFFE0 hud_dials   # addiu sp, sp, -32: entry of the display's rebuild, a0 = the display, a1 = the kind of dials of the view
+
 # Wind volume (wind.cpp): with the WIND setting at 50% or 0%, the player's two wind sounds are scaled (#164).
 # The per-car sound update 0x003B5E80 stores their volumes in the mixer's parameter block (a1 = sp for 0x00392640).
 003B649C E7B40080 wind_volume   # swc1 f20, 128(sp): in-car wind, f20 = 0x003F3A68(car, 7) x 0x0034FBC0(...)

@@ -261,6 +261,7 @@ bool aspect_camera(ps2::Cpu &c) {
 // The options changed in the in-game menu also reach the race here (game_options.cpp, #417).
 bool aspect_hud(ps2::Cpu &c) {
     game_options::race_frame(c.r[4].w[0]);
+    hud_items(c.r[4].w[0]);
     if (new_request()) g_photo = g_request[2] == kPhotoRow;
     g_split = !apply_hud(c.r[4].w[0]);
     ps2::note_race();

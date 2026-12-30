@@ -53,6 +53,10 @@ int main() {
     expect(load(path, "volume 80\n").tcs == ps2::Aid::car && load(path, "tcs 5\n").tcs == ps2::Aid::car, "without off or on, an aid must be the car's");
     expect(load(path, "tcs off\n").tcs == ps2::Aid::off && load(path, "asmoversteer on\n").asm_oversteer == ps2::Aid::on, "an aid must read off and on");
 
+    // The dials (#422) follow the view unless the line names a kind.
+    expect(load(path, "volume 80\n").dials == ps2::Dials::view && load(path, "dials 1\n").dials == ps2::Dials::view && load(path, "dials off\n").dials == ps2::Dials::off,
+           "dials must be a kind or the view's");
+
     // The chase camera (#422) has three steps.
     expect(load(path, "volume 80\n").chase_camera == 0 && load(path, "chasecamera 9\n").chase_camera == 2, "chasecamera must be 0 to 2");
 
@@ -66,6 +70,7 @@ int main() {
     options.arcade_courses = options.skip_intro = options.car_data = options.short_series = options.arcade_laps = true;
     options.race_laps = 3;
     options.chase_camera = 1, options.steady_view = true;
+    options.dials = ps2::Dials::digital, options.hud_position = options.hud_times = false;
     options.asm_oversteer = options.tcs = ps2::Aid::off, options.asm_understeer = ps2::Aid::on;
     options.achievement_notices = options.vibration = options.pause_background = false;
     expect(runner::save_options(path, options), "changed options must save");
@@ -76,6 +81,7 @@ int main() {
            "a switch changed");
 
     expect(back.chase_camera == 1 && back.steady_view, "a camera option changed");
+    expect(back.dials == ps2::Dials::digital && !back.hud_position && back.hud_laps && !back.hud_times, "a race HUD option changed");
     expect(back.asm_oversteer == ps2::Aid::off && back.asm_understeer == ps2::Aid::on && back.tcs == ps2::Aid::off, "a driving aid changed");
 
     std::filesystem::remove(path);

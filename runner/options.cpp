@@ -16,6 +16,10 @@ namespace {
 
 ps2::Aid read_aid(const std::string &value) { return value == "off" ? ps2::Aid::off : value == "on" ? ps2::Aid::on : ps2::Aid::car; }
 
+ps2::Dials read_dials(const std::string &value) {
+    return value == "analog" ? ps2::Dials::analog : value == "digital" ? ps2::Dials::digital : value == "off" ? ps2::Dials::off : ps2::Dials::view;
+}
+
 void write_aid(std::ostream &out, const char *name, ps2::Aid aid) {
     if (aid != ps2::Aid::car) out << name << (aid == ps2::Aid::on ? " on\n" : " off\n");
 }
@@ -35,6 +39,10 @@ Options load_options(const std::string &path) {
         else if (name == "camera360") options.camera_360 = std::atoi(value.c_str()) != 0;
         else if (name == "chasecamera") options.chase_camera = std::clamp(std::atoi(value.c_str()), 0, 2);
         else if (name == "steadyview") options.steady_view = std::atoi(value.c_str()) != 0;
+        else if (name == "dials") options.dials = read_dials(value);
+        else if (name == "hudposition") options.hud_position = std::atoi(value.c_str()) != 0;
+        else if (name == "hudlaps") options.hud_laps = std::atoi(value.c_str()) != 0;
+        else if (name == "hudtimes") options.hud_times = std::atoi(value.c_str()) != 0;
         else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
         else if (name == "arcadecourses") options.arcade_courses = std::atoi(value.c_str()) != 0;
         else if (name == "skipintro") options.skip_intro = std::atoi(value.c_str()) != 0;
@@ -68,6 +76,11 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.camera_360) out << "camera360 1\n";
         if (options.chase_camera) out << "chasecamera " << options.chase_camera << "\n";
         if (options.steady_view) out << "steadyview 1\n";
+        if (options.dials != ps2::Dials::view)
+            out << "dials " << (options.dials == ps2::Dials::analog ? "analog" : options.dials == ps2::Dials::digital ? "digital" : "off") << "\n";
+        if (!options.hud_position) out << "hudposition 0\n";
+        if (!options.hud_laps) out << "hudlaps 0\n";
+        if (!options.hud_times) out << "hudtimes 0\n";
         if (options.wind != 100) out << "wind " << options.wind << "\n";
         if (options.steering != 0) out << "steering " << (options.steering == 1 ? "1.5" : "2") << "\n";
         if (options.arcade_courses) out << "arcadecourses 1\n";

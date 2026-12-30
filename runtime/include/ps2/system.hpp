@@ -73,6 +73,9 @@ extern Options g_options;
 // A driving aid (#421): as the car's own settings have it, or off or on for every car.
 enum class Aid : std::uint8_t { car, off, on };
 
+// The race's dials (#422): as GT4 picks them for each view, the round ones or the digits in every view, or none.
+enum class Dials : std::uint8_t { view, analog, digital, off };
+
 // Player options that native hooks read while the game runs (epic #132). The runner's menu changes them on the window
 // thread and hooks on the EE thread, so they are atomics; each is neutral by default.
 struct Gameplay {
@@ -84,6 +87,9 @@ struct Gameplay {
     std::atomic<int> chase_camera{0};
     // The first view without the blur and jolt of a crash (#422).
     std::atomic<bool> steady_view{false};
+    // The race HUD's dials and items (#422), while driving; what GT4's own Race HUD option hides stays hidden.
+    std::atomic<Dials> dials{Dials::view};
+    std::atomic<bool> hud_position{true}, hud_laps{true}, hud_times{true};
     // Races at the screen's shape (#136): 0 keeps the game's 16:9 picture; a ratio R (16:10 to 16:9) fills a screen of that shape in
     // races, with the HUD kept at 16:9; -1 takes R from the window (Auto). Read when a race camera is set up, so a change applies from
     // the next race.

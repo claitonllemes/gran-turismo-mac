@@ -20,6 +20,8 @@ struct Actions {
     std::function<void()> fov_changed;
     // 360-degree camera (#135): keeps the on/off the menu set in ps2::g_gameplay.
     std::function<void()> camera_changed;
+    // The race HUD's dials and items (#422): keeps the choices the menu set in ps2::g_gameplay.
+    std::function<void()> hud_changed;
     // Wind volume (#164): keeps the percent the menu set in ps2::g_gameplay.
     std::function<void()> wind_changed;
     // Every course in Arcade (#231): keeps the on/off the menu set in ps2::g_gameplay.

@@ -20,6 +20,9 @@ struct Options {
     // Cameras (#422): "chasecamera 1" (loose) or "chasecamera 2" (looser), and "steadyview 1".
     int chase_camera = 0;
     bool steady_view = false;
+    // Race HUD (#422): "dials analog", "dials digital" or "dials off", and "hudposition 0", "hudlaps 0" and "hudtimes 0" for what is hidden.
+    ps2::Dials dials = ps2::Dials::view;
+    bool hud_position = true, hud_laps = true, hud_times = true;
     // Wind volume (#164): 100, 50 or 0 percent; kept as "wind <percent>" when not 100.
     int wind = 100;
     // Steering response curve on the left stick's X (#165): 0 linear, 1 power 1.5, 2 quadratic; kept as
