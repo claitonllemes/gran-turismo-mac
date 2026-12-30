@@ -67,7 +67,7 @@ int main() {
 
     // Every option comes back as it was saved.
     options.volume = 70, options.fov_steps = -24, options.camera_360 = true, options.wind = 50, options.steering = 1;
-    options.arcade_courses = options.skip_intro = options.car_data = options.short_series = options.arcade_laps = true;
+    options.arcade_courses = options.skip_intro = options.car_data = options.short_series = options.arcade_laps = options.classics_1979 = options.won_any_car = true;
     options.race_laps = 3;
     options.chase_camera = 1, options.steady_view = true;
     options.dials = ps2::Dials::digital, options.hud_position = options.hud_times = false;
@@ -76,8 +76,8 @@ int main() {
     expect(runner::save_options(path, options), "changed options must save");
     const runner::Options back = runner::load_options(path);
     expect(back.volume == 70 && back.fov_steps == -24 && back.camera_360 && back.wind == 50 && back.steering == 1, "volume, fov, camera360, wind or steering changed");
-    expect(back.arcade_courses && back.skip_intro && back.car_data && back.short_series && back.arcade_laps && back.race_laps == 3 && !back.achievement_notices &&
-               !back.vibration && !back.pause_background,
+    expect(back.arcade_courses && back.skip_intro && back.car_data && back.short_series && back.arcade_laps && back.classics_1979 && back.won_any_car && back.race_laps == 3 &&
+               !back.achievement_notices && !back.vibration && !back.pause_background,
            "a switch changed");
 
     expect(back.chase_camera == 1 && back.steady_view, "a camera option changed");

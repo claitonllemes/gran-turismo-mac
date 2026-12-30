@@ -95,6 +95,9 @@ pub struct Launcher {
     pub race_laps: u32,
     pub short_series: bool,
     pub arcade_laps: bool,
+    /// The event rules lines (#423): classic events up to 1979 and any car in a race already won.
+    pub classics_1979: bool,
+    pub won_any_car: bool,
     pub game_usage: Option<crate::data::Usage>,
     /// What Game's Manage data panel lists (#264), measured with the storage bar.
     pub game_manage: Option<crate::data::Manage>,
@@ -227,6 +230,8 @@ impl Launcher {
             race_laps: 1,
             short_series: false,
             arcade_laps: false,
+            classics_1979: false,
+            won_any_car: false,
             game_usage: None,
             game_manage: None,
             support_logs: screens::settings::Fold::new(false),

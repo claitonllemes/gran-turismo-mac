@@ -37,6 +37,8 @@ struct Options {
     // Race length (#420): "racelaps <1 to 10>" when not 1, "shortseries 1" and "arcadelaps 1" when on. Only the launcher sets them; the game reads them at start.
     int race_laps = 1;
     bool short_series = false, arcade_laps = false;
+    // Event rules (#423): "classics1979 1" and "wonanycar 1" when on. Only the launcher sets them; the game reads them at start.
+    bool classics_1979 = false, won_any_car = false;
     // Driving aids (#421): "asmoversteer", "asmundersteer" and "tcs", each "off" or "on"; no line leaves the car's own setting.
     ps2::Aid asm_oversteer = ps2::Aid::car, asm_understeer = ps2::Aid::car, tcs = ps2::Aid::car;
     // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.

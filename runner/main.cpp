@@ -181,6 +181,8 @@ int main(int argc, char **argv) {
     ps2::g_gameplay.race_laps.store(options.race_laps);
     ps2::g_gameplay.short_series.store(options.short_series);
     ps2::g_gameplay.arcade_laps.store(options.arcade_laps);
+    ps2::g_gameplay.classics_1979.store(options.classics_1979);
+    ps2::g_gameplay.won_any_car.store(options.won_any_car);
     ps2::g_gameplay.asm_oversteer.store(options.asm_oversteer);
     ps2::g_gameplay.asm_understeer.store(options.asm_understeer);
     ps2::g_gameplay.tcs.store(options.tcs);

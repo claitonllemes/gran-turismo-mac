@@ -1,6 +1,6 @@
 //! The game's own options file, `options.txt` in the GT4 folder: one `name value` per line, written by `gt4-run`'s
 //! in-game menu (`--options`). The launcher sets the lines that must be chosen before the game starts, such as
-//! `arcadecourses 1` (#231), `skipintro 1` (#277), `cardata 1` (#419), `racelaps 3` (#420) and `vibration 0` (#415), and
+//! `arcadecourses 1` (#231), `skipintro 1` (#277), `cardata 1` (#419), `racelaps 3` (#420), `classics1979 1` (#423) and `vibration 0` (#415), and
 //! keeps every other line as it is. While the game runs the file is the game's: it writes the whole file on each change
 //! in its menu, so the launcher does not write it then.
 
@@ -28,6 +28,12 @@ const SHORT_SERIES: &str = "shortseries";
 
 /// Up to 99 laps in Arcade (#420): `arcadelaps 1`, off when the line is missing.
 const ARCADE_LAPS: &str = "arcadelaps";
+
+/// Classic events up to 1979 (#423): `classics1979 1`, off when the line is missing.
+const CLASSICS_1979: &str = "classics1979";
+
+/// Any car in a single race already won (#423): `wonanycar 1`, off when the line is missing.
+const WON_ANY_CAR: &str = "wonanycar";
 
 /// The controllers' vibration (#415): `vibration 0` when off, on when the line is missing.
 const VIBRATION: &str = "vibration";
@@ -94,6 +100,26 @@ pub fn arcade_laps(root: &Path) -> bool {
 /// Turns Arcade's 99 laps on or off in the file in `root`.
 pub fn set_arcade_laps(root: &Path, on: bool) -> io::Result<()> {
     write_flag(root, ARCADE_LAPS, on, false)
+}
+
+/// Whether the file in `root` has the classic events up to 1979 on; a missing file has them off.
+pub fn classics_1979(root: &Path) -> bool {
+    read_flag(root, CLASSICS_1979, false)
+}
+
+/// Turns the classic events up to 1979 on or off in the file in `root`.
+pub fn set_classics_1979(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, CLASSICS_1979, on, false)
+}
+
+/// Whether the file in `root` lets any car in a race already won; a missing file does not.
+pub fn won_any_car(root: &Path) -> bool {
+    read_flag(root, WON_ANY_CAR, false)
+}
+
+/// Turns any car in a race already won on or off in the file in `root`.
+pub fn set_won_any_car(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, WON_ANY_CAR, on, false)
 }
 
 /// Whether the file in `root` lets the controllers vibrate; a missing file does.
@@ -258,7 +284,12 @@ mod tests {
         set_race_laps(&root, 3).unwrap();
         set_short_series(&root, true).unwrap();
         set_arcade_laps(&root, true).unwrap();
+        set_classics_1979(&root, true).unwrap();
+        set_won_any_car(&root, true).unwrap();
         assert!(race_laps(&root) == 3 && short_series(&root) && arcade_laps(&root));
+        assert!(classics_1979(&root) && won_any_car(&root));
+        set_classics_1979(&root, false).unwrap();
+        set_won_any_car(&root, false).unwrap();
         set_race_laps(&root, 1).unwrap();
         set_short_series(&root, false).unwrap();
         set_arcade_laps(&root, false).unwrap();

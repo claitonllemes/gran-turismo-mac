@@ -109,6 +109,8 @@ struct Gameplay {
     // 99 laps in Arcade. Set once at boot, so a championship has the same length from its first race to its last. Neutral by default.
     std::atomic<int> race_laps{1};
     std::atomic<bool> short_series{false}, arcade_laps{false};
+    // Event rules (#423): the classic events take cars up to 1979 instead of 1970; a single race already won takes any car. Set once at boot, off by default.
+    std::atomic<bool> classics_1979{false}, won_any_car{false};
     // Driving aids (#421): stability control (ASM) and traction control (TCS) in GT Mode's races. Read when a race starts, so a change applies from the next one.
     std::atomic<Aid> asm_oversteer{Aid::car}, asm_understeer{Aid::car}, tcs{Aid::car};
 };

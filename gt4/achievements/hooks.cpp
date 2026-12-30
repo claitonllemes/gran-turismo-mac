@@ -224,7 +224,8 @@ bool achievements_race(ps2::Cpu &c) {
     s.race.cars = ps2::ld32(cars);
     s.race.start = ps2::ld32(ps2::ld32(ps2::ld32(cars + 8)) + kGrid);
     s.race.points = ps2::ld8(race + kPoints);
-    evaluate({.race = &s.race}, false);
+    // A race run without its event's car rules (#423) earns nothing for the way it was won.
+    evaluate({.race = car_rules_skipped(s.race.id) ? nullptr : &s.race}, false);
     return false;
 }
 

@@ -37,6 +37,8 @@ pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.race_laps = crate::options::race_laps(&this.backend.root);
     this.short_series = crate::options::short_series(&this.backend.root);
     this.arcade_laps = crate::options::arcade_laps(&this.backend.root);
+    this.classics_1979 = crate::options::classics_1979(&this.backend.root);
+    this.won_any_car = crate::options::won_any_car(&this.backend.root);
     measure(this, cx);
 }
 
@@ -223,6 +225,14 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
             t("Campeonatos curtos", "Shorter championships"),
         ),
         (this.arcade_laps, t("99 voltas", "99 laps")),
+        (
+            this.classics_1979,
+            t("Clássicos até 1979", "Classics up to 1979"),
+        ),
+        (
+            this.won_any_car,
+            t("Qualquer carro se já venceu", "Any car once won"),
+        ),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -247,6 +257,8 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
             arcade_laps_row(this, p, playing, cx),
             race_laps_row(this, p, playing, cx),
             short_series_row(this, p, playing, cx),
+            classics_row(this, p, playing, cx),
+            won_any_car_row(this, p, playing, cx),
             cars_row,
         ],
         cx,
@@ -367,6 +379,91 @@ fn race_laps_row(
              licence tests and missions. A replay always has the laps of the race it was recorded in.",
         ),
         any(menu),
+    )
+}
+
+/// Classic events up to 1979 (#423).
+fn classics_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t("Clássicos até 1979", "Classic events up to 1979");
+    let switch = Switch::new("classics-1979")
+        .checked(this.classics_1979)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result = crate::options::set_classics_1979(&this.backend.root, on)
+                .map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.classics_1979 = on;
+            }
+            this.attempt(result, cx);
+        }));
+    option_row(
+        p,
+        "classics-1979",
+        label,
+        start_hint(
+            playing,
+            t(
+                "Os eventos de clássicos aceitam carros de até 1979, em vez de 1970.",
+                "The classic events take cars up to 1979 instead of 1970.",
+            ),
+        ),
+        t(
+            "Vale para o World Classics e o Europe Classic Car League. São mais 23 carros, 11 deles europeus. Os rivais não mudam.",
+            "It applies to World Classics and the Europe Classic Car League. 23 more cars can enter, 11 of them European. The rivals do not change.",
+        ),
+        any(switch),
+    )
+}
+
+/// Any car in a single race already won (#423).
+fn won_any_car_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t(
+        "Qualquer carro em corrida já vencida",
+        "Any car in a race already won",
+    );
+    let switch = Switch::new("won-any-car")
+        .checked(this.won_any_car)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_won_any_car(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.won_any_car = on;
+            }
+            this.attempt(result, cx);
+        }));
+    option_row(
+        p,
+        "won-any-car",
+        label,
+        start_hint(
+            playing,
+            t(
+                "Uma corrida que você já venceu aceita qualquer carro da garagem.",
+                "A race you already won takes any car in the garage.",
+            ),
+        ),
+        t(
+            "Vale para corridas avulsas: os campeonatos mantêm as regras, porque dão o carro de prêmio a cada vitória. Pneus e licença continuam exigidos. Se você apagar as vitórias de um evento para ganhar o carro de novo, as regras voltam na próxima vez que abrir o evento. Uma vitória assim não conta para as conquistas sobre o jeito de vencer.",
+            "It applies to single races: championships keep their rules, because they give their prize car on every win. Tires and license are still asked for. If you clear an event's wins to get its car again, the rules are back the next time you open it. A win like this does not count for the achievements about how a race is won.",
+        ),
+        any(switch),
     )
 }
 

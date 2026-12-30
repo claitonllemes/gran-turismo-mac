@@ -66,6 +66,7 @@ void scale_prize(std::uint32_t at, std::uint32_t part, std::uint32_t whole) {
 
 // 0x00447140 `move a0, s0` (a race's row is unpacked): the laps and the prizes the options ask for.
 bool race_length(ps2::Cpu &c) {
+    event_rules(c.r[16].w[0], c.r[17].w[0]); // the same row, for #423
     const std::uint32_t times = static_cast<std::uint32_t>(ps2::g_gameplay.race_laps.load(std::memory_order_relaxed));
     const bool shorter = ps2::g_gameplay.short_series.load(std::memory_order_relaxed);
     if (times <= 1 && !shorter) return false;

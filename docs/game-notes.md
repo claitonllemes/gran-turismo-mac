@@ -152,7 +152,7 @@ all of the ones below were compared byte by byte with the save on the card, afte
   meters), engine, oil, dirt and body (f32; oil is meters since the change).
 - **Units**: events and championships first (a championship's own unit, then its races: Japan Championship 256 and
   257-261), licenses 590-674, missions from 675. Bits 0-3 are the kind (0 never run, 1 license, 2 event, 3 mission),
-  4-7 the best result, 8-11 the latest one, 12-15 the points (not studied). A result is the place from 0, or a license's
+  4-7 the best result, 8-11 the latest one, 12-15 the one that counts for the event's car (#423). A result is the place from 0, or a license's
   medal (11 bronze); 15 is none. 0xFFF0 is a unit never run, 0xF002 a race won.
 - **Machine rankings**: tables 0x238 apart (400 m, 1,000 m, top speed, Las Vegas 400 m); 10 entries of 48 bytes from
   + 8: the value (u32 milliseconds, or **f32 meters per second** for top speed: 57.50 is the screen's 128.63 mph), the
@@ -233,6 +233,19 @@ reads them.
 - The race's information keeps the laps it runs at + 176. In Arcade they come from the options (the career's object + 0xC8, -1 for the row's); a replay
   file has 96 bytes from there on, at + 80 (0x003DD838), so a replay has its own number of laps.
 - A menu slider's range is set in 0x002DFA10 (a0 = the widget, whose place is four floats at + 52; ra 0x002DFB9C from the layout); the layouts are the `.mproject` text files of `GT4.VOL`.
+
+### An event's rules (#423)
+
+- The menus' script does the comparison (`getViolatedRegulatoin` in `projects/gtmode/gtmode.adc`), when the event is opened and not again at Entry; the game's
+  code only gives it the row's fields. In the row of `RACE`: allowed cars u64 + 0x08 (a row of `ALLOW_ENTRY`, table 0x4B of the loaded ones, only in the
+  menus; all ones for none), oldest and newest year u16 + 0x38 and + 0x3A, license + 0x45, drivetrain + 0x46, aspiration + 0x48, kind of car + 0x49, tires
+  + 0x4A, least power / 10 + 0x92, least price + 0x93, most weight / 10 + 0x94, most length + 0x95, country + 0x96. 0 is no rule.
+- Limits take the exact value: a car of 500 PS enters the Supercar Festival, the only events with a power limit on this disc, and it is a least one.
+- The one-make lists are complete against the disc's 722 cars. Of the German road cars only `beetle_cup_00` is in neither Schwarzwald League.
+- A race's unit in the career (0x13E2C + 4 per unit; its row - 2788): bits 4-7 the best result, a place from 0; 8-11 the last one, until the present page
+  has seen it; 12-15 the one that counts for the event's car, 15 after "Clear". That page gives the car only when 12-15 gets better.
+- The Extreme and Endurance halls open by the script too: `pr_gtworld_1000` won, and 25% of the game.
+- The car being driven is also in its three settings, 0x13940, 0x13AB8 and 0x13C30 of the career: the menus take the car from there, not from its place.
 
 ### A car's driving aids and the race's copy of its settings (#421)
 
