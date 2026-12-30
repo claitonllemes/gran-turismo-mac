@@ -73,12 +73,13 @@ int main() {
     options.chase_camera = 1, options.steady_view = true;
     options.dials = ps2::Dials::digital, options.hud_position = options.hud_times = false, options.lap_gap = true;
     options.asm_oversteer = options.tcs = ps2::Aid::off, options.asm_understeer = ps2::Aid::on;
-    options.achievement_notices = options.vibration = options.pause_background = options.care_notice = false;
+    options.achievement_notices = options.vibration = options.pause_background = false;
+    options.care_notice = true;
     expect(runner::save_options(path, options), "changed options must save");
     const runner::Options back = runner::load_options(path);
     expect(back.volume == 70 && back.fov_steps == -24 && back.camera_360 && back.wind == 50 && back.steering == 1, "volume, fov, camera360, wind or steering changed");
     expect(back.arcade_courses && back.skip_intro && back.car_data && back.short_series && back.arcade_laps && back.classics_1979 && back.won_any_car && back.event_garage &&
-               back.owned_cars && back.race_laps == 3 && !back.achievement_notices && !back.vibration && !back.pause_background && !back.care_notice,
+               back.owned_cars && back.race_laps == 3 && !back.achievement_notices && !back.vibration && !back.pause_background && back.care_notice,
            "a switch changed");
 
     expect(back.chase_camera == 1 && back.steady_view, "a camera option changed");

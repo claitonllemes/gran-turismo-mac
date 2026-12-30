@@ -112,9 +112,9 @@ struct Gameplay {
     // 99 laps in Arcade. Set once at boot, so a championship has the same length from its first race to its last. Neutral by default.
     std::atomic<int> race_laps{1};
     std::atomic<bool> short_series{false}, arcade_laps{false};
+    // Tells the player, when an event is opened, that the car needs an oil change or is worn (#431). Off by default.
+    std::atomic<bool> care_notice{false};
     // Event rules (#423): the classic events take cars up to 1979 instead of 1970; a single race already won takes any car. Set once at boot, off by default.
-    // Tells the player, when an event is opened, that the car needs an oil change or is worn (#431).
-    std::atomic<bool> care_notice{true};
     std::atomic<bool> classics_1979{false}, won_any_car{false};
     // Garage button on the page with an event's rules (#426). Set once at boot, off by default.
     std::atomic<bool> event_garage{false};

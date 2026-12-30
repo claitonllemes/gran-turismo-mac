@@ -450,6 +450,17 @@ impl Gt4Save {
         put32(&mut self.header, 4, credits as u32);
     }
 
+    /// The save's key, which a new game draws and keeps.
+    pub fn key(&self) -> u32 {
+        get32(&self.payload, GARAGE_KEY)
+    }
+
+    /// Whether the race's best result and the one that counts for the event's car are both first place, which is when
+    /// the game's "any car in a race already won" takes its rules off (`gt4/event_rules.cpp`).
+    pub fn won_for_its_car(&self, unit: usize) -> bool {
+        get32(&self.read_payload, RACE_UNITS + 4 * unit) & 0xF0F0 == 0
+    }
+
     /// The game's day as the program counts it.
     pub fn today(&self) -> u32 {
         get32(&self.payload, TODAY)

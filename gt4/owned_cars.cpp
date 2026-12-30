@@ -141,7 +141,8 @@ bool in_garage(std::uint32_t code) {
 }
 
 bool g_asked = false;     // the call now running is ours
-std::uint32_t g_code = 0; // the code of the car it asks for
+constexpr std::uint32_t kNoCar = ~std::uint32_t{0};
+std::uint32_t g_code = kNoCar; // the code of the car it asks for
 bool g_tint = false;      // the picture being opened is our check
 
 }
@@ -154,6 +155,7 @@ void add_owned_cars(Code &file) {
 // 0x00130300 `addiu sp, sp, -96`: entry of the script's MCarData::NotForSell, a1 = how many arguments.
 bool owned_asked(ps2::Cpu &c) {
     g_asked = c.r[5].w[0] == 2;
+    g_code = kNoCar; // a label that is not found must not answer for the car asked about before
     return false;
 }
 

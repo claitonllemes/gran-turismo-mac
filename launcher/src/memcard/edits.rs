@@ -6,6 +6,7 @@
 //! the editor and what the editor put there. A result that the game changed after an edit is the player's own, so the
 //! next edit starts from it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -41,6 +42,22 @@ pub fn record(root: &Path, changes: &Changes) -> io::Result<()> {
     let partial = root.join(format!("{FILE}.partial"));
     fs::write(&partial, with(&text, changes))?;
     fs::rename(partial, path)
+}
+
+/// The race units whose first place in the save of `career` the save editor wrote.
+pub fn first_places(root: &Path, career: u32) -> HashSet<usize> {
+    let text = fs::read(root.join(FILE)).unwrap_or_default();
+    places(&String::from_utf8_lossy(&text), career)
+}
+
+fn places(text: &str, career: u32) -> HashSet<usize> {
+    let name = format!("result {career:08x} ");
+    let unit = |line: &str| {
+        let mut numbers = line.strip_prefix(&name)?.split_whitespace();
+        let unit = numbers.next()?.parse().ok()?;
+        (numbers.nth(1)? == "0").then_some(unit)
+    };
+    text.lines().filter_map(unit).collect()
 }
 
 /// `text` with `changes`; every other line stays as it is.
@@ -118,6 +135,13 @@ mod tests {
         assert_eq!(text, "result e00451b0 590 10 9\n");
         // A worse medal gives nothing.
         assert_eq!(with("", &result(590, 9, 11)), "\n");
+    }
+
+    #[test]
+    fn reads_the_first_places_the_editor_wrote() {
+        let text =
+            "# note\nresult e00451b0 20 15 0\nresult e00451b0 21 15 2\nresult 00000001 22 15 0\n";
+        assert_eq!(places(text, 0xE004_51B0), [20].into());
     }
 
     #[test]

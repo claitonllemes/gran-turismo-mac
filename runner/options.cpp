@@ -105,7 +105,7 @@ bool save_options(const std::string &path, const Options &options) {
         write_aid(out, "tcs", options.tcs);
         if (!options.achievement_notices) out << "achievementnotices 0\n";
         if (!options.vibration) out << "vibration 0\n";
-        if (!options.care_notice) out << "carenotice 0\n";
+        if (options.care_notice) out << "carenotice 1\n";
         if (!options.pause_background) out << "pausebackground 0\n";
         if (!out) {
             std::fprintf(stderr, "[options] cannot write %s\n", partial.c_str());

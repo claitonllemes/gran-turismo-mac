@@ -151,6 +151,8 @@ struct Milestone {
 
 /// The diary's first groups.
 struct Summary {
+    /// The diary no longer has the career's first days, so it has no milestones.
+    lost_start: bool,
     /// The best cars of each machine test, as the save keeps them.
     tests: [Vec<machine::Run>; 4],
     totals: Vec<Total>,
@@ -307,11 +309,62 @@ fn load(files: &CardFiles, known: Option<Known>) -> Result<(Career, Known), Stri
     };
     let (disc, world) = &*known.1;
     let runs = crate::speed_tests::read(&files.root);
-    Ok((Career::new(&save, disc, world, &runs), known))
+    let options = RuleOptions {
+        classics_1979: crate::options::classics_1979(&files.root),
+        won_any_car: crate::options::won_any_car(&files.root)
+            .then(|| crate::memcard::edits::first_places(&files.root, save.key())),
+    };
+    Ok((Career::new(&save, disc, world, &runs, &options), known))
+}
+
+/// The launcher's options that change what an event takes (#423).
+#[derive(Default)]
+struct RuleOptions {
+    classics_1979: bool,
+    /// With any car in a race already won: the races whose first place only the save editor gave.
+    won_any_car: Option<HashSet<usize>>,
+}
+
+/// What an event asks now, and whether it asked for a car before and no longer does: the rules of its first race that
+/// still has them.
+fn rules_now(
+    event: &Event,
+    save: &Gt4Save,
+    world: &World,
+    options: &RuleOptions,
+) -> Option<(Rules, bool)> {
+    let open = |unit: usize| {
+        options.won_any_car.as_ref().is_some_and(|edited| {
+            event.championship.is_none()
+                && save.won_on_card(unit)
+                && save.won_for_its_car(unit)
+                && !edited.contains(&unit)
+        })
+    };
+    let first = *event.races.first()?;
+    let unit = event.races.iter().copied().find(|&unit| !open(unit));
+    let unit_shown = unit.unwrap_or(first);
+    let mut rules = world.rules.get(unit_shown)?.clone();
+    if options.classics_1979
+        && let Some(race) = world.race_id(unit_shown)
+    {
+        rules.classics_to_1979(race);
+    }
+    let lifted = unit.is_none();
+    if lifted {
+        rules.any_car();
+    }
+    Some((rules, lifted))
 }
 
 impl Career {
-    fn new(save: &Gt4Save, disc: &Disc, world: &World, runs: &Runs) -> Career {
+    fn new(
+        save: &Gt4Save,
+        disc: &Disc,
+        world: &World,
+        runs: &Runs,
+        options: &RuleOptions,
+    ) -> Career {
         let garage = save.garage();
         let today = save.days() + 1;
         let units = disc.completion();
@@ -321,10 +374,11 @@ impl Career {
         Career {
             today,
             cars: car_lines(&garage, disc, world, today),
-            events: event_groups(save, &garage, disc, world),
+            events: event_groups(save, &garage, disc, world, options),
             complete: (won, units.len()),
             won: won_by_kind(save, disc),
             summary: Summary {
+                lost_start: diary.first().is_some_and(|entry| entry.day > FIRST_DAY),
                 totals: totals(save, &garage, &diary, disc, world),
                 milestones: milestones(&diary, &disc.licenses, world, &names),
                 tests: std::array::from_fn(|test| machine::runs(save, world, runs, test)),
@@ -526,10 +580,16 @@ fn event_lists(disc: &Disc) -> Vec<(String, Vec<(String, &Event)>)> {
     lists
 }
 
-fn event_groups(save: &Gt4Save, garage: &[Owned], disc: &Disc, world: &World) -> Vec<EventGroup> {
+fn event_groups(
+    save: &Gt4Save,
+    garage: &[Owned],
+    disc: &Disc,
+    world: &World,
+    options: &RuleOptions,
+) -> Vec<EventGroup> {
     let car_name = |id: u32| world.car(id).map(|car| car.name.clone());
     let event = |(name, event): (String, &Event)| {
-        let rules = event.races.first().and_then(|&unit| world.rules.get(unit));
+        let rules = rules_now(event, save, world, options);
         let won = save.event_won_on_card(event);
         let races = event.races.iter().filter(|&&unit| save.won_on_card(unit));
         let (mut chips, mut note) = (Vec::new(), String::new());
@@ -548,7 +608,11 @@ fn event_groups(save: &Gt4Save, garage: &[Owned], disc: &Disc, world: &World) ->
                 }
             }
         }
-        chips.extend(rules.into_iter().flat_map(rule_texts));
+        if rules.as_ref().is_some_and(|(_, lifted)| *lifted) {
+            chips.push(t("Qualquer carro (já vencida)", "Any car (already won)").to_string());
+        }
+        let rules = rules.map(|(rules, _)| rules);
+        chips.extend(rules.iter().flat_map(rule_texts));
         let prize = event.prize.and_then(car_name);
         EventLine {
             won,
@@ -558,7 +622,7 @@ fn event_groups(save: &Gt4Save, garage: &[Owned], disc: &Disc, world: &World) ->
             medal: None,
             note,
             chips: chips.into_iter().map(|text| (text, None)).collect(),
-            text: rules.map(|rules| entrants(rules, garage, world)),
+            text: rules.map(|rules| entrants(&rules, garage, world)),
         }
     };
     let mut groups: Vec<EventGroup> = event_lists(disc)
@@ -1765,6 +1829,19 @@ fn nothing(state: &State) -> (Icon, &'static str, &'static str) {
             t("Nada vencido aqui ainda", "Nothing won here yet"),
             "",
         ),
+        (Section::Diary, _)
+            if state.group[2] == MILESTONES
+                && matches!(&state.career, Some(Ok(career)) if career.summary.lost_start) =>
+        {
+            (
+                Icon::Points,
+                t("Sem marcos neste save", "No milestones in this save"),
+                t(
+                    "O diário do jogo guarda só os últimos 2.922 dias, e sem os primeiros não se sabe o que veio antes.",
+                    "The game's diary keeps only the last 2,922 days, and without the first ones nothing is known to be a first.",
+                ),
+            )
+        }
         (Section::Diary, _) => {
             let (_, icon, _) = day_groups()[state.group[2].saturating_sub(DAYS)];
             let title = match icon {
@@ -2248,6 +2325,22 @@ mod tests {
     use crate::memcard::gt4::LicenseTest;
 
     #[test]
+    fn the_options_change_what_a_race_takes() {
+        let classic = Rules {
+            years: (None, Some(1970)),
+            license: Some(2),
+            ..Rules::default()
+        };
+        let mut rules = classic.clone();
+        rules.classics_to_1979(100);
+        assert_eq!(rules, classic);
+        rules.classics_to_1979(2862);
+        assert_eq!(rules.years, (None, Some(1979)));
+        rules.any_car();
+        assert_eq!((rules.years, rules.license), ((None, None), Some(2)));
+    }
+
+    #[test]
     fn a_search_leaves_marks_and_capitals_out() {
         assert_eq!(plain("Nissan SKYLINE GT-R '99"), "nissanskylinegtr99");
     }
@@ -2385,6 +2478,7 @@ mod tests {
             tests,
             totals,
             milestones,
+            ..
         } = &career.summary;
         for total in totals {
             let Total {

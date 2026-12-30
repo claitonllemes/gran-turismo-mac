@@ -107,6 +107,24 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The rules of a single race or a championship with the launcher's classic events up to 1979 (#423), as
+    /// `gt4/event_rules.cpp` changes them in the race of this `RACE` id.
+    pub fn classics_to_1979(&mut self, race: u32) {
+        let classic = matches!(race, 2862..=2867 | 3004..=3009);
+        if classic && self.years.1 == Some(1970) {
+            self.years.1 = Some(1979);
+        }
+    }
+
+    /// Takes off the rules about the car; the license and the laps stay.
+    pub fn any_car(&mut self) {
+        *self = Rules {
+            license: self.license,
+            laps: self.laps,
+            ..Rules::default()
+        };
+    }
+
     /// Whether a car of the garage passes every rule this can check: its model's, the power and the weight.
     /// Not the engine's: the save's list does not say what is fitted, and its power may be old.
     pub fn takes(&self, car: &Car, owned: &Owned) -> bool {
@@ -155,6 +173,11 @@ impl World {
 
     pub fn car(&self, id: u32) -> Option<&Car> {
         self.cars.iter().find(|car| car.id == id)
+    }
+
+    /// The `RACE` id of the race of a unit.
+    pub fn race_id(&self, unit: usize) -> Option<u32> {
+        self.races.get(unit).copied()
     }
 
     /// The unit of the race the diary names by its id.

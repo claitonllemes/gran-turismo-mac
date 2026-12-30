@@ -50,8 +50,8 @@ struct Options {
     bool achievement_notices = true;
     // The controllers' vibration (#415), on by default: kept as "vibration 0" when off. The launcher's switch writes the same line.
     bool vibration = true;
-    // The notice that the car needs care before a race (#431), on by default: kept as "carenotice 0" when off.
-    bool care_notice = true;
+    // The notice that the car needs care before a race (#431), off by default: kept as "carenotice 1" when on.
+    bool care_notice = false;
     // Pause when the window loses the focus (#428), on by default: kept as "pausebackground 0" when off.
     bool pause_background = true;
 };
