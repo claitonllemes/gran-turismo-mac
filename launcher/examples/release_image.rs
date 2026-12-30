@@ -150,6 +150,16 @@ const CHECK: &str = include_str!("../assets/icons/check.svg");
 const BUG: &str = include_str!("../assets/icons/bug.svg");
 const SAVE: &str = include_str!("../assets/icons/save.svg");
 const DOWN: &str = include_str!("../assets/icons/arrow-down.svg");
+const CAR: &str = include_str!("../assets/icons/car-front.svg");
+const TROPHY: &str = include_str!("../assets/icons/trophy.svg");
+const BOOK: &str = include_str!("../assets/icons/book-open.svg");
+const COINS: &str = include_str!("../assets/icons/coins.svg");
+const LICENSE: &str = include_str!("../assets/icons/id-card.svg");
+const GIFT: &str = include_str!("../assets/icons/gift.svg");
+const STAR: &str = include_str!("../assets/icons/star.svg");
+const HEADSET: &str = include_str!("../assets/icons/headset.svg");
+const WRENCH: &str = include_str!("../assets/icons/wrench.svg");
+const SLIDERS: &str = include_str!("../assets/icons/sliders-horizontal.svg");
 /// The picture of the launcher's Home.
 const HOME: &[u8] = include_bytes!("../assets/home.webp");
 
@@ -369,7 +379,8 @@ fn mip_art(h: f32) -> AnyElement {
             for q in 0..*n {
                 let colour = if (r + q) % 2 == 0 { dark } else { light };
                 tiles += &format!(
-                    "<rect x='{}' y='{}' width='{}' height='{}' fill='#{colour:06x}'/>",
+                    "<rect x='{}' y='{}' width='{}' height='{}' fill='#{colour:06x}' \
+                 shape-rendering='crispEdges'/>",
                     x + q as f32 * cell,
                     y + r as f32 * cell,
                     cell + 0.5,
@@ -625,6 +636,461 @@ fn page(cards: Vec<Div>) -> Div {
         .bg(c(PAGE))
         .font_family("Outfit")
         .children(cards)
+}
+
+/// 0.7.0: the Career page leads across the top, with the live gap beside it; under them two pictures, and the new
+/// achievements in a strip over two lists.
+fn poster_0_7_0() -> Div {
+    let gap = card(8., 0., 4., 3.)
+        .justify_between()
+        .child(copy(
+            "On the track",
+            "Live gap to your best lap",
+            "Under the race time, at every moment of the lap.",
+        ))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(6.))
+                .child(text("-0.35", 100., 80., FontWeight::SEMIBOLD, c(INK)))
+                .child(text("s", 34., 34., FontWeight::MEDIUM, c(0x8e8e93))),
+        )
+        .child(gap_art(cols(4.) - 2. * PAD, 112.));
+    let art_w = cols(3.) - 2. * PAD;
+    let camera = side(
+        0.,
+        3.,
+        copy(
+            "Cameras",
+            "A looser chase view",
+            "It trails the car further in corners.",
+        ),
+        camera_art(art_w, 176.),
+        "Steady",
+        "first view when you crash",
+    );
+    let cursor = side(
+        3.,
+        3.,
+        copy(
+            "Menus",
+            "A sharp cursor",
+            "Smooth edges in GT Mode's menus.",
+        ),
+        cursor_art(art_w, 162.),
+        "4x",
+        "the original's resolution",
+    );
+    let garage = notes(
+        6.,
+        4.,
+        2.,
+        WRENCH,
+        "In the game",
+        "Garage and more",
+        &[
+            "Repaint or restore your car",
+            "Change cars on an event's page",
+            "Cars you own, marked in the shops",
+            "Night races at George V run smoothly",
+        ],
+    );
+    let rules = notes(
+        9.,
+        4.,
+        2.,
+        SLIDERS,
+        "Options",
+        "Race by your rules",
+        &[
+            "Up to 99 laps in Arcade",
+            "Up to 10x the laps in GT Mode",
+            "Any car in a race already won",
+            "Classic events up to 1979",
+        ],
+    );
+    page(vec![
+        career_card(),
+        gap,
+        camera,
+        cursor,
+        new_badges_card(),
+        garage,
+        rules,
+    ])
+}
+
+/// A label on a picture, `w` points wide from `x`, its line centred on `y`; `end` sets it against its right edge.
+fn label(s: &str, x: f32, y: f32, w: f32, end: bool, colour: u32) -> Div {
+    text(s, 13., 16., FontWeight::MEDIUM, c(colour))
+        .absolute()
+        .left(px(x))
+        .top(px(y - 8.))
+        .w(px(w))
+        .when(end, |d| d.text_right())
+}
+
+/// The achievements since 0.6.0 (#411, #412, #435) in a low strip: how many, and their badges.
+fn new_badges_card() -> Div {
+    const NEW: [&str; 7] = [
+        "collector",
+        "getting-serious",
+        "halfway-there",
+        "nothing-left-to-prove",
+        "out-of-space",
+        "private-dealership",
+        "shadows-of-le-mans",
+    ];
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../badges/earned");
+    let badges = NEW.map(|name| {
+        let bytes = std::fs::read(format!("{folder}/{name}.svg")).expect("badge");
+        img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
+            .size(px(54.))
+            .flex_none()
+    });
+    card(6., 3., 6., 1.)
+        .py(px(0.))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(eyebrow("GT Mode", c(GREY)))
+                .child(text(
+                    "7 new achievements",
+                    22.,
+                    26.,
+                    FontWeight::SEMIBOLD,
+                    c(INK),
+                )),
+        )
+        .child(div().flex().gap(px(8.)).children(badges))
+}
+
+/// The Career page (#427, #429, #430): its name leads; beside it the page itself, reduced to its three sections and
+/// the diary's summary, in the dark card's greys. The numbers are an example of a career.
+fn career_card() -> Div {
+    let quiet = c(0x8e8e93);
+    let sections = [
+        ("Cars", "what you miss and where to get it"),
+        ("Events", "what is left, and who can enter"),
+        ("Diary", "milestones and speed tests"),
+    ];
+    let sections = sections.map(|(name, what)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(text(name, 15., 20., FontWeight::SEMIBOLD, c(0xf5f5f7)))
+            .child(text(what, 15., 20., FontWeight::NORMAL, quiet))
+    });
+    card(0., 0., 8., 3.)
+        .bg(c(NIGHT))
+        .p(px(40.))
+        .flex_row()
+        .justify_between()
+        .child(
+            div()
+                .w(px(320.))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(eyebrow("New in the launcher", quiet))
+                        .child(div().mt(px(8.)).ml(px(-4.)).child(text(
+                            "Career",
+                            84.,
+                            84.,
+                            FontWeight::SEMIBOLD,
+                            c(0xf5f5f7),
+                        )))
+                        .child(div().mt(px(10.)).child(text(
+                            "Your whole GT Mode on one page, read from your save.",
+                            18.,
+                            25.,
+                            FontWeight::NORMAL,
+                            c(0xa1a1a6),
+                        ))),
+                )
+                .child(div().flex().flex_col().gap(px(8.)).children(sections)),
+        )
+        .child(career_art(552.))
+}
+
+/// The page: the tabs, the races won in one bar by kind, and the six totals.
+fn career_art(w: f32) -> AnyElement {
+    const PANEL: u32 = 0x1c1c1e;
+    let (white, quiet) = (c(0xf5f5f7), c(0x8e8e93));
+    let tabs = [
+        (CAR, "Cars", false),
+        (TROPHY, "Events", false),
+        (BOOK, "Diary", true),
+    ];
+    let tabs = tabs.map(|(glyph, name, on)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .h(px(28.))
+            .px(px(14.))
+            .rounded(px(15.))
+            .when(on, |d| d.bg(c(0xf5f5f7)))
+            .child(icon(glyph, if on { "#1d1d1f" } else { "#8e8e93" }, 15.))
+            .child(text(
+                name,
+                13.,
+                16.,
+                FontWeight::MEDIUM,
+                if on { c(INK) } else { quiet },
+            ))
+    });
+    // The game's "Complete" counts 589 races; the part of each kind and its colour.
+    let bar_w = w - 40.;
+    let kinds = [
+        ("Events", 132., WARM),
+        ("Makers", 68., 0xff7a3d),
+        ("Special Condition", 14., 0xff5a50),
+        ("Missions", 34., HOT),
+    ];
+    let mut bar = div()
+        .flex()
+        .gap(px(2.))
+        .w(px(bar_w))
+        .h(px(14.))
+        .rounded(px(7.))
+        .overflow_hidden()
+        .bg(c(0x3a3a3c));
+    for (n, (_, won, colour)) in kinds.into_iter().enumerate() {
+        let part = div().h_full().w(px(bar_w * won / 589.)).bg(c(colour));
+        bar = bar.child(part.when(n == 0, |d| d.rounded_l(px(7.))));
+    }
+    let names = kinds.map(|(name, _, colour)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().size(px(7.)).rounded(px(4.)).bg(c(colour)))
+            .child(text(name, 12., 15., FontWeight::NORMAL, quiet))
+    });
+    let races = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(20.))
+        .py(px(16.))
+        .rounded(px(14.))
+        .bg(c(PANEL))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(8.))
+                .child(text("248", 34., 30., FontWeight::SEMIBOLD, white))
+                .child(text(
+                    "of 589 races won",
+                    13.,
+                    17.,
+                    FontWeight::NORMAL,
+                    quiet,
+                )),
+        )
+        .child(bar)
+        .child(div().flex().gap(px(18.)).children(names));
+    let totals = [
+        (CAR, "Garage", "87", "cars"),
+        (COINS, "Credits", "2,450,300", "Cr."),
+        (LICENSE, "Licenses", "64", "of 80 tests"),
+        (GIFT, "Prize cars", "41", ""),
+        (STAR, "A-Spec points", "6,120", ""),
+        (HEADSET, "B-Spec level", "1,840", ""),
+    ];
+    let gap = 10.;
+    let total_w = ((w - 2. * gap) / 3.).floor();
+    let totals = totals.map(|(glyph, name, number, unit)| {
+        div()
+            .w(px(total_w))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(16.))
+            .py(px(13.))
+            .rounded(px(14.))
+            .bg(c(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(icon(glyph, "#8e8e93", 14.))
+                    .child(text(name, 12., 15., FontWeight::NORMAL, quiet)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(5.))
+                    .child(text(number, 19., 21., FontWeight::MEDIUM, c(0xd1d1d6)))
+                    .child(text(unit, 12., 17., FontWeight::NORMAL, quiet)),
+            )
+    });
+    div()
+        .w(px(w))
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(
+            div().flex().child(
+                div()
+                    .flex()
+                    .gap(px(2.))
+                    .p(px(3.))
+                    .rounded(px(18.))
+                    .bg(c(PANEL))
+                    .children(tabs),
+            ),
+        )
+        .child(races)
+        .child(div().flex().flex_wrap().gap(px(gap)).children(totals))
+        .into_any_element()
+}
+
+/// The gap over a lap: the best lap is the dashed line, ahead of it is above. The lap is under way,
+/// so the curve ends at the car.
+fn gap_art(w: f32, h: f32) -> AnyElement {
+    let zero = h * 0.60;
+    let (x, y) = (w * 0.70, h * 0.16);
+    let body = format!(
+        "<defs><linearGradient id='g' x1='0' y1='0' x2='{x}' y2='0' gradientUnits='userSpaceOnUse'>\
+         <stop offset='0.3' stop-color='#{WARM:06x}'/><stop offset='1' stop-color='#{HOT:06x}'/>\
+         </linearGradient></defs>\
+         <path d='M0 {zero}H{w}' stroke='#c7c7cc' stroke-width='1.5' stroke-dasharray='4 5'/>\
+         <path d='M0 {zero}C{} {zero} {} {} {} {}S{} {} {} {}S{} {y} {x} {y}' stroke='url(#g)' \
+         stroke-width='5' stroke-linecap='round'/>\
+         <circle cx='{x}' cy='{y}' r='9' fill='#{HOT:06x}' stroke='#ffffff' stroke-width='4'/>",
+        w * 0.06,
+        w * 0.08,
+        h * 0.90,
+        w * 0.16,
+        h * 0.90,
+        w * 0.28,
+        h * 0.40,
+        w * 0.38,
+        h * 0.40,
+        w * 0.58,
+    );
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(svg(w, h, &body))
+        .child(label("Ahead", w - 90., h * 0.42, 90., true, GREY))
+        .child(label("Behind", w - 90., h * 0.80, 90., true, GREY))
+        .into_any_element()
+}
+
+/// A car in a corner from above, and where each setting of the chase camera is at that moment: the
+/// looser it is, the longer it keeps the heading the car had before.
+fn camera_art(w: f32, h: f32) -> AnyElement {
+    let (x, y) = (w * 0.70, h * 0.26);
+    let mut body = format!(
+        "<defs><linearGradient id='r' x1='{}' y1='{h}' x2='{w}' y2='0' \
+         gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='#ececf0' stop-opacity='0'/>\
+         <stop offset='0.35' stop-color='#ececf0'/><stop offset='0.65' stop-color='#ececf0'/>\
+         <stop offset='0.95' stop-color='#ececf0' stop-opacity='0'/></linearGradient></defs>\
+         <path d='M{} {}Q{} {} {x} {y}L{} {}' stroke='url(#r)' stroke-width='64'/>",
+        w * 0.35,
+        x - 92.,
+        h + 60.,
+        x - 86.,
+        y + 50.,
+        x + 156.,
+        y - 90.,
+    );
+    let mut art = div().relative().w(px(w)).h(px(h));
+    let mut labels = vec![];
+    for (name, angle, colour) in [
+        ("Standard", 30f32, 0xb0b0b6),
+        ("Loose", 52., 0x7c7c82),
+        ("Looser", 74., INK),
+    ] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (cx, cy) = (x - 116. * cos, y + 116. * sin);
+        body += &format!(
+            "<path d='M{cx} {cy}L{x} {y}' stroke='#{colour:06x}' stroke-width='2' \
+             stroke-dasharray='1 6' stroke-linecap='round'/>\
+             <circle cx='{cx}' cy='{cy}' r='7' fill='#{colour:06x}'/>"
+        );
+        labels.push(label(name, cx - 96., cy, 82., true, colour.min(GREY)));
+    }
+    body += &format!(
+        "<g transform='translate({x} {y}) rotate(-30)'>\
+         <rect x='-34' y='-16' width='68' height='32' rx='11' fill='#{INK:06x}'/>\
+         <path d='M8 -12Q17 0 8 12L0 9V-9Z' fill='#8e8e93'/>\
+         <path d='M-22 -11Q-27 0 -22 11L-15 8V-8Z' fill='#636366'/></g>"
+    );
+    art = art.child(svg(w, h, &body));
+    art.children(labels).into_any_element()
+}
+
+/// The menus' arrow before and now: the same shape in the picture's 32 x 32 squares and as the vector it is today. The
+/// measures are the ones of `prep/src/cursor.rs`; the colours are ours.
+fn cursor_art(w: f32, h: f32) -> AnyElement {
+    const TIP: (f32, f32) = (16.52, 0.29);
+    const LEFT: (f32, f32) = (6.76, 28.29);
+    const NOTCH: (f32, f32) = (16.56, 21.53);
+    const RIGHT: (f32, f32) = (26.44, 28.58);
+    const FACETS: [([(f32, f32); 3], u32); 2] = [
+        ([TIP, LEFT, NOTCH], 0xe59a00),
+        ([TIP, NOTCH, RIGHT], 0xffc933),
+    ];
+    // Whole pixels at the display's 2x, so the squares leave no seam.
+    let s = 4.5;
+    let top = 4.;
+    let (before, now) = ((w * 0.25 - 16.5 * s).round(), (w * 0.75 - 16.5 * s).round());
+    let inside = |[a, b, d]: [(f32, f32); 3], x: f32, y: f32| {
+        let turn = |p: (f32, f32), q: (f32, f32)| (q.0 - p.0) * (y - p.1) - (q.1 - p.1) * (x - p.0);
+        let turns = [turn(a, b), turn(b, d), turn(d, a)];
+        turns.iter().all(|t| *t >= 0.) || turns.iter().all(|t| *t <= 0.)
+    };
+    let mut body = String::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            let middle = (x as f32 + 0.5, y as f32 + 0.5);
+            let Some((_, colour)) = FACETS.iter().find(|(f, _)| inside(*f, middle.0, middle.1))
+            else {
+                continue;
+            };
+            body += &format!(
+                "<rect x='{}' y='{}' width='{}' height='{}' fill='#{colour:06x}' \
+                 shape-rendering='crispEdges'/>",
+                before + x as f32 * s,
+                top + y as f32 * s,
+                s,
+                s,
+            );
+        }
+    }
+    for (facet, colour) in FACETS {
+        let [a, b, d] = facet.map(|(x, y)| format!("{} {}", now + x * s, top + y * s));
+        body += &format!(
+            "<path d='M{a}L{b}L{d}Z' fill='#{colour:06x}' stroke='#{colour:06x}' \
+             stroke-width='0.5' stroke-linejoin='round'/>"
+        );
+    }
+    let name = |s: &str, x: f32, colour| label(s, x, h - 10., w / 2., false, colour).text_center();
+    div()
+        .relative()
+        .w(px(w))
+        .h(px(h))
+        .child(svg(w, h, &body))
+        .child(name("Before", 0., 0x8e8e93))
+        .child(name("Now", w / 2., INK))
+        .into_any_element()
 }
 
 /// 0.6.0: the achievements lead; next to them the installation, the second biggest news, over the
@@ -1544,6 +2010,7 @@ impl Render for Poster {
             "0.4.0" => poster_0_4_0(),
             "0.5.0" => poster_0_5_0(),
             "0.6.0" => poster_0_6_0(),
+            "0.7.0" => poster_0_7_0(),
             other => page(vec![]).child(text(
                 &format!("No poster for {other}"),
                 30.,
@@ -1557,7 +2024,7 @@ impl Render for Poster {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let version = args.next().unwrap_or_else(|| "0.6.0".to_string());
+    let version = args.next().unwrap_or_else(|| "0.7.0".to_string());
     let seconds: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(15);
     gpui_platform::application().run(move |cx: &mut App| {
         let fonts = [
