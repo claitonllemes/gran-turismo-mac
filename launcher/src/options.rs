@@ -1,6 +1,6 @@
 //! The game's own options file, `options.txt` in the GT4 folder: one `name value` per line, written by `gt4-run`'s
 //! in-game menu (`--options`). The launcher sets the lines that must be chosen before the game starts, such as
-//! `arcadecourses 1` (#231), `skipintro 1` (#277) and `vibration 0` (#415), and keeps every other line as it is. While the game runs the file is the game's: it
+//! `arcadecourses 1` (#231), `skipintro 1` (#277), `cardata 1` (#419) and `vibration 0` (#415), and keeps every other line as it is. While the game runs the file is the game's: it
 //! writes the whole file on each change in its menu, so the launcher does not write it then.
 
 use std::fs;
@@ -14,6 +14,9 @@ const ARCADE_COURSES: &str = "arcadecourses";
 
 /// Skip the intro (#277): `skipintro 1`, off when the line is missing.
 const SKIP_INTRO: &str = "skipintro";
+
+/// Real car data (#419): `cardata 1`, off when the line is missing.
+const CAR_DATA: &str = "cardata";
 
 /// The controllers' vibration (#415): `vibration 0` when off, on when the line is missing.
 const VIBRATION: &str = "vibration";
@@ -36,6 +39,16 @@ pub fn skip_intro(root: &Path) -> bool {
 /// Turns Skip the intro on or off in the file in `root`.
 pub fn set_skip_intro(root: &Path, on: bool) -> io::Result<()> {
     write_flag(root, SKIP_INTRO, on, false)
+}
+
+/// Whether the file in `root` has Real car data on; a missing file has it off.
+pub fn car_data(root: &Path) -> bool {
+    read_flag(root, CAR_DATA, false)
+}
+
+/// Turns Real car data on or off in the file in `root`.
+pub fn set_car_data(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, CAR_DATA, on, false)
 }
 
 /// Whether the file in `root` lets the controllers vibrate; a missing file does.
@@ -174,6 +187,10 @@ mod tests {
             fs::read_to_string(root.join(FILE)).unwrap(),
             format!("{GAME}skipintro 1\n")
         );
+        set_car_data(&root, true).unwrap();
+        assert!(car_data(&root) && skip_intro(&root));
+        set_car_data(&root, false).unwrap();
+        assert!(!car_data(&root) && skip_intro(&root));
         set_vibration(&root, false).unwrap();
         assert!(!vibration(&root) && skip_intro(&root));
         set_vibration(&root, true).unwrap();

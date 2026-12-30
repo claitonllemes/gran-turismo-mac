@@ -24,6 +24,8 @@ struct Options {
     bool arcade_courses = false;
     // Skip the intro (#277): kept as "skipintro 1" when on. Only the launcher sets it; the game reads it at start.
     bool skip_intro = false;
+    // Real car data (#419): kept as "cardata 1" when on. Only the launcher sets it; the game reads it at start.
+    bool car_data = false;
     // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.
     bool achievement_notices = true;
     // The controllers' vibration (#415), on by default: kept as "vibration 0" when off. The launcher's switch writes the same line.

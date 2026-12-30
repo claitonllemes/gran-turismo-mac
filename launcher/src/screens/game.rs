@@ -31,6 +31,7 @@ use crate::ui::{self, any, muted, note, small};
 pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.arcade_courses = crate::options::arcade_courses(&this.backend.root);
     this.skip_intro = crate::options::skip_intro(&this.backend.root);
+    this.car_data = crate::options::car_data(&this.backend.root);
     measure(this, cx);
 }
 
@@ -84,7 +85,7 @@ pub fn render(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> Vec<A
 }
 
 /// Options the game has no setting for, kept in `options.txt` with the in-game menu's own (epic
-/// #132): Skip the intro (#277) and Every course in Arcade (#231). The game writes that file
+/// #132): Skip the intro (#277), Every course in Arcade (#231) and Real car data (#419). The game writes that file
 /// while it runs, so the switches wait for it to close; its menu has the Arcade row.
 fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
     let on = this.arcade_courses;
@@ -167,11 +168,57 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         ),
         any(switch),
     );
-    let summary = match (this.skip_intro, on) {
-        (false, false) => t("Como no PS2", "As on a PS2").to_string(),
-        (true, false) => t("Sem intro", "No intro").to_string(),
-        (false, true) => t("Todos os circuitos no Arcade", "Every course in Arcade").to_string(),
-        (true, true) => t("Sem intro, todos os circuitos", "No intro, every course").to_string(),
+    let cars_label = t("Dados reais dos carros", "Real car data");
+    let cars_switch = Switch::new("car-data")
+        .checked(this.car_data)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(cars_label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_car_data(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.car_data = on;
+            }
+            this.attempt(result, cx);
+        }));
+    let cars_row = option_row(
+        p,
+        "car-data",
+        cars_label,
+        if playing {
+            t(
+                "O jogo está aberto: a mudança vale a partir da próxima vez que ele abrir.",
+                "The game is open: a change applies from the next time it opens.",
+            )
+        } else {
+            t(
+                "13 carros com peso ou distribuição de peso errados no disco usam os números do carro real.",
+                "13 cars whose weight or weight distribution is wrong on the disc use the real car's figures.",
+            )
+        },
+        t(
+            "Licenças, missões e replays abertos do memory card ficam como no disco. Um replay \
+             salvo com a opção ligada pode não repetir a corrida se tiver um desses carros.",
+            "License tests, missions and replays opened from the memory card stay as on the \
+             disc. A replay saved with the option on may not repeat the race if one of these \
+             cars is in it.",
+        ),
+        any(cars_switch),
+    );
+    let changed: Vec<&str> = [
+        (this.skip_intro, t("Sem intro", "No intro")),
+        (on, t("Todos os circuitos", "Every course")),
+        (this.car_data, t("Dados reais", "Real car data")),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    let summary = if changed.is_empty() {
+        t("Como no PS2", "As on a PS2").to_string()
+    } else {
+        changed.join(" · ")
     };
     fold(
         p,
@@ -182,7 +229,7 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
         &this.game_gameplay,
         data_group,
         0,
-        vec![intro_row, row],
+        vec![intro_row, row, cars_row],
         cx,
     )
 }

@@ -82,14 +82,15 @@ pub struct Launcher {
     pub luts: Vec<crate::luts::Lut>,
     /// Video's Effects panel (#252), folded at start.
     pub video_effects: screens::settings::Fold,
-    /// Game's Gameplay and Advanced panels (folded at start), the Every course in Arcade and Skip
-    /// the intro lines of `options.txt` (read when the section opens) and the space its storage
+    /// Game's Gameplay and Advanced panels (folded at start), the Every course in Arcade, Skip the
+    /// intro and Real car data lines of `options.txt` (read when the section opens) and the space its storage
     /// bar shows, `None` until the first measure.
     pub game_gameplay: screens::settings::Fold,
     pub game_data: screens::settings::Fold,
     pub game_advanced: screens::settings::Fold,
     pub arcade_courses: bool,
     pub skip_intro: bool,
+    pub car_data: bool,
     pub game_usage: Option<crate::data::Usage>,
     /// What Game's Manage data panel lists (#264), measured with the storage bar.
     pub game_manage: Option<crate::data::Manage>,
@@ -218,6 +219,7 @@ impl Launcher {
             game_advanced: screens::settings::Fold::new(false),
             arcade_courses: false,
             skip_intro: false,
+            car_data: false,
             game_usage: None,
             game_manage: None,
             support_logs: screens::settings::Fold::new(false),

@@ -38,6 +38,7 @@ bool aspect_text_end(ps2::Cpu &c);
 bool wind_volume(ps2::Cpu &c);
 bool arcade_courses(ps2::Cpu &c);
 bool skip_intro(ps2::Cpu &c);
+bool car_data(ps2::Cpu &c);
 bool flare_light(ps2::Cpu &c);
 bool flare_table(ps2::Cpu &c);
 bool achievements_diary(ps2::Cpu &c);

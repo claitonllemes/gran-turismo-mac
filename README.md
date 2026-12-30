@@ -18,7 +18,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - A hardware renderer on Metal: Standard (2.5x) or High (3.25x) internal quality, scaled to your screen, with optional MetalFX.
 - Widescreen, 480p races, and races that fill a 16:10 screen.
 - Sharp text (always on): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp on any screen. They are generated on your Mac and never leave it. Settings > Video > Text font picks GT4's own lettering (Original) or Outfit, the launcher's font, set in GT4's spacing.
-- Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume, every course in Arcade and skipping the opening movie.
+- Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume, every course in Arcade, the real weight and balance of 13 cars and skipping the opening movie.
 - An in-game menu with four quick-save slots, and a memory card manager in the launcher.
 
 ## You need your own game
@@ -52,7 +52,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 | [Building and testing](docs/building.md) | Requirements, build, tests, the app and DMG, the repository layout |
 | [Launcher](docs/launcher.md) | The player-facing app: Home, Prepare, Settings, Controls, Memory card |
 | [Preparing the game](docs/prep.md) | `prep` from the command line, the kit, the exploration, quick preparation |
-| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, wind, Arcade courses, skip the intro, and more) |
+| [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, wind, Arcade courses, real car data, skip the intro, and more) |
 | [GS renderer and MetalFX](docs/gs-renderer.md) | The Metal hardware renderer, the CPU reference and `gs-replay` |
 | [In-game menu and controls](docs/in-game-menu.md) | The Esc menu, controller mapping and stick curves |
 | [Tools](tools/README.md) | The frame gate and other helpers |

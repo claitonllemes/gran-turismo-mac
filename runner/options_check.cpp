@@ -53,12 +53,12 @@ int main() {
 
     // Every option comes back as it was saved.
     options.volume = 70, options.fov_steps = -24, options.camera_360 = true, options.wind = 50, options.steering = 1;
-    options.arcade_courses = options.skip_intro = true;
+    options.arcade_courses = options.skip_intro = options.car_data = true;
     options.achievement_notices = options.vibration = options.pause_background = false;
     expect(runner::save_options(path, options), "changed options must save");
     const runner::Options back = runner::load_options(path);
     expect(back.volume == 70 && back.fov_steps == -24 && back.camera_360 && back.wind == 50 && back.steering == 1, "volume, fov, camera360, wind or steering changed");
-    expect(back.arcade_courses && back.skip_intro && !back.achievement_notices && !back.vibration && !back.pause_background, "a switch changed");
+    expect(back.arcade_courses && back.skip_intro && back.car_data && !back.achievement_notices && !back.vibration && !back.pause_background, "a switch changed");
 
     std::filesystem::remove(path);
     if (g_failures == 0) std::puts("options-check: ok");

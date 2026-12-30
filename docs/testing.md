@@ -90,6 +90,8 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
   then Cross every 300 frames) reaches a Nürburgring race from there, loading from about 3600 and racing by 3900.
 - License B-1: from the map `3200:down 3300:cross 3600:cross 3900:cross 4200:cross 4500:cross`, driving by about 4400.
   Holding `4800:cross:1000` overshoots the box: the FAIL / RETRY / EXIT screen is up from about 5500 (save at 5650).
+- License B-1 demo (#419), from the map at 900 with the cursor on Home: `1000:down:6 1100:cross:6 1400:cross:6 2000:cross:6 2800:right:6 2900:cross:6`,
+  over by 4400.
 - License A-1 demo: from the map `3200:down 3300:cross 3600:cross 4400:right 4500:cross`, about 7400 frames.
 - Boot to License A-1 driving (#234, used as a frame gate substitute): `300:start 600:cross 1400:down 1500:cross
   3200:down 3300:cross 3600:cross 3900:cross 4200:cross 4500:cross 4800:cross:1000`.
@@ -125,6 +127,11 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - From Home: `triangle` opens the map (cursor on Home), `down` is the License Center, then `cross` every ~300 frames
   reaches B-1 driving about 2100 frames after the map.
 
+- Arcade with a Chrysler PT Cruiser (#419), from the car selection with the cursor on Ford (about 4100): `right cross` is Chrysler, the first car is the
+  PT Cruiser.
+- Garage by country (#419), from the map at 900 with the cursor on Home: `1000:cross:6 1600:cross:6 2000:cross:6`, eight `down:6` 40 frames apart from
+  2100, `2440:cross:6` lists the Swedish cars.
+- Replay Theater, from the title: `down cross`; in the list `right cross` picks a replay, `right`, `up` three times and `cross` play it.
 - The attract race on George V (Paris, night), with a save that resumes on the map and `skipintro 1`: `750:triangle:8
   850:cross:8` leaves GT Mode, the title is up by about 1130, `1200:triangle:8 1320:cross:8`; the race runs from about 1650.
   Heaviest around 2800 (25k draws).

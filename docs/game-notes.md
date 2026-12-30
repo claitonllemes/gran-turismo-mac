@@ -207,6 +207,20 @@ the object of its labels (`GTID`) and + 0x134 + 4t to the one of its rows (`GTDB
 u16 at + 0x0C of a row), `RACE` is 0x23. **A race's unit in the career is its row in `RACE`.** `gt4/achievements/disc_tables.cpp`
 reads them.
 
+### A car's weight, balance and gears, and which race is on (#419)
+
+- `GENERIC_CAR` + 0 is the car's row in `DEFAULT_PARTS` (table 0x24), a list of pairs (row, table): `CHASSIS` is 0x06, `GEAR` 0x0B,
+  `ENGINE` 0x0C. No two cars share a `CHASSIS` row.
+- `CHASSIS`, 37 bytes: u16 length + 0, height + 2, wheelbase + 4, weight in kg + 6, the weight again + 12 (0 when the game hides the
+  car's dimensions); bytes front share of the weight in % + 28, yaw + 29. In a race the car's mass is that weight + 70 kg.
+- `GEAR`, 45 bytes, u16 ratios x 1000: forward gears from + 0, reverse + 22, final drive + 24, a second final drive + 30 (byte + 40 says which
+  gears use it); number of gears, byte + 36. A 5th "shorter" than 4th is right on the cars with two final drives (Audi TT 3.2, S3, Golf R32,
+  Focus ST170).
+- Making or buying a car copies its gears into its record (0x00444AD0; reverse at + 272, then the ratios, final drive + 296), so they are in the save.
+- Rows are read by 0x004492D8 (a0 the table's rows, a1 the row, a2 the caller's buffer), which also keeps a cache; 0x00449600 unpacks one.
+- [0x00621CB4] is the race's parameters: + 0x68 its row in `RACE`, + 0x70 the course (0 in menus). License tests and missions are the rows from
+  3458 on (missions from 3713). [0x006187A8], the race's project object, is 0 in the attract race and in replays from a memory card only.
+
 ### Completion
 
 Home's "Complete" is `won * 1000 / 589`, cut to one decimal (script `projects/gtmode/gtmode.adc`). It counts first places
@@ -215,7 +229,8 @@ number: after a change to the units in memory, Home shows the old one until an e
 
 ### A car's power and factory parts, by the game's own functions
 
-- 0x00434FD0 (a0 a garage place, a1 a record) writes the power of the record's car, with wear and parts, into the place.
+- 0x00434FD0 (a0 a garage place, a1 a record) writes the power of the record's car, with wear and parts, into the place. The weight goes with it
+  (place + 0x0C), when the player gets in or out of a car.
 - 0x0043DC20 (a0 a record) empties a record; 0x00440EC8 (a0 the record, a1 the car's code) makes it that car as it leaves
   the factory, parts' bits included. Comparing those bits with the car's says whether a part was added.
 

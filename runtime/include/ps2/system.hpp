@@ -89,6 +89,9 @@ struct Gameplay {
     // Skip the intro (#277): the boot script reads the save's opening_after_autoload option as off, so a boot that loads a
     // save goes to where it resumes without the logo, the opening movie and the title screen. Read once at boot, so a change applies from the next start. Off by default.
     std::atomic<bool> skip_intro{false};
+    // Real car data (#419): a few cars take the published weight or weight distribution of the real car, except in license tests, missions and replays
+    // from a memory card. Set once at boot, so a race and its replay have the same cars; a change applies from the next start. Off by default.
+    std::atomic<bool> car_data{false};
 };
 
 extern Gameplay g_gameplay;

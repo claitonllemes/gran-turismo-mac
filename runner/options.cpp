@@ -26,6 +26,7 @@ Options load_options(const std::string &path) {
         else if (name == "wind") options.wind = std::clamp(std::atoi(value.c_str()), 0, 100);
         else if (name == "arcadecourses") options.arcade_courses = std::atoi(value.c_str()) != 0;
         else if (name == "skipintro") options.skip_intro = std::atoi(value.c_str()) != 0;
+        else if (name == "cardata") options.car_data = std::atoi(value.c_str()) != 0;
         else if (name == "achievementnotices") options.achievement_notices = std::atoi(value.c_str()) != 0;
         else if (name == "vibration") options.vibration = std::atoi(value.c_str()) != 0;
         else if (name == "pausebackground") options.pause_background = std::atoi(value.c_str()) != 0;
@@ -51,6 +52,7 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.steering != 0) out << "steering " << (options.steering == 1 ? "1.5" : "2") << "\n";
         if (options.arcade_courses) out << "arcadecourses 1\n";
         if (options.skip_intro) out << "skipintro 1\n";
+        if (options.car_data) out << "cardata 1\n";
         if (!options.achievement_notices) out << "achievementnotices 0\n";
         if (!options.vibration) out << "vibration 0\n";
         if (!options.pause_background) out << "pausebackground 0\n";
