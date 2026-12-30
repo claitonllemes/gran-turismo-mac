@@ -88,6 +88,10 @@ bool career_in_memory() { return career() != 0 && career() < ps2::kRamSize && ps
 
 float garage_ps(std::uint32_t at) { return static_cast<float>((ps2::ld32(at + 8) >> 9) & 0x3FFFF) / 100.0f; }
 
+// Whether a car is one the editor gave. A repaint (#424) does not make it another, except for a model with a paint kept out of the shops, as the four
+// black race cars: that paint is a car of its own, and no repaint gives or takes it.
+bool Evaluator::same_gift(const Gift &gift, std::uint32_t car, std::uint32_t paint) const { return gift.car == car && (gift.paint == paint || !hidden_paint_.contains(car)); }
+
 // The cars in the garage; without the editor's, for what the player has on their own.
 std::vector<Car> Evaluator::garage(Results results) const {
     std::vector<Car> out;
@@ -96,7 +100,7 @@ std::vector<Car> Evaluator::garage(Results results) const {
         if (ps2::ld64(at) == ~std::uint64_t{0} || !(how & 1)) continue;
         const Car car{ps2::ld32(at), (how >> 2) & 0x7F, garage_ps(at)};
         const bool given =
-            results == Results::Played && (unearned_.contains(car.id) || std::ranges::any_of(gifts_, [&](const Gift &g) { return g.car == car.id && g.paint == car.paint; }));
+            results == Results::Played && (unearned_.contains(car.id) || std::ranges::any_of(gifts_, [&](const Gift &g) { return same_gift(g, car.id, car.paint); }));
         if (!given) out.push_back(car);
     }
     return out;
@@ -132,8 +136,10 @@ bool Evaluator::resolve() {
     series("l0c", 5, coffee_);
     series("l0m", 34, missions_);
     for (std::size_t i = 0; i < car_ids.size(); ++i)
-        if (const auto row = table_row(kGenericCar, static_cast<std::uint32_t>(i)); row.size() >= 0x0E)
+        if (const auto row = table_row(kGenericCar, static_cast<std::uint32_t>(i)); row.size() > 18) {
             year_of_[car_ids[i]] = static_cast<std::uint16_t>(row[0x0C] | row[0x0D] << 8);
+            if (row[18] & 2) hidden_paint_.insert(car_ids[i]);
+        }
     std::set<std::uint16_t> completion(missions_.begin(), missions_.end());
     std::unordered_map<std::string, std::vector<std::uint16_t>> event_of; // what wins each event
     for (const Set &set : catalogue_.sets) {
@@ -212,7 +218,7 @@ void Evaluator::read_edits() {
     for (std::uint32_t i = 0, days = day_count(); i < days; ++i) {
         const Day d = day(i);
         if (d.kind == kCarGot && d.b != kPresent) got.insert(d.id);
-        if (d.kind == kCarGot) std::erase_if(gifts_, [&](const Gift &g) { return g.car == d.id && g.paint == d.a; });
+        if (d.kind == kCarGot) std::erase_if(gifts_, [&](const Gift &g) { return same_gift(g, d.id, d.a); });
         if (d.kind < kRaceRun || d.kind > kMissionRun) continue;
         const auto unit = unit_of_.find(d.id);
         if (unit == unit_of_.end()) continue;

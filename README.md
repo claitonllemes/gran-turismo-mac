@@ -19,7 +19,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - Widescreen, 480p races, and races that fill a 16:10 screen.
 - Sharp text (always on): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp on any screen. They are generated on your Mac and never leave it. Settings > Video > Text font picks GT4's own lettering (Original) or Outfit, the launcher's font, set in GT4's spacing.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume, every course in Arcade, the real weight and balance of 13 cars, longer races in GT Mode (or shorter 1,000 Miles! and Formula GT), up to 99 laps in Arcade, classic events up to 1979, any car in a race already won and skipping the opening movie.
-- An in-game menu with four quick-save slots, and a memory card manager in the launcher.
+- An in-game menu with four quick-save slots and a garage to repaint or restore your car, and a memory card manager in the launcher.
 
 ## You need your own game
 

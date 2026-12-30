@@ -8,6 +8,7 @@
 #include "home_button.hpp"
 #include "menu.hpp"
 
+#include "gt4/car_care.hpp"
 #include "gt4/game_options.hpp"
 
 #include "ps2/system.hpp"
@@ -511,6 +512,7 @@ bool g_speed_restart = false;
 void hold_for_menu() {
     while (menu::is_open() && !ps2::halted()) {
         gt4::game_options::apply();  // GT4's own options the menu changed (#417), here because this thread owns the game's memory
+        gt4::car_care::apply();      // the same for the car it repainted or restored (#424)
         if (g_threaded) {
             ps2::post_present();
         } else {
@@ -520,6 +522,7 @@ void hold_for_menu() {
         SDL_Delay(16);
     }
     gt4::game_options::apply();
+    gt4::car_care::apply();
     g_last = 0;
     g_audio_fed.store(false, std::memory_order_relaxed);
     g_speed_restart = true;

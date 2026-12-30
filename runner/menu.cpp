@@ -8,6 +8,7 @@
 
 #include "menu_draw.hpp"
 
+#include "gt4/car_care.hpp"
 #include "gt4/game_options.hpp"
 
 #include "ps2/color_lut.hpp"
@@ -39,7 +40,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // The sidebar's sections, in order (#207). A new option goes into the table below, under one of them.
-enum Section { kHome, kDisplay, kSound, kDriving, kController, kAchievements, kSections };
+enum Section { kHome, kDisplay, kSound, kDriving, kGarage, kController, kAchievements, kSections };
 
 constexpr int kSlots = 4;
 constexpr Uint32 kToastMs = 2500;
@@ -53,6 +54,8 @@ int g_slot = 0, g_volume = 100, g_steering = 0;
 bool g_vibration = true;  // #415
 bool g_pause_background = true;  // #428
 enum class Why { player, controller, focus } g_why = Why::player;  // what opened the menu (#428), for Resume's hint
+int g_paint = -1;             // the color chosen on the Repaint row (#424), -1 for the car's own
+bool g_restore_asked = false;  // the restoration waits for a second Enter
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 draw::Tone g_tone = draw::Tone::info;
@@ -205,6 +208,8 @@ void open() {
     g_section = kHome;
     g_row = 0;  // Resume
     g_badge = -1;
+    g_paint = -1;
+    g_restore_asked = false;
     g_why = Why::player;
     g_toast.clear();
     g_home_button = g_actions.home_button ? g_actions.home_button() : 0;
@@ -324,6 +329,99 @@ template <std::atomic<ps2::Aid> ps2::Gameplay::*aid>
 void aid_step(int step) {
     (ps2::g_gameplay.*aid).store(static_cast<ps2::Aid>((static_cast<int>((ps2::g_gameplay.*aid).load()) + step + 3) % 3));
     if (g_actions.aids_changed) g_actions.aids_changed();
+}
+
+// The car being driven (#424). A row that can do nothing says why.
+using gt4::car_care::Car;
+
+std::string credits(std::uint64_t value) {
+    std::string digits = std::to_string(value);
+    for (std::size_t at = digits.size(); at > 3; at -= 3) digits.insert(at - 3, 1, g_pt ? '.' : ',');
+    return "Cr " + digits;
+}
+
+// Why the car cannot be repainted or restored now; empty when it can.
+std::string car_refusal(const Car &car) {
+    if (!car.menus)
+        return t("Só nos menus do modo Gran Turismo, com um save carregado; nunca durante uma corrida.",
+                 "Only in Gran Turismo mode's menus with a save loaded, never during a race.");
+    if (!car.known) return t("Você ainda não está com um carro.", "You are not in a car yet.");
+    return {};
+}
+
+bool paintable(const Car &car) { return car.known && car.paints.size() > 1 && car.paint >= 0 && car.paint < static_cast<int>(car.paints.size()); }
+
+int chosen_paint(const Car &car) { return g_paint >= 0 && g_paint < static_cast<int>(car.paints.size()) ? g_paint : car.paint; }
+
+std::string paint_value() {
+    const Car car = gt4::car_care::read();
+    const int paint = chosen_paint(car);
+    if (!car.known) return "–";
+    if (paint < 0 || paint >= static_cast<int>(car.paints.size())) return t("Preto especial", "Special black");
+    const std::string &name = car.paints[static_cast<std::size_t>(paint)];
+    return name.empty() ? std::to_string(paint + 1) : name;
+}
+
+std::string paint_note() {
+    const Car car = gt4::car_care::read();
+    return paintable(car) && chosen_paint(car) != car.paint ? credits(car.repaint) : std::string();
+}
+
+void paint_step(int step) {
+    const Car car = gt4::car_care::read();
+    if (!paintable(car)) return;
+    const int count = static_cast<int>(car.paints.size());
+    g_paint = (chosen_paint(car) + step + count) % count;
+}
+
+bool paint_buy() {
+    const Car car = gt4::car_care::read();
+    if (!paintable(car) || chosen_paint(car) == car.paint) return false;
+    if (car.credits < car.repaint) {
+        say(t("Créditos insuficientes", "Not enough credits"), draw::Tone::warn);
+        return false;
+    }
+    gt4::car_care::ask_repaint(chosen_paint(car));
+    say(t("Carro repintado: ", "Car repainted: ") + paint_value());
+    return false;
+}
+
+std::string paint_hint() {
+    const Car car = gt4::car_care::read();
+    if (std::string why = car_refusal(car); !why.empty()) return why;
+    if (car.paints.size() < 2) return t("Este carro só foi vendido em uma cor.", "This car was sold in one color only.");
+    if (!paintable(car))
+        return t("Esta pintura preta é um carro à parte na coleção e não pode ser trocada.", "This black paint is a car of its own in the collection and cannot be changed.");
+    if (chosen_paint(car) == car.paint) return t("A cor atual do carro. Escolha outra das cores de fábrica dele.", "The car's color now. Choose another of its factory colors.");
+    return t("Enter pinta o carro por ", "Enter paints the car for ") + credits(car.repaint) +
+           t(". A página aberta mostra a cor nova quando você sair dela. Salve o jogo para manter.",
+             ". The page that is open shows the new color once you leave it. Save the game to keep it.");
+}
+
+bool restore_buy() {
+    const Car car = gt4::car_care::read();
+    if (!car.known || !car.worn) return false;
+    if (car.credits < car.restore) {
+        say(t("Créditos insuficientes", "Not enough credits"), draw::Tone::warn);
+        return false;
+    }
+    if (!g_restore_asked) {
+        g_restore_asked = true;
+        say(t("Enter de novo para pagar ", "Enter again to pay ") + credits(car.restore));
+        return false;
+    }
+    g_restore_asked = false;
+    gt4::car_care::ask_restore();
+    say(t("Carro restaurado", "Car restored"));
+    return false;
+}
+
+std::string restore_hint() {
+    const Car car = gt4::car_care::read();
+    if (std::string why = car_refusal(car); !why.empty()) return why;
+    if (!car.worn) return t("O carro já está como novo.", "The car is already as new.");
+    return t("Motor, carroceria, óleo, limpeza e quilometragem voltam ao estado de novo. As peças e os ajustes ficam. Salve o jogo para manter.",
+             "Engine, body, oil, dirt and mileage go back to new. Parts and settings stay. Save the game to keep it.");
 }
 
 // An item of the race HUD (#422), shown or not.
@@ -676,6 +774,18 @@ const Option kOptions[] = {
          if (g_actions.courses_changed) g_actions.courses_changed();
      }},
 
+    // Garage: the car being driven (#424).
+    {.section = kGarage, .label_pt = "Pintura", .label_en = "Repaint", .hint_pt = "", .hint_en = "",
+     .control = draw::Control::stepper,
+     .value = paint_value, .change = paint_step, .activate = paint_buy,
+     .disabled = [] { return !paintable(gt4::car_care::read()); },
+     .note = paint_note, .hint = paint_hint},
+    {.section = kGarage, .label_pt = "Restauração completa", .label_en = "Full restoration", .hint_pt = "", .hint_en = "",
+     .activate = restore_buy,
+     .disabled = [] { const Car car = gt4::car_care::read(); return !car.known || !car.worn; },
+     .note = [] { const Car car = gt4::car_care::read(); return car.known && car.worn ? credits(car.restore) : std::string(); },
+     .hint = restore_hint},
+
     // Controller.
     {.section = kController, .label_pt = "Direção", .label_en = "Steering",
      .hint_pt = "A resposta do analógico esquerdo. As curvas dão mais precisão perto do centro.",
@@ -735,6 +845,7 @@ const char *section_name(int section) {
     case kDisplay: return t("Tela", "Display");
     case kSound: return t("Som", "Sound");
     case kDriving: return t("Corrida", "Driving");
+    case kGarage: return t("Garagem", "Garage");
     case kController: return t("Controle", "Controller");
     default: return t("Conquistas", "Achievements");
     }
@@ -920,6 +1031,7 @@ void pause(Cause cause) {
 
 void key(SDL_Scancode scancode) {
     if (!g_open.load()) return;
+    if (scancode != SDL_SCANCODE_RETURN && scancode != SDL_SCANCODE_KP_ENTER) g_restore_asked = false;
     if (move_badge(scancode)) {
         render();
         return;

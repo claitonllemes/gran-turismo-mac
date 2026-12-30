@@ -105,6 +105,7 @@ private:
     std::uint32_t count_first(const std::vector<std::uint16_t> &units, Results results) const;
     bool won(const Event &e, Results results) const;
     bool win(const Condition &when, const Race &race) const;
+    bool same_gift(const Gift &gift, std::uint32_t car, std::uint32_t paint) const;
     std::vector<Car> garage(Results results) const;
 
     Catalogue catalogue_;
@@ -115,6 +116,7 @@ private:
     std::vector<std::uint16_t> licenses_, coffee_, missions_, completion_;
     std::unordered_map<std::uint32_t, std::uint16_t> unit_of_; // race id to unit
     std::unordered_map<std::uint32_t, std::uint16_t> year_of_; // car id to year
+    std::unordered_set<std::uint32_t> hidden_paint_;           // the models with a paint that no shop shows
     Edits edits_;
     std::vector<Gift> gifts_;                    // the cars of this career that only the editor gave
     std::vector<Prize> prizes_;                  // by what earns them

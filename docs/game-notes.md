@@ -164,7 +164,8 @@ all of the ones below were compared byte by byte with the save on the card, afte
   their power (0x448820, 0x4489A0).
 - **A garage place** is 32 bytes (payload 0xB8E0, 1,000 of them): the car's code (u64, all ones when never used), then u32s: + 8 bit 0 in use,
   bit 1 driven, bits 2-8 the paint, bits 9-26 the power; + 0xC the weight in kg; + 0x10 the day it was got; + 0x14 the odometer in meters;
-  + 0x18 its record, 0x3FF while it has none (the game builds the factory's when the player gets in); + 0x1C zero.
+  + 0x18 its turn in the order of last use, 0 the car being driven (0x00435690), 0x3FF for one never got into (the game builds its record from the
+  factory's then); + 0x1C zero.
 - **The four black race cars** are paint 1 of the ordinary ones: `_787b_91`, `r92cp_92`, `r390_race_98`, `gt_one_race_exxon_99`. The used car lots
   sell them on days 694-700 of every 700: the 787B and the R92CP in the lot of the early 90s, the R390 and the GT-ONE in the one of the late 90s
   (2,924,999 Cr. each on day 695).
@@ -233,6 +234,19 @@ reads them.
 - The race's information keeps the laps it runs at + 176. In Arcade they come from the options (the career's object + 0xC8, -1 for the row's); a replay
   file has 96 bytes from there on, at + 80 (0x003DD838), so a replay has its own number of laps.
 - A menu slider's range is set in 0x002DFA10 (a0 = the widget, whose place is four floats at + 52; ra 0x002DFB9C from the layout); the layouts are the `.mproject` text files of `GT4.VOL`.
+
+### Credits, paint and condition (#424)
+
+- **Credits**: the u64 at career + 0x13E18, XORed with 0x7A726F706C6C525E (set 0x004359B0, get 0x004359E0, a0 = the career + 0xBC30). In the save they
+  are in the garage file's header.
+- **Paint** of the car being driven: s8 + 24 in each of its three sheets (0x13958, 0x13AD0, 0x13C48) and in its place of the garage list. The colors are
+  rows of `VARIATION` (table 0x2A) that share the id at sheet + 16: the color's number from 1 at + 4, the name at + 12, a place in the string list
+  `[[0x0062378C]]`: a count at + 4, the offsets from + 16, then the strings, each after a u16 with its length. `GENERIC_CAR` + 18, bit 1: the last color is not shown in the shops (15 cars,
+  the four black race cars among them).
+- **Condition** (0x13DD8): engine, oil, dirt and body are 0 when new, and a byte at + 20 freezes them. The body's rate is 0x00343A80, the Rigidity
+  Refresher 0x00343A58. Its price, 50,000, is a constant of the menus' script (`getPartsCondition` in gtmode.adc). A full restoration of a worn Sileighty
+  took its power from 438 to 461 HP.
+- `ALLOW_ENTRY` (`[0x00623808]`) is in memory in the menus and 0 in a race: the test for "no race has a copy of the car".
 
 ### An event's rules (#423)
 
