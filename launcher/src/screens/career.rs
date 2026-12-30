@@ -47,7 +47,7 @@ const BAR_H: f32 = 52.;
 /// The top, with the sections, the number and the car.
 const TOP_H: f32 = 218.;
 /// Where the number starts, under the sections' names.
-const NUMBER_Y: f32 = BAR_H + 46.;
+const NUMBER_Y: f32 = BAR_H + 58.;
 /// The left column's width, in a window with room and in a narrow one.
 const SIDE_W: (f32, f32) = (300., 216.);
 /// The page's width under which it is narrow.
@@ -1143,35 +1143,41 @@ pub fn page(
         Some(Err(error)) => div().flex_1().child(empty(Icon::Summary, error, "", p)),
         None => div(),
     };
-    any(div().relative().size_full().child(circuit()).child(
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .max_w(px(page_w))
-            .mx_auto()
-            .px(px(28.))
-            .child(top(state.section, career, side_w, narrow, p, cx))
-            .when(!banners.is_empty(), |page| {
-                page.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .pt(px(12.))
-                        .children(banners),
-                )
-            })
-            .child(body),
-    ))
+    any(div()
+        .relative()
+        .size_full()
+        .child(circuit(state.section))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full()
+                .max_w(px(page_w))
+                .mx_auto()
+                .px(px(28.))
+                .child(top(state.section, career, side_w, narrow, p, cx))
+                .when(!banners.is_empty(), |page| {
+                    page.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .pt(px(12.))
+                            .children(banners),
+                    )
+                })
+                .child(body),
+        ))
 }
 
-/// The wireframe of a circuit at the top right, behind the page.
-fn circuit() -> gpui::Div {
+/// The section's circuit, a wireframe at the top right, behind the page.
+fn circuit(section: Section) -> gpui::Div {
     let tall = 212.;
-    div().absolute().top(px(8.)).right(px(18.)).child(
-        img(crate::art::circuit())
+    // In the middle of the top.
+    let top = (TOP_H - tall) / 2.;
+    div().absolute().top(px(top)).right(px(18.)).child(
+        img(crate::art::circuit(section as usize))
             .w(px(tall * crate::art::CIRCUIT_ASPECT))
             .h(px(tall))
             .opacity(0.8)
@@ -1179,7 +1185,7 @@ fn circuit() -> gpui::Div {
     )
 }
 
-/// The sections and the chosen one's number, with how much of it is done.
+/// The sections and the chosen one's number.
 fn top(
     section: Section,
     career: Option<&Career>,
@@ -1189,7 +1195,7 @@ fn top(
     cx: &mut Context<Launcher>,
 ) -> gpui::Div {
     let number = career.map(|career| {
-        let (number, caption, part) = number(section, career);
+        let (number, caption) = number(section, career);
         let size = if narrow { 64. } else { 84. };
         div()
             .absolute()
@@ -1209,13 +1215,6 @@ fn top(
                     .whitespace_nowrap()
                     .child(number),
             )
-            .children(part.map(|part| {
-                div()
-                    // Clear of a percentage's comma.
-                    .mt(px(10.))
-                    .mb(px(6.))
-                    .child(ui::bar(p.line, p.ink, part))
-            }))
             .child(muted(p, caption).text_size(px(14.)).line_height(px(20.)))
     });
     div()
@@ -1226,24 +1225,20 @@ fn top(
         .child(
             div()
                 .absolute()
-                .top(px(BAR_H + 6.))
-                .left(px(ROW_X))
+                .top(px(BAR_H))
+                .left_0()
                 .child(sections(section, p, cx)),
         )
         .children(number)
 }
 
-/// A section's number, what it counts and how much of the whole it is.
-fn number(section: Section, career: &Career) -> (String, String, Option<f32>) {
+/// A section's number and what it counts.
+fn number(section: Section, career: &Career) -> (String, String) {
     match section {
         Section::Cars => {
             let have = career.cars.iter().filter(|c| c.owned).count();
             let all = career.cars.len();
-            (
-                have.to_string(),
-                tr!("de {all} carros", "of {all} cars"),
-                Some(have as f32 / all.max(1) as f32),
-            )
+            (have.to_string(), tr!("de {all} carros", "of {all} cars"))
         }
         Section::Events => {
             // Cut to one decimal, as the game does.
@@ -1254,37 +1249,60 @@ fn number(section: Section, career: &Career) -> (String, String, Option<f32>) {
                 1000 => "100%".to_string(),
                 _ => format!("{}{mark}{}%", tenths / 10, tenths % 10),
             };
-            let of = t("do jogo", "of the game").to_string();
-            (number, of, Some(won as f32 / all.max(1) as f32))
+            (number, t("do jogo", "of the game").to_string())
         }
         Section::Diary => (
             ui::thousands(career.today as u64),
             t("dias de carreira", "career days").to_string(),
-            None,
         ),
     }
 }
 
+/// The sections as tabs in one white bar, the open one on ink as in Settings.
 fn sections(section: Section, p: &Palette, cx: &mut Context<Launcher>) -> gpui::Div {
-    let names = [
-        (Section::Cars, "career-cars", t("Carros", "Cars")),
-        (Section::Events, "career-events", t("Eventos", "Events")),
-        (Section::Diary, "career-diary", t("Diário", "Diary")),
+    let tabs = [
+        (Section::Cars, "career-cars", Icon::Car, t("Carros", "Cars")),
+        (
+            Section::Events,
+            "career-events",
+            Icon::Trophy,
+            t("Eventos", "Events"),
+        ),
+        (
+            Section::Diary,
+            "career-diary",
+            Icon::Summary,
+            t("Diário", "Diary"),
+        ),
     ];
     div()
         .flex()
         .flex_row()
-        .gap(px(24.))
-        .children(names.map(|(to, id, name)| {
-            let text = p.text;
+        .gap(px(2.))
+        .p(px(4.))
+        .rounded(px(999.))
+        .bg(p.panel)
+        .children(tabs.map(|(to, id, icon, name)| {
+            let on = to == section;
+            let hover = p.panel_2;
+            let shade = if on { Shade::White } else { Shade::Muted };
             let tab = div()
                 .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .h(px(36.))
+                .px(px(16.))
+                .rounded(px(999.))
                 .cursor_pointer()
-                .rounded(px(6.))
-                .text_size(px(20.))
-                .font_weight(FontWeight::LIGHT)
-                .text_color(if to == section { p.text } else { p.muted })
-                .hover(move |style| style.text_color(text))
+                .text_size(px(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .map(|tab| match on {
+                    true => tab.bg(p.ink).text_color(gpui::white()),
+                    false => tab.text_color(p.muted).hover(move |style| style.bg(hover)),
+                })
+                .child(img(crate::art::icon(icon, shade)).flex_none().size(px(17.)))
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let state = &mut this.career;
@@ -1293,7 +1311,9 @@ fn sections(section: Section, p: &Palette, cx: &mut Context<Launcher>) -> gpui::
                     state.list.set_offset(point(px(0.), px(0.)));
                     cx.notify();
                 }));
-            ui::pad_focus(tab, p.panel)
+            // The open tab keeps its ink under the controller.
+            let tint = if on { p.ink.opacity(0.8) } else { p.panel_2 };
+            ui::pad_focus(tab, tint)
         }))
 }
 
@@ -1490,10 +1510,10 @@ fn side(
                 .cursor_pointer()
                 .when(n == chosen, |row| row.bg(p.panel))
                 .hover(move |style| style.bg(white))
-                .children(
-                    group
-                        .icon
-                        .map(|icon| img(crate::art::icon(icon, shade)).flex_none().size(px(16.))),
+                .child(
+                    img(crate::art::icon(group.icon, shade))
+                        .flex_none()
+                        .size(px(16.)),
                 )
                 .child(
                     div()
@@ -1540,14 +1560,14 @@ fn makers(career: &Career) -> Vec<&'static str> {
 
 struct Group {
     name: String,
-    icon: Option<Icon>,
+    icon: Icon,
     count: String,
     /// Nothing of it is missing.
     whole: bool,
 }
 
 impl Group {
-    fn of(name: String, icon: Option<Icon>, done: usize, all: usize) -> Group {
+    fn of(name: String, icon: Icon, done: usize, all: usize) -> Group {
         Group {
             name,
             icon,
@@ -1560,43 +1580,43 @@ impl Group {
 fn groups(section: Section, career: &Career) -> Vec<Group> {
     match section {
         Section::Cars => {
-            let group = |name: &str, cars: Vec<&CarLine>| {
+            let group = |name: &str, icon, cars: Vec<&CarLine>| {
                 let owned = cars.iter().filter(|car| car.owned).count();
-                Group::of(name.to_string(), None, owned, cars.len())
+                Group::of(name.to_string(), icon, owned, cars.len())
             };
             let lots = career.cars.iter().filter(|car| car.lot).collect();
-            let lots = group(t("Usados desta semana", "Used cars this week"), lots);
+            let name = t("Usados desta semana", "Used cars this week");
+            let lots = group(name, Icon::Used, lots);
             let makers = makers(career).into_iter().map(|maker| {
                 let cars = career.cars.iter().filter(|car| car.maker == maker);
-                group(maker, cars.collect())
+                group(maker, Icon::Car, cars.collect())
             });
             std::iter::once(lots).chain(makers).collect()
         }
         Section::Events => {
             let group = |group: &EventGroup| {
                 let won = group.events.iter().filter(|event| event.won).count();
-                let icon = Some(group.icon);
-                Group::of(group.name.clone(), icon, won, group.events.len())
+                Group::of(group.name.clone(), group.icon, won, group.events.len())
             };
             career.events.iter().map(group).collect()
         }
         Section::Diary => {
             let summary = Group {
                 name: t("Resumo", "Summary").to_string(),
-                icon: Some(Icon::Summary),
+                icon: Icon::Summary,
                 count: String::new(),
                 whole: false,
             };
             let milestones = Group {
                 name: t("Marcos", "Milestones").to_string(),
-                icon: Some(Icon::Points),
+                icon: Icon::Points,
                 count: ui::thousands(career.summary.milestones.len() as u64),
                 whole: false,
             };
             let runs: usize = career.summary.tests.iter().map(Vec::len).sum();
             let tests = Group {
                 name: t("Testes de velocidade", "Speed tests").to_string(),
-                icon: Some(Icon::Speed),
+                icon: Icon::Speed,
                 count: ui::thousands(runs as u64),
                 whole: false,
             };
@@ -1604,7 +1624,7 @@ fn groups(section: Section, career: &Career) -> Vec<Group> {
                 let days = career.days.iter().filter(|day| in_group(day, kinds));
                 Group {
                     name: name.to_string(),
-                    icon: Some(icon),
+                    icon,
                     count: ui::thousands(days.count() as u64),
                     whole: false,
                 }

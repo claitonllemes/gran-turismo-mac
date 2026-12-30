@@ -296,7 +296,7 @@ fn headline(test: usize, run: &Run, best: f32, p: &Palette) -> AnyElement {
 }
 
 /// The speed over the time, a line for each car: the chosen one's in blue, the one under the mouse in the list in ink, the
-/// others in gray.
+/// others in gray. A dot ends each line where its car finished, or got to its highest speed.
 fn chart(chosen: usize, over: Option<usize>, runs: &[Run], p: &Palette) -> AnyElement {
     let points = || runs.iter().flat_map(|run| &run.curve);
     let top = points().fold(0f32, |most, at| most.max(at.1));
@@ -340,7 +340,7 @@ fn chart(chosen: usize, over: Option<usize>, runs: &[Run], p: &Palette) -> AnyEl
         (curve.len() > 1).then(|| (look(n), curve.clone()))
     });
     let lines: Vec<_> = lines.collect();
-    let grid = p.line;
+    let (grid, card) = (p.line, p.panel);
     let plot = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -349,18 +349,28 @@ fn chart(chosen: usize, over: Option<usize>, runs: &[Run], p: &Palette) -> AnyEl
                 let size = gpui::size(bounds.size.width, px(1.));
                 window.paint_quad(gpui::fill(Bounds::new(point(bounds.left(), y), size), grid));
             }
-            for ((width, color), curve) in lines {
-                let place = |&(time, kmh): &(f32, f32)| -> gpui::Point<Pixels> {
-                    point(
-                        bounds.left() + bounds.size.width * (time / end),
-                        bounds.bottom() - bounds.size.height * (kmh / (up * parts as f32)),
-                    )
-                };
-                let mut line = PathBuilder::stroke(px(width));
+            let place = |&(time, kmh): &(f32, f32)| -> gpui::Point<Pixels> {
+                point(
+                    bounds.left() + bounds.size.width * (time / end),
+                    bounds.bottom() - bounds.size.height * (kmh / (up * parts as f32)),
+                )
+            };
+            for ((width, color), curve) in &lines {
+                let mut line = PathBuilder::stroke(px(*width));
                 line.move_to(place(&curve[0]));
                 curve[1..].iter().for_each(|at| line.line_to(place(at)));
                 if let Ok(line) = line.build() {
-                    window.paint_path(line, color);
+                    window.paint_path(line, *color);
+                }
+            }
+            // Over every line, on the card's white: a line that goes on under a dot does not show through it.
+            for ((width, color), curve) in &lines {
+                let at = place(&curve[curve.len() - 1]);
+                let radius = width / 2. + 1.25;
+                for color in [card, *color] {
+                    let corner = point(at.x - px(radius), at.y - px(radius));
+                    let round = Bounds::new(corner, gpui::size(px(radius * 2.), px(radius * 2.)));
+                    window.paint_quad(gpui::fill(round, color).corner_radii(px(radius)));
                 }
             }
         },
@@ -426,7 +436,7 @@ fn cars(
             .rounded(px(10.))
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
-            .bg(if on { p.parts[0] } else { p.line })
+            .bg(if on { p.ink } else { p.line })
             .text_color(if on { gpui::white() } else { p.text })
             .child((n + 1).to_string());
         let gap = gap(test, run.value, best);

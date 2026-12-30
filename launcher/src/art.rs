@@ -256,17 +256,18 @@ pub fn icon(icon: Icon, shade: Shade) -> Arc<Image> {
 /// The circuit's width over its height (560 x 336).
 pub const CIRCUIT_ASPECT: f32 = 560. / 336.;
 
-/// The wireframe of an invented circuit at the top of the Career page.
-pub fn circuit() -> Arc<Image> {
-    static CIRCUIT: OnceLock<Arc<Image>> = OnceLock::new();
-    CIRCUIT
-        .get_or_init(|| {
-            Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                include_bytes!("../assets/circuit.svg").to_vec(),
-            ))
-        })
-        .clone()
+/// The wireframes at the top of the Career page, a circuit for each section: Cars, Events and Diary.
+pub fn circuit(section: usize) -> Arc<Image> {
+    static CIRCUITS: OnceLock<[Arc<Image>; 3]> = OnceLock::new();
+    let circuits = CIRCUITS.get_or_init(|| {
+        [
+            include_str!("../assets/circuit-cars.svg"),
+            include_str!("../assets/circuit-events.svg"),
+            include_str!("../assets/circuit-diary.svg"),
+        ]
+        .map(|svg| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into())))
+    });
+    circuits[section].clone()
 }
 
 /// The gear that opens Settings from Home (Lucide's "settings", ISC licence).
