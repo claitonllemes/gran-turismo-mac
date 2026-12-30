@@ -1,0 +1,22 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Gran Turismo 4",
+  "wikidata": "Q845695",
+  "system": "PS2",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "revision": "2.00",
+    "serial": "SCUS-97328"
+  },
+  "project": "Gran Turismo 4 for macOS",
+  "status": "released",
+  "targets": ["macOS"],
+  "toolchain": "ps2-web-recomp",
+  "approach": "Static recompilation of the PS2 code to C++, compiled on the player's Mac, with a native launcher and a Metal renderer.",
+  "maintainers": [{ "name": "claitonllemes", "link": "https://github.com/claitonllemes" }],
+  "links": [
+    { "label": "Releases", "url": "https://github.com/claitonllemes/gran-turismo-mac/releases" }
+  ],
+  "notes": "Apple Silicon, macOS 14 or newer. Needs your own US disc, v2.00."
+}

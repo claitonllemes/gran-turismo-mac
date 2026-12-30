@@ -1,25 +1,28 @@
-# Gran Turismo 4 for macOS
+# Gran Turismo 4 recomp for Mac
 
-Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game's code is translated to C++ and compiled on your Mac, and the rest of the PS2 is reimplemented by a C++ runtime that draws with Metal.
+**Play Gran Turismo 4 (PS2) natively on macOS, on Apple Silicon.** A static recompilation (recomp) with its own launcher and a Metal renderer: open the app, pick the ISO of your own disc, let it prepare the game for a few minutes and press Play. No emulator, no command line.
+
+**[Download for Mac](https://github.com/claitonllemes/gran-turismo-mac/releases/latest)** · [How to play](#to-play) · [Questions](#questions) · [What is new](https://github.com/claitonllemes/gran-turismo-mac/releases)
 
 <p align="center">
-  <img src="docs/images/launcher.webp" alt="The launcher: Ready to race, with the Play button" width="100%">
-  <img src="docs/images/controls.webp" alt="Launcher settings, Controls: the Xbox controller's buttons mapped to PS2 buttons" width="100%">
-  <img src="docs/images/game.webp" alt="Launcher settings, Game: the installed disc, build and storage in use" width="100%">
+  <img src="docs/images/launcher.webp" alt="Gran Turismo 4 launcher for Mac: Ready to race, with the Play button" width="100%">
+  <img src="docs/images/controls.webp" alt="Gran Turismo 4 for macOS, launcher settings, Controls: the Xbox controller's buttons mapped to PS2 buttons" width="100%">
+  <img src="docs/images/game.webp" alt="Gran Turismo 4 for macOS, launcher settings, Game: the installed disc, build and storage in use" width="100%">
 </p>
 
-> **Work in progress.** What is open and what is done lives in the [issues](https://github.com/claitonllemes/gran-turismo-mac/issues). The original plan is [epic #1](https://github.com/claitonllemes/gran-turismo-mac/issues/1) and the gameplay options are [epic #132](https://github.com/claitonllemes/gran-turismo-mac/issues/132), both closed.
+The game's PS2 code is translated to C++ and compiled on your Mac, and the rest of the PS2 is reimplemented by a C++ runtime that draws with Metal. Releases come out often and the launcher updates itself; what is open and what is done lives in the [issues](https://github.com/claitonllemes/gran-turismo-mac/issues).
 
 **Enjoying it?** A ⭐ on this repository helps other Mac players find it. One click, nothing else.
 
 ## What you get
 
 - A launcher that picks your ISO, prepares the game and plays it, with no command line.
-- A hardware renderer on Metal: Standard (2.5x) or High (3.25x) internal quality, scaled to your screen, with optional MetalFX.
+- A hardware renderer on Metal: Standard (2.5x), High (3.25x) or Ultra (5x, 3200x2240) internal quality, scaled to your screen, with optional MetalFX.
 - Widescreen, 480p races, and races that fill a 16:10 screen.
 - Sharp text (always on): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp on any screen. They are generated on your Mac and never leave it. Settings > Video > Text font picks GT4's own lettering (Original) or Outfit, the launcher's font, set in GT4's spacing.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree or looser chase camera, a first view that a crash does not shake, the race HUD piece by piece, the live gap to your best lap, driving aids set once for every car, wind volume, every course in Arcade, the real weight and balance of 13 cars, longer races in GT Mode (or shorter 1,000 Miles! and Formula GT), up to 99 laps in Arcade, classic events up to 1979, any car in a race already won, changing car from an event's page, a mark on the cars you own in the shops and skipping the opening movie.
 - An in-game menu with four quick-save slots and a garage to repaint or restore your car (and, if you turn it on, a notice when it needs care), and a memory card manager in the launcher.
+- 43 achievements for GT Mode, kept on your Mac: no account, nothing online.
 - A Career page in the launcher: the 722 cars and where to get the ones you miss, what is left to win and which of your cars can enter, and your career day by day.
 
 ## You need your own game
@@ -45,6 +48,20 @@ The app is ad hoc signed, not signed by Apple. The first time, macOS refuses to 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 ```
+
+## Questions
+
+**Is this an emulator?** No. An emulator such as PCSX2 translates the game's code while it runs. Here the code is translated to C++ and compiled for Apple Silicon before you play; the PS2's graphics, sound and other hardware are reimplemented in the runtime.
+
+**Which Macs does it run on?** Apple Silicon (M1 or newer) with macOS 14 or newer. There is no version for Intel Macs, Windows or Linux.
+
+**Which Gran Turismo 4 disc do I need?** The US version, SCUS-97328 v2.00, as an ISO of your own disc. Other regions, GT4 Online, GT4 Prologue and modified images such as the Spec II mod are not accepted.
+
+**Does it include the game?** No, and please do not ask for it in the issues.
+
+**Can I bring my PCSX2 save?** Yes: the launcher's Memory card page imports and exports saves in PCSX2's format.
+
+**Do controllers work?** Yes. Buttons are mapped in the launcher, on the controller and on the keyboard.
 
 ## Documentation
 
