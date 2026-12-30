@@ -131,6 +131,13 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Garage from an event (#426, `skipintro 1` and `eventgarage 1`): on the FF Challenge's rules, `1750:left:6 1850:cross:6` is the garage by 2050, its cursor on
   Country; the first car is two `down:6` away, then `cross:6` is its page and `cross:6` again Get In, back on the event about 100 frames later. One-make
   races of Alfa Romeo: `1000:up:6 1100:cross:6 1500:cross:6`, `right:6` at 1720, 1760 and 1800, `1840:cross:6`.
+- The shops (#436, `skipintro 1` and `ownedcars 1`), from the boot with a save that resumes on the map with the cursor on Home, `300:start 600:cross` and then:
+  Hyundai's new cars `1000:right:6 1060:right:6 1200:cross:6 1650:cross:6 1950:cross:6`; Nissan `1000:right:6 1060:right:6 1120:down:6 1200:cross:6
+  1500:right:6 1560:down:6 1620:down:6 1700:cross:6`, `2000:cross:6` its new cars or `1960:down:6 2050:cross:6` its Classics; Used Car Showroom I
+  `1000:right:6 1060:right:6 1120:up:6 1200:cross:6`, II `1000:down:6 1060:right:6 1120:down:6 1200:cross:6`, Historic `1000:down:6 1060:down:6 1120:left:6
+  1200:cross:6`. `cross:6` at 1650 opens the lot's first car, and `down` held from 1800 scrolls the list.
+- Buying (#436) writes the card, so use a copy: on a dealer's car `2300:cross 2450:cross 2600:cross 2700:right 2780:cross:10` buys it, then `right` and `cross`
+  is No to getting in and `cross` closes "Purchase complete". Selling is Home, Garage, the car's page, Sell: `right` and `cross` twice, the cursor starts on Cancel.
 - Arcade's laps (#420, `skipintro 1`): `300:start 600:cross 1000:cross:6 1600:right:6 1660:down:6 1740:cross:6` is the Options menu, `2300:down:6
   2360:cross:6` Arcade's settings, `2700:cross:6` the laps slider (`right` held moves it); after `cross`, five `down` are on OK.
 - Replay Theater from the boot (#420, `skipintro 1`): `300:start 600:cross 750:triangle:8 850:cross:8` is the title, `1200:down:6 1260:cross:6` the

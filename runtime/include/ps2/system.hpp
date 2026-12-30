@@ -118,6 +118,8 @@ struct Gameplay {
     std::atomic<bool> classics_1979{false}, won_any_car{false};
     // Garage button on the page with an event's rules (#426). Set once at boot, off by default.
     std::atomic<bool> event_garage{false};
+    // A mark on the cars already owned, in the used car lots and the dealers (#436). Set once at boot, off by default.
+    std::atomic<bool> owned_cars{false};
     // Driving aids (#421): stability control (ASM) and traction control (TCS) in GT Mode's races. Read when a race starts, so a change applies from the next one.
     std::atomic<Aid> asm_oversteer{Aid::car}, asm_understeer{Aid::car}, tcs{Aid::car};
 };

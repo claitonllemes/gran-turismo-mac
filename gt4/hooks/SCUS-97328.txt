@@ -87,10 +87,16 @@
 003B7EE8 3C014120 flare_light   # lui at, 0x4120: entry of a light's measurement, a0 = the flare renderer
 00497EF8 27BDFFF0 flare_table   # addiu sp, sp, -16: entry of the table's read, a0 + 8 = the lights measured
 
-# Garage from an event's page (event_garage.cpp): with the launcher's switch, GT Mode's script gets a few instructions of ours after its own as the game
-# reads its file: a Garage button on the page with an event's rules, and the way back to it (#426).
+# Instructions of ours after the ones of GT Mode's script, as the game reads its file (menu_script.cpp), each with its switch in the launcher: a Garage
+# button on the page with an event's rules, and the way back to it (event_garage.cpp, #426), and the marks of owned_cars.cpp.
 002F4B9C 0C0BD262 script_block   # jal 0x002F4988: the count of a block's instructions was read at sp + 16, s5 = the block
 002F4C68 0240282D script_instruction   # move a1, s2: before each instruction of the block is read, s1 = its place
+
+# Cars already owned, marked in the used car lots and the dealers (owned_cars.cpp): the script asks MCarData::NotForSell with a second argument, which the
+# game never gives, and the answer is whether the garage has the car (#436).
+00130300 27BDFFA0 owned_asked   # addiu sp, sp, -96: entry of the function, a1 = how many arguments
+00448A14 0260282D owned_code   # move a1, s3: the car's label was found, v1 = its code
+001303B4 0240202D owned_answer   # move a0, s2: v0 = the answer
 
 # Achievements (achievements/hooks.cpp): the career is read when the game writes an event into it, at the end of a race, when the player leaves an event
 # and after a save is loaded, and a Power & Speed test's speed at each of its steps; nothing is written into it (#390).

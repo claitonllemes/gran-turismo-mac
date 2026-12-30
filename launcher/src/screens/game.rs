@@ -38,6 +38,7 @@ pub fn on_enter(this: &mut Launcher, cx: &mut Context<Launcher>) {
     this.classics_1979 = crate::options::classics_1979(&this.backend.root);
     this.won_any_car = crate::options::won_any_car(&this.backend.root);
     this.event_garage = crate::options::event_garage(&this.backend.root);
+    this.owned_cars = crate::options::owned_cars(&this.backend.root);
     measure(this, cx);
 }
 
@@ -236,6 +237,7 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
             this.event_garage,
             t("Garagem no evento", "Garage in the events"),
         ),
+        (this.owned_cars, t("Carros que já tenho", "Cars I own")),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -263,6 +265,7 @@ fn gameplay(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElem
             classics_row(this, p, playing, cx),
             won_any_car_row(this, p, playing, cx),
             event_garage_row(this, p, playing, cx),
+            owned_cars_row(this, p, playing, cx),
             cars_row,
         ],
         cx,
@@ -507,6 +510,47 @@ fn event_garage_row(
         t(
             "Abre a garagem do próprio jogo. Ao entrar em um carro, ou ao sair da garagem, você volta para o mesmo evento. O jogo salva a troca no memory card, como faz na garagem de casa.",
             "It opens the game's own garage. Getting in a car, or leaving the garage, takes you back to the same event. The game saves the change to the memory card, as it does in Home's garage.",
+        ),
+        any(switch),
+    )
+}
+
+/// The mark on the cars already owned, in the used car lots and the dealers (#436).
+fn owned_cars_row(
+    this: &Launcher,
+    p: &Palette,
+    playing: bool,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let label = t("Marcar carros que já tenho", "Mark the cars I own");
+    let switch = Switch::new("owned-cars")
+        .checked(this.owned_cars)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_owned_cars(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.owned_cars = on;
+            }
+            this.attempt(result, cx);
+        }));
+    option_row(
+        p,
+        "owned-cars",
+        label,
+        start_hint(
+            playing,
+            t(
+                "A palavra Garage nos carros que você já tem, nas lojas de usados e nas concessionárias.",
+                "The word Garage on the cars you already have, in the used car lots and the dealers.",
+            ),
+        ),
+        t(
+            "Nas concessionárias, as miniaturas também ganham uma linha laranja e um check. Outra cor do mesmo carro conta como sua, e a marca some quando você vende o carro.",
+            "In the dealers, the thumbnails also get an orange line and a check. Another color of the same car counts as yours, and the mark goes away when you sell the car.",
         ),
         any(switch),
     )

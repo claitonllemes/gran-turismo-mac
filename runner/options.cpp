@@ -54,6 +54,7 @@ Options load_options(const std::string &path) {
         else if (name == "classics1979") options.classics_1979 = std::atoi(value.c_str()) != 0;
         else if (name == "wonanycar") options.won_any_car = std::atoi(value.c_str()) != 0;
         else if (name == "eventgarage") options.event_garage = std::atoi(value.c_str()) != 0;
+        else if (name == "ownedcars") options.owned_cars = std::atoi(value.c_str()) != 0;
         else if (name == "asmoversteer") options.asm_oversteer = read_aid(value);
         else if (name == "asmundersteer") options.asm_understeer = read_aid(value);
         else if (name == "tcs") options.tcs = read_aid(value);
@@ -98,6 +99,7 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.classics_1979) out << "classics1979 1\n";
         if (options.won_any_car) out << "wonanycar 1\n";
         if (options.event_garage) out << "eventgarage 1\n";
+        if (options.owned_cars) out << "ownedcars 1\n";
         write_aid(out, "asmoversteer", options.asm_oversteer);
         write_aid(out, "asmundersteer", options.asm_understeer);
         write_aid(out, "tcs", options.tcs);

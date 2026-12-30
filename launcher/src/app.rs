@@ -103,6 +103,8 @@ pub struct Launcher {
     pub won_any_car: bool,
     /// The Garage button on an event's page (#426).
     pub event_garage: bool,
+    /// The mark on the cars already owned, in the shops (#436).
+    pub owned_cars: bool,
     pub game_usage: Option<crate::data::Usage>,
     /// What Game's Manage data panel lists (#264), measured with the storage bar.
     pub game_manage: Option<crate::data::Manage>,
@@ -242,6 +244,7 @@ impl Launcher {
             classics_1979: false,
             won_any_car: false,
             event_garage: false,
+            owned_cars: false,
             game_usage: None,
             game_manage: None,
             support_logs: screens::settings::Fold::new(false),

@@ -50,6 +50,9 @@ bool race_length(ps2::Cpu &c);
 bool arcade_laps(ps2::Cpu &c);
 bool script_block(ps2::Cpu &c);
 bool script_instruction(ps2::Cpu &c);
+bool owned_asked(ps2::Cpu &c);
+bool owned_code(ps2::Cpu &c);
+bool owned_answer(ps2::Cpu &c);
 // Called by race_length with where a race's row is in memory and which one it is (event_rules.cpp).
 void event_rules(std::uint32_t at, std::uint32_t row);
 // Whether the race of this row lost its event's car rules at some point since the game started.

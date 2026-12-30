@@ -38,6 +38,9 @@ const WON_ANY_CAR: &str = "wonanycar";
 /// The Garage button on an event's page (#426): `eventgarage 1`, off when the line is missing.
 const EVENT_GARAGE: &str = "eventgarage";
 
+/// The mark on the cars already owned in the used car lots and the dealers (#436): `ownedcars 1`, off when the line is missing.
+const OWNED_CARS: &str = "ownedcars";
+
 /// The controllers' vibration (#415): `vibration 0` when off, on when the line is missing.
 const VIBRATION: &str = "vibration";
 
@@ -133,6 +136,16 @@ pub fn event_garage(root: &Path) -> bool {
 /// Turns the Garage button on an event's page on or off in the file in `root`.
 pub fn set_event_garage(root: &Path, on: bool) -> io::Result<()> {
     write_flag(root, EVENT_GARAGE, on, false)
+}
+
+/// Whether the file in `root` marks the cars already owned in the shops; a missing file does not.
+pub fn owned_cars(root: &Path) -> bool {
+    read_flag(root, OWNED_CARS, false)
+}
+
+/// Turns the mark on the cars already owned on or off in the file in `root`.
+pub fn set_owned_cars(root: &Path, on: bool) -> io::Result<()> {
+    write_flag(root, OWNED_CARS, on, false)
 }
 
 /// Whether the file in `root` lets the controllers vibrate; a missing file does.
@@ -300,11 +313,14 @@ mod tests {
         set_classics_1979(&root, true).unwrap();
         set_won_any_car(&root, true).unwrap();
         set_event_garage(&root, true).unwrap();
+        set_owned_cars(&root, true).unwrap();
         assert!(race_laps(&root) == 3 && short_series(&root) && arcade_laps(&root));
-        assert!(classics_1979(&root) && won_any_car(&root) && event_garage(&root));
+        assert!(classics_1979(&root) && won_any_car(&root));
+        assert!(event_garage(&root) && owned_cars(&root));
         set_classics_1979(&root, false).unwrap();
         set_won_any_car(&root, false).unwrap();
         set_event_garage(&root, false).unwrap();
+        set_owned_cars(&root, false).unwrap();
         set_race_laps(&root, 1).unwrap();
         set_short_series(&root, false).unwrap();
         set_arcade_laps(&root, false).unwrap();

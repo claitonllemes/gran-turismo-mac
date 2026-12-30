@@ -287,19 +287,31 @@ reads them.
 - The Extreme and Endurance halls open by the script too: `pr_gtworld_1000` won, and 25% of the game.
 - The car being driven is also in its three settings, 0x13940, 0x13AB8 and 0x13C30 of the career: the menus take the car from there, not from its place.
 
-### The menus' scripts (#426)
+### The menus' scripts (#426, #436)
 
 - A script (`projects/*/*.adc`, "ADCH005") is a tree of blocks of instructions for a virtual machine; the pages' widgets are in the text file beside it
   (`.mproject`). GT Mode's pages, Home, the garage and the events are one script of 12,152 instructions, read again when GT Mode opens and after a race.
 - The file: "ADCH005" and a 0, its source's name, then a block. A **block** is a count of parameters with their names, its number of places, the most values on
   its stack, the count of instructions and the instructions. An instruction is a line number (u32), the operation (u8) and its operands; a text is a u16 length and
   its bytes. A name has a numbered place in its block: the parameters first, then one that is the machine's, then the others.
-- The operations used by `gt4/event_garage.cpp` are in its `Operation`. 27 with 1 returns the value before, with 0 it ends a module, a class or, as the last
+- The operations we use are in `Operation` of `gt4/menu_script.hpp`. 27 with 1 returns the value before, with 0 it ends a module, a class or, as the last
   instruction, the file: nothing after that one runs. A jump that tests nil, and a name that does not exist, crash the game.
 - In the game's code: 0x002EA7D0 opens and reads a file, 0x002F4A10 reads a block, 0x002FB218 makes an instruction from its operation, 0x00326388 writes an
   exception's text (a1 the message, a2 the source, a3 the line): a diagnostic hook there shows a script's errors. The file object has a buffer of 2,048 bytes at
   + 236, how much is in it at + 240 and how much was used at + 244; a read past the end of the file never comes back.
 - A function is a variable of its module: a second script can keep it under another name and define it again, and the pages use the new one.
+- One instruction must fit the file's 2,048-byte buffer, and a function is one instruction with its whole body: split a longer one. Ours print
+  `[script] a function of ours takes N bytes...` and are left out when one does not fit.
+- A save state made without our instructions never gets them, because the script is only read when GT Mode opens: test from the boot.
+- A widget's `doCopy()` is a copy with no parent. `appendChild(context, copy)` comes first and x, y, w and h after it, because a place is relative to the
+  parent; changing the width of a widget with children stretches them. A `TextFace` takes its color in the attribute `color`, a `ColorFace` only from
+  `setColor(MColorObject(r, g, b, a))`: assigning `color` to it crashes the page.
+- `context.loadGpb(folder, name)` opens a pack of pictures and `unloadGpb(name)` closes it. The smallest with a check is `projects/option/US/LANRoot.gpb` (704
+  bytes): `image/option/check.png`, 24x24, black.
+- The used car lots are `UsedCarRoot` (one item for each car, in `ScrollBox.SelectBox`); a car chosen there and the dealers' new, classic and tuned cars are
+  `BuyCarRoot`, whose `set_car(context)` shows `current_car`, and `current_type` is "used" for a lot's car.
+- The script's garage object cannot say whether a car is in it: `pickup` copies the whole garage into a list. `MCarData::NotForSell(label)` (0x00130300) finds a
+  car by its label: at 0x00448A14 v1 is the car's code, the same in the garage's list in every color, and at 0x001303B4 v0 is the answer.
 - `main::game` has a stack for the way back (`menuPush`, `menuRef`, `menuPop`). A list of events has four values in it: its title, its background, the widget to
   focus and the page to go back to. `start_page(context, page)` changes the page; `last_select_index` of `EventHallRoot` is the event last chosen.
 - A championship left halfway is the byte at career + 0x38C20 (`isSuspended`): Home's garage and every list of events ask for it before they open.
