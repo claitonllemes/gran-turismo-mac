@@ -31,6 +31,8 @@ pub enum Screen {
     Home,
     /// Every achievement, with what was earned (#378).
     Achievements,
+    /// The career's cars, events and diary, from the save and the disc (#427, #429, #430).
+    Career,
     /// Everything else, in sections: video, controls, memory card, game, support.
     Settings,
 }
@@ -66,6 +68,7 @@ pub struct Launcher {
     pub card: screens::card::State,
     pub slideshow: screens::home::Slideshow,
     pub achievements: screens::achievements::State,
+    pub career: screens::career::State,
     /// The newer release found on GitHub, What's new and the installation of it (#383).
     pub updates: screens::updates::State,
     /// The open section of Settings.
@@ -150,6 +153,9 @@ impl Launcher {
                 if this.screen == Screen::Achievements {
                     screens::achievements::read(this);
                 }
+                if this.screen == Screen::Career {
+                    screens::career::read(this, cx);
+                }
             }
         })
         .detach();
@@ -212,6 +218,7 @@ impl Launcher {
             card: Default::default(),
             slideshow: Default::default(),
             achievements: Default::default(),
+            career: Default::default(),
             updates: Default::default(),
             settings_tab: Default::default(),
             sidebar_moved: None,
@@ -343,7 +350,7 @@ impl Launcher {
     fn first_focus(&self) -> PadStep {
         match self.screen {
             Screen::Home => PadStep::Focus(self.home_focus.clone()),
-            Screen::Achievements | Screen::Settings => PadStep::Next,
+            Screen::Achievements | Screen::Career | Screen::Settings => PadStep::Next,
         }
     }
 
@@ -397,6 +404,7 @@ impl Launcher {
         match screen {
             Screen::Home => {}
             Screen::Achievements => screens::achievements::on_enter(self),
+            Screen::Career => screens::career::on_enter(self, cx),
             Screen::Settings => screens::settings::on_enter(self, cx),
         }
         cx.notify();
@@ -965,7 +973,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match self.screen {
-            Screen::Home | Screen::Achievements => Vec::new(),
+            Screen::Home | Screen::Achievements | Screen::Career => Vec::new(),
             Screen::Settings => screens::settings::render(self, p, window, cx),
         }
     }
@@ -1095,6 +1103,19 @@ impl Render for Launcher {
             return root
                 .relative()
                 .child(screens::achievements::page(self, &p, banners, window, cx))
+                .children(details)
+                .child(drag)
+                .children(toolbar);
+        }
+        if self.screen == Screen::Career {
+            let toolbar = if details.is_some() {
+                Vec::new()
+            } else {
+                screens::career::toolbar(&p, fullscreen, cx)
+            };
+            return root
+                .relative()
+                .child(screens::career::page(self, &p, banners, window, cx))
                 .children(details)
                 .child(drag)
                 .children(toolbar);

@@ -239,6 +239,18 @@ pub fn trophy() -> Arc<Image> {
         .clone()
 }
 
+/// The book that opens the career from Home (Lucide's "book-open", ISC licence).
+pub fn book() -> Arc<Image> {
+    static BOOK: OnceLock<Arc<Image>> = OnceLock::new();
+    BOOK.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            include_bytes!("../assets/book.svg").to_vec(),
+        ))
+    })
+    .clone()
+}
+
 /// Each achievement's id with its badge in its level's finish and in gray, from `badges/` (#381).
 macro_rules! badges {
     ($($id:literal)*) => {

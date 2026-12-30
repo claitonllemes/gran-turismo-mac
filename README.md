@@ -20,6 +20,7 @@ Native Gran Turismo 4 on macOS (Apple Silicon) by static recompilation: the game
 - Sharp text (always on): the menus' and HUD's fonts redrawn at 4x from your own disc, so letters stay sharp on any screen. They are generated on your Mac and never leave it. Settings > Video > Text font picks GT4's own lettering (Original) or Outfit, the launcher's font, set in GT4's spacing.
 - Gameplay options the PS2 never had: full trigger range, steering curve, FoV zoom, a 360-degree chase camera, wind volume, every course in Arcade, the real weight and balance of 13 cars, longer races in GT Mode (or shorter 1,000 Miles! and Formula GT), up to 99 laps in Arcade, classic events up to 1979, any car in a race already won and skipping the opening movie.
 - An in-game menu with four quick-save slots and a garage to repaint or restore your car, and a memory card manager in the launcher.
+- A Career page in the launcher: the 722 cars and where to get the ones you miss, what is left to win and which of your cars can enter, and your career day by day.
 
 ## You need your own game
 
@@ -50,7 +51,7 @@ xattr -dr com.apple.quarantine "/Applications/Gran Turismo 4.app"
 | Page | What is in it |
 | --- | --- |
 | [Building and testing](docs/building.md) | Requirements, build, tests, the app and DMG, the repository layout |
-| [Launcher](docs/launcher.md) | The player-facing app: Home, Prepare, Settings, Controls, Memory card |
+| [Launcher](docs/launcher.md) | The player-facing app: Home, Achievements, Career, Prepare, Settings, Controls, Memory card |
 | [Preparing the game](docs/prep.md) | `prep` from the command line, the kit, the exploration, quick preparation |
 | [Native hooks](docs/native-hooks.md) | How changes to the game work, and each hook (widescreen, FoV, 360 camera, looser chase camera, steady first view, race HUD piece by piece, wind, Arcade courses, real car data, race length, event rules, driving aids, skip the intro, and more) |
 | [GS renderer and MetalFX](docs/gs-renderer.md) | The Metal hardware renderer, the CPU reference and `gs-replay` |

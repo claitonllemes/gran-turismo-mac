@@ -8,7 +8,7 @@
 //! The screen's state is in [`State`], kept in `Launcher::card`. The GT4 save editor's panel
 //! (#227) is in [`gt4`].
 
-mod gt4;
+pub mod gt4;
 
 use std::path::PathBuf;
 

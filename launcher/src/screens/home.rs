@@ -1,6 +1,6 @@
 //! The Home screen: the car, the game's state and the one action that matters now (Play,
 //! or what stands before it: the disc, the tools, the preparation). A trophy leads to the
-//! achievements and a gear to Settings.
+//! achievements, a book to the career and a gear to Settings.
 
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, Image, InteractiveElement,
@@ -306,6 +306,12 @@ fn trophy(cx: &mut Context<Launcher>) -> Button {
         .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Achievements, cx)))
 }
 
+/// The book beside the trophy, the way to the career's cars, events and diary (#427, #429, #430).
+fn book(cx: &mut Context<Launcher>) -> Button {
+    round("go-career", t("Carreira", "Career"), crate::art::book())
+        .on_click(cx.listener(|this, _, _, cx| this.go(Screen::Career, cx)))
+}
+
 /// A round white button as tall as the primary one, with an icon alone, so it groups with the
 /// actions without competing with them.
 fn round(id: &'static str, label: &'static str, icon: Arc<Image>) -> Button {
@@ -512,6 +518,7 @@ pub fn render(
         // Where the controller's focus starts on Home (#273).
         .child(primary.track_focus(&this.home_focus))
         .child(trophy(cx))
+        .child(book(cx))
         .child(gear(cx));
 
     let top = div()

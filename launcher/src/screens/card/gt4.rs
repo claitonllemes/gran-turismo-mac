@@ -305,7 +305,7 @@ fn day(save: &Gt4Save) -> String {
     )
 }
 
-fn license_name(category: &str) -> &'static str {
+pub fn license_name(category: &str) -> &'static str {
     match category {
         "l0b" => t("Licença B", "B License"),
         "l0a" => t("Licença A", "A License"),
@@ -317,7 +317,7 @@ fn license_name(category: &str) -> &'static str {
 }
 
 /// `B-1`, `IA-12`, `Coffee Break 3`.
-fn test_name(test: &LicenseTest) -> String {
+pub fn test_name(test: &LicenseTest) -> String {
     let n: u32 = test.label[3..].parse().unwrap_or(0);
     match &test.label[..3] {
         "l0b" => format!("B-{n}"),
@@ -329,7 +329,7 @@ fn test_name(test: &LicenseTest) -> String {
     }
 }
 
-fn medal_name(medal: Medal) -> &'static str {
+pub fn medal_name(medal: Medal) -> &'static str {
     match medal {
         Medal::Gold => t("Ouro", "Gold"),
         Medal::Silver => t("Prata", "Silver"),
@@ -1069,7 +1069,7 @@ fn events_help() -> &'static str {
 }
 
 /// The name of a hall of [`HALLS`], or of a country of [`MAKERS`].
-fn hall_name(set: &str) -> &'static str {
+pub fn hall_name(set: &str) -> &'static str {
     match set {
         "beginner" => t("Eventos Beginner", "Beginner events"),
         "professional" => t("Eventos Professional", "Professional events"),

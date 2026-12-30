@@ -407,13 +407,13 @@ fn ranking(category: usize, n: usize) -> usize {
     }
 }
 
-fn le32(d: &[u8], at: usize) -> Result<u32, String> {
+pub(super) fn le32(d: &[u8], at: usize) -> Result<u32, String> {
     d.get(at..at + 4)
         .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
         .ok_or_else(|| "short read".to_string())
 }
 
-fn le16(d: &[u8], at: usize) -> Result<u16, String> {
+pub(super) fn le16(d: &[u8], at: usize) -> Result<u16, String> {
     d.get(at..at + 2)
         .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
         .ok_or_else(|| "short read".to_string())
@@ -421,9 +421,9 @@ fn le16(d: &[u8], at: usize) -> Result<u16, String> {
 
 /// A `GTDB` table: `{u32 id, u32 offset}[rows]` by id, a dictionary of codes, up to 64 plain rows,
 /// then each row packed as codes read from the low bit of each byte.
-struct Table<'a> {
+pub(super) struct Table<'a> {
     data: &'a [u8],
-    ids: Vec<u32>,
+    pub(super) ids: Vec<u32>,
     offsets: Vec<u32>,
     row_size: usize,
     prefix: &'a [u8],
@@ -434,7 +434,7 @@ struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
-    fn parse(d: &'a [u8]) -> Result<Self, String> {
+    pub(super) fn parse(d: &'a [u8]) -> Result<Self, String> {
         if !d.starts_with(b"GTDB") {
             return Err("RACE.dbt: not a GTDB table".into());
         }
@@ -488,7 +488,15 @@ impl<'a> Table<'a> {
         })
     }
 
-    fn row(&self, index: usize) -> Result<Vec<u8>, String> {
+    /// The row of `id`, when the table has it.
+    pub(super) fn by_id(&self, id: u32) -> Result<Option<Vec<u8>>, String> {
+        match self.ids.binary_search(&id) {
+            Ok(index) => self.row(index).map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+
+    pub(super) fn row(&self, index: usize) -> Result<Vec<u8>, String> {
         let bad = || "RACE.dbt: bad row".to_string();
         let start = self.stream + self.offsets[index] as usize;
         let mut pos = (start + 1) * 8;
@@ -549,7 +557,7 @@ impl<'a> Table<'a> {
 
 /// A `GTID` label list: `"GTID", u32 count, u32 0, u32 table`, `{u32 label offset, u32 row id}`,
 /// then the labels, each `u16 length` and its bytes (the terminator counted).
-fn parse_labels(d: &[u8]) -> Result<Vec<(String, u32)>, String> {
+pub(super) fn parse_labels(d: &[u8]) -> Result<Vec<(String, u32)>, String> {
     if !d.starts_with(b"GTID") {
         return Err("not a GTID label list".into());
     }

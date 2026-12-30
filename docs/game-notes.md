@@ -181,6 +181,20 @@ all of the ones below were compared byte by byte with the save on the card, afte
 - **Key**: the u32 at 0x13DFC (payload 0x135E4) is drawn when a game starts and stays the same through days and saves, so
   it tells one career from another (#376).
 
+### The cars on the disc (#427)
+
+`launcher/src/memcard/gt4/world.rs` reads all of this from the ISO; its header has the layouts.
+
+- `GENERIC_CAR`: price u32 + 0x08 (0 is "Not for sale"), year + 0x0C, country u8 + 0x0E, maker u8 + 0x0F (none for Alpine and the Sileighty), kind
+  u8 + 0x11 (0 road, 1 race, 2 tuned, 3 concept, 100 more when the power is hidden; what an event's kind compares, 0x00448928), bit 4 of + 0x12 an open
+  car. The length an event compares (0x00445D90) is the first u16 of the `CHASSIS` row, in mm. Names:
+  `CAR_NAME_american`, a place in the strings of `american_StrDB.sdb`.
+- Countries of a car: 2 Japan, 3 United States, 4 United Kingdom, 5 Germany, 6 France, 7 Italy, 8 Australia, 9 South Korea, 10 Belgium, 11 the
+  Netherlands, 12 Sweden, 13 Spain. An event's rule counts them otherwise: 1 Japan, 2 United States, 3 United Kingdom, 4 Italy, 5 France, 6 Germany,
+  7 all of Europe.
+- The dealers' cars are the modules `NewCarData`, `LegendCarData` and `CompleteCarData` of `projects/gtmode/US_carlist.adc` (447 cars, 412 with a
+  price). The lots are `usedcar/US_usedNNNN.adc`, a file a week, 100 weeks: week (day - 1) / 7, counting from 0, with day 1 the first.
+
 ### The diary
 
 **0x0042F0E0** (a0 = object + 0x568, a1 = the day) appends a day, adds one to today and asks for a save. Every event of

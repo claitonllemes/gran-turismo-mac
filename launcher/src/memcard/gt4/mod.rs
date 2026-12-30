@@ -9,6 +9,7 @@
 pub mod codec;
 pub mod disc;
 pub mod halls;
+pub mod world;
 
 use prep::i18n::t;
 use prep::tr;
@@ -16,6 +17,7 @@ use prep::tr;
 use codec::Product;
 use disc::MISSION_SETS;
 pub use disc::{Disc, Event, License, LicenseTest};
+pub use world::World;
 
 use super::SaveDir;
 use super::edits::Changes;
@@ -28,6 +30,8 @@ pub const GARAGE: &str = "garage";
 const PAYLOAD: usize = 0x3A080;
 const MAGIC: u32 = 0xFF60_BAD3;
 const NAME: usize = 0x10;
+/// The A-spec points (u64), then the prize money (u64), the prize cars, the finishes by place and the distances.
+const POINTS: usize = 0x48;
 const DIARY_COUNT: usize = 0x230;
 const DIARY: usize = 0x234;
 const DIARY_DAYS: usize = 2922;
@@ -452,6 +456,62 @@ impl Gt4Save {
         civil(self.today())
     }
 
+    /// The cars in the garage.
+    pub fn garage(&self) -> Vec<Owned> {
+        (0..GARAGE_PLACES)
+            .filter_map(|place| {
+                let (id, paint) = car_at(&self.payload, place)?;
+                let at = GARAGE_LIST + GARAGE_PLACE * place;
+                Some(Owned {
+                    id,
+                    paint,
+                    power: (get32(&self.payload, at + 8) >> 9 & 0x3FFFF) as f32 / 100.,
+                    weight: get32(&self.payload, at + 0xC),
+                    meters: get32(&self.payload, at + 0x14),
+                })
+            })
+            .collect()
+    }
+
+    /// The diary, the first day kept first.
+    pub fn diary(&self) -> Vec<Entry> {
+        let count = (get32(&self.payload, DIARY_COUNT) as usize).min(DIARY_DAYS);
+        let first = self.today().saturating_sub(count as u32);
+        let time = |ms| (ms < NO_TIME).then_some(ms);
+        (0..count)
+            .map(|n| {
+                let at = DIARY + 16 * n;
+                let [kind, a, b, c] = [0, 1, 2, 3].map(|i| self.payload[at + i]);
+                let (value, code) = (get32(&self.payload, at + 4), get32(&self.payload, at + 8));
+                Entry {
+                    day: first + n as u32,
+                    what: match kind {
+                        1 => Happened::Got(code, b),
+                        2 => Happened::Sold(code, u16::from_le_bytes([b, c])),
+                        3 => Happened::Race(code, a, time(value)),
+                        4 => Happened::License(code, a, time(value)),
+                        5 => Happened::Mission(code, a, time(value)),
+                        6 | 7 => Happened::Part,
+                        8 => Happened::Run(c),
+                        _ => Happened::Nothing,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn totals(&self) -> Totals {
+        let get64 =
+            |at| get32(&self.payload, at) as u64 | (get32(&self.payload, at + 4) as u64) << 32;
+        Totals {
+            points: get64(POINTS),
+            prize_money: get64(POINTS + 8),
+            prize_cars: get32(&self.payload, POINTS + 0x10),
+            places: std::array::from_fn(|n| get32(&self.payload, POINTS + 0x14 + 4 * n)),
+            meters: (get64(POINTS + 0x30), get64(POINTS + 0x38)),
+        }
+    }
+
     /// Moves the game to `days` after the first day as the game passes days: going on adds days
     /// with nothing in them to the diary (the oldest dropped past 2,922), going back takes the
     /// latest days out.
@@ -498,8 +558,7 @@ impl Gt4Save {
         }
     }
 
-    /// The test's best time in ms, if it has one (the tests check the records medals write).
-    #[cfg(test)]
+    /// The test's best time in ms, if it has one.
     pub fn best_time(&self, test: &LicenseTest) -> Option<u32> {
         let time = get32(&self.payload, self.ranking(test));
         (time != NO_TIME).then_some(time)
@@ -932,6 +991,57 @@ impl Gt4Save {
 
 /// The most letters the game's name page takes.
 pub const NAME_LETTERS: usize = 10;
+
+/// A car in the garage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owned {
+    pub id: u32,
+    pub paint: u32,
+    /// In PS; the game brings it up to date only when the player gets in or out of the car.
+    pub power: f32,
+    /// In kg.
+    pub weight: u32,
+    pub meters: u32,
+}
+
+/// A day of the diary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entry {
+    pub day: u32,
+    pub what: Happened,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Happened {
+    /// A day passed, or one of a kind not known.
+    Nothing,
+    /// The car's id and how: 1 new, 2 used, 3 a trade, 4 a present.
+    Got(u32, u8),
+    /// The car's id and the price, which stops at 65,535.
+    Sold(u32, u16),
+    /// The race's id, the place from 0 (15 unfinished) and the best lap in ms.
+    Race(u32, u8, Option<u32>),
+    /// The test's race, the result as the game keeps it and the time in ms.
+    License(u32, u8, Option<u32>),
+    /// The mission's race, the place from 0 (15 unfinished) and the time in ms.
+    Mission(u32, u8, Option<u32>),
+    /// Wheels or a wing bought.
+    Part,
+    /// A run alone: 1 practice, 5 Photo Travel, 6 a machine test.
+    Run(u8),
+}
+
+/// The career's totals.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Totals {
+    pub points: u64,
+    pub prize_money: u64,
+    pub prize_cars: u32,
+    /// Finishes from first to sixth, then the unfinished.
+    pub places: [u32; 7],
+    /// Driven in A-spec and in B-spec.
+    pub meters: (u64, u64),
+}
 
 /// A name, or a name being typed, the game takes: ASCII letters and digits, at most
 /// [`NAME_LETTERS`].
