@@ -41,6 +41,7 @@ bool skip_intro(ps2::Cpu &c);
 bool car_data(ps2::Cpu &c);
 bool race_length(ps2::Cpu &c);
 bool arcade_laps(ps2::Cpu &c);
+bool driving_aids(ps2::Cpu &c);
 bool flare_light(ps2::Cpu &c);
 bool flare_table(ps2::Cpu &c);
 bool achievements_diary(ps2::Cpu &c);

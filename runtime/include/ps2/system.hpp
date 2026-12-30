@@ -70,6 +70,9 @@ struct Options {
 
 extern Options g_options;
 
+// A driving aid (#421): as the car's own settings have it, or off or on for every car.
+enum class Aid : std::uint8_t { car, off, on };
+
 // Player options that native hooks read while the game runs (epic #132). The runner's menu changes them on the window
 // thread and hooks on the EE thread, so they are atomics; each is neutral by default.
 struct Gameplay {
@@ -96,6 +99,8 @@ struct Gameplay {
     // 99 laps in Arcade. Set once at boot, so a championship has the same length from its first race to its last. Neutral by default.
     std::atomic<int> race_laps{1};
     std::atomic<bool> short_series{false}, arcade_laps{false};
+    // Driving aids (#421): stability control (ASM) and traction control (TCS) in GT Mode's races. Read when a race starts, so a change applies from the next one.
+    std::atomic<Aid> asm_oversteer{Aid::car}, asm_understeer{Aid::car}, tcs{Aid::car};
 };
 
 extern Gameplay g_gameplay;

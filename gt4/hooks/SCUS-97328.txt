@@ -67,6 +67,10 @@
 00447140 0200202D race_length   # move a0, s0: a race's row is unpacked at s0, s1 = its code (the row's id in the low word)
 002DFA10 27BDFFE0 arcade_laps   # addiu sp, sp, -32: entry of a slider's set range, a0 = the slider, a1 and a2 = the ends, for ra 0x002DFB9C (the layout)
 
+# Driving aids (aids.cpp): with the in-game menu's ASM and TCS rows, a GT Mode race turns these aids off or on in its own copy of the player's car's
+# settings; the car's own settings and the save are not touched (#421).
+0034D804 2449F648 driving_aids   # addiu t1, v0, -2488: before a car is unpacked for the race, s1 = its entry, s2 = the race, s3 = its place in the list
+
 # Light flares (flares.cpp): which light each texel of the visibility table is, so a windowed run answers its read light by light from an earlier table
 # (headlights and street lamps went out for a frame or two, and a light that came or left cost a wait for the GPU).
 003B7EE8 3C014120 flare_light   # lui at, 0x4120: entry of a light's measurement, a0 = the flare renderer

@@ -891,6 +891,12 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
         g_player_options.arcade_courses = ps2::g_gameplay.arcade_courses.load();
         keep_options();
     };
+    actions.aids_changed = [] {
+        g_player_options.asm_oversteer = ps2::g_gameplay.asm_oversteer.load();
+        g_player_options.asm_understeer = ps2::g_gameplay.asm_understeer.load();
+        g_player_options.tcs = ps2::g_gameplay.tcs.load();
+        keep_options();
+    };
 
     actions.quit = [] {
         std::fprintf(stderr, "[window] Quit chosen in the in-game menu\n");

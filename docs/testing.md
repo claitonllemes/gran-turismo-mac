@@ -130,6 +130,10 @@ With a card holding a GT Mode save that resumes on the map (cursor on Home):
 - Power & Speed (#379), from the map with the cursor on Home at 3500: `3510:right:6 3560:up:6 3610:up:6 3660:right:6
   3720:cross:6` enters it, `4100:cross:6` is the Test Course (`right cross` Las Vegas), `4500:cross:6` 0-400 m (`right` 0-1,000
   m, twice top speed), `4900:cross:6` Start. The light goes green at about 5357.
+- Driving Aids page (#421), from a race's page with the cursor on A-Spec at 4260: `4300:right:6 4350:right:6 4420:cross:6` is Settings, `4640:down:6
+  4720:right:6 4800:right:6 4880:right:6`, five `down:6` 60 frames apart from 4960 and `5280:cross:6` the page, cursor on Cancel. `up:6`, `cross:6`, `left:150`, `cross:6` puts
+  one aid at 0; from ASM oversteer three `down:6` are on OK.
+- Leaving a Power & Speed test: `start`, two `down`, `cross` (no confirmation), then `left cross` and the map is up.
 - Driving Missions, from the map with the cursor on Home at 2600: `2620:down:6 2680:down:6 2760:cross:6`. Special Condition Events: `2620:down:6
   2680:down:6 2740:left:6 2800:left:6 2880:cross:6`. A card to try with some of them completed: the ignored launcher test
   `completes_missions_and_events_on_a_copy` (#380).

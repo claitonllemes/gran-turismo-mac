@@ -234,6 +234,20 @@ reads them.
   file has 96 bytes from there on, at + 80 (0x003DD838), so a replay has its own number of laps.
 - A menu slider's range is set in 0x002DFA10 (a0 = the widget, whose place is four floats at + 52; ra 0x002DFB9C from the layout); the layouts are the `.mproject` text files of `GT4.VOL`.
 
+### A car's driving aids and the race's copy of its settings (#421)
+
+- The car's record (career + 0x13938) has three settings sheets, A to C, of 376 bytes from + 8; the one in use is the word at + 1168. In a sheet, the
+  driving aids are bytes: TCS + 342, ASM oversteer + 343 and + 344, ASM understeer + 345 and + 346. 0 is off. The Driving Aids page shows ASM as the
+  byte - 1 (0 to 20, factory 10) and TCS as 11 - the byte (0 to 10), so a smaller TCS byte is a stronger aid.
+- Their parts are the pairs (row, table) at + 224 (`ASCC`, table 4) and + 232 (`TCSC`, table 5). All 722 cars have ASCC row 44 and TCSC row 14 (factory
+  byte 4) or 16 (6). The factory bytes are in the parts' rows: `ASCC` + 7, + 13, + 18 and + 24, `TCSC` + 9.
+- A race start copies the sheet in use into the race's entry of the car, at + 32; Retry copies it again when the race is started from the page.
+  0x0034D490 sets up each car (at 0x0034D804: s1 = the entry, s2 = the race, s3 = the car's place, 0 for the player), 0x004413C8 unpacks the sheet for the
+  physics, with ASM in 0x00442F10 and TCS in 0x00443040. A replay, from memory or from a file, uses the entry's sheet.
+- The race's byte + 0xCBDC is its mode: 0 driven (A-spec or B-spec), 2 a replay, 4 the scene behind the race's page.
+- The entry also has a switch per aid, + 13392 for ASM and + 13396 for TCS, cleared in 0x00363B10 when 0. Arcade's Driving Options page sets them; GT Mode
+  sets both to 1. Arcade's races are rows of `RACE` before 2804 (2564 for a single race), Power & Speed's 0-400 m is 3305.
+
 ### Completion
 
 Home's "Complete" is `won * 1000 / 589`, cut to one decimal (script `projects/gtmode/gtmode.adc`). It counts first places

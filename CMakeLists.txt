@@ -162,7 +162,7 @@ target_link_libraries(gt4runner PRIVATE ps2runtime SDL2::SDL2-static "-framework
 
 # Native GT4 hooks: C++ functions that the translated code calls in place
 # of game instructions (eerecomp --hooks gt4/hooks/<disc code>.txt)
-add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp gt4/car_data.cpp gt4/race_length.cpp gt4/flares.cpp gt4/game_options.cpp
+add_library(gt4hooks STATIC gt4/widescreen.cpp gt4/video.cpp gt4/license.cpp gt4/pedals.cpp gt4/fov.cpp gt4/camera.cpp gt4/aspect.cpp gt4/wind.cpp gt4/courses.cpp gt4/intro.cpp gt4/car_data.cpp gt4/race_length.cpp gt4/aids.cpp gt4/flares.cpp gt4/game_options.cpp
     gt4/achievements/catalogue.cpp gt4/achievements/disc_tables.cpp gt4/achievements/edits.cpp gt4/achievements/evaluate.cpp
     gt4/achievements/hooks.cpp gt4/achievements/kept.cpp gt4/achievements/notices.cpp)
 # The achievements' catalogue is compiled in (#390).
@@ -205,6 +205,7 @@ target_link_libraries(achievements-check PRIVATE gt4hooks ps2runtime)
 
 # options-check: the player's options file is read and written as the menu and the launcher expect (#415)
 add_executable(options-check runner/options_check.cpp runner/options.cpp)
+target_include_directories(options-check PRIVATE runtime/include)
 
 # Engine kit: what prep uses to translate and build the game, without
 # CMake or Homebrew. `cmake --install <build> --component kit --prefix <kit>`

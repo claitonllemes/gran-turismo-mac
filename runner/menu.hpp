@@ -24,6 +24,8 @@ struct Actions {
     std::function<void()> wind_changed;
     // Every course in Arcade (#231): keeps the on/off the menu set in ps2::g_gameplay.
     std::function<void()> courses_changed;
+    // Driving aids (#421): keeps the choices the menu set in ps2::g_gameplay.
+    std::function<void()> aids_changed;
     // Steering response curve (#165): 0 linear, 1 power 1.5, 2 quadratic.
     std::function<void(int curve)> set_steering;
     // The controllers' vibration (#415), for both ports.

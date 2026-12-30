@@ -49,6 +49,10 @@ int main() {
     // The lap multiplier (#420) stays in the range the race's byte was planned for.
     expect(load(path, "volume 80\n").race_laps == 1 && load(path, "racelaps 0\n").race_laps == 1 && load(path, "racelaps 99\n").race_laps == 10, "racelaps must be 1 to 10");
 
+    // Driving aids (#421): the car's own setting unless the line says off or on.
+    expect(load(path, "volume 80\n").tcs == ps2::Aid::car && load(path, "tcs 5\n").tcs == ps2::Aid::car, "without off or on, an aid must be the car's");
+    expect(load(path, "tcs off\n").tcs == ps2::Aid::off && load(path, "asmoversteer on\n").asm_oversteer == ps2::Aid::on, "an aid must read off and on");
+
     runner::Options options;
     expect(runner::save_options(path, options), "the defaults must save");
     expect(read(path).find("vibration") == std::string::npos, "the default must not be written");
@@ -58,6 +62,7 @@ int main() {
     options.volume = 70, options.fov_steps = -24, options.camera_360 = true, options.wind = 50, options.steering = 1;
     options.arcade_courses = options.skip_intro = options.car_data = options.short_series = options.arcade_laps = true;
     options.race_laps = 3;
+    options.asm_oversteer = options.tcs = ps2::Aid::off, options.asm_understeer = ps2::Aid::on;
     options.achievement_notices = options.vibration = options.pause_background = false;
     expect(runner::save_options(path, options), "changed options must save");
     const runner::Options back = runner::load_options(path);
@@ -65,6 +70,8 @@ int main() {
     expect(back.arcade_courses && back.skip_intro && back.car_data && back.short_series && back.arcade_laps && back.race_laps == 3 && !back.achievement_notices &&
                !back.vibration && !back.pause_background,
            "a switch changed");
+
+    expect(back.asm_oversteer == ps2::Aid::off && back.asm_understeer == ps2::Aid::on && back.tcs == ps2::Aid::off, "a driving aid changed");
 
     std::filesystem::remove(path);
     if (g_failures == 0) std::puts("options-check: ok");

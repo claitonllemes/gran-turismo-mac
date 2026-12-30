@@ -12,6 +12,16 @@
 
 namespace runner {
 
+namespace {
+
+ps2::Aid read_aid(const std::string &value) { return value == "off" ? ps2::Aid::off : value == "on" ? ps2::Aid::on : ps2::Aid::car; }
+
+void write_aid(std::ostream &out, const char *name, ps2::Aid aid) {
+    if (aid != ps2::Aid::car) out << name << (aid == ps2::Aid::on ? " on\n" : " off\n");
+}
+
+}
+
 Options load_options(const std::string &path) {
     Options options;
     std::ifstream in(path);
@@ -30,6 +40,9 @@ Options load_options(const std::string &path) {
         else if (name == "racelaps") options.race_laps = std::clamp(std::atoi(value.c_str()), 1, 10);
         else if (name == "shortseries") options.short_series = std::atoi(value.c_str()) != 0;
         else if (name == "arcadelaps") options.arcade_laps = std::atoi(value.c_str()) != 0;
+        else if (name == "asmoversteer") options.asm_oversteer = read_aid(value);
+        else if (name == "asmundersteer") options.asm_understeer = read_aid(value);
+        else if (name == "tcs") options.tcs = read_aid(value);
         else if (name == "achievementnotices") options.achievement_notices = std::atoi(value.c_str()) != 0;
         else if (name == "vibration") options.vibration = std::atoi(value.c_str()) != 0;
         else if (name == "pausebackground") options.pause_background = std::atoi(value.c_str()) != 0;
@@ -59,6 +72,9 @@ bool save_options(const std::string &path, const Options &options) {
         if (options.race_laps != 1) out << "racelaps " << options.race_laps << "\n";
         if (options.short_series) out << "shortseries 1\n";
         if (options.arcade_laps) out << "arcadelaps 1\n";
+        write_aid(out, "asmoversteer", options.asm_oversteer);
+        write_aid(out, "asmundersteer", options.asm_understeer);
+        write_aid(out, "tcs", options.tcs);
         if (!options.achievement_notices) out << "achievementnotices 0\n";
         if (!options.vibration) out << "vibration 0\n";
         if (!options.pause_background) out << "pausebackground 0\n";

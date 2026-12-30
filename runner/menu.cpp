@@ -310,6 +310,22 @@ std::string game_hint(const char *pt, const char *en) {
     return t(pt, en);
 }
 
+// A driving aid (#421): as the car has it, off or on, for every car.
+template <std::atomic<ps2::Aid> ps2::Gameplay::*aid>
+std::string aid_value() {
+    switch ((ps2::g_gameplay.*aid).load()) {
+    case ps2::Aid::off: return t("Desligado", "Off");
+    case ps2::Aid::on: return t("Ligado", "On");
+    default: return t("Do carro", "Car's own");
+    }
+}
+
+template <std::atomic<ps2::Aid> ps2::Gameplay::*aid>
+void aid_step(int step) {
+    (ps2::g_gameplay.*aid).store(static_cast<ps2::Aid>((static_cast<int>((ps2::g_gameplay.*aid).load()) + step + 3) % 3));
+    if (g_actions.aids_changed) g_actions.aids_changed();
+}
+
 // clang-format off: the options table keeps one line per field group and its lambdas inline.
 const Option kOptions[] = {
     // Home: what a pause is usually for.
@@ -568,6 +584,22 @@ const Option kOptions[] = {
          return game_hint("Vale a partir da próxima corrida. É a opção do próprio GT4 e fica no save.",
                           "Applies from the next race. It is GT4's own option and stays in the save.");
      }},
+    // Driving aids (#421): read when a race starts.
+    {.section = kDriving, .label_pt = "ASM contra sobre-esterço", .label_en = "ASM oversteer",
+     .hint_pt = "Freia as rodas quando a traseira escapa. Vale para todo carro no modo GT, a partir da próxima corrida. Os ajustes do carro e o save não mudam.",
+     .hint_en = "Brakes the wheels when the rear slides out. For every car in GT Mode, from the next race. The car's own settings and the save do not change.",
+     .control = draw::Control::stepper,
+     .value = aid_value<&ps2::Gameplay::asm_oversteer>, .change = aid_step<&ps2::Gameplay::asm_oversteer>},
+    {.section = kDriving, .label_pt = "ASM contra subesterço", .label_en = "ASM understeer",
+     .hint_pt = "Freia as rodas quando a frente escapa. Vale para todo carro no modo GT, a partir da próxima corrida. Os ajustes do carro e o save não mudam.",
+     .hint_en = "Brakes the wheels when the front runs wide. For every car in GT Mode, from the next race. The car's own settings and the save do not change.",
+     .control = draw::Control::stepper,
+     .value = aid_value<&ps2::Gameplay::asm_understeer>, .change = aid_step<&ps2::Gameplay::asm_understeer>},
+    {.section = kDriving, .label_pt = "Controle de tração (TCS)", .label_en = "Traction control (TCS)",
+     .hint_pt = "Evita que as rodas patinem ao acelerar. Vale para todo carro no modo GT, a partir da próxima corrida. Os ajustes do carro e o save não mudam.",
+     .hint_en = "Keeps the wheels from spinning under power. For every car in GT Mode, from the next race. The car's own settings and the save do not change.",
+     .control = draw::Control::stepper,
+     .value = aid_value<&ps2::Gameplay::tcs>, .change = aid_step<&ps2::Gameplay::tcs>},
     {.section = kDriving, .label_pt = "Todos os circuitos no Arcade", .label_en = "Every course in Arcade",
      .hint_pt = "O Arcade oferece todos os circuitos, mesmo os que o save não liberou. O save não muda.",
      .hint_en = "Arcade offers every course, even those the save has not unlocked. The save does not change.",
