@@ -240,7 +240,12 @@ float tilt(SDL_GameController *pad, SDL_GameControllerAxis a) {
     return v > 0 ? t : -t;
 }
 
+// The DualShock 2's large motor needs about 0x50 (of 0xFF) to start and, once turning, goes on down to about 0x38 (psx-spx). At full throttle
+// GT4 asks for up to about 0x34 all the time, by the car: a DualShock 2 turns nothing with that and a Mac controller does (#416).
+constexpr int kMotorStart = 0x50, kMotorStop = 0x38;
+
 void rumble(int port) {
+    static bool turning[2] = {};
     static double last_strong[2] = {};
     static bool last_weak[2] = {};
     static Uint32 sent[2] = {};
@@ -248,7 +253,9 @@ void rumble(int port) {
     if (!pad) return;
     // Off (#415) reads as motors at rest, so a running one gets its zero at once instead of the end of its 200 ms.
     const std::uint16_t motors = g_vibration.load(std::memory_order_relaxed) ? ps2::pad_rumble(port) : 0;
-    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
+    const int large = motors >> 8;
+    turning[port] = large >= (turning[port] ? kMotorStop : kMotorStart);
+    const double strong = turning[port] ? std::sqrt(large / 255.0) : 0.0;
     const bool weak = motors & 1u;
     const Uint32 now = SDL_GetTicks();
     if (std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] && (!(strong > 0.0 || weak) || now - sent[port] < 100)) return;
