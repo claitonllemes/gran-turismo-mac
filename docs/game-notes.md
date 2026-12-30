@@ -247,7 +247,10 @@ reads them.
   its limits at 0x00620320: a new engine is at -300 km and 3% short until 0, loses from 1,000 km and is 5% down at 11,000; an oil change leaves -300 km,
   5% more power until -100 km and none at 0; old oil takes from 5,000 km, 5% at 6,000 (0x003437B0 is the game's own test for it). The body's rate is 0x00343A80, the Rigidity
   Refresher 0x00343A58. Its price, 50,000, is a constant of the menus' script (`getPartsCondition` in gtmode.adc). A full restoration of a worn Sileighty
-  took its power from 438 to 461 HP.
+  took its power from 438 to 484 HP.
+- **Getting in another car** (#426) goes through the memory card: the script calls `garage.pushRidingCar` (0x0016EAA0), a job with the card manager, then
+  `setRidingCar` (0x0016DA58, to 0x00435780) and `doAutoSave`; `cancelRidingCar` is for when the save does not go through. The save's `garage` file has
+  1,280 bytes for each of the 1,000 places; the career object has only the list and the record of the car being driven.
 - `ALLOW_ENTRY` (`[0x00623808]`) is in memory in the menus and 0 in a race: the test for "no race has a copy of the car".
 
 ### An event's rules (#423)
