@@ -26,6 +26,9 @@ use sha2::{Digest, Sha256};
 
 /// The project's page.
 pub const REPOSITORY: &str = "https://github.com/claitonllemes/gran-turismo-mac";
+/// The name the project is to take. GitHub redirects the old one, but the files of a release then carry the new one: a
+/// launcher that takes only its own name's files is offered no update. The rename waits for a release that has this.
+const RENAMED: &str = "https://github.com/claitonllemes/gran-turismo-4-recomp-mac";
 /// The published releases, the newest first.
 const RELEASES: &str =
     "https://api.github.com/repos/claitonllemes/gran-turismo-mac/releases?per_page=30";
@@ -226,10 +229,12 @@ fn read(json: &[u8], current: Version, test: bool) -> Result<Found, String> {
 /// The first file with such a name, if it is the project's own and has a SHA-256.
 fn file(assets: &[Asset], named: impl Fn(&str) -> bool, test: bool) -> Option<File> {
     let asset = assets.iter().find(|asset| named(&asset.name))?;
-    let ours = asset
-        .browser_download_url
-        .strip_prefix(REPOSITORY)
-        .is_some_and(|path| path.starts_with("/releases/download/"));
+    let ours = [REPOSITORY, RENAMED].iter().any(|repository| {
+        asset
+            .browser_download_url
+            .strip_prefix(repository)
+            .is_some_and(|path| path.starts_with("/releases/download/"))
+    });
     let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
     let whole = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
     ((ours || test) && whole).then(|| File {
@@ -628,6 +633,14 @@ mod tests {
         );
         let package = &update.package;
         assert_eq!((package.size, package.sha256.as_str()), (7, SHA));
+    }
+
+    #[test]
+    fn takes_a_release_from_after_the_rename() {
+        let mut release = release("v0.6.0", "", &format!("sha256:{SHA}"));
+        let url = format!("{RENAMED}/releases/download/v0.6.0/GT4.dmg");
+        release["assets"][1]["browser_download_url"] = url.as_str().into();
+        assert_eq!(found(&[release]).update.unwrap().package.url, url);
     }
 
     #[test]
