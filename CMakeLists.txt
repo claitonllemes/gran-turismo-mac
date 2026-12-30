@@ -203,6 +203,9 @@ target_link_libraries(lut-check PRIVATE ps2runtime)
 add_executable(achievements-check gt4/achievements/check.cpp)
 target_link_libraries(achievements-check PRIVATE gt4hooks ps2runtime)
 
+# options-check: the player's options file is read and written as the menu and the launcher expect (#415)
+add_executable(options-check runner/options_check.cpp runner/options.cpp)
+
 # Engine kit: what prep uses to translate and build the game, without
 # CMake or Homebrew. `cmake --install <build> --component kit --prefix <kit>`
 set(KIT COMPONENT kit)

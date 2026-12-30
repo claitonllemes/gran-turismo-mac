@@ -7,6 +7,9 @@
 //! one controller input per PS2 button at most twice (#167): a PS2 button takes the first free of
 //! the two controller columns of the settings.
 //!
+//! Below the photo, the vibration (#415) is a line of the game's `options.txt`, not of the settings: the in-game menu has
+//! the same switch and writes the file while the game runs, so this one waits for the game to close.
+//!
 //! The screen's state is in [`State`], kept in `Launcher::controls`.
 
 use std::time::Duration;
@@ -17,8 +20,10 @@ use gpui::{
     ModifiersChangedEvent, ObjectFit, ParentElement, SharedString, Styled, StyledImage, Window,
     canvas, div, img, prelude::FluentBuilder, px,
 };
+use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::switch::Switch;
 
 use prep::i18n::t;
 use prep::tr;
@@ -29,7 +34,7 @@ use crate::app::Launcher;
 use crate::art::{Icon, Shade};
 use crate::pad::{self, Press};
 use crate::settings::{BUTTONS, Controls, Pad};
-use crate::state::Backend;
+use crate::state::{Backend, Busy};
 use crate::theme::{Palette, Tone};
 use crate::ui::{self, any};
 
@@ -79,6 +84,8 @@ pub struct State {
     modifiers: Modifiers,
     /// The blue banner: how to capture, or "X moved from Y".
     note: Option<SharedString>,
+    /// The vibration line of `options.txt`, read when the tab opens.
+    vibration: bool,
 }
 
 impl State {
@@ -104,6 +111,7 @@ pub fn on_leave(this: &mut Launcher) {
 /// Called when the tab opens.
 pub fn on_enter(this: &mut Launcher, _cx: &mut Context<Launcher>) {
     this.controls.stop(None);
+    this.controls.vibration = crate::options::vibration(&this.backend.root);
     pad::start();
 }
 
@@ -883,6 +891,51 @@ fn keyboard_rows(
     rows
 }
 
+/// The controllers' vibration (#415), one switch for both.
+fn vibration_row(this: &Launcher, p: &Palette, cx: &mut Context<Launcher>) -> AnyElement {
+    let playing = this.backend.busy == Busy::Playing;
+    let label = t("Vibração", "Vibration");
+    let switch = Switch::new("vibration")
+        .checked(this.controls.vibration)
+        .color(p.ink)
+        .disabled(playing)
+        .accessibility_label(label)
+        .on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            let result =
+                crate::options::set_vibration(&this.backend.root, on).map_err(|e| e.to_string());
+            if result.is_ok() {
+                this.controls.vibration = on;
+            }
+            this.attempt(result, cx);
+        }));
+    super::settings::option_row(
+        p,
+        "vibration",
+        label,
+        if playing {
+            t(
+                "O jogo está aberto: mude no menu do jogo (Esc), em Controle.",
+                "The game is open: change it in the game's menu (Esc), under Controller.",
+            )
+        } else {
+            t(
+                "Os controles vibram quando o jogo pede. Vale para os dois jogadores.",
+                "The controllers vibrate when the game asks for it. It applies to both players.",
+            )
+        },
+        t(
+            "O GT4 tem uma opção própria para cada jogador, guardada no save (Options, Vibration): \
+             o controle só vibra com as duas ligadas. O menu do jogo (Esc) tem esta mesma opção, \
+             em Controle.",
+            "GT4 has an option of its own for each player, kept in the save (Options, Vibration): \
+             a controller only vibrates with both on. The game's menu (Esc) has this same option, \
+             under Controller.",
+        ),
+        any(switch),
+    )
+}
+
 pub fn render(
     this: &mut Launcher,
     p: &Palette,
@@ -955,6 +1008,7 @@ pub fn render(
                  and down with L2, which have no controller button by default.",
             ),
         ))));
+    items.push(vibration_row(this, p, cx));
 
     let keys_set = controls.keys.values().filter(|key| !key.is_empty()).count();
     let keyboard = keyboard_rows(this, p, &controls, cx);

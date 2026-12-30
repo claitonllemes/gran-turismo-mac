@@ -26,6 +26,8 @@ struct Actions {
     std::function<void()> courses_changed;
     // Steering response curve (#165): 0 linear, 1 power 1.5, 2 quadratic.
     std::function<void(int curve)> set_steering;
+    // The controllers' vibration (#415), for both ports.
+    std::function<void(bool on)> set_vibration;
     // The achievements' notices (#377): keeps the on/off, and plays their sound.
     std::function<void(bool on)> set_notices;
     std::function<void()> chime;
@@ -47,6 +49,7 @@ struct Config {
     std::string stamp;
     int volume = 100;
     int steering = 0;
+    bool vibration = true;  // #415
     // Colour grading (#246): the folder of .cube LUTs, the file name of the LUT on now (empty: off) and its intensity in percent;
     // the saturation in percent (#253).
     std::string luts_dir, lut;

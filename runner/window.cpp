@@ -175,6 +175,8 @@ bool g_threaded = false;
 std::atomic<int> g_volume{100};
 // Steering response curve on the left stick's X (#165), set by the menu: 0 linear, 1 power 1.5, 2 quadratic.
 std::atomic<int> g_steering{0};
+// Whether the motors GT4 asks for reach the controllers (#415), set by the menu.
+std::atomic<bool> g_vibration{true};
 // The player's options and where the menu keeps them (runner/options.hpp); empty keeps none.
 runner::Options g_player_options;
 std::string g_options_path;
@@ -244,7 +246,8 @@ void rumble(int port) {
     static Uint32 sent[2] = {};
     SDL_GameController *pad = g_pads[port];
     if (!pad) return;
-    const std::uint16_t motors = ps2::pad_rumble(port);
+    // Off (#415) reads as motors at rest, so a running one gets its zero at once instead of the end of its 200 ms.
+    const std::uint16_t motors = g_vibration.load(std::memory_order_relaxed) ? ps2::pad_rumble(port) : 0;
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
     const Uint32 now = SDL_GetTicks();
@@ -758,6 +761,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     g_player_options = options;
     g_volume.store(options.volume);
     g_steering.store(options.steering);
+    g_vibration.store(options.vibration);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
@@ -792,6 +796,7 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     config.stamp = stamp_file.empty() ? std::string() : read_text(stamp_file);
     config.volume = options.volume;
     config.steering = options.steering;
+    config.vibration = options.vibration;
     config.luts_dir = grade.luts_dir;
     config.lut = grade.lut;
     config.lut_amount = grade.amount;
@@ -819,6 +824,11 @@ bool open_window(bool fullscreen, const std::string &controls, const std::string
     actions.set_steering = [](int curve) {
         g_steering.store(curve);
         g_player_options.steering = curve;
+        keep_options();
+    };
+    actions.set_vibration = [](bool on) {
+        g_vibration.store(on);
+        g_player_options.vibration = on;
         keep_options();
     };
     actions.set_notices = [](bool on) {

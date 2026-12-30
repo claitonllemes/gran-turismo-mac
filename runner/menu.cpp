@@ -48,6 +48,7 @@ std::atomic<bool> g_open{false};
 int g_section = kHome, g_row = 0;  // g_row counts within the section
 int g_badge = -1;                 // the chosen badge of the achievements' grid, -1 while a row is chosen
 int g_slot = 0, g_volume = 100, g_steering = 0;
+bool g_vibration = true;  // #415
 int g_home_button = 0;  // Actions::home_button, read when the menu opens
 std::string g_toast;
 draw::Tone g_tone = draw::Tone::info;
@@ -483,6 +484,16 @@ const Option kOptions[] = {
          g_steering = (g_steering + step + 3) % 3;
          if (g_actions.set_steering) g_actions.set_steering(g_steering);
      }},
+    // Vibration (#415): GT4 has a switch of its own per player in the save (Options, Vibration); a motor turns only with both on.
+    {.section = kController, .label_pt = "Vibração", .label_en = "Vibration",
+     .hint_pt = "A vibração dos dois controles. A opção Vibration do próprio GT4 também precisa estar ligada.",
+     .hint_en = "The vibration of both controllers. GT4's own Vibration option must be on too.",
+     .control = draw::Control::toggle,
+     .on = [] { return g_vibration; },
+     .change = [](int) {
+         g_vibration = !g_vibration;
+         if (g_actions.set_vibration) g_actions.set_vibration(g_vibration);
+     }},
     {.section = kController, .label_pt = "Botão central", .label_en = "Home button", .hint_pt = "", .hint_en = "",
      .value = [] { return std::string(g_home_button == 2 ? t("Do jogo", "Game has it") : g_home_button == 1 ? t("Permitir", "Allow") : ""); },
      .activate = [] {
@@ -639,6 +650,7 @@ void init(const Config &config, Actions actions) {
     g_actions = std::move(actions);
     g_volume = std::clamp(config.volume, 0, 100);
     g_steering = std::clamp(config.steering, 0, 2);
+    g_vibration = config.vibration;
     g_lut = config.lut;
     g_lut_amount = std::clamp(config.lut_amount, 0, 100);
     g_saturation = std::clamp(config.saturation, 50, 150);

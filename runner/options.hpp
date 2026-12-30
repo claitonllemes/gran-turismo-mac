@@ -26,6 +26,8 @@ struct Options {
     bool skip_intro = false;
     // The achievements' notices and their sound (#377), on by default: kept as "achievementnotices 0" when off.
     bool achievement_notices = true;
+    // The controllers' vibration (#415), on by default: kept as "vibration 0" when off. The launcher's switch writes the same line.
+    bool vibration = true;
 };
 
 // The options in `path`, or the defaults for a missing file and for any line that does not read.
